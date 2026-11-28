@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import textwrap
+import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -1155,7 +1156,7 @@ def test_pool_settings_defaults_environment_and_arguments(monkeypatch: pytest.Mo
             "max": 30,
             "wait_s": 10,
             "statement_s": 120,
-            "idle_in_transaction_s": 0,
+            "idle_in_transaction_s": 120,
         }
     )
     monkeypatch.setenv("STRATA_DB_POOL_MAX", "12")
@@ -1188,24 +1189,34 @@ def test_a_postgres_engine_is_bounded_and_sqlite_is_left_alone(tmp_path: Path):
 
 @needs_pg
 def test_postgres_timeouts_are_set_on_each_connection_and_kill_a_hung_query():
-    from sqlalchemy.exc import OperationalError
+    from sqlalchemy.exc import DBAPIError, OperationalError
     from sqlalchemy.exc import TimeoutError as PoolTimeout
 
     with scratch_database(True) as url:
         eng = db.connect(url)
         with eng.connect() as c:
             assert c.execute(text("SHOW statement_timeout")).scalar() == "2min"
-            assert c.execute(text("SHOW idle_in_transaction_session_timeout")).scalar() == "0"  # off unless asked
-        eng.dispose()
-        eng = db.connect(url, statement_s=0.2, idle_in_transaction_s=120, pool_size=1, max_overflow=0, pool_timeout=0.2)
-        with eng.connect() as c:
             assert c.execute(text("SHOW idle_in_transaction_session_timeout")).scalar() == "2min"
+        eng.dispose()
+        eng = db.connect(url, statement_s=0.2, idle_in_transaction_s=0, pool_size=1, max_overflow=0, pool_timeout=0.2)
+        with eng.connect() as c:
+            assert c.execute(text("SHOW idle_in_transaction_session_timeout")).scalar() == "0"  # 0: off
             with pytest.raises(OperationalError, match="statement timeout"):
                 c.execute(text("SELECT pg_sleep(2)"))
             c.rollback()
             with pytest.raises(PoolTimeout):  # the one connection is held: a second waits 0.2 s, then gives up
                 eng.connect()
         with eng.connect() as c:  # back in the pool after the cancel, and still usable
+            assert c.execute(text("SELECT 1")).scalar() == 1
+        eng.dispose()
+        # a transaction left open across slow work is ended by the server, and the pool hands out a live connection next
+        eng = db.connect(url, idle_in_transaction_s=0.3)
+        with eng.connect() as c:
+            c.execute(text("SELECT 1"))
+            time.sleep(1)
+            with pytest.raises(DBAPIError, match="idle-in-transaction timeout"):
+                c.execute(text("SELECT 1"))
+        with eng.connect() as c:
             assert c.execute(text("SELECT 1")).scalar() == 1
         eng.dispose()
 
@@ -1247,23 +1258,3 @@ def test_a_request_that_waited_too_long_for_a_connection_is_answered_503(app: Pa
         "detail": "The database is busy: no connection came free in time. Try again in a moment.",
         "payload": None,
     }
-
-
-def test_the_request_engine_ends_an_idle_transaction(app: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    from strata_python.db import web as dbweb
-
-    strata_db(app, "revision", "-m", "initial", "--sqlite")
-    asked: list[object] = []
-    project = Project.load(app)
-    real = project.open
-    monkeypatch.setattr(
-        project, "open", lambda *a, **kw: asked.append(kw.get("idle_in_transaction_s")) or real(*a, **kw)
-    )
-    monkeypatch.delenv("STRATA_DB_IDLE_IN_TRANSACTION_S", raising=False)
-    holder = dbweb.Database(project, default=str(tmp_path / "a.db"))
-    holder.engine()
-    holder.close()
-    monkeypatch.setenv("STRATA_DB_IDLE_IN_TRANSACTION_S", "300")  # the deployment's own choice wins
-    holder.engine()
-    holder.close()
-    assert asked == [dbweb.REQUEST_IDLE_IN_TRANSACTION_S, None]

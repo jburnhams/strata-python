@@ -10,12 +10,14 @@ variables or per call by `connect(**kw)`):
   see `db.web.add_database`), so a burst queues briefly instead of failing or growing without end;
 - has the server cancel a statement after `statement_s` 120 s (`statement_timeout`), so a hung query is killed and its
   connection goes back to the pool; migrations lift it for their own transaction (`migrations._prepare`);
+- has the server end a session that holds a transaction open and does nothing for `idle_in_transaction_s` 120 s
+  (`idle_in_transaction_session_timeout`), so a request or a job that forgot to finish one gives its connection back;
 - checks a connection before handing it out (`pool_pre_ping`), so a server restart costs one reconnect, not an error.
 
-`idle_in_transaction_s` (`idle_in_transaction_session_timeout`: the server ends a session that holds a transaction
-open and does nothing for that long) is off by default and 120 s for a server's request engine (`add_database`): a
-request that forgot to close its session gives its connection back, while a job that reads a row and then runs ffmpeg
-for an hour inside the same session is not killed under it."""
+So code must not hold a transaction across slow work: a job that reads a row and then runs ffmpeg or calls a service
+commits (or closes its session) first, and opens a new one to write what it found. A Session's transaction starts at its
+first query and lasts until `commit()`/`rollback()`/`close()`; `commit()` gives the connection back to the pool and
+the Session takes another at its next query (with `expire_on_commit=False` the rows it read stay readable)."""
 
 from __future__ import annotations
 
@@ -36,7 +38,7 @@ from .guard import check_url
 APP_NAME = re.compile(r"[a-z][a-z0-9_-]*")
 
 
-POOL: dict[str, float] = {"pool_size": 2, "max": 30, "wait_s": 10, "statement_s": 120, "idle_in_transaction_s": 0}
+POOL: dict[str, float] = {"pool_size": 2, "max": 30, "wait_s": 10, "statement_s": 120, "idle_in_transaction_s": 120}
 """The defaults for a Postgres engine (see the module docstring); 0 turns a timeout off."""
 
 _ENV = {
@@ -111,8 +113,8 @@ def _bounded(kw: dict[str, Any], p: dict[str, float]) -> dict[str, Any]:
 
 def postgres_timeouts(engine: Engine, statement_s: float, idle_in_transaction_s: float = 0) -> None:
     """Set the server-side timeouts on every new connection of `engine` (0 leaves one at the server's default, off).
-    By a SET on connect rather than libpq `options` in the URL, so `engine.url` stays the URL the app chose: a job
-    process is given that URL and must not inherit the request engine's idle-in-transaction timeout."""
+    By a SET on connect rather than libpq `options` in the URL, so `engine.url` stays the URL the app chose (a job
+    process is given it, and connects with its own settings)."""
     sets = [
         f"SET {name} = {round(s * 1000)}"
         for name, s in (
