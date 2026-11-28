@@ -78,7 +78,7 @@ def test_add_files_serves_from_disk_and_fills_a_missing_file_once(tmp_path: Path
 
     def fill(path: str) -> bytes | None:
         asked.append(path)
-        return b"RIFF....WEBPcrop" if path.startswith("crops/") else None
+        return b"RIFF....WEBPcrop" if path.startswith("crops/") else b"\x89PNG\r\n" if path == "bare/1" else None
 
     app = FastAPI()
     web.add_files(app, links, fill=fill)
@@ -91,6 +91,13 @@ def test_add_files_serves_from_disk_and_fills_a_missing_file_once(tmp_path: Path
         assert asked == ["crops/7.webp"]  # the second came from the disk
         assert (tmp_path / "crops" / "7.webp").read_bytes() == b"RIFF....WEBPcrop"
         assert _get(base + links.url("other/9.webp"))[0] == 404  # fill said no
+        with urllib.request.urlopen(base + links.url("bare/1")) as r:  # no extension: the type from its first bytes
+            assert r.headers["Content-Type"] == "image/png"
+        with urllib.request.urlopen(base + links.url("crops/7.webp")) as r:
+            assert r.headers["Content-Type"] == "image/webp"
+        (tmp_path / "bare" / "2").write_bytes(b"plain")
+        with urllib.request.urlopen(base + links.url("bare/2")) as r:
+            assert r.headers["Content-Type"] == "application/octet-stream"
         sig = links.sign("thumbs/1.jpg")
         assert _get(f"{base}/api/files/{sig}/thumbs/2.jpg")[0] == 404  # one link does not open its neighbour
 

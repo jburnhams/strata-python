@@ -10,7 +10,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
-- `strata_python.links.Links(folder)` and `web.add_files(app, links, fill=)`: a URL for a file under the app's folder (`links.url("face-crops/3/812.webp")`, signed with a key kept in `<folder>/links.key`) that the server serves from disk with no database lookup, and that cannot be guessed or walked; `fill(path)` makes a missing file once and keeps it. Call `add_files` before `add_web`.
+- `strata_python.links.Links(folder)` and `web.add_files(app, links, fill=)`: a URL for a file under the app's folder (`links.url("face-crops/3/812.webp")`, signed with a key kept in `<folder>/links.key`) that the server serves from disk with no database lookup, and that cannot be guessed or walked; `fill(path)` makes a missing file once and keeps it; a file named by a bare id is typed by its first bytes. Call `add_files` before `add_web`.
 - `db.engine.make_engine(url)` (`connect` without the live-database check, for a process handed a checked URL) and `db.engine.pool_settings()`.
 
 ## 0.2.27 (2026-11-28)
