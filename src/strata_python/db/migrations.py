@@ -55,6 +55,9 @@ def make_config(
 def _prepare(conn: Connection, owner_role: str | None, schema: str | None = None) -> None:
     if conn.dialect.name != "postgresql":
         return
+    # first, as the lock may wait for another process's migration, and a migration may rewrite a big table or build an
+    # index: the engine's statement timeout (engine.POOL) is for requests and jobs
+    conn.execute(text("SET LOCAL statement_timeout = 0"))
     key = zlib.crc32(f"{LOCK_NAMESPACE}:{conn.engine.url.database}:{schema}".encode())
     conn.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": key})
     member = (

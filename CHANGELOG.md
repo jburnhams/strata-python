@@ -4,6 +4,15 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Changed
+
+- A Postgres engine from `db.connect` (and so `Project.open`, `add_database` and the job processes) is bounded: 2 connections kept idle, 30 at most, a 10 s wait for a free one (then `sqlalchemy.exc.TimeoutError`), a 2 min `statement_timeout` and a 2 min `idle_in_transaction_session_timeout` on every connection, and `pool_pre_ping`. Before, each engine had SQLAlchemy's 5 + 10, a 30 s wait and no timeout. `add_database` answers a request that waited too long for a connection 503 with `Retry-After`. Migrations lift the statement timeout. Per process: `STRATA_DB_POOL_SIZE`, `STRATA_DB_POOL_MAX`, `STRATA_DB_POOL_WAIT_S`, `STRATA_DB_STATEMENT_TIMEOUT_S`, `STRATA_DB_IDLE_IN_TRANSACTION_S`; per engine: `connect(url, statement_s=, idle_in_transaction_s=)`, and any `create_engine` argument still wins. A query that legitimately runs longer than 2 min needs `statement_s=0` (or a longer one) on its engine; code that holds a session's transaction across slow work (a job that reads a row, then runs ffmpeg or calls a service) must `commit()` or close it first, or the server ends that session after 2 min.
+
+### Added
+
+- `strata_python.links.Links(folder)` and `web.add_files(app, links, fill=)`: a URL for a file under the app's folder (`links.url("face-crops/3/812.webp")`, signed with a key kept in `<folder>/links.key`) that the server serves from disk with no database lookup, and that cannot be guessed or walked; `fill(path)` makes a missing file once and keeps it; a file named by a bare id is typed by its first bytes. Call `add_files` before `add_web`.
+- `db.engine.make_engine(url)` (`connect` without the live-database check, for a process handed a checked URL) and `db.engine.pool_settings()`.
+
 ## 0.2.27 (2026-11-28)
 
 ### Added

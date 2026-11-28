@@ -4,6 +4,24 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-11-28
 
+**Bounded Postgres pools and server-side timeouts (branch `claude/project-thread-bs7oaa`)**
+The reels People tab loaded hundreds of face crops at once and ran the shared server's 50 connections out. Jonathan asked for pooling with 1 or 2 idle, about 30 at most per app, 2 min timeouts so hung queries die and their connections come back, and at most a 10 s wait for a connection; the server goes to 100. Counted on the server first: 29 connections from 13 processes, reels alone 10 across 3 processes, each of which could have grown to 15 under SQLAlchemy's defaults. The idle-in-transaction timeout was first put on the request engine only, because reels' pipeline stages hold a session across ffmpeg and model calls for many minutes; Jonathan: jobs should give their connection back instead, so it applies everywhere and reels' stages commit before slow work (reels PR).
+- `src/strata_python/db/engine.py`: `POOL`, `pool_settings` (defaults, `STRATA_DB_*` variables, arguments), `make_engine`, and `postgres_timeouts`, which sets the timeouts with a SET on each new connection instead of libpq `options` in the URL, so `engine.url` (handed to job processes) stays the app's URL.
+- `src/strata_python/db/migrations.py`: `_prepare` lifts `statement_timeout` for the migration's transaction, before the advisory lock it may wait on.
+- `src/strata_python/db/project.py`: `Project.open(**kw)` passes on to `connect`.
+- `src/strata_python/db/web.py`: `sqlalchemy.exc.TimeoutError` answers 503 with `Retry-After: 2` as an `ErrorBody`.
+- `src/strata_python/tasks/child.py`: the job process's queue engine through `make_engine`, so it is bounded too.
+- `tests/unit/test_db.py`: the settings, the pool's shape, the timeouts and a pool wait on a real Postgres, a transaction left open ended by the server, a migration slower than the statement timeout, and the 503.
+- `README.md`, `CHANGELOG.md`.
+
+**Signed links to files on disk (branch `claude/project-thread-bs7oaa`)**
+Jonathan: fetching pictures for a page should not need Postgres when they are on disk; make the URL a resolvable path with a secret hash so it is not enumerable. Each reels crop request looked up the face's row before reading the file, so a page of crops was a page of connections. The check moves to where the URL is written (an answer that already read the database), and the URL carries an HMAC of the path.
+- `src/strata_python/links.py` (**new**): `Links` (sign, url, check; the key made once by an exclusive link so processes starting together agree, mode 0600, never itself linked) and `clean`.
+- `src/strata_python/web.py`: `add_files`, the route that checks the signature and serves the file, with `fill` for a missing one.
+- `tests/unit/test_links.py` (**new**).
+- `README.md`, `AGENTS.md` (layout), `CHANGELOG.md`.
+- `tests/unit/test_live.py`: the not-up-in-time test gives the server a start-up slower than its timeout; with an instant one and `timeout=0` the ubuntu runner had it up before the first check and nothing was raised.
+
 **`set_tag(share_named=)` (branch `claude/project-thread-l890x5`)**
 An app wants the faces named on a reels tape to help recognise those people in other apps; the face store learned `share_named` for opt-in tags in strata-models PR #165, and this passes it through.
 - `src/strata_python/clients/faces.py`: `set_tag(..., share_named=None)`, sent only when given.
