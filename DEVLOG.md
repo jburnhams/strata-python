@@ -4,6 +4,14 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-11-28
 
+**Several apps in one strata-db declaration (branch `claude/project-thread-gtobw2`)**
+Jonathan asked for every app to be on strata_python.db; strata-takeout is the last on the old database package and keeps eleven schemas in one repo through its `[tool.omarchy-db.apps.NAME]` tables, which strata_python.db could not declare. The same design is brought over, so takeout's declaration only changes its table name.
+- `src/strata_python/db/project.py`: `entries()`, `Project.load(start, app=)` with `$STRATA_DB_APP`, `Project.all()`; a declaration with only sub-tables refuses to guess.
+- `src/strata_python/db/cli.py`: `-p/--project APP` before the command, passed to every `Project.load`.
+- `src/strata_python/db/pytest_plugin.py`: `db_app` fixture and marker; `db_project`, `db_backend` and `_db_template` per test, the templates cached on the config per (migrations, app, backend) and dropped by `config.add_cleanup`.
+- `tests/unit/test_db.py`: sub-apps in pyproject.toml and in a strata-db.toml, `-p` revision and check, refusing to guess, and a pytester run of two apps' fixtures and standard tests on SQLite and Postgres.
+- `README.md`: the sub-table paragraph in section 8.
+
 **`set_tag(share_named=)` (branch `claude/project-thread-l890x5`)**
 An app wants the faces named on a reels tape to help recognise those people in other apps; the face store learned `share_named` for opt-in tags in strata-models PR #165, and this passes it through.
 - `src/strata_python/clients/faces.py`: `set_tag(..., share_named=None)`, sent only when given.
