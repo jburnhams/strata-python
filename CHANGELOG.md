@@ -4,6 +4,14 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Changed
+
+- A Postgres engine from `db.connect` (and so `Project.open`, `add_database` and the job processes) is bounded: 2 connections kept idle, 30 at most, a 10 s wait for a free one (then `sqlalchemy.exc.TimeoutError`), a 2 min `statement_timeout` on every connection, and `pool_pre_ping`. Before, each engine had SQLAlchemy's 5 + 10, a 30 s wait and no timeout. `add_database`'s request engine also ends a session idle in a transaction for 2 min, and answers a request that waited too long for a connection 503 with `Retry-After`. Migrations lift the statement timeout. Per process: `STRATA_DB_POOL_SIZE`, `STRATA_DB_POOL_MAX`, `STRATA_DB_POOL_WAIT_S`, `STRATA_DB_STATEMENT_TIMEOUT_S`, `STRATA_DB_IDLE_IN_TRANSACTION_S`; per engine: `connect(url, statement_s=, idle_in_transaction_s=)`, and any `create_engine` argument still wins. A query that legitimately runs longer than 2 min needs `statement_s=0` (or a longer one) on its engine.
+
+### Added
+
+- `db.engine.make_engine(url)` (`connect` without the live-database check, for a process handed a checked URL) and `db.engine.pool_settings()`.
+
 ## 0.2.27 (2026-11-28)
 
 ### Added

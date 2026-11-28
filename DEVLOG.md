@@ -4,6 +4,16 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-11-28
 
+**Bounded Postgres pools and server-side timeouts (branch `claude/project-thread-bs7oaa`)**
+The reels People tab loaded hundreds of face crops at once and ran the shared server's 50 connections out. Jonathan asked for pooling with 1 or 2 idle, about 30 at most per app, 2 min timeouts so hung queries die and their connections come back, and at most a 10 s wait for a connection; the server goes to 100. Counted on the server first: 29 connections from 13 processes, reels alone 10 across 3 processes, each of which could have grown to 15 under SQLAlchemy's defaults. One change to the ask: the 2 min idle-in-transaction timeout is on the request engine only, because reels' pipeline stages hold a session across ffmpeg and model calls that run for many minutes, and the server would end those sessions under them; the statement timeout applies everywhere.
+- `src/strata_python/db/engine.py`: `POOL`, `pool_settings` (defaults, `STRATA_DB_*` variables, arguments), `make_engine`, and `postgres_timeouts`, which sets the timeouts with a SET on each new connection instead of libpq `options` in the URL, so `engine.url` (handed to job processes) stays the app's URL.
+- `src/strata_python/db/migrations.py`: `_prepare` lifts `statement_timeout` for the migration's transaction, before the advisory lock it may wait on.
+- `src/strata_python/db/project.py`: `Project.open(**kw)` passes on to `connect`.
+- `src/strata_python/db/web.py`: the request engine gets `REQUEST_IDLE_IN_TRANSACTION_S` (120 s, unless the variable is set); `sqlalchemy.exc.TimeoutError` answers 503 with `Retry-After: 2` as an `ErrorBody`.
+- `src/strata_python/tasks/child.py`: the job process's queue engine through `make_engine`, so it is bounded too.
+- `tests/unit/test_db.py`: the settings, the pool's shape, the timeouts and a pool wait on a real Postgres, a migration slower than the statement timeout, the 503 and the request engine's idle timeout.
+- `README.md`, `CHANGELOG.md`.
+
 **`set_tag(share_named=)` (branch `claude/project-thread-l890x5`)**
 An app wants the faces named on a reels tape to help recognise those people in other apps; the face store learned `share_named` for opt-in tags in strata-models PR #165, and this passes it through.
 - `src/strata_python/clients/faces.py`: `set_tag(..., share_named=None)`, sent only when given.

@@ -1135,3 +1135,135 @@ def test_a_database_that_fails_to_open_is_tried_again(app: Path, tmp_path: Path)
     holder.url = "sqlite:///:memory:"
     assert holder.engine() is holder.engine()
     holder.close()
+
+
+# --- the bounded pool and the server-side timeouts ------------------------------------------------------------------
+
+
+def test_pool_settings_defaults_environment_and_arguments(monkeypatch: pytest.MonkeyPatch):
+    from strata_python.db.engine import POOL, pool_settings
+
+    for var in ("SIZE", "MAX", "WAIT_S"):
+        monkeypatch.delenv(f"STRATA_DB_POOL_{var}", raising=False)
+    monkeypatch.delenv("STRATA_DB_STATEMENT_TIMEOUT_S", raising=False)
+    monkeypatch.delenv("STRATA_DB_IDLE_IN_TRANSACTION_S", raising=False)
+    assert (
+        pool_settings()
+        == POOL
+        == {
+            "pool_size": 2,
+            "max": 30,
+            "wait_s": 10,
+            "statement_s": 120,
+            "idle_in_transaction_s": 0,
+        }
+    )
+    monkeypatch.setenv("STRATA_DB_POOL_MAX", "12")
+    monkeypatch.setenv("STRATA_DB_STATEMENT_TIMEOUT_S", "30")
+    assert pool_settings()["max"] == 12
+    assert pool_settings(statement_s=5, idle_in_transaction_s=None) | {"max": 30} == POOL | {"statement_s": 5}
+    monkeypatch.setenv("STRATA_DB_POOL_WAIT_S", "soon")
+    with pytest.raises(ValueError, match="STRATA_DB_POOL_WAIT_S='soon' is not a number"):
+        pool_settings()
+    monkeypatch.delenv("STRATA_DB_POOL_WAIT_S")
+    monkeypatch.setenv("STRATA_DB_POOL_SIZE", "20")
+    with pytest.raises(ValueError, match="pool_size <= max"):
+        pool_settings()
+
+
+def test_a_postgres_engine_is_bounded_and_sqlite_is_left_alone(tmp_path: Path):
+    from sqlalchemy.pool import NullPool, QueuePool
+
+    from strata_python.db.engine import make_engine
+
+    eng = make_engine("postgresql+psycopg://u@h/db?options=-csearch_path%3Dx")  # never connects: the pool's shape only
+    assert isinstance(eng.pool, QueuePool)
+    assert (eng.pool.size(), eng.pool._max_overflow, eng.pool._timeout, eng.pool._pre_ping) == (2, 28, 10, True)  # pyright: ignore[reportAttributeAccessIssue, reportPrivateUsage]
+    assert eng.url.render_as_string() == "postgresql+psycopg://u@h/db?options=-csearch_path%3Dx"  # the app's URL kept
+    mine = make_engine("postgresql+psycopg://u@h/db", poolclass=NullPool)  # the caller's own pool wins
+    assert isinstance(mine.pool, NullPool)
+    lite = make_engine(f"sqlite:///{tmp_path / 'a.db'}")
+    assert not isinstance(lite.pool, QueuePool) or lite.pool.size() == 5  # SQLAlchemy's own choice for SQLite
+
+
+@needs_pg
+def test_postgres_timeouts_are_set_on_each_connection_and_kill_a_hung_query():
+    from sqlalchemy.exc import OperationalError
+    from sqlalchemy.exc import TimeoutError as PoolTimeout
+
+    with scratch_database(True) as url:
+        eng = db.connect(url)
+        with eng.connect() as c:
+            assert c.execute(text("SHOW statement_timeout")).scalar() == "2min"
+            assert c.execute(text("SHOW idle_in_transaction_session_timeout")).scalar() == "0"  # off unless asked
+        eng.dispose()
+        eng = db.connect(url, statement_s=0.2, idle_in_transaction_s=120, pool_size=1, max_overflow=0, pool_timeout=0.2)
+        with eng.connect() as c:
+            assert c.execute(text("SHOW idle_in_transaction_session_timeout")).scalar() == "2min"
+            with pytest.raises(OperationalError, match="statement timeout"):
+                c.execute(text("SELECT pg_sleep(2)"))
+            c.rollback()
+            with pytest.raises(PoolTimeout):  # the one connection is held: a second waits 0.2 s, then gives up
+                eng.connect()
+        with eng.connect() as c:  # back in the pool after the cancel, and still usable
+            assert c.execute(text("SELECT 1")).scalar() == 1
+        eng.dispose()
+
+
+@needs_pg
+def test_a_migration_is_not_cut_short_by_the_statement_timeout(tmp_path: Path):
+    root = make_app(tmp_path)
+    strata_db(root, "revision", "-m", "initial", "--sqlite")
+    slow = next((root / "migrations").glob("*.py"))
+    body = slow.read_text().replace(
+        "def upgrade() -> None:", "def upgrade() -> None:\n    op.execute('SELECT pg_sleep(0.5)')", 1
+    )
+    slow.write_text(body)
+    p = Project.load(root)
+    with scratch_database(True) as url:
+        eng = db.connect(url, statement_s=0.1)
+        p.upgrade(eng)
+        assert current(eng, p.schema) is not None
+        eng.dispose()
+
+
+def test_a_request_that_waited_too_long_for_a_connection_is_answered_503(app: Path, tmp_path: Path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from sqlalchemy.exc import TimeoutError as PoolTimeout
+
+    strata_db(app, "revision", "-m", "initial", "--sqlite")
+    server = FastAPI()
+    add_database(server, Project.load(app), default=str(tmp_path / "a.db"))
+
+    @server.get("/busy")
+    def busy() -> None:
+        raise PoolTimeout("QueuePool limit of size 2 overflow 28 reached")
+
+    r = TestClient(server).get("/busy")
+    assert r.status_code == 503
+    assert r.headers["Retry-After"] == "2"
+    assert r.json() == {
+        "detail": "The database is busy: no connection came free in time. Try again in a moment.",
+        "payload": None,
+    }
+
+
+def test_the_request_engine_ends_an_idle_transaction(app: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from strata_python.db import web as dbweb
+
+    strata_db(app, "revision", "-m", "initial", "--sqlite")
+    asked: list[object] = []
+    project = Project.load(app)
+    real = project.open
+    monkeypatch.setattr(
+        project, "open", lambda *a, **kw: asked.append(kw.get("idle_in_transaction_s")) or real(*a, **kw)
+    )
+    monkeypatch.delenv("STRATA_DB_IDLE_IN_TRANSACTION_S", raising=False)
+    holder = dbweb.Database(project, default=str(tmp_path / "a.db"))
+    holder.engine()
+    holder.close()
+    monkeypatch.setenv("STRATA_DB_IDLE_IN_TRANSACTION_S", "300")  # the deployment's own choice wins
+    holder.engine()
+    holder.close()
+    assert asked == [dbweb.REQUEST_IDLE_IN_TRANSACTION_S, None]

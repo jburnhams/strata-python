@@ -13,17 +13,27 @@ per request, and the engine disposed when the server stops.
 Every app with records behind its server wrote this glue (flashtap's `learners/db.py` and `_records`, issue #39). The
 engine is lazy so a server nobody records on never creates a database and its other routes never wait for a
 migration; `default` (a URL, a path, or a function giving one, read when the engine opens) keeps a checkout or a
-deployment with no database configured working on a local SQLite file. Needs the `[db]` extra."""
+deployment with no database configured working on a local SQLite file. Needs the `[db]` extra.
+
+The engine is bounded like every Postgres engine (`engine.POOL`: 2 idle, 30 at most, a 10 s wait, a 2 min statement
+timeout) and, being a request engine, also ends a session left idle in a transaction for `REQUEST_IDLE_IN_TRANSACTION_S`.
+A request that waited the 10 s for a connection is answered 503 with `Retry-After`, in the `ErrorBody` shape, instead
+of a 500: the server is busy, not broken."""
 
 from __future__ import annotations
 
 import contextlib
+import os
 import threading
 from collections.abc import AsyncGenerator, Callable, Iterator
 from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlalchemy.orm import Session
+
+from strata_python.contracts import ErrorBody
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Engine
@@ -31,6 +41,9 @@ if TYPE_CHECKING:
     from .project import Project
 
 STATE = "strata_db"  # the attribute on app.state
+REQUEST_IDLE_IN_TRANSACTION_S = 120.0
+"""A request's session idle in a transaction this long is ended by the server (unless `STRATA_DB_IDLE_IN_TRANSACTION_S`
+says otherwise): a route that forgot to close it, or held it across a slow call, gives the connection back."""
 
 
 class Database:
@@ -53,7 +66,8 @@ class Database:
                 if self._engine is None:
                     d = self.default
                     default = d if d is None or isinstance(d, str) else d()
-                    self._engine = self.project.open(self.url, default=default)
+                    idle = None if os.environ.get("STRATA_DB_IDLE_IN_TRANSACTION_S") else REQUEST_IDLE_IN_TRANSACTION_S
+                    self._engine = self.project.open(self.url, default=default, idle_in_transaction_s=idle)
         return self._engine
 
     def close(self) -> None:
@@ -82,7 +96,16 @@ def add_database(
             holder.close()
 
     app.router.lifespan_context = lifespan
+    app.add_exception_handler(PoolTimeout, _busy)  # pyright: ignore[reportArgumentType] - Starlette types it as Exception
     return holder
+
+
+def _busy(_request: Request, _e: Exception) -> JSONResponse:
+    """No connection came free in the pool's wait: 503, so the page says the server is busy and may try again."""
+    body = ErrorBody(
+        detail="The database is busy: no connection came free in time. Try again in a moment.", payload=None
+    )
+    return JSONResponse(body.model_dump(mode="json"), status_code=503, headers={"Retry-After": "2"})
 
 
 def database(app: FastAPI) -> Database:

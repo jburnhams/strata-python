@@ -31,7 +31,7 @@ import threading
 from collections.abc import Callable
 from typing import IO, Any, cast
 
-from sqlalchemy import MetaData, create_engine
+from sqlalchemy import MetaData
 
 from strata_python import oslib
 from strata_python.tasks.progress import ProgressReporter, reporting
@@ -139,13 +139,10 @@ def main(
     lines: IO[str] = open(oslib.stdin_from_devnull(), encoding="utf8") if commands is None else commands  # noqa: SIM115
     if spec.get("lower_priority"):
         oslib.lower_priority(io=True)
+    from strata_python.db.engine import make_engine  # the parent checked the URL; the pool is bounded the same way
     from strata_python.tasks.queue import Queue, jobs_table  # here, not at import: queue imports this module
 
-    engine = create_engine(str(spec["url"]))
-    if engine.dialect.name == "sqlite":
-        from strata_python.db.engine import sqlite_pragmas
-
-        sqlite_pragmas(engine)
+    engine = make_engine(str(spec["url"]))
     queue = Queue(engine, jobs_table(MetaData(schema=spec.get("schema")), str(spec["table"])))
     inbox: queue_mod.Queue[str | None] = queue_mod.Queue()
 
