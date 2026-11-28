@@ -1214,7 +1214,8 @@ def test_postgres_timeouts_are_set_on_each_connection_and_kill_a_hung_query():
         with eng.connect() as c:
             c.execute(text("SELECT 1"))
             time.sleep(1)
-            with pytest.raises(DBAPIError, match="idle-in-transaction timeout"):
+            # the server's reason reaches the client on Linux; on Windows the socket just closes
+            with pytest.raises(DBAPIError, match="idle-in-transaction timeout|server closed the connection"):
                 c.execute(text("SELECT 1"))
         with eng.connect() as c:
             assert c.execute(text("SELECT 1")).scalar() == 1
