@@ -406,6 +406,104 @@ def test_an_unimported_package_declaration_puts_the_folder_above_its_top_package
     assert "things" in Project.load(sub).metadata.tables
 
 
+def add_sub_app(root: Path, sub: str, models: str = PARENT_CHILD) -> str:
+    """A second app in the same declaration, [tool.strata-db.apps.<sub>], with its own package and migrations."""
+    pkg = f"{sub}_{uuid.uuid4().hex[:6]}"
+    (root / pkg).mkdir()
+    (root / pkg / "__init__.py").write_text("")
+    (root / pkg / "models.py").write_text(textwrap.dedent(models))
+    pp = root / "pyproject.toml"
+    pp.write_text(
+        pp.read_text()
+        + f'\n[tool.strata-db.apps.{sub}]\nmodels = "{pkg}.models:Base"\nmigrations = "migrations_{sub}"\n'
+    )
+    return pkg
+
+
+def test_several_apps_in_one_declaration(app: Path, monkeypatch: pytest.MonkeyPatch):
+    """A repo that owns several schemas: the primary app, plus [tool.strata-db.apps.NAME] sub-tables, each with its
+    own models and migrations; Project.load picks one by name or $STRATA_DB_APP, strata-db by -p."""
+    primary = Project.load(app)
+    add_sub_app(app, "other")
+    other = Project.load(app, "other")
+    assert (other.app, other.schema, other.migrations_dir) == ("other", "other", app / "migrations_other")
+    assert "authors" in other.metadata.tables
+    assert "things" not in other.metadata.tables
+    assert Project.load(app).app == primary.app  # no app named: the primary
+    assert [p.app for p in Project.all(app)] == [primary.app, "other"]
+    monkeypatch.setenv("STRATA_DB_APP", "other")
+    assert Project.load(app).app == "other"
+    monkeypatch.delenv("STRATA_DB_APP")
+    with pytest.raises(ValueError, match="no app 'nope'"):
+        Project.load(app, "nope")
+
+    (app / "migrations_other").mkdir()
+    assert "wrote migrations_other/" in strata_db(app, "-p", "other", "revision", "-m", "initial", "--sqlite").stdout
+    assert "no changes" in strata_db(app, "-p", "other", "revision", "-m", "again", "--sqlite").stdout
+    assert "ok [sqlite]: other" in strata_db(app, "-p", "other", "check", "--sqlite").stdout
+    assert not list((app / "migrations").glob("*.py"))  # the primary's folder is untouched
+
+
+def test_a_declaration_of_sub_apps_only_refuses_to_guess(tmp_path: Path):
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.strata-db.apps.a]\nmodels = "a.models:Base"\n\n[tool.strata-db.apps.b]\nmodels = "b.models:Base"\n'
+    )
+    with pytest.raises(ValueError, match=r"several apps \(a, b\)"):
+        Project.load(tmp_path)
+    assert Project.load(tmp_path, "b").migrations_dir == tmp_path / "migrations"
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.strata-db]\napp = "a"\nmodels = "m:B"\n[tool.strata-db.apps.a]\nmodels = "n:B"\n'
+    )
+    with pytest.raises(ValueError, match="twice"):
+        Project.load(tmp_path)
+
+
+def test_sub_apps_in_a_package_declaration(tmp_path: Path):
+    """In a strata-db.toml the sub-tables are [apps.NAME], their folders relative to that file."""
+    (tmp_path / "strata-db.toml").write_text(
+        'app = "a"\nmodels = "m:B"\n\n[apps.b]\nmodels = "n:B"\nmigrations = "mb"\n'
+    )
+    assert Project.load(tmp_path, "b").migrations_dir == tmp_path / "mb"
+
+
+SEVERAL_APP_TESTS = """
+import pytest
+from sqlalchemy import inspect
+
+from strata_python.db.testing import test_migrations, test_schema_matches_models  # noqa: F401
+
+
+def test_primary(db_engine, db_project):
+    assert "things" in inspect(db_engine).get_table_names()
+
+
+@pytest.mark.db_app("other")
+def test_other(db_engine, db_project, db_url):
+    assert db_project.app == "other"
+    assert "authors" in inspect(db_engine).get_table_names()
+    assert "things" not in inspect(db_engine).get_table_names()
+"""
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_the_fixtures_follow_the_db_app_marker(pytester: pytest.Pytester, backend: str):
+    """Tests of several apps in one run: each test's fixtures are migrated with its own app's revisions, and the
+    standard tests imported into a module marked db_app run on that app."""
+    root = make_app(pytester.path)
+    strata_db(root, "revision", "-m", "initial", "--sqlite")
+    add_sub_app(root, "other")
+    (root / "migrations_other").mkdir()
+    strata_db(root, "-p", "other", "revision", "-m", "initial", "--sqlite")
+    pytester.makepyfile(
+        test_apps=SEVERAL_APP_TESTS,
+        test_other_standard="import pytest\nfrom strata_python.db.testing import test_migrations, test_schema_matches_models  # noqa: F401\n"
+        'pytestmark = pytest.mark.db_app("other")\n',
+    )
+    pytester.syspathinsert()
+    pg = ["--pg"] if backend == "postgres" else []
+    pytester.runpytest_inprocess(*pg, "-p", "no:randomly").assert_outcomes(passed=6)
+
+
 def test_init_creates_pyproject_and_postgres_engine(tmp_path: Path):
     strata_db(tmp_path, "init", "--app", "pg_only", "--models", "m:Base", "--engine", "postgres")
     p = Project.load(tmp_path)

@@ -8,9 +8,14 @@ unless the db extra is installed: nothing here imports SQLAlchemy until a fixtur
                at db_url for the test. Make it autouse in the app's conftest.py to cover every test
   db_backend   "sqlite" or "postgres"
   db_project   the app's Project ([tool.strata-db] in pyproject.toml)
+  db_app       which app of a declaration that names several ([tool.strata-db.apps.NAME]): the
+               `@pytest.mark.db_app("name")` marker on the test or module (`pytestmark = pytest.mark.db_app("name")`),
+               else $STRATA_DB_APP, else the primary app. Override the fixture to choose some other way
 
-Default backend: SQLite. The migrations run ONCE per session into a template; each test gets a copy (in memory for
-db_engine, a file for db_url), so a test costs a copy, not a migration.
+Default backend: SQLite. The migrations run ONCE per session (per app and backend) into a template; each test gets a
+copy (in memory for db_engine, a file for db_url), so a test costs a copy, not a migration. The fixtures are per test,
+because a repo with several apps runs tests for different apps in one session; the templates are cached on the
+pytest config and dropped when the run ends.
 `pytest --pg` (also `--strata-pg`; or STRATA_DB_TEST=postgres, or engine = "postgres" in the project) uses a real Postgres instead:
 a template database is migrated once and each test gets `CREATE DATABASE ... TEMPLATE` (a file copy on the server,
 milliseconds), dropped afterwards. That server is a throwaway one, never the real server: STRATA_DB_TEST_ADMIN_URL
@@ -56,6 +61,7 @@ INI = "strata_db"
 PG_DEST = "strata_db_pg"
 PG_HELP = "run strata_python.db fixtures on a throwaway PostgreSQL"
 _ACTIVE = pytest.StashKey[bool]()  # per Config, not a module global: pytester runs nested sessions in one process
+_TEMPLATES = pytest.StashKey[dict[tuple[str, str, str], str]]()  # (migrations, app, backend) -> template, per Config
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -97,10 +103,19 @@ def pytest_load_initial_conftests(early_config: pytest.Config, parser: pytest.Pa
 
 def pytest_configure(config: pytest.Config) -> None:
     _activate(config, None)  # loaded from a conftest.py (pytest_plugins): the hook above has already run
+    config.addinivalue_line(
+        "markers", "db_app(name): the app, of a declaration that names several, the db fixtures use"
+    )
 
 
-@pytest.fixture(scope="session")
-def db_project(request: pytest.FixtureRequest) -> Project:
+@pytest.fixture
+def db_app(request: pytest.FixtureRequest) -> str | None:
+    mark = request.node.get_closest_marker("db_app")
+    return str(mark.args[0]) if mark else None
+
+
+@pytest.fixture
+def db_project(request: pytest.FixtureRequest, db_app: str | None) -> Project:
     from .project import Project
 
     if not request.config.stash.get(_ACTIVE, False):
@@ -109,10 +124,10 @@ def db_project(request: pytest.FixtureRequest) -> Project:
             f" table in pyproject.toml, or {INI} = true in the pytest ini options",
             pytrace=False,
         )
-    return Project.load(request.config.rootpath)
+    return Project.load(request.config.rootpath, db_app)
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture
 def db_backend(request: pytest.FixtureRequest, db_project: Project) -> str:
     cfg = request.config
     pg = cfg.getoption(PG_DEST) or cfg.getoption("--pg", default=False)  # ours, or another plugin's --pg
@@ -120,30 +135,36 @@ def db_backend(request: pytest.FixtureRequest, db_project: Project) -> str:
     return "postgres" if pg else "sqlite"
 
 
-@pytest.fixture(scope="session")
-def _db_template(db_project: Project, db_backend: str) -> Iterator[str]:
+@pytest.fixture
+def _db_template(request: pytest.FixtureRequest, db_project: Project, db_backend: str) -> str:
     from sqlalchemy import create_engine
 
     from . import migrations as m
     from .engine import sqlite_pragmas
     from .scratch import create_pg, drop_pg, unique
 
+    cfg = request.config
+    templates = cfg.stash.setdefault(_TEMPLATES, {})
+    key = (str(db_project.migrations_dir), db_project.app, db_backend)
+    if key in templates:
+        return templates[key]
     if db_backend == "postgres":
         name = unique(f"tmpl_{db_project.app}")
         eng = create_engine(create_pg(name))
+        cfg.add_cleanup(lambda: drop_pg(name))
         m.upgrade(eng, db_project.migrations_dir, db_project.metadata)
         eng.dispose()  # a template must have no open connections when it is copied
-        yield name
-        drop_pg(name)
+        templates[key] = name
     else:
         d = tempfile.mkdtemp(prefix="strata_db_")
+        cfg.add_cleanup(lambda: shutil.rmtree(d, ignore_errors=True))
         path = os.path.join(d, "template.db")
         eng = create_engine("sqlite:///" + path)  # no WAL: the template must be one self-contained file
         sqlite_pragmas(eng, wal=False)
         m.upgrade(eng, db_project.migrations_dir, db_project.metadata)
         eng.dispose()
-        yield path
-        shutil.rmtree(d, ignore_errors=True)
+        templates[key] = path
+    return templates[key]
 
 
 @pytest.fixture

@@ -4,6 +4,14 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-11-28
 
+**Several apps in one strata-db declaration (branch `claude/project-thread-gtobw2`)**
+Jonathan asked for every app to be on strata_python.db; strata-takeout is the last on the old database package and keeps eleven schemas in one repo through its `[tool.omarchy-db.apps.NAME]` tables, which strata_python.db could not declare. The same design is brought over, so takeout's declaration only changes its table name.
+- `src/strata_python/db/project.py`: `entries()`, `Project.load(start, app=)` with `$STRATA_DB_APP`, `Project.all()`; a declaration with only sub-tables refuses to guess.
+- `src/strata_python/db/cli.py`: `-p/--project APP` before the command, passed to every `Project.load`.
+- `src/strata_python/db/pytest_plugin.py`: `db_app` fixture and marker; `db_project`, `db_backend` and `_db_template` per test, the templates cached on the config per (migrations, app, backend) and dropped by `config.add_cleanup`.
+- `tests/unit/test_db.py`: sub-apps in pyproject.toml and in a strata-db.toml, `-p` revision and check, refusing to guess, and a pytester run of two apps' fixtures and standard tests on SQLite and Postgres.
+- `README.md`: the sub-table paragraph in section 8.
+
 **Bounded Postgres pools and server-side timeouts (branch `claude/project-thread-bs7oaa`)**
 The reels People tab loaded hundreds of face crops at once and ran the shared server's 50 connections out. Jonathan asked for pooling with 1 or 2 idle, about 30 at most per app, 2 min timeouts so hung queries die and their connections come back, and at most a 10 s wait for a connection; the server goes to 100. Counted on the server first: 29 connections from 13 processes, reels alone 10 across 3 processes, each of which could have grown to 15 under SQLAlchemy's defaults. The idle-in-transaction timeout was first put on the request engine only, because reels' pipeline stages hold a session across ffmpeg and model calls for many minutes; Jonathan: jobs should give their connection back instead, so it applies everywhere and reels' stages commit before slow work (reels PR).
 - `src/strata_python/db/engine.py`: `POOL`, `pool_settings` (defaults, `STRATA_DB_*` variables, arguments), `make_engine`, and `postgres_timeouts`, which sets the timeouts with a SET on each new connection instead of libpq `options` in the URL, so `engine.url` (handed to job processes) stays the app's URL.

@@ -4,6 +4,14 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- Several apps in one declaration: `[tool.strata-db.apps.NAME]` sub-tables (`[apps.NAME]` in a `strata-db.toml`), each with its own models, migrations folder and schema, for a repo that owns several schemas. `Project.load(start, app="NAME")` (default `$STRATA_DB_APP`, else the primary app), `Project.all(start)`, `strata-db -p NAME ...`, and the `db_app` fixture, set by `@pytest.mark.db_app("NAME")` on a test or module.
+
+### Changed
+
+- The plugin's `db_project`, `db_backend` and template fixtures are per test now (the templates are still migrated once per run, per app), so tests of different apps can share a run. A session-scoped fixture of an app's own that requested `db_project` or `db_backend` must become function-scoped or override them.
+
 ## 0.2.28 (2026-11-28)
 
 ### Changed

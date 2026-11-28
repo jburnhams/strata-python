@@ -17,6 +17,19 @@ file = "src/notes/strata-db.toml"
 `migrations` is then relative to that file, so the folder ships inside the package, and `Project.load(__file__)` at
 service start finds the file by walking up from the module, in a checkout and in site-packages alike. strata-db and
 the pytest plugin follow the pointer, so all three read one declaration.
+
+A repo that owns several schemas (one per platform, say) keeps its first app as above and adds the others as
+sub-tables, each with its own models and migrations folder (the same keys; `app` is the table's name and `schema`
+defaults to it):
+
+[tool.strata-db.apps.whatsapp]      # in a strata-db.toml: [apps.whatsapp]
+models = "pkg.whatsapp.models:Base"
+migrations = "migrations_whatsapp"
+
+`Project.load(start, app="whatsapp")` picks one; without `app` it is `$STRATA_DB_APP`, else the primary one (and a
+declaration with only sub-tables and no primary refuses to guess). `Project.all(start)` lists every app declared.
+strata-db takes `-p APP` before its command; the pytest fixtures follow the `db_app` fixture, which reads
+`@pytest.mark.db_app("whatsapp")` on the test or module.
 """
 
 from __future__ import annotations
@@ -35,6 +48,7 @@ if TYPE_CHECKING:
 
 TABLE = "strata-db"
 FILE = "strata-db.toml"
+APP_ENV = "STRATA_DB_APP"
 
 
 def _read(f: Path) -> dict[str, Any]:
@@ -74,6 +88,26 @@ def _import_roots(root: Path) -> list[Path]:
     return [root / "src", root]
 
 
+def entries(cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """name -> keys of every app a declaration names: the primary one (if it has `app`), then each `apps.<name>`."""
+    out: dict[str, dict[str, Any]] = {str(cfg["app"]): cfg} if "app" in cfg else {}
+    for name, sub in cast("dict[str, dict[str, Any]]", cfg.get("apps", {})).items():
+        if name in out:
+            raise ValueError(f"[tool.{TABLE}] declares app {name!r} twice")
+        out[name] = {**sub, "app": name}
+    return out
+
+
+def _found(start: str | os.PathLike[str] | None) -> tuple[Path, dict[str, Any]]:
+    found = find_table(start)
+    if found is None:
+        p = Path(start or os.getcwd()).resolve()
+        raise FileNotFoundError(
+            f"no {FILE} or pyproject.toml with [tool.{TABLE}] in {p} or above (strata-db init writes one)"
+        )
+    return found
+
+
 @dataclass
 class Project:
     root: Path
@@ -87,23 +121,38 @@ class Project:
         self.schema = self.schema or self.app
 
     @classmethod
-    def load(cls, start: str | os.PathLike[str] | None = None) -> Project:
+    def load(cls, start: str | os.PathLike[str] | None = None, app: str | None = None) -> Project:
         """The nearest declaration from start (default: cwd) upwards: a `strata-db.toml`, or a pyproject.toml with
-        [tool.strata-db] (see the module notes). Pass `__file__` in the service, so an installed wheel finds it too."""
-        found = find_table(start)
-        if found is None:
-            p = Path(start or os.getcwd()).resolve()
-            raise FileNotFoundError(
-                f"no {FILE} or pyproject.toml with [tool.{TABLE}] in {p} or above (strata-db init writes one)"
-            )
-        d, cfg = found
+        [tool.strata-db] (see the module notes). Pass `__file__` in the service, so an installed wheel finds it too.
+        `app` (default `$STRATA_DB_APP`, else the primary app) picks one of several declared there."""
+        d, cfg = _found(start)
+        apps = entries(cfg)
+        app = app or os.environ.get(APP_ENV) or None
+        if app is None:
+            if "app" not in cfg:
+                raise ValueError(
+                    f"{d}: [tool.{TABLE}] declares several apps ({', '.join(apps)}): say which (-p / app=)"
+                )
+            app = str(cfg["app"])
+        if app not in apps:
+            raise ValueError(f"{d}: [tool.{TABLE}] has no app {app!r} (has: {', '.join(apps)})")
+        return cls._of(d, apps[app])
+
+    @classmethod
+    def all(cls, start: str | os.PathLike[str] | None = None) -> list[Project]:
+        """Every app the nearest declaration names, the primary one first."""
+        d, cfg = _found(start)
+        return [cls._of(d, e) for e in entries(cfg).values()]
+
+    @classmethod
+    def _of(cls, d: Path, e: dict[str, Any]) -> Project:
         return cls(
             root=d,
-            app=cfg["app"],
-            models=cfg["models"],
-            migrations_dir=(d / cfg.get("migrations", "migrations")).resolve(),
-            engine=cfg.get("engine", "portable"),
-            schema=cfg.get("schema", cfg["app"]),
+            app=e["app"],
+            models=e["models"],
+            migrations_dir=(d / e.get("migrations", "migrations")).resolve(),
+            engine=e.get("engine", "portable"),
+            schema=e.get("schema", e["app"]),
         )
 
     @property

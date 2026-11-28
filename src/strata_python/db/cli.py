@@ -13,6 +13,8 @@
   strata-db check             on a scratch database: migrate from empty, compare with the models, downgrade to
                               base, migrate again. Exit 1 on any problem (models changed without a revision, ...)
   strata-db current --live [--url URL]  revision the database is at
+  -p APP (before the command)  pick one of several apps the declaration names ([tool.strata-db.apps.APP]); default
+                              $STRATA_DB_APP, else the primary one
 Scratch databases go on a throwaway Postgres (STRATA_DB_TEST_ADMIN_URL, else a private server,
 strata_python.db.testserver), never the real one. `revision` uses Postgres when one can be had, because Alembic
 renders defaults in the scratch database's dialect and Postgres's form (e.g. `false`) also works on SQLite, while
@@ -68,7 +70,7 @@ def cmd_init(a: argparse.Namespace) -> None:
 
 def cmd_new_app(a: argparse.Namespace) -> None:
     try:
-        p: Project | None = Project.load()
+        p: Project | None = Project.load(app=a.project)
     except FileNotFoundError:
         p = None
     name: str | None = a.name or (p.app if p else None)
@@ -105,7 +107,7 @@ def cmd_new_app(a: argparse.Namespace) -> None:
 
 
 def cmd_revision(a: argparse.Namespace) -> None:
-    p = Project.load()
+    p = Project.load(app=a.project)
     pg = p.postgres_only or a.pg or (not a.sqlite and pg_available())
     print(f"autogenerating against a scratch {'Postgres' if pg else 'SQLite'} database")
     with scratch_database(pg) as url:
@@ -124,7 +126,7 @@ def cmd_revision(a: argparse.Namespace) -> None:
 def cmd_migrate(a: argparse.Namespace) -> None:
     if a.live:
         allow_live()
-    p = Project.load()
+    p = Project.load(app=a.project)
     eng = connect(normalise_url(a.url) if a.url else p.url())
     schema = p.schema if eng.dialect.name == "postgresql" else None
     before = m.current(eng, schema)
@@ -134,7 +136,7 @@ def cmd_migrate(a: argparse.Namespace) -> None:
 
 
 def cmd_check(a: argparse.Namespace) -> None:
-    p = Project.load()
+    p = Project.load(app=a.project)
     if p.postgres_only or a.pg:
         engines = ["postgres"]
     else:
@@ -162,7 +164,7 @@ def cmd_check(a: argparse.Namespace) -> None:
 def cmd_current(a: argparse.Namespace) -> None:
     if a.live:
         allow_live()
-    p = Project.load()
+    p = Project.load(app=a.project)
     eng = connect(normalise_url(a.url) if a.url else p.url())
     print(m.current(eng, p.schema) or "empty")
     eng.dispose()
@@ -170,6 +172,12 @@ def cmd_current(a: argparse.Namespace) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="strata-db", description=(__doc__ or "").split("\n")[0])
+    ap.add_argument(
+        "-p",
+        "--project",
+        metavar="APP",
+        help="which app of a declaration with several ([tool.strata-db.apps.APP]); default $STRATA_DB_APP or the primary",
+    )
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("init", help="add [tool.strata-db] to pyproject.toml")
     s.add_argument("--app", required=True)
