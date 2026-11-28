@@ -20,6 +20,7 @@ Jonathan: fetching pictures for a page should not need Postgres when they are on
 - `src/strata_python/web.py`: `add_files`, the route that checks the signature and serves the file, with `fill` for a missing one.
 - `tests/unit/test_links.py` (**new**).
 - `README.md`, `AGENTS.md` (layout), `CHANGELOG.md`.
+- `tests/unit/test_live.py`: the not-up-in-time test gives the server a start-up slower than its timeout; with an instant one and `timeout=0` the ubuntu runner had it up before the first check and nothing was raised.
 
 **`set_tag(share_named=)` (branch `claude/project-thread-l890x5`)**
 An app wants the faces named on a reels tape to help recognise those people in other apps; the face store learned `share_named` for opt-in tags in strata-models PR #165, and this passes it through.
