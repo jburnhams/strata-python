@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 0.2.29 (2026-11-28)
+
 ### Added
 
 - Several apps in one declaration: `[tool.strata-db.apps.NAME]` sub-tables (`[apps.NAME]` in a `strata-db.toml`), each with its own models, migrations folder and schema, for a repo that owns several schemas. `Project.load(start, app="NAME")` (default `$STRATA_DB_APP`, else the primary app), `Project.all(start)`, `strata-db -p NAME ...`, and the `db_app` fixture, set by `@pytest.mark.db_app("NAME")` on a test or module.
