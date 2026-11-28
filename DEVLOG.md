@@ -14,6 +14,13 @@ The reels People tab loaded hundreds of face crops at once and ran the shared se
 - `tests/unit/test_db.py`: the settings, the pool's shape, the timeouts and a pool wait on a real Postgres, a migration slower than the statement timeout, the 503 and the request engine's idle timeout.
 - `README.md`, `CHANGELOG.md`.
 
+**Signed links to files on disk (branch `claude/project-thread-bs7oaa`)**
+Jonathan: fetching pictures for a page should not need Postgres when they are on disk; make the URL a resolvable path with a secret hash so it is not enumerable. Each reels crop request looked up the face's row before reading the file, so a page of crops was a page of connections. The check moves to where the URL is written (an answer that already read the database), and the URL carries an HMAC of the path.
+- `src/strata_python/links.py` (**new**): `Links` (sign, url, check; the key made once by an exclusive link so processes starting together agree, mode 0600, never itself linked) and `clean`.
+- `src/strata_python/web.py`: `add_files`, the route that checks the signature and serves the file, with `fill` for a missing one.
+- `tests/unit/test_links.py` (**new**).
+- `README.md`, `AGENTS.md` (layout), `CHANGELOG.md`.
+
 **`set_tag(share_named=)` (branch `claude/project-thread-l890x5`)**
 An app wants the faces named on a reels tape to help recognise those people in other apps; the face store learned `share_named` for opt-in tags in strata-models PR #165, and this passes it through.
 - `src/strata_python/clients/faces.py`: `set_tag(..., share_named=None)`, sent only when given.
