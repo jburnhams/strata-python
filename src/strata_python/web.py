@@ -29,8 +29,10 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from strata_python import files
 from strata_python.client import Rejected, ServiceClient, Unavailable
 from strata_python.contracts import ErrorBody, Folder, ServiceStatus, SystemInfo
+from strata_python.links import Links, clean
 from strata_python.settings import Settings
 from strata_python.tasks import Conflict
 
@@ -274,6 +276,50 @@ def add_system(
             services=statuses,
             **own(),
         )
+
+
+def add_files(
+    app: FastAPI,
+    links: Links,
+    *,
+    fill: Callable[[str], bytes | None] | None = None,
+    cache: str = "private, max-age=31536000, immutable",
+) -> None:
+    """Serve the files `links` signs (`links.url(path)`) at `links.prefix`, from disk, with no database: a wrong
+    signature, a path that leaves the folder or a missing file is 404. `fill(path)`, when given, makes a missing file
+    (its bytes, or None for 404): kept atomically under its path, so the next request reads the disk. The signature
+    already says the server gave out this path, so `fill` need not check again. A link names its file for good, so the
+    answer is cached for a year (`cache`). The media type is the name's, else read from the first bytes (PNG, JPEG,
+    GIF, WebP), so a file kept under a bare id needs no extension. Register before `add_web`, whose catch-all would
+    answer first."""
+
+    @app.get(links.prefix + "/{signature}/{path:path}", response_class=FileResponse, include_in_schema=False)
+    def get_file(signature: str, path: str) -> FileResponse:  # pyright: ignore[reportUnusedFunction]
+        full = links.check(signature, path)
+        if full is None:
+            raise HTTPException(404, "no such file")
+        if not os.path.isfile(full):
+            made = fill(clean(path)) if fill is not None else None
+            if made is None:
+                raise HTTPException(404, "no such file")
+            files.write_bytes_atomic(full, made)
+        return FileResponse(full, media_type=_media_type(full), headers={"Cache-Control": cache})
+
+
+_MAGIC = ((b"\x89PNG", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (b"GIF8", "image/gif"))
+
+
+def _media_type(path: str) -> str | None:
+    """By the name, else (a file named by an id, its format the service's choice) by its first bytes."""
+    import mimetypes
+
+    if kind := mimetypes.guess_type(path)[0]:
+        return kind
+    with open(path, "rb") as f:
+        head = f.read(12)
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp"
+    return next((kind for magic, kind in _MAGIC if head.startswith(magic)), "application/octet-stream")
 
 
 def add_web(app: FastAPI, static: str, landing: str | None = None) -> None:
