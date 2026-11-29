@@ -187,10 +187,10 @@ def run_many(
 
 
 def poll(job_id: int, *, base_url: str | None = None, timeout: float = POLL_S + 15) -> Json | None:
-    """Non-blocking check on one job (`GET /api/jobs/{job_id}`): returns its result dict once `done`, `None` while
-    `queued` or `running`, and raises `JobFailed` if it failed or was cancelled. For a resumable worker that parks on
-    a batch job instead of holding a thread in `wait`."""
-    j = _call("GET", f"/api/jobs/{int(job_id)}", timeout=timeout, base_url=base_url)
+    """Non-blocking check on one job (`GET /api/jobs/{job_id}?wait=0`): returns its result dict once `done`, `None`
+    while `queued` or `running`, and raises `JobFailed` if it failed or was cancelled. For a resumable worker that
+    parks on a batch job instead of holding a thread in `wait`."""
+    j = _call("GET", f"/api/jobs/{int(job_id)}?wait=0", timeout=timeout, base_url=base_url)
     status = str(j.get("status") or "")
     if status in ("queued", "running"):
         return None

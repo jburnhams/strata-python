@@ -350,8 +350,7 @@ def test_chat_submit_and_nonblocking_poll(service):
     assert service.jobs[-1]["role"] == "chat"
     assert service.jobs[-1]["priority"] == "low"
     assert service.jobs[-1]["batch"] is True
-    assert sm.poll(job_id) is None  # queued, not polled with ?wait= yet
-    sm.wait_job(job_id)
+    assert sm.poll(job_id) is None  # first poll sees running (running_polls=1)
     res = sm.poll(job_id)
     assert res is not None
     ans = sm.ChatAnswer.from_json(res)
@@ -359,6 +358,6 @@ def test_chat_submit_and_nonblocking_poll(service):
 
     service.fail("rate limited", role="chat")
     bad_id = sm.chat_submit([{"role": "user", "content": "fail"}], app="strata-agent")
-    sm.wait_job(bad_id)
+    assert sm.poll(bad_id) is None
     with pytest.raises(sm.JobFailed, match="rate limited"):
         sm.poll(bad_id)
