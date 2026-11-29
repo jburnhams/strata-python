@@ -2,6 +2,15 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-11-29
+
+**Multi-turn `chat`, non-blocking `poll`, and `FakeModels` `/v1/chat/completions` (branch `clients-models-chat`)**
+strata-agent's turn engine hand-rolled `urllib` HTTP calls for `POST /v1/chat/completions`, `POST /api/jobs/bulk` (role `chat`), and non-blocking `GET /api/jobs/{id}` polling. Promoting these into `clients.models` and `FakeModels` keeps one stdlib client across all strata apps and lets any app run tool-calling or batchable multi-turn chat without duplicating transport or response parsing.
+- `src/strata_python/clients/models.py`: optional `headers=` and `base_url=` on `_call`, `request`, `submit_many`; added `poll(job_id)`, `encode_image_block`, `chat`, `chat_submit`, `"chat"` in `ROLES`, and typed `ChatToolCall`, `ChatUsage`, `ChatAnswer`.
+- `src/strata_python/testing.py`: `MODELS_RESULTS["chat"]` and `POST /v1/chat/completions` on `FakeModels`.
+- `tests/unit/test_clients_models.py`: sync chat (headers, system, tools, vision blocks, `ChatAnswer`, failure) and async `chat_submit` + non-blocking `poll`.
+- `CHANGELOG.md`.
+
 ## 2026-11-28
 
 **Several apps in one strata-db declaration (branch `claude/project-thread-gtobw2`)**

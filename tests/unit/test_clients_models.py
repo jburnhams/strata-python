@@ -295,3 +295,69 @@ def test_face_tracks_sends_absolute_paths_and_reads_typed(service):
     )  # fmt: skip
     assert (two.shot, two.faces, two.quality, two.stills, two.boxes) == (None, 0, None, [], [])
     assert sm.FaceTracks.from_json({}).tracks == []
+
+
+def test_chat_sync_headers_tool_calls_and_image_blocks(service):
+    img = sm.encode_image_block("image/png", b"PNG")
+    assert img == {"type": "image_url", "image_url": {"url": "data:image/png;base64,UE5H"}}
+    service.results["chat"] = {
+        "text": "Calling tool",
+        "tool_calls": [{"id": "tc_1", "name": "crop", "arguments": {"x": 10}}],
+        "stop_reason": "tool_calls",
+        "resolved_model": "claude-sonnet-5-5-api",
+        "usage": {"tokens_in": 400, "tokens_out": 25, "cache_read": 300, "cache_write": 50, "cost_usd": 0.004},
+    }
+    raw = sm.chat(
+        [{"role": "user", "content": [{"type": "text", "text": "inspect"}, img]}],
+        app="strata-agent",
+        model="claude-sonnet-5-5-api",
+        system="You are concise.",
+        tools=[{"type": "function", "function": {"name": "crop", "parameters": {"type": "object"}}}],
+        tool_choice="auto",
+        max_tokens=512,
+        run_id=42,
+        base_url=sm.url(),
+    )
+    job = service.jobs[-1]
+    assert (job["role"], job["app"], job["priority"], job["run_id"]) == ("chat", "strata-agent", "high", "42")
+    assert job["params"]["messages"][0] == {"role": "system", "content": "You are concise."}
+    assert job["params"]["max_tokens"] == 512
+    ans = sm.ChatAnswer.from_json(raw)
+    assert (ans.text, ans.stop_reason, ans.model) == ("Calling tool", "tool_calls", "claude-sonnet-5-5-api")
+    assert len(ans.tool_calls) == 1
+    assert (ans.tool_calls[0].id, ans.tool_calls[0].name, ans.tool_calls[0].arguments) == ("tc_1", "crop", {"x": 10})
+    assert (ans.usage.tokens_in, ans.usage.tokens_out, ans.usage.cache_read, ans.usage.cache_write) == (
+        400,
+        25,
+        300,
+        50,
+    )
+    assert ans.usage.cost_usd == pytest.approx(0.004)
+
+    service.fail("prompt is too long: maximum context length exceeded", role="chat")
+    with pytest.raises(sm.JobFailed, match="maximum context length"):
+        sm.chat([{"role": "user", "content": "hi"}], app="strata-agent")
+
+
+def test_chat_submit_and_nonblocking_poll(service):
+    job_id = sm.chat_submit(
+        [{"role": "user", "content": "batch me"}],
+        app="strata-agent",
+        model="claude-haiku-5-5-api",
+        priority="low",
+        batch=True,
+    )
+    assert service.jobs[-1]["role"] == "chat"
+    assert service.jobs[-1]["priority"] == "low"
+    assert service.jobs[-1]["batch"] is True
+    assert sm.poll(job_id) is None  # first poll sees running (running_polls=1)
+    res = sm.poll(job_id)
+    assert res is not None
+    ans = sm.ChatAnswer.from_json(res)
+    assert (ans.text, ans.model, ans.usage.tokens_in) == ("ok", "claude-haiku-5-5-api", 120)
+
+    service.fail("rate limited", role="chat")
+    bad_id = sm.chat_submit([{"role": "user", "content": "fail"}], app="strata-agent")
+    assert sm.poll(bad_id) is None
+    with pytest.raises(sm.JobFailed, match="rate limited"):
+        sm.poll(bad_id)

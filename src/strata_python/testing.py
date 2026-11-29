@@ -291,6 +291,12 @@ MODELS_RESULTS: dict[str, Json] = {
     "faces": {"width": 640, "height": 480, "faces": [{"bbox": [1, 2, 30, 40], "kps": [[5, 6]] * 5, "det_score": 0.87, "embedding": [0.1] * 4, "pose": [1, 2, 3]}, {"bbox": [9, 9, 20, 20]}]},
     "speak": {"path": "/out/s.wav", "duration_s": 2.5, "sample_rate": 24000, "seconds": 0.8, "engine": "kokoro", "voice": "af_heart", "seed": 1, "speech_s": 2.1},
     "vision-language": {"text": '{"scene": "beach"}', "json": {"scene": "beach"}, "tokens_in": 812, "tokens_out": 9, "seconds": 1.4, "model": "qwen3.5-9b-vl", "peak_vram_mb": 7100},
+    "chat": {
+        "text": "ok", "tool_calls": [], "stop_reason": "end_turn", "resolved_model": "claude-haiku-5-5-api",
+        "model": "claude-haiku-5-5-api", "tokens_in": 120, "tokens_out": 15, "cache_read": 0, "cache_write": 0,
+        "cost_usd": 0.0002,
+        "usage": {"tokens_in": 120, "tokens_out": 15, "cache_read": 0, "cache_write": 0, "cost_usd": 0.0002},
+    },
     "image-generate": {"path": "/out/g.png", "width": 1024, "height": 768, "seed": 1234, "steps": 4, "seconds": 9.5, "peak_vram_mb": 9000, "model": "flux3-klein"},
     "image-embed": {"images": [[0.6, 0.8]], "texts": [[1.0, 0.0], [0.0, 1.0]], "dim": 2},
     "face-kind": {"faces": [{"real": True, "kind": "person", "probs": {"person": 0.97, "statue": 0.03}}, {"real": False, "kind": "statue", "probs": {}}], "head": "trained head.npz"},
@@ -358,7 +364,12 @@ class FakeModels:
     so changing `.options` mid-test shows what an app's cache does when the service's settings change."""
 
     def __init__(self, results: Mapping[str, Result] | None = None, *, running_polls: int = 1) -> None:
-        from fastapi import FastAPI, HTTPException, Request  # here, so importing the fakes does not load FastAPI
+        from fastapi import (
+            FastAPI,
+            Header,
+            HTTPException,
+            Request,
+        )  # here, so importing the fakes does not load FastAPI
 
         self.results: dict[str, Result] = dict(MODELS_RESULTS if results is None else results)
         self.models: dict[str, str] = {}
@@ -472,6 +483,70 @@ class FakeModels:
             self._lease(lease_id, HTTPException)["status"] = "done"
             self.released.append(lease_id)
             return {"ok": True}
+
+        @app.post("/v1/chat/completions")
+        def chat_completions(  # pyright: ignore[reportUnusedFunction]
+            body: Json,
+            x_strata_app: str | None = Header(default=None),
+            x_strata_priority: str | None = Header(default=None),
+            x_strata_run_id: str | None = Header(default=None),
+        ) -> Json:
+            known("chat")
+            job = add(
+                {
+                    "role": "chat",
+                    "app": x_strata_app or "openai-client",
+                    "priority": x_strata_priority or "high",
+                    "run_id": x_strata_run_id,
+                    "model": body.get("model"),
+                    "params": body,
+                }
+            )
+            self._start(job)
+            self._finish(job)
+            if job["status"] == "failed":
+                raise HTTPException(400, str(job.get("error") or "chat failed"))
+            res = cast("Json", job["result"] or {})
+            if "choices" in res:
+                return res
+            raw_calls = cast("list[Json]", res.get("tool_calls") or [])
+            oai_calls = [
+                {
+                    "id": str(tc.get("id") or f"call_{i}"),
+                    "type": "function",
+                    "function": {
+                        "name": str(tc.get("name") or ""),
+                        "arguments": json.dumps(tc.get("arguments") or {}),
+                    },
+                }
+                for i, tc in enumerate(raw_calls)
+            ]
+            msg: Json = {"role": "assistant", "content": str(res.get("text") or "")}
+            if oai_calls:
+                msg["tool_calls"] = oai_calls
+            u = cast("Json", res.get("usage") or res)
+            t_in = int(u.get("tokens_in", 0) or 0)
+            t_out = int(u.get("tokens_out", 0) or 0)
+            return {
+                "id": f"chatcmpl-{job['id']}",
+                "object": "chat.completion",
+                "model": str(res.get("resolved_model") or res.get("model") or job.get("model") or "fake-chat"),
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": msg,
+                        "finish_reason": "tool_calls" if oai_calls else str(res.get("stop_reason") or "stop"),
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": t_in,
+                    "completion_tokens": t_out,
+                    "total_tokens": t_in + t_out,
+                    "cache_read_input_tokens": int(u.get("cache_read", 0) or 0),
+                    "cache_creation_input_tokens": int(u.get("cache_write", 0) or 0),
+                    "cost_usd": float(u.get("cost_usd", 0.0) or 0.0),
+                },
+            }
 
         self.faces = FakeFaceStore(app)
 

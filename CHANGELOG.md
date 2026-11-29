@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `clients.models.chat`, `chat_submit`, `poll`, `encode_image_block`, and typed `ChatAnswer` (`ChatToolCall`, `ChatUsage`): multi-turn chat with vision blocks, tools, and `tool_choice` over strata-models' `POST /v1/chat/completions` (high priority) or `POST /api/jobs/bulk` on role `chat` (normal/low batchable), plus non-blocking `poll(job_id)` for resumable workers and optional `headers=`/`base_url=` on `request`/`_call`. `ROLES`, `testing.MODELS_RESULTS["chat"]`, and `FakeModels` (`POST /v1/chat/completions`) support it.
+
 ## 0.2.29 (2026-11-28)
 
 ### Added
