@@ -15,6 +15,7 @@ One shortcut per role the service runs (`ROLES`), each with its result shape:
     audio_quality    AudioQuality     generate_image   GeneratedImage   embed            Embeddings
     enhance_video    EnhancedVideo    shot_boundaries  Shots            speaker_embeddings SpeakerEmbeddings
     ask (vision-language, text, judge-text, judge-vision, judge-audio)  Answer
+    chat / chat_submit (chat, /v1/chat/completions)  ChatAnswer
 
 The service URL is STRATA_MODELS_URL (default http://127.0.0.1:8366). Inputs are file paths: the service runs on the
 same machine. strata-models tests this module against its real API in its own integration suite; this repo tests it
@@ -27,6 +28,7 @@ ask for it) is None or empty, never an error.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import json
 import os
@@ -64,10 +66,22 @@ def url() -> str:
     return os.environ.get("STRATA_MODELS_URL", DEFAULT_URL).rstrip("/")
 
 
-def _call(method: str, path: str, body: object = None, timeout: float = POLL_S + 15) -> Json:
+def _call(
+    method: str,
+    path: str,
+    body: object = None,
+    timeout: float = POLL_S + 15,
+    *,
+    headers: Mapping[str, str] | None = None,
+    base_url: str | None = None,
+) -> Json:
+    target = url() if base_url is None else base_url.rstrip("/")
     data = None if body is None else json.dumps(body).encode()
+    hdrs: dict[str, str] = {"Content-Type": "application/json"} if data else {}
+    if headers:
+        hdrs.update(headers)
     req = urllib.request.Request(  # noqa: S310 - the URL is the service's, from STRATA_MODELS_URL
-        url() + path, data=data, method=method, headers={"Content-Type": "application/json"} if data else {}
+        target + path, data=data, method=method, headers=hdrs
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310
@@ -81,13 +95,21 @@ def _call(method: str, path: str, body: object = None, timeout: float = POLL_S +
             raise JobFailed(str(d.get("detail") or e), d.get("job")) from None
         raise Unavailable(f"strata-models answered {e.code}: {d.get('detail') or e.reason}") from None
     except (urllib.error.URLError, OSError) as e:
-        raise Unavailable(f"strata-models is not reachable at {url()}: {e}") from None
+        raise Unavailable(f"strata-models is not reachable at {target}: {e}") from None
 
 
-def request(method: str, path: str, body: object = None, timeout: float = POLL_S + 15) -> Json:
+def request(
+    method: str,
+    path: str,
+    body: object = None,
+    timeout: float = POLL_S + 15,
+    *,
+    headers: Mapping[str, str] | None = None,
+    base_url: str | None = None,
+) -> Json:
     """One call to any of the service's endpoints (`clients.faces` uses it for the face store), with this module's
     errors: `Unavailable` when it is down, `JobFailed` for a 400, 404 or 422 with the service's `detail`."""
-    return _call(method, path, body, timeout)
+    return _call(method, path, body, timeout, headers=headers, base_url=base_url)
 
 
 def available(timeout: float = 2.0) -> bool:
@@ -129,6 +151,8 @@ def submit_many(
     model: str | None = None,
     options: Mapping[str, Any] | None = None,
     batch: bool | None = None,
+    *,
+    base_url: str | None = None,
 ) -> list[int]:
     """Queue one job per params in `items` in a single call (POST /api/jobs/bulk); returns their ids, in order (wait on
     each with `wait`). On a Claude model a call of 20 or more goes through its batch API, half the price and answered
@@ -138,7 +162,7 @@ def submit_many(
         "role": role, "items": [dict(p or {}) for p in items], "app": app, "priority": priority, "model": model,
         "options": dict(options) if options is not None else None, "batch": batch,
     }  # fmt: skip
-    return [int(i) for i in cast("list[Any]", _call("POST", "/api/jobs/bulk", body)["ids"])]
+    return [int(i) for i in cast("list[Any]", _call("POST", "/api/jobs/bulk", body, base_url=base_url)["ids"])]
 
 
 def run_many(
@@ -160,6 +184,22 @@ def run_many(
         except JobFailed as e:
             out.append(e)
     return out
+
+
+def poll(job_id: int, *, base_url: str | None = None, timeout: float = POLL_S + 15) -> Json | None:
+    """Non-blocking check on one job (`GET /api/jobs/{job_id}`): returns its result dict once `done`, `None` while
+    `queued` or `running`, and raises `JobFailed` if it failed or was cancelled. For a resumable worker that parks on
+    a batch job instead of holding a thread in `wait`."""
+    j = _call("GET", f"/api/jobs/{int(job_id)}", timeout=timeout, base_url=base_url)
+    status = str(j.get("status") or "")
+    if status in ("queued", "running"):
+        return None
+    if status == "done":
+        result = j.get("result")
+        if not isinstance(result, dict):
+            raise JobFailed(f"job {job_id} finished without a dict result", j)
+        return cast("Json", result)
+    raise JobFailed(str(j.get("error") or f"job {job_id} was {status}"), j)
 
 
 def wait_job(job_id: int) -> Json:
@@ -252,6 +292,7 @@ ROLES = (
     "face-tracks",
     "vision-language",
     "text",
+    "chat",
     "judge-text",
     "judge-vision",
     "judge-audio",
@@ -317,6 +358,85 @@ def _abs(params: dict[str, Any], *keys: str) -> None:
 
 
 ASK_ROLES = ("vision-language", "text", "judge-text", "judge-vision", "judge-audio")
+
+
+def encode_image_block(media_type: str, data: bytes) -> Json:
+    """An OpenAI-style `image_url` content block from raw bytes, for multimodal `chat` messages."""
+    b64 = base64.b64encode(data).decode("ascii")
+    return {"type": "image_url", "image_url": {"url": f"data:{media_type};base64,{b64}"}}
+
+
+def _chat_payload(
+    messages: Sequence[Mapping[str, Any]],
+    *,
+    model: str | None = None,
+    system: str | None = None,
+    tools: Sequence[Mapping[str, Any]] | None = None,
+    tool_choice: str | Mapping[str, Any] | None = None,
+    max_tokens: int | None = None,
+) -> Json:
+    msgs: list[Json] = []
+    if system:
+        msgs.append({"role": "system", "content": system})
+    msgs.extend(dict(m) for m in messages)
+    body: Json = {"messages": msgs}
+    if model:
+        body["model"] = model
+    if tools:
+        body["tools"] = [dict(t) for t in tools]
+    if tool_choice is not None:
+        body["tool_choice"] = dict(tool_choice) if isinstance(tool_choice, Mapping) else tool_choice
+    if max_tokens is not None:
+        body["max_tokens"] = max_tokens
+    return body
+
+
+def chat(
+    messages: Sequence[Mapping[str, Any]],
+    app: str,
+    *,
+    model: str | None = None,
+    system: str | None = None,
+    tools: Sequence[Mapping[str, Any]] | None = None,
+    tool_choice: str | Mapping[str, Any] | None = None,
+    max_tokens: int | None = None,
+    priority: Priority = "high",
+    run_id: int | None = None,
+    timeout: float = 300.0,
+    base_url: str | None = None,
+) -> Json:
+    """Synchronous multi-turn chat (`POST /v1/chat/completions`, `ChatAnswer.from_json`): supports vision content
+    blocks, tool definitions and `tool_choice`. Use `chat_submit` + `poll` (or `wait`) for normal/low priority work
+    that can ride Claude's batch API."""
+    hdrs: dict[str, str] = {"X-Strata-App": app, "X-Strata-Priority": priority}
+    if run_id is not None:
+        hdrs["X-Strata-Run-Id"] = str(run_id)
+    body = _chat_payload(
+        messages, model=model, system=system, tools=tools, tool_choice=tool_choice, max_tokens=max_tokens
+    )
+    return _call("POST", "/v1/chat/completions", body, timeout=timeout, headers=hdrs, base_url=base_url)
+
+
+def chat_submit(
+    messages: Sequence[Mapping[str, Any]],
+    app: str,
+    *,
+    model: str | None = None,
+    system: str | None = None,
+    tools: Sequence[Mapping[str, Any]] | None = None,
+    tool_choice: str | Mapping[str, Any] | None = None,
+    max_tokens: int | None = None,
+    priority: Priority = "normal",
+    batch: bool | None = None,
+    base_url: str | None = None,
+) -> int:
+    """Queue one multi-turn chat turn on role `chat` via `POST /api/jobs/bulk` and return its job id; check with
+    `poll(job_id)` or wait with `wait(job_id)` and parse with `ChatAnswer.from_json`."""
+    item = _chat_payload(
+        messages, model=model, system=system, tools=tools, tool_choice=tool_choice, max_tokens=max_tokens
+    )
+    (job_id,) = submit_many("chat", [item], app, priority=priority, model=model, batch=batch, base_url=base_url)
+    return job_id
 
 
 def ask(
@@ -781,6 +901,106 @@ class Answer:
             str(d.get("text", "")), d.get("json"), _opt_int(d, "tokens_in"), _opt_int(d, "tokens_out"),
             _opt_float(d, "seconds"), _opt_str(d, "model"), _opt_float(d, "cost_usd"), _opt_str(d, "provider"), d,
         )  # fmt: skip
+
+
+@dataclass(frozen=True)
+class ChatToolCall:
+    """One tool invocation emitted by a `chat` turn."""
+
+    id: str
+    name: str
+    arguments: Json = field(default_factory=lambda: {})
+
+    @classmethod
+    def from_json(cls, d: Json, *, index: int = 0) -> ChatToolCall:
+        fn = d.get("function")
+        if isinstance(fn, dict):
+            fn_map = cast("Json", fn)
+            name = str(fn_map.get("name") or "")
+            raw_args: Any = fn_map.get("arguments", "{}")
+        else:
+            name = str(d.get("name") or "")
+            raw_args = d.get("arguments", {})
+        if isinstance(raw_args, str):
+            parsed: Any = json.loads(raw_args) if raw_args.strip() else {}
+            args: Json = cast("Json", parsed) if isinstance(parsed, dict) else {}
+        elif isinstance(raw_args, dict):
+            args = dict(cast("Json", raw_args))
+        else:
+            args = {}
+        return cls(str(d.get("id") or f"call_{index}"), name, args)
+
+
+@dataclass(frozen=True)
+class ChatUsage:
+    """Token, prompt-cache, and cost accounting returned by `chat` (OpenAI or strata-models job shape)."""
+
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cache_read: int = 0
+    cache_write: int = 0
+    cost_usd: float = 0.0
+
+    @classmethod
+    def from_json(cls, d: Json) -> ChatUsage:
+        prompt_details = d.get("prompt_tokens_details")
+        cached = cast("Json", prompt_details).get("cached_tokens", 0) if isinstance(prompt_details, dict) else 0
+        return cls(
+            tokens_in=int(d.get("prompt_tokens", d.get("tokens_in", 0)) or 0),
+            tokens_out=int(d.get("completion_tokens", d.get("tokens_out", 0)) or 0),
+            cache_read=int(d.get("cache_read_input_tokens", d.get("cache_read", cached)) or 0),
+            cache_write=int(d.get("cache_creation_input_tokens", d.get("cache_write", 0)) or 0),
+            cost_usd=float(d.get("cost_usd", 0.0) or 0.0),
+        )
+
+
+@dataclass(frozen=True)
+class ChatAnswer:
+    """Role `chat` or `POST /v1/chat/completions`: assistant text, tool calls, stop reason, model and usage."""
+
+    text: str = ""
+    tool_calls: list[ChatToolCall] = field(default_factory=lambda: [])
+    stop_reason: str = "stop"
+    model: str | None = None
+    usage: ChatUsage = field(default_factory=ChatUsage)
+    batch_id: str | None = None
+    raw: Json = field(default_factory=lambda: {}, repr=False, compare=False)
+
+    @classmethod
+    def from_json(cls, d: Json) -> ChatAnswer:
+        choices = d.get("choices")
+        if isinstance(choices, list) and choices:
+            choice = cast("Json", choices[0])
+            msg = cast("Json", choice.get("message") or {})
+            calls = [
+                ChatToolCall.from_json(tc, index=i)
+                for i, tc in enumerate(cast("list[Json]", msg.get("tool_calls") or []))
+            ]
+            raw_usage = d.get("usage")
+            usage = ChatUsage.from_json(cast("Json", raw_usage)) if isinstance(raw_usage, dict) else ChatUsage()
+            return cls(
+                text=str(msg.get("content") or ""),
+                tool_calls=calls,
+                stop_reason=str(choice.get("finish_reason") or "stop"),
+                model=_opt_str(d, "model"),
+                usage=usage,
+                batch_id=_opt_str(d, "batch_id") or _opt_str(d, "batch"),
+                raw=d,
+            )
+        calls = [
+            ChatToolCall.from_json(tc, index=i) for i, tc in enumerate(cast("list[Json]", d.get("tool_calls") or []))
+        ]
+        raw_usage = d.get("usage")
+        usage = ChatUsage.from_json(cast("Json", raw_usage)) if isinstance(raw_usage, dict) else ChatUsage.from_json(d)
+        return cls(
+            text=str(d.get("text") or ""),
+            tool_calls=calls,
+            stop_reason=str(d.get("stop_reason") or "end_turn"),
+            model=_opt_str(d, "resolved_model") or _opt_str(d, "model"),
+            usage=usage,
+            batch_id=_opt_str(d, "batch_id") or _opt_str(d, "batch"),
+            raw=d,
+        )
 
 
 @dataclass(frozen=True)
