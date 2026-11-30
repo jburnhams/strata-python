@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-11-30
+
+**`files.BlobStore`: one content-addressed folder (branch `claude/blob-store`)**
+Asked for: shared code in strata-python while deploying strata-agent. strata-agent's artifact store, strata-takeout's mail attachments and listory's covers each wrote `<folder>/<sha[:2]>/<sha><ext>` by hand (takeout with its own temp-file dance); strata-agent's artifacts move onto this first.
+- `src/strata_python/files.py`: `BlobStore` (digest and extension checked before any path is built), listed in the module docstring.
+- `tests/unit/test_files.py`: layout, write-once, read/has, refused digests and extensions.
+- `CHANGELOG.md`, `README.md`.
+
 ## 2026-11-29
 
 **Multi-turn `chat`, non-blocking `poll`, and `FakeModels` `/v1/chat/completions` (branch `clients-models-chat`)**
