@@ -19,6 +19,7 @@ format from the temp name's extension. Here each is decided once:
 
     inside(root, user_path)                          # the resolved path, or ValueError (FastAPI answers 400) if it leaves root
     DiskCache(folder).json(key, fetch, max_age_s)    # fetch() once per max_age_s, its JSON kept on disk
+    BlobStore(folder).put(raw, ".png") -> sha        # content-addressed: <folder>/ab/ab12...png, written once
 
 Nothing here imports beyond the standard library."""
 
@@ -245,3 +246,53 @@ class DiskCache:
         value = fetch()
         self.put(key, json.dumps(value, default=str).encode())
         return value
+
+
+_SHA256_HEX = frozenset("0123456789abcdef")
+
+
+class BlobStore:
+    """Files named by the SHA-256 of their bytes, in two-letter shard folders: `<folder>/ab/ab12…<ext>`.
+
+        BLOBS = BlobStore(settings.home() + "/artifacts")
+        sha = BLOBS.put(png, ".png")        # written once (atomically); the same bytes again are not rewritten
+        BLOBS.read(sha, ".png"); BLOBS.path(sha, ".png"); BLOBS.has(sha, ".png")
+        BLOBS.rel(sha, ".png")              # "ab/ab12….png", for a row or a signed link (`links.Links`)
+
+    strata-agent's artifacts, strata-takeout's mail attachments and listory's covers each wrote this layout by hand.
+    The digest is checked to be 64 lowercase hex characters, so a value from a URL cannot walk out of the folder; the
+    extension (with its dot, or empty) is the caller's and is kept so a tool such as ffmpeg can tell the format."""
+
+    def __init__(self, folder: str | os.PathLike[str]) -> None:
+        self.folder = os.fspath(folder)
+
+    @staticmethod
+    def digest(data: bytes) -> str:
+        return hashlib.sha256(data).hexdigest()
+
+    def rel(self, sha: str, ext: str = "") -> str:
+        """The blob's path relative to the folder, with `/` separators."""
+        if len(sha) != 64 or not _SHA256_HEX.issuperset(sha):
+            raise ValueError(f"{sha!r} is not a SHA-256 hex digest.")
+        if ext and (not ext.startswith(".") or "/" in ext or "\\" in ext or ext in (".", "..")):
+            raise ValueError(f"{ext!r} is not a file extension.")
+        return f"{sha[:2]}/{sha}{ext}"
+
+    def path(self, sha: str, ext: str = "") -> str:
+        return os.path.join(self.folder, *self.rel(sha, ext).split("/"))
+
+    def has(self, sha: str, ext: str = "") -> bool:
+        return os.path.isfile(self.path(sha, ext))
+
+    def put(self, data: bytes, ext: str = "") -> str:
+        """Store `data` (if it is not there yet) and return its digest."""
+        sha = self.digest(data)
+        dest = self.path(sha, ext)
+        if not os.path.isfile(dest):
+            write_bytes_atomic(dest, data)
+        return sha
+
+    def read(self, sha: str, ext: str = "") -> bytes:
+        """The blob's bytes; FileNotFoundError when it is not stored."""
+        with open(self.path(sha, ext), "rb") as f:
+            return f.read()

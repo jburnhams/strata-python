@@ -257,3 +257,33 @@ def test_disk_cache_is_safe_across_threads(tmp_path):
     for t in threads:
         t.join()
     assert errors == []
+
+
+def test_blob_store_names_files_by_content_and_writes_once(tmp_path):
+    store = files.BlobStore(tmp_path / "blobs")
+    sha = store.put(b"PNG bytes", ".png")
+    assert sha == hashlib.sha256(b"PNG bytes").hexdigest()
+    assert store.rel(sha, ".png") == f"{sha[:2]}/{sha}.png"
+    assert store.path(sha, ".png") == os.path.join(str(tmp_path / "blobs"), sha[:2], sha + ".png")
+    assert store.read(sha, ".png") == b"PNG bytes"
+    assert store.has(sha, ".png")
+    assert not store.has(sha)
+    before = os.stat(store.path(sha, ".png")).st_mtime_ns
+    os.utime(store.path(sha, ".png"), ns=(before - 10**9, before - 10**9))
+    assert store.put(b"PNG bytes", ".png") == sha  # the same bytes again: the file is left alone
+    assert os.stat(store.path(sha, ".png")).st_mtime_ns == before - 10**9
+    assert store.put(b"") == hashlib.sha256(b"").hexdigest()  # no extension, empty blob
+    with pytest.raises(FileNotFoundError):
+        store.read("0" * 64)
+
+
+@pytest.mark.parametrize("sha", ["../" + "a" * 61, "A" * 64, "a" * 63, "g" * 64, ""])
+def test_blob_store_refuses_a_digest_that_could_leave_the_folder(tmp_path, sha):
+    with pytest.raises(ValueError, match="SHA-256"):
+        files.BlobStore(tmp_path).path(sha)
+
+
+@pytest.mark.parametrize("ext", ["png", "./x", "/..", ".", "..", ".a\\b"])
+def test_blob_store_refuses_an_extension_that_is_not_one(tmp_path, ext):
+    with pytest.raises(ValueError, match="extension"):
+        files.BlobStore(tmp_path).path("a" * 64, ext)
