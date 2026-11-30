@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 0.2.31 (2026-11-30)
+
 ### Added
 
 - `files.BlobStore(folder)`: files named by the SHA-256 of their bytes in two-letter shard folders (`ab/ab12….png`): `put(data, ext) -> sha` writes once and atomically, `read`, `path`, `has`, `rel`; a digest or extension that is not one is refused (`ValueError`), so a value from a URL cannot leave the folder.
