@@ -198,10 +198,10 @@ class StoredFace:
     pose: list[float] = field(default_factory=lambda: [])
     identity_id: int | None = None
     status: str | None = None
-    width_px: float = 0.0
-    height_px: float = 0.0
-    iod_px: float | None = None
     raw: Json = field(default_factory=lambda: {}, repr=False)
+    width_px: float = field(default=0.0, kw_only=True)
+    height_px: float = field(default=0.0, kw_only=True)
+    iod_px: float | None = field(default=None, kw_only=True)
 
     @classmethod
     def from_json(cls, d: Json) -> StoredFace:
@@ -240,11 +240,11 @@ class IndexedImage:
     width: int
     height: int
     faces: list[StoredFace]
-    taken_at: float | None = None
-    capture_type: str | None = None
-    taken_precision: str | None = None
-    taken_source: str | None = None
     raw: Json = field(default_factory=lambda: {}, repr=False)
+    taken_at: float | None = field(default=None, kw_only=True)
+    capture_type: str | None = field(default=None, kw_only=True)
+    taken_precision: str | None = field(default=None, kw_only=True)
+    taken_source: str | None = field(default=None, kw_only=True)
 
     @classmethod
     def from_json(cls, d: Json) -> IndexedImage:
