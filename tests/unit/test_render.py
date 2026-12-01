@@ -265,20 +265,26 @@ def test_stream_copy_early_close_and_error(sources, tmp_path):
         render.stream_copy(bad, Span.of(0, 1), container=render.MP4)
 
 
-def test_stream_copy_raises_on_midstream_nonzero_exit(monkeypatch, tmp_path):
+def test_stream_copy_raises_on_midstream_nonzero_exit():
     import sys
+    import tempfile
 
     # Real child process: emits bytes, writes an error to stderr, then exits 1.
-    def fake_cmd(path, span, container):
-        return [
+    err = tempfile.TemporaryFile()  # noqa: SIM115 - owned and closed by _StreamChunks
+    proc = subprocess.Popen(
+        [
             sys.executable,
             "-c",
             "import sys; sys.stdout.buffer.write(b'partial'); sys.stdout.buffer.flush(); "
             "sys.stderr.write('corrupt packet\\n'); sys.exit(1)",
-        ]
-
-    monkeypatch.setattr(render, "stream_copy_command", fake_cmd)
-    _, chunks = render.stream_copy(tmp_path / "x.mp4", Span.of(0, 1), container=render.MP4, chunk_size=4)
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=err,
+    )
+    assert proc.stdout is not None
+    first = proc.stdout.read(4)
+    chunks = render._StreamChunks(proc, proc.stdout, err, first, 4, "x.mp4")  # pyright: ignore[reportPrivateUsage]
     assert next(chunks) == b"part"
     assert next(chunks) == b"ial"
     with pytest.raises(media.MediaError, match="corrupt packet"):
