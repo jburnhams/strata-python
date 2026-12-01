@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 0.2.34 (2026-12-01)
+
 ### Added
 
 - `clients.models.diarize(path, app, model=, **params)` and its shape `Diarization` (`SpeakerTurn`, `Voice`, `VoiceTrack`): strata-models' `diarize` role, who spoke when, with one sound file per voice on `tracks=True`. In `ROLES`, `testing.MODELS_RESULTS` and so `fake_models`.
