@@ -12,6 +12,11 @@ Asked for: a video page in strata-reels to judge and correct who speaks on a tap
 - `tests/unit/test_speakers.py` **new**, `tests/unit/test_clients_models.py`.
 - `README.md`, `CHANGELOG.md`.
 - `src/strata_python/speakers.py`: `from_diarization` reads a typed `Diarization` by its `turns`, not its `raw` JSON (Codex review on #106: one built or corrected by hand lost its turns); `tests/unit/test_speakers.py`.
+**`clients.faces`: capture metadata, face geometry and identity profile validation (branch `face-metadata`)**
+Milestone 1 of longitudinal face composition across `strata-models` and `strata-reels` needs typed capture metadata on indexed pictures, native face pixel size / inter-ocular distance on stored faces, and shared validation for partial birth dates, relatives and compose consent on identities.
+- `src/strata_python/clients/faces.py`: `CAPTURE_TYPES`, `DATE_PRECISIONS`, `PARTIAL_DATE_PRECISIONS`, `DATE_SOURCES`, `RELATIONS`, `face_geometry()`, `validate_partial_date()`, `validate_identity_fields()`; `width_px`/`height_px`/`iod_px` on `StoredFace`; `taken_at`/`capture_type`/`taken_precision`/`taken_source` on `IndexedImage` and `index()`.
+- `src/strata_python/testing.py`: `FakeFaceStore` stores capture metadata and returns computed `width_px`, `height_px`, `iod_px` on faces.
+- `tests/unit/test_clients_faces.py`, `CHANGELOG.md`.
 
 ## 2026-11-30
 

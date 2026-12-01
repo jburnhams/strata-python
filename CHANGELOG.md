@@ -8,6 +8,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 - `clients.models.diarize(path, app, model=, **params)` and its shape `Diarization` (`SpeakerTurn`, `Voice`, `VoiceTrack`): strata-models' `diarize` role, who spoke when, with one sound file per voice on `tracks=True`. In `ROLES`, `testing.MODELS_RESULTS` and so `fake_models`.
 - `strata_python.speakers`: `Turn`, `from_diarization`, `voices`, `read_labels` / `write_labels` (Audacity label tracks, `?` for unclear) and `compare(ref, hyp, ignore=)` (diarization error rate with miss, false alarm and confusion, and the speaker mapping), for an app that shows, corrects or scores speaker turns.
+## 0.2.32 (2026-12-01)
+
+### Added
+
+- `clients.faces`: capture metadata (`capture_type`, `taken_precision`, `taken_source`) on `index()` and `IndexedImage`; native face geometry (`width_px`, `height_px`, `iod_px`, `face_geometry()`) on `StoredFace`; shared constants (`CAPTURE_TYPES`, `DATE_PRECISIONS`, `PARTIAL_DATE_PRECISIONS`, `DATE_SOURCES`, `RELATIONS`) and validators (`validate_partial_date()`, `validate_identity_fields()`) for identity birth dates, relatives and consent. `FakeFaceStore` stores capture metadata and computes face geometry.
 
 ## 0.2.31 (2026-11-30)
 
