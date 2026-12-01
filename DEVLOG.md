@@ -4,6 +4,12 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-01
 
+**Streamed `-c copy` clip extraction and download response (`render.stream_copy`, `web.stream_download`, branch `stream-copy`)**
+Asked for: streamed direct clip downloads (chapter, scene and shot) in strata-reels with zero re-encoding and preserved A/V sync, with common code placed in strata-python. Any video app that offers direct clip downloads needs the same container selection (fragmented MP4 vs Matroska), sync-safe ffmpeg stream-copy command, startup verification, clean process teardown on client cancel and attachment streaming response.
+- `src/strata_python/render.py`: `StreamContainer`, `MP4`, `MKV`, `MP4_VIDEO`, `MP4_AUDIO`, `stream_container`, `stream_copy_command`, `stream_copy`.
+- `src/strata_python/web.py`: `content_disposition`, `stream_download`.
+- `tests/unit/test_render.py`, `tests/unit/test_web.py`, `CHANGELOG.md`.
+
 **`diarize` client and `speakers` (branch `claude/project-thread-8xtijk`)**
 Asked for: a video page in strata-reels to judge and correct who speaks on a tape, with "any common code in strata-python". strata-models gained the `diarize` role (strata-models#185, three models compared); strata-reels shows it first and strata-voice's recordings of several people next, so the client, the label tracks a person corrects by ear, and the agreement score are here.
 - `src/strata_python/clients/models.py`: `diarize`, `Diarization`, `SpeakerTurn`, `Voice`, `VoiceTrack`; `ROLES`.

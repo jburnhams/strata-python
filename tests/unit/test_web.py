@@ -385,3 +385,22 @@ def test_system_extra_model_with_an_alias(live_app):
     web.add_system(app, "1", extra=queue)
     with live_app(app) as base:
         assert json.loads(get(base + "/api/system")[1])["queueLength"] == 3
+
+
+def test_content_disposition_and_stream_download(live_app):
+    assert web.content_disposition("clip-1.mp4") == 'attachment; filename="clip-1.mp4"'
+    assert web.content_disposition('a"b/c\nd.mkv') == 'attachment; filename="a_b_c_d.mkv"'
+    assert web.content_disposition("   ") == 'attachment; filename="download"'
+
+    app = web.base_app("demo", "1")
+
+    @app.get("/api/clip")
+    def get_clip():
+        return web.stream_download(iter([b"abc", b"def"]), media_type="video/mp4", filename="scene-1.mp4")
+
+    with live_app(app) as base, urllib.request.urlopen(base + "/api/clip") as r:
+        assert r.status == 200
+        assert r.headers["Content-Type"] == "video/mp4"
+        assert r.headers["Content-Disposition"] == 'attachment; filename="scene-1.mp4"'
+        assert r.headers["Cache-Control"] == "no-store"
+        assert r.read() == b"abcdef"

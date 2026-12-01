@@ -33,7 +33,9 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Callable, Sequence
+import subprocess
+import tempfile
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Any
@@ -282,3 +284,148 @@ def render(
         cuts=described,
         output=output.to_json(),
     )
+
+
+# --- stream copy -----------------------------------------------------------------------------------------------------
+
+#: Codecs that mux cleanly into fragmented MP4 (`frag_keyframe+empty_moov+default_base_moof`) with `-c copy`.
+#: Everything else (such as DV, FFV1 or uncompressed PCM from camcorder captures) streams as Matroska instead.
+MP4_VIDEO = frozenset({"h264", "hevc", "mpeg4", "mpeg2video", "av1", "vp9", "mjpeg"})
+MP4_AUDIO = frozenset({"aac", "mp3", "ac3", "eac3", "alac", "opus", "flac"})
+
+STREAM_CHUNK_BYTES = 65536
+
+
+@dataclass(frozen=True)
+class StreamContainer:
+    """Output container for a streamed `-c copy` clip (`MP4` or `MKV`)."""
+
+    format: str
+    ext: str
+    media_type: str
+    extra_args: tuple[str, ...] = ()
+
+
+MP4 = StreamContainer(
+    format="mp4",
+    ext="mp4",
+    media_type="video/mp4",
+    extra_args=("-movflags", "frag_keyframe+empty_moov+default_base_moof"),
+)
+MKV = StreamContainer(format="matroska", ext="mkv", media_type="video/x-matroska")
+
+
+def stream_container(probe: media.Probe) -> StreamContainer:
+    """Fragmented MP4 when every video and audio stream fits in MP4, else Matroska (which accepts every codec)."""
+    video = probe.video
+    if video is None or video.codec not in MP4_VIDEO:
+        return MKV
+    audio = [s for s in probe.streams if s.kind == "audio"]
+    if all(s.codec in MP4_AUDIO for s in audio):
+        return MP4
+    return MKV
+
+
+def stream_copy_command(path: str | os.PathLike[str], span: mediatime.Span, container: StreamContainer) -> list[str]:
+    """The ffmpeg command that stream-copies `span` of `path` to stdout without re-encoding, preserving A/V sync.
+
+    Input-side `-ss` and `-to` seek video and audio together to the preceding keyframe and stop at `span.end` in the
+    input timeline; `-avoid_negative_ts make_zero` shifts all streams together so timestamps start at zero."""
+    if span.end <= span.start:
+        raise ValueError(f"clip span must be non-empty, got {span.start} to {span.end}")
+    cmd = [media.tool("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error"]
+    if span.start > 0:
+        cmd.extend(["-ss", f"{float(span.start):.6f}"])
+    cmd.extend(
+        [
+            "-to",
+            f"{float(span.end):.6f}",
+            "-i",
+            os.fspath(path),
+            # Keep the first video stream and any audio streams; drop data/timecode tracks that break MP4 muxing.
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a?",
+            "-c",
+            "copy",
+            "-avoid_negative_ts",
+            "make_zero",
+            "-f",
+            container.format,
+            *container.extra_args,
+            "pipe:1",
+        ]
+    )
+    return cmd
+
+
+def stream_copy(
+    path: str | os.PathLike[str],
+    span: mediatime.Span,
+    *,
+    container: StreamContainer | None = None,
+    probe: media.Probe | None = None,
+    chunk_size: int = STREAM_CHUNK_BYTES,
+) -> tuple[StreamContainer, Iterator[bytes]]:
+    """Stream `span` of `path` directly from ffmpeg with `-c copy` (zero re-encoding, no temporary output file).
+
+    Reads the first chunk before returning so an unreadable file fails with `media.MediaError` before HTTP headers are
+    sent; closing the iterator terminates ffmpeg so a cancelled download never leaves a stray process."""
+    chosen = container or stream_container(probe if probe is not None else media.probe(path))
+    cmd = stream_copy_command(path, span, chosen)
+    # A temporary file for stderr avoids pipe deadlocks if ffmpeg emits warnings on damaged frames while streaming.
+    err_file = tempfile.TemporaryFile()  # noqa: SIM115 - closed when the streaming generator finishes or is closed
+    proc = subprocess.Popen(  # noqa: S603 - our own ffmpeg command
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=err_file,
+    )
+    stdout = proc.stdout
+    if stdout is None:
+        _stop(proc)
+        err_file.close()
+        raise media.MediaError("ffmpeg stdout pipe was not opened")
+    try:
+        first = stdout.read(chunk_size)
+    except Exception:
+        stdout.close()
+        _stop(proc)
+        err_file.close()
+        raise
+    if not first:
+        stdout.close()
+        proc.wait()
+        err_file.seek(0)
+        detail = err_file.read().decode("utf-8", errors="replace").strip().splitlines()
+        err_file.close()
+        tail = " | ".join(detail[-4:]) if detail else f"exit {proc.returncode}"
+        raise media.MediaError(f"ffmpeg could not stream-copy {os.path.basename(os.fspath(path))}: {tail}")
+
+    def _chunks() -> Iterator[bytes]:
+        try:
+            yield first
+            while True:
+                chunk = stdout.read(chunk_size)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            stdout.close()
+            _stop(proc)
+            err_file.close()
+
+    return chosen, _chunks()
+
+
+def _stop(proc: subprocess.Popen[bytes]) -> None:
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+    else:
+        proc.wait()

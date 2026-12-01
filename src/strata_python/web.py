@@ -20,12 +20,12 @@ import re
 import shutil
 import sys
 import typing
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import cast
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -320,6 +320,30 @@ def _media_type(path: str) -> str | None:
     if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
         return "image/webp"
     return next((kind for magic, kind in _MAGIC if head.startswith(magic)), "application/octet-stream")
+
+
+def content_disposition(filename: str) -> str:
+    """Safe `Content-Disposition: attachment` header value for a downloaded file name."""
+    safe = re.sub(r"[^A-Za-z0-9._ -]+", "_", filename).strip() or "download"
+    return f'attachment; filename="{safe}"'
+
+
+def stream_download(
+    chunks: Iterator[bytes],
+    *,
+    media_type: str,
+    filename: str,
+    cache_control: str = "no-store",
+) -> StreamingResponse:
+    """Stream `chunks` as an attachment download named `filename`."""
+    return StreamingResponse(
+        chunks,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": content_disposition(filename),
+            "Cache-Control": cache_control,
+        },
+    )
 
 
 def add_web(app: FastAPI, static: str, landing: str | None = None) -> None:
