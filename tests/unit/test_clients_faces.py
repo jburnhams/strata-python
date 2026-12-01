@@ -390,3 +390,130 @@ def test_save_embeddings_and_face_judge_and_identity_metrics(server, tmp_path):
     assert fs.cosine_similarity([0.0, 0.0], [1.0, 0.0]) == 0.0
     with pytest.raises(ValueError, match="non-empty and equal length"):
         fs.cosine_similarity([1.0], [1.0, 2.0])
+
+
+def test_face_restore_clients_and_select_references(server, tmp_path):
+    inp = tmp_path / "degraded.png"
+    ref1 = tmp_path / "ref1.png"
+    ref2 = tmp_path / "ref2.png"
+    out_p = tmp_path / "restored.png"
+    for p in (inp, ref1, ref2):
+        p.write_bytes(b"x")
+
+    # face_restore_blind
+    server.route("POST", "/api/jobs/bulk", {"ids": [11]})
+    server.route(
+        "GET",
+        "/api/jobs/11",
+        {
+            "id": 11,
+            "status": "done",
+            "result": {
+                "path": str(out_p),
+                "evidence_class": "synthesised",
+                "evidence_mask": None,
+                "width": 512,
+                "height": 512,
+                "model": "codeformer",
+                "seconds": 0.42,
+            },
+        },
+    )
+    blind_raw = sm.face_restore_blind(str(inp), app="reels", out=str(out_p), w=0.5)
+    blind = sm.FaceRestoreAnswer.from_json(blind_raw)
+    assert blind.path == str(out_p)
+    assert blind.evidence_class == "synthesised"
+    assert blind.width == 512
+    assert blind.model == "codeformer"
+
+
+def test_face_restore_ref_and_select_references(server, tmp_path):
+    inp = tmp_path / "degraded.png"
+    ref1 = tmp_path / "ref1.png"
+    ref2 = tmp_path / "ref2.png"
+    out_p = tmp_path / "restored.png"
+    for p in (inp, ref1, ref2):
+        p.write_bytes(b"x")
+
+    # face_restore_ref accepts both path strings and reference dicts
+    server.route("POST", "/api/jobs/bulk", {"ids": [12]})
+    server.route(
+        "GET",
+        "/api/jobs/12",
+        {
+            "id": 12,
+            "status": "done",
+            "result": {
+                "path": str(out_p),
+                "evidence_class": "identity_supported",
+                "evidence_mask": str(tmp_path / "mask.png"),
+                "width": 512,
+                "height": 512,
+                "model": "ref-ldm",
+                "seconds": 1.5,
+            },
+        },
+    )
+    ref_raw = sm.face_restore_ref(
+        str(inp),
+        [str(ref1), {"path": str(ref2), "weight": 0.7, "age_gap_years": 1.2}],
+        app="reels",
+        out=str(out_p),
+    )
+    ref_ans = sm.FaceRestoreAnswer.from_json(ref_raw)
+    assert ref_ans.evidence_class == "identity_supported"
+    assert ref_ans.evidence_mask == str(tmp_path / "mask.png")
+
+    # select_references
+    server.route(
+        "POST",
+        "/api/identities/7/references",
+        {
+            "identity_id": 7,
+            "allowed": True,
+            "reason": None,
+            "target_taken_at": 1_700_000_000.0,
+            "references": [
+                {
+                    "face_id": 101,
+                    "image_id": 201,
+                    "path": str(ref1),
+                    "taken_at": 1_690_000_000.0,
+                    "age_gap_years": 0.3,
+                    "norm": 23.4,
+                    "iod_px": 72.0,
+                    "score": 12.5,
+                    "weight": 1.0,
+                    "pose": [1.0, 2.0, 3.0],
+                    "box": [10.0, 20.0, 110.0, 140.0],
+                    "kps": [[30.0, 50.0], [80.0, 50.0]],
+                }
+            ],
+        },
+    )
+    bundle = fs.select_references(
+        7,
+        target_taken_at=1_700_000_000.0,
+        k=5,
+        max_age_gap_years=10.0,
+        min_iod_px=40.0,
+        min_norm=12.0,
+        exclude_image_ids=[99],
+        exclude_refs=["photo:99"],
+        exclude_day_window_s=86400.0,
+        tags=["immich"],
+        include=["strata-reels"],
+    )
+    assert bundle.identity_id == 7
+    assert bundle.allowed is True
+    assert bundle.reason is None
+    assert len(bundle.references) == 1
+    r0 = bundle.references[0]
+    assert r0.face_id == 101
+    assert r0.iod_px == 72.0
+    assert r0.norm == 23.4
+    assert r0.weight == 1.0
+    sent = server.requests[-1].json()
+    assert sent["k"] == 5
+    assert sent["exclude_image_ids"] == [99]
+    assert sent["tags"] == ["immich"]

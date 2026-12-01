@@ -210,3 +210,16 @@ def test_fake_face_store_names_people_through_the_real_client(fake_models):
         assert r.read().startswith(b"\x89PNG")
     with pytest.raises(sm.JobFailed, match="no such person"):
         fs.assign([img.faces[0].id], 99, app="reels")
+
+    # select_references on FakeFaceStore: confirmed-only + consent check + exclude_image_ids
+    fs.assign([img.faces[0].id], ann.id, app="reels")
+    bundle = fs.select_references(ann.id, target_taken_at=1_700_000_000.0, k=3)
+    assert bundle.allowed is True
+    assert len(bundle.references) == 1
+    assert bundle.references[0].face_id == img.faces[0].id
+    assert fs.select_references(ann.id, exclude_image_ids=[img.id]).references == []
+    disallowed = fs.create_identity(name="NoComp", fields={"consent": {"allow_compose": False}})
+    denied = fs.select_references(disallowed.id)
+    assert denied.allowed is False
+    assert denied.reason == "consent_disallowed"
+    assert denied.references == []

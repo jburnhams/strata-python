@@ -280,6 +280,8 @@ ROLES = (
     "faces",
     "face-judge",
     "face-kind",
+    "face-restore-blind",
+    "face-restore-ref",
     "transcribe",
     "transcribe-fast",
     "ocr",
@@ -610,6 +612,47 @@ def face_judge(
     return run("face-judge", params, app, priority=priority, model=model)
 
 
+def face_restore_blind(
+    path: str,
+    app: str,
+    priority: Priority = "normal",
+    model: str | None = None,
+    **params: Any,
+) -> Json:
+    """Blind single-face restoration (role `face-restore-blind`, `FaceRestoreAnswer.from_json`): params `out` (path to
+    write, optional), `w` / `fidelity` (e.g. CodeFormer weight in [0, 1]), `upscale`, `aligned`, `seed`. Outputs carry
+    honest D15 evidence class (`observed` for C0 classical / Lanczos, `synthesised` for blind generative priors)."""
+    params["path"] = os.path.abspath(path)
+    _abs(params, "out")
+    return run("face-restore-blind", params, app, priority=priority, model=model)
+
+
+def face_restore_ref(
+    path: str,
+    references: Sequence[str | Mapping[str, Any]],
+    app: str,
+    priority: Priority = "normal",
+    model: str | None = None,
+    **params: Any,
+) -> Json:
+    """Reference-guided face restoration (role `face-restore-ref`, `FaceRestoreAnswer.from_json`): `references` is a
+    sequence of image paths or `{path, weight?, kps?, box?, age_gap_years?}` dicts from `clients.faces.select_references`;
+    params `out` (optional), `seed`, `steps`, `cfg`, `aligned`."""
+    params["path"] = os.path.abspath(path)
+    _abs(params, "out")
+    out_refs: list[Json] = []
+    for ref in references:
+        if isinstance(ref, str):
+            out_refs.append({"path": os.path.abspath(ref)})
+        else:
+            d = dict(ref)
+            if isinstance(d.get("path"), str) and d["path"]:
+                d["path"] = os.path.abspath(d["path"])
+            out_refs.append(d)
+    params["references"] = out_refs
+    return run("face-restore-ref", params, app, priority=priority, model=model)
+
+
 def diarize(path: str, app: str, priority: Priority = "normal", model: str | None = None, **params: Any) -> Json:
     """Who spoke when (role `diarize`, `Diarization.from_json`): params clip [start, end] seconds, num_speakers or
     min_speakers / max_speakers when known, min_turn_s, tracks (True: one FLAC per voice as well, the source's own sound
@@ -657,6 +700,34 @@ class FaceJudgeAnswer:
         items = [FaceJudgeItem.from_json(x) for x in raw_items]
         dim = int(d.get("dim") or (len(items[0].embedding) if items else 0))
         return cls(dim=dim, items=items, raw=d)
+
+
+@dataclass(frozen=True)
+class FaceRestoreAnswer:
+    """Typed answer of `face-restore-blind` and `face-restore-ref`: restored image path plus D15 evidence provenance
+    (`evidence_class`: `'observed'`, `'identity_supported'`, or `'synthesised'`; optional per-pixel `evidence_mask` PNG)."""
+
+    path: str
+    evidence_class: str | None = None
+    evidence_mask: str | None = None
+    width: int | None = None
+    height: int | None = None
+    model: str | None = None
+    seconds: float | None = None
+    raw: Json = field(default_factory=lambda: {}, repr=False, compare=False)
+
+    @classmethod
+    def from_json(cls, d: Json) -> FaceRestoreAnswer:
+        return cls(
+            str(d["path"]),
+            _opt_str(d, "evidence_class"),
+            _opt_str(d, "evidence_mask"),
+            _opt_int(d, "width"),
+            _opt_int(d, "height"),
+            _opt_str(d, "model"),
+            _opt_float(d, "seconds"),
+            d,
+        )
 
 
 @dataclass(frozen=True)

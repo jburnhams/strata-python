@@ -335,6 +335,24 @@ MODELS_RESULTS: dict[str, Json] = {
         "dim": 4,
         "items": [{"embedding": [1.0, 0.0, 0.0, 0.0], "norm": 22.5}],
     },
+    "face-restore-blind": {
+        "path": "/out/face-blind.png",
+        "evidence_class": "synthesised",
+        "evidence_mask": None,
+        "width": 512,
+        "height": 512,
+        "model": "codeformer",
+        "seconds": 0.4,
+    },
+    "face-restore-ref": {
+        "path": "/out/face-ref.png",
+        "evidence_class": "identity_supported",
+        "evidence_mask": "/out/face-ref-mask.png",
+        "width": 512,
+        "height": 512,
+        "model": "ref-ldm",
+        "seconds": 1.8,
+    },
 }  # fmt: skip
 """One reply per role in the service's own shapes (taken from its runtimes), so `Shape.from_json` reads each one."""
 for _role in ("transcribe-fast",):
@@ -766,6 +784,77 @@ class FakeFaceStore:
             if identity_id not in self.identities:
                 raise missing("person")
             return self._person(self.identities[identity_id])
+
+        @app.post("/api/identities/{identity_id}/references")
+        def select_refs(identity_id: int, body: Json) -> Json:  # pyright: ignore[reportUnusedFunction]
+            from strata_python.clients.faces import face_geometry
+
+            if identity_id not in self.identities:
+                raise missing("person")
+            p = self.identities[identity_id]
+            fields = cast("Json", p.get("fields") or {})
+            consent = cast("Json", fields.get("consent") or {})
+            target_t = float(body["target_taken_at"]) if body.get("target_taken_at") is not None else None
+            if consent.get("allow_compose") is False:
+                return {
+                    "identity_id": identity_id,
+                    "allowed": False,
+                    "reason": "consent_disallowed",
+                    "references": [],
+                    "target_taken_at": target_t,
+                }
+            k = max(0, int(body.get("k") or 5))
+            excl_imgs = {int(i) for i in cast("list[Any]", body.get("exclude_image_ids") or [])}
+            excl_refs = {str(r) for r in cast("list[Any]", body.get("exclude_refs") or [])}
+            min_iod = float(body["min_iod_px"]) if body.get("min_iod_px") is not None else None
+            cands: list[Json] = []
+            for img in self.images.values():
+                if int(img["id"]) in excl_imgs or str(img["ref"]) in excl_refs:
+                    continue
+                taken_at = float(img["taken_at"]) if img.get("taken_at") is not None else None
+                gap = (
+                    abs(taken_at - target_t) / (365.25 * 86400.0)
+                    if taken_at is not None and target_t is not None
+                    else None
+                )
+                for f in cast("list[Json]", img["faces"]):
+                    who, status, _ = self.decisions.get(int(f["id"]), (None, None, 0))
+                    if who != identity_id or status != "confirmed":
+                        continue
+                    _w, _h, iod = face_geometry(
+                        cast("list[float]", f["box"]), cast("list[list[float]]", f.get("kps") or [])
+                    )
+                    if min_iod is not None and (iod is None or iod < min_iod):
+                        continue
+                    score = (iod or 40.0) / (1.0 + (gap or 0.0))
+                    cands.append(
+                        {
+                            "face_id": int(f["id"]),
+                            "image_id": int(img["id"]),
+                            "path": img.get("path"),
+                            "taken_at": taken_at,
+                            "age_gap_years": gap,
+                            "norm": None,
+                            "iod_px": iod,
+                            "score": score,
+                            "weight": 0.0,
+                            "pose": list(cast("list[Any]", f.get("pose") or [])),
+                            "box": list(cast("list[Any]", f["box"])),
+                            "kps": list(cast("list[Any]", f.get("kps") or [])),
+                        }
+                    )
+            cands.sort(key=lambda r: float(r["score"]), reverse=True)
+            picked = cands[:k]
+            total = sum(float(r["score"]) for r in picked) or 1.0
+            for r in picked:
+                r["weight"] = float(r["score"]) / total
+            return {
+                "identity_id": identity_id,
+                "allowed": True,
+                "reason": None,
+                "references": picked,
+                "target_taken_at": target_t,
+            }
 
         @app.put("/api/faces/tags/{tag}")
         def set_tag(tag: str, body: Json) -> Json:  # pyright: ignore[reportUnusedFunction]
