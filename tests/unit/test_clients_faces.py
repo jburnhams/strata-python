@@ -275,6 +275,15 @@ def test_face_geometry_handles_missing_eyes():
     assert fs.face_geometry([50, 70, 10, 20], [[1, 2]]) == (0.0, 0.0, None)
 
 
+def test_stored_face_and_indexed_image_preserve_positional_raw_constructor():
+    f = fs.StoredFace(7, 3, (1.0, 2.0, 3.0, 4.0), 0.9, [], [], 4, "confirmed", {"extra": 1})
+    assert f.raw == {"extra": 1}
+    assert (f.width_px, f.height_px, f.iod_px) == (0.0, 0.0, None)
+    img = fs.IndexedImage(3, "myapp", "p:1", "/data/p.jpg", None, ["myapp"], 800, 600, [f], {"extra": 2})
+    assert img.raw == {"extra": 2}
+    assert (img.taken_at, img.capture_type, img.taken_precision, img.taken_source) == (None, None, None, None)
+
+
 def test_validate_partial_date():
     assert fs.validate_partial_date("1985") == ("1985", "year")
     assert fs.validate_partial_date("1985-06") == ("1985-06", "month")

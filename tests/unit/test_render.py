@@ -245,14 +245,41 @@ def test_stream_copy_streams_mp4_and_mkv_without_reencoding(sources, tmp_path):
 
 
 def test_stream_copy_early_close_and_error(sources, tmp_path):
-    # Closing the iterator early stops ffmpeg cleanly without leaking.
+    # Closing the iterator before the first next() still terminates ffmpeg and closes handles.
+    _, unstarted = render.stream_copy(sources["a"], Span.of(0, 4), chunk_size=1024)
+    unstarted.close()  # type: ignore[attr-defined]
+    assert unstarted._proc.poll() is not None  # pyright: ignore[reportAttributeAccessIssue, reportPrivateUsage]
+    assert list(unstarted) == []
+
+    # Closing the iterator mid-stream stops ffmpeg cleanly without leaking.
     _, chunks = render.stream_copy(sources["a"], Span.of(0, 4), chunk_size=1024)
     first = next(chunks)
     assert len(first) > 0
     chunks.close()  # type: ignore[attr-defined]
+    assert chunks._proc.poll() is not None  # pyright: ignore[reportAttributeAccessIssue, reportPrivateUsage]
 
     # Corrupt input fails before streaming starts.
     bad = tmp_path / "bad.mp4"
     bad.write_bytes(b"not a video")
     with pytest.raises(media.MediaError, match="could not stream-copy"):
         render.stream_copy(bad, Span.of(0, 1), container=render.MP4)
+
+
+def test_stream_copy_raises_on_midstream_nonzero_exit(monkeypatch, tmp_path):
+    import sys
+
+    # Real child process: emits bytes, writes an error to stderr, then exits 1.
+    def fake_cmd(path, span, container):
+        return [
+            sys.executable,
+            "-c",
+            "import sys; sys.stdout.buffer.write(b'partial'); sys.stdout.buffer.flush(); "
+            "sys.stderr.write('corrupt packet\\n'); sys.exit(1)",
+        ]
+
+    monkeypatch.setattr(render, "stream_copy_command", fake_cmd)
+    _, chunks = render.stream_copy(tmp_path / "x.mp4", Span.of(0, 1), container=render.MP4, chunk_size=4)
+    assert next(chunks) == b"part"
+    assert next(chunks) == b"ial"
+    with pytest.raises(media.MediaError, match="corrupt packet"):
+        next(chunks)

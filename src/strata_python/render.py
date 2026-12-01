@@ -38,7 +38,7 @@ import tempfile
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
-from typing import Any
+from typing import IO, Any
 
 from strata_python import derive, files, media, mediatime
 
@@ -394,29 +394,87 @@ def stream_copy(
         _stop(proc)
         err_file.close()
         raise
+    name = os.path.basename(str(os.fspath(path)))
     if not first:
         stdout.close()
-        proc.wait()
-        err_file.seek(0)
-        detail = err_file.read().decode("utf-8", errors="replace").strip().splitlines()
-        err_file.close()
-        tail = " | ".join(detail[-4:]) if detail else f"exit {proc.returncode}"
-        raise media.MediaError(f"ffmpeg could not stream-copy {os.path.basename(os.fspath(path))}: {tail}")
-
-    def _chunks() -> Iterator[bytes]:
+        rc = proc.wait()
         try:
-            yield first
-            while True:
-                chunk = stdout.read(chunk_size)
-                if not chunk:
-                    break
-                yield chunk
+            tail = _stderr_tail(err_file, rc)
         finally:
-            stdout.close()
-            _stop(proc)
             err_file.close()
+        raise media.MediaError(f"ffmpeg could not stream-copy {name}: {tail}")
 
-    return chosen, _chunks()
+    return chosen, _StreamChunks(proc, stdout, err_file, first, chunk_size, name)
+
+
+def _stderr_tail(err_file: IO[bytes], rc: int) -> str:
+    err_file.seek(0)
+    detail = err_file.read().decode("utf-8", errors="replace").strip().splitlines()
+    return " | ".join(detail[-4:]) if detail else f"exit {rc}"
+
+
+class _StreamChunks(Iterator[bytes]):
+    """Chunk iterator over a running ffmpeg subprocess.
+
+    Unlike a plain generator, `close()` cleans up the process and file handles even before the first `next()`, and
+    normal EOF checks ffmpeg's exit status so a mid-stream failure raises `media.MediaError` instead of truncating."""
+
+    def __init__(
+        self,
+        proc: subprocess.Popen[bytes],
+        stdout: IO[bytes],
+        err_file: IO[bytes],
+        first: bytes,
+        chunk_size: int,
+        name: str,
+    ) -> None:
+        self._proc = proc
+        self._stdout = stdout
+        self._err_file = err_file
+        self._first: bytes | None = first
+        self._chunk_size = chunk_size
+        self._name = name
+        self._closed = False
+
+    def __iter__(self) -> _StreamChunks:
+        return self
+
+    def __next__(self) -> bytes:
+        if self._closed:
+            raise StopIteration
+        if self._first is not None:
+            chunk, self._first = self._first, None
+            return chunk
+        chunk = self._stdout.read(self._chunk_size)
+        if chunk:
+            return chunk
+        self._finish()
+        raise StopIteration
+
+    def _finish(self) -> None:
+        self._closed = True
+        try:
+            self._stdout.close()
+            rc = self._proc.wait()
+            if rc:
+                raise media.MediaError(f"ffmpeg could not stream-copy {self._name}: {_stderr_tail(self._err_file, rc)}")
+        finally:
+            self._err_file.close()
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self._stdout.close()
+        finally:
+            try:
+                _stop(self._proc)
+            finally:
+                self._err_file.close()
+
+    def __del__(self) -> None:
+        self.close()
 
 
 def _stop(proc: subprocess.Popen[bytes]) -> None:

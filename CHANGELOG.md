@@ -8,8 +8,20 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 - `render.stream_copy(path, span, *, container=, probe=, chunk_size=)`, `render.stream_container(probe)`, `render.stream_copy_command(path, span, container)` and `StreamContainer` (`MP4`, `MKV`): stream a direct `-c copy` crop of a video span over `pipe:1` with zero re-encoding, preserved A/V sync (`-ss`/`-to` before `-i`, `-avoid_negative_ts make_zero`), automatic fragmented MP4 vs Matroska container selection and clean ffmpeg termination on close.
 - `web.content_disposition(filename)` and `web.stream_download(chunks, *, media_type, filename, cache_control="no-store")`: safe `Content-Disposition: attachment` header and `StreamingResponse` helper for streamed file downloads.
+
+## 0.2.35 (2026-12-01)
+
+## 0.2.34 (2026-12-01)
+
+### Added
+
 - `clients.models.diarize(path, app, model=, **params)` and its shape `Diarization` (`SpeakerTurn`, `Voice`, `VoiceTrack`): strata-models' `diarize` role, who spoke when, with one sound file per voice on `tracks=True`. In `ROLES`, `testing.MODELS_RESULTS` and so `fake_models`.
 - `strata_python.speakers`: `Turn`, `from_diarization`, `voices`, `read_labels` / `write_labels` (Audacity label tracks, `?` for unclear) and `compare(ref, hyp, ignore=)` (diarization error rate with miss, false alarm and confusion, and the speaker mapping), for an app that shows, corrects or scores speaker turns.
+
+### Fixed
+
+- `clients.faces`: `StoredFace` (`width_px`, `height_px`, `iod_px`) and `IndexedImage` (`taken_at`, `capture_type`, `taken_precision`, `taken_source`) new fields are now keyword-only after `raw`, preserving positional constructors that pass `raw`.
+
 ## 0.2.33 (2026-12-01)
 
 ## 0.2.32 (2026-12-01)
