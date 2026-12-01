@@ -343,3 +343,50 @@ def test_validate_identity_fields():
     ]:
         with pytest.raises(ValueError, match=r"invalid|must be|requires"):
             fs.validate_identity_fields(bad)
+
+
+def test_save_embeddings_and_face_judge_and_identity_metrics(server, tmp_path):
+    server.route("POST", "/api/faces/embeddings", {"model": "adaface-ir101", "saved": 2})
+    saved = fs.save_embeddings(
+        "adaface-ir101",
+        [{"face_id": 1, "embedding": [1.0, 0.0], "norm": 21.0}, {"face_id": 2, "embedding": [0.0, 1.0], "norm": 18.5}],
+        settings_hash="h1",
+    )
+    assert saved == 2
+    assert server.requests[0].json() == {
+        "model": "adaface-ir101",
+        "items": [
+            {"face_id": 1, "embedding": [1.0, 0.0], "norm": 21.0},
+            {"face_id": 2, "embedding": [0.0, 1.0], "norm": 18.5},
+        ],
+        "settings_hash": "h1",
+    }
+
+    # face_judge client helper + FaceJudgeAnswer shape
+    img_path = tmp_path / "face.jpg"
+    img_path.write_bytes(b"x")
+    server.route("POST", "/api/jobs/bulk", {"ids": [9]})
+    server.route(
+        "GET",
+        "/api/jobs/9",
+        {"id": 9, "status": "done", "result": {"dim": 2, "items": [{"embedding": [1.0, 0.0], "norm": 24.0}]}},
+    )
+    raw = sm.face_judge([{"path": str(img_path), "kps": [[1, 2], [3, 4]]}], app="eval")
+    ans = sm.FaceJudgeAnswer.from_json(raw)
+    assert (ans.dim, len(ans.items), ans.items[0].embedding, ans.items[0].norm) == (2, 1, [1.0, 0.0], 24.0)
+
+    # D23 untouched-judge identity metrics
+    m = fs.face_identity_metrics(
+        pred=[1.0, 0.0],
+        truth=[0.8, 0.6],
+        refs=[[1.0, 0.0], [0.0, 1.0]],
+        siblings=[[0.6, 0.8]],
+        degraded=[0.0, 1.0],
+    )
+    assert m.id_truth == pytest.approx(0.8)
+    assert m.id_copy == pytest.approx(1.0)
+    assert m.sibling_margin == pytest.approx(0.2)
+    assert m.id_input == pytest.approx(0.6)
+    assert fs.cosine_similarity([0.0, 0.0], [1.0, 0.0]) == 0.0
+    with pytest.raises(ValueError, match="non-empty and equal length"):
+        fs.cosine_similarity([1.0], [1.0, 2.0])

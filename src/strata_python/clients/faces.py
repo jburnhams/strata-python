@@ -67,6 +67,45 @@ def face_geometry(
     return w, h, iod
 
 
+def cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
+    """Cosine similarity in `[-1, 1]` between two equal-length embeddings (0.0 if either has zero norm)."""
+    if len(a) != len(b) or not a:
+        raise ValueError(f"embeddings must be non-empty and equal length (got {len(a)} and {len(b)})")
+    dot = sum(float(x) * float(y) for x, y in zip(a, b, strict=True))
+    na = math.sqrt(sum(float(x) * float(x) for x in a))
+    nb = math.sqrt(sum(float(y) * float(y) for y in b))
+    return dot / (na * nb) if na > 0.0 and nb > 0.0 else 0.0
+
+
+@dataclass(frozen=True)
+class FaceIdentityMetrics:
+    """Untouched-judge face reconstruction metrics (visual-research D23):
+    `id_truth` (similarity to held-out sharp truth), `id_copy` (max similarity to conditioning references, copy-paste
+    check), `sibling_margin` (`id_truth` minus max similarity to same-sex relatives), and `id_input` (degraded input
+    similarity to truth, the floor)."""
+
+    id_truth: float
+    id_copy: float | None = None
+    sibling_margin: float | None = None
+    id_input: float | None = None
+
+
+def face_identity_metrics(
+    pred: Sequence[float],
+    truth: Sequence[float],
+    *,
+    refs: Sequence[Sequence[float]] = (),
+    siblings: Sequence[Sequence[float]] = (),
+    degraded: Sequence[float] | None = None,
+) -> FaceIdentityMetrics:
+    """Compute D23 untouched-judge identity metrics from embeddings produced by the same judge model."""
+    id_truth = cosine_similarity(pred, truth)
+    id_copy = max(cosine_similarity(pred, r) for r in refs) if refs else None
+    sibling_margin = (id_truth - max(cosine_similarity(pred, s) for s in siblings)) if siblings else None
+    id_input = cosine_similarity(degraded, truth) if degraded is not None else None
+    return FaceIdentityMetrics(id_truth=id_truth, id_copy=id_copy, sibling_margin=sibling_margin, id_input=id_input)
+
+
 def validate_partial_date(value: str, precision: str | None = None) -> tuple[str, str]:
     """Validate an ISO partial date (`YYYY`, `YYYY-MM`, or `YYYY-MM-DD`) and its precision (`day`, `month`, `year`, or
     `circa`). Returns `(normalised_date, precision)` or raises ValueError."""
@@ -443,6 +482,23 @@ def find_image(app: str, ref: str) -> IndexedImage | None:
     """The picture `app` indexed as `ref`, or None."""
     items = _list(models.request("GET", "/api/faces/images" + _q(app=app, ref=ref)).get("items"))
     return IndexedImage.from_json(items[0]) if items else None
+
+
+def save_embeddings(
+    model: str,
+    items: Sequence[Mapping[str, Any]],
+    *,
+    settings_hash: str | None = None,
+    timeout: float = 120,
+) -> int:
+    """Upsert embeddings (and optional quality `norm`) for existing faces under `model` (`POST /api/faces/embeddings`).
+    Each item is `{face_id, embedding, norm?}`. Returns the number of saved embeddings."""
+    body: Json = {
+        "model": model,
+        "items": [dict(it) for it in items],
+        "settings_hash": settings_hash,
+    }
+    return int(models.request("POST", "/api/faces/embeddings", body, timeout=timeout)["saved"])
 
 
 def search(

@@ -331,6 +331,10 @@ MODELS_RESULTS: dict[str, Json] = {
         "tracks": [{"speaker": "S1", "path": "/out/tape-S1.flac"}, {"speaker": "S2", "path": "/out/tape-S2.flac"}],
         "engine": "pyannote.audio 4.0.1", "device": "cuda", "seconds": 1.4, "model": "pyannote/speaker-diarization-community-1",
     },
+    "face-judge": {
+        "dim": 4,
+        "items": [{"embedding": [1.0, 0.0, 0.0, 0.0], "norm": 22.5}],
+    },
 }  # fmt: skip
 """One reply per role in the service's own shapes (taken from its runtimes), so `Shape.from_json` reads each one."""
 for _role in ("transcribe-fast",):
@@ -618,6 +622,7 @@ class FakeFaceStore:
 
         self.images: dict[int, Json] = {}
         self.identities: dict[int, Json] = {}
+        self.embeddings: dict[tuple[int, str], Json] = {}
         # face id -> its newest decision not undone (person, status, batch), as the real store reads it
         self.decisions: dict[int, tuple[int | None, str, int]] = {}
         self.batches: dict[int, list[int]] = {}  # batch not undone -> the face ids it decided
@@ -688,6 +693,23 @@ class FakeFaceStore:
             if self._face(face_id) is None:
                 raise missing("face")
             return Response(_PNG, media_type="image/png")
+
+        @app.post("/api/faces/embeddings")
+        def save_embeddings(body: Json) -> Json:  # pyright: ignore[reportUnusedFunction]
+            model = str(body.get("model") or "")
+            if not model:
+                raise HTTPException(400, "model is required")
+            items = cast("list[Json]", body.get("items") or [])
+            for it in items:
+                fid = int(it["face_id"])
+                if self._face(fid) is None:
+                    raise missing("face")
+                self.embeddings[(fid, model)] = {
+                    "embedding": [float(x) for x in cast("list[Any]", it["embedding"])],
+                    "norm": None if it.get("norm") is None else float(it["norm"]),
+                    "settings_hash": body.get("settings_hash"),
+                }
+            return {"model": model, "saved": len(items)}
 
         @app.post("/api/faces/assign")
         def assign(body: Json) -> Json:  # pyright: ignore[reportUnusedFunction]

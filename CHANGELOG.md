@@ -10,6 +10,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 - `render.stream_copy(path, span, *, container=, probe=, chunk_size=)`, `render.stream_container(probe)`, `render.stream_copy_command(path, span, container)` and `StreamContainer` (`MP4`, `MKV`): stream a direct `-c copy` crop of a video span over `pipe:1` with zero re-encoding, preserved A/V sync (`-ss`/`-to` before `-i`, `-avoid_negative_ts make_zero`), automatic fragmented MP4 vs Matroska container selection and clean ffmpeg termination on close.
 - `web.content_disposition(filename)` and `web.stream_download(chunks, *, media_type, filename, cache_control="no-store")`: safe `Content-Disposition: attachment` header and `StreamingResponse` helper for streamed file downloads.
+- `clients.models.face_judge(items, app, ...)` and shapes `FaceJudgeAnswer`, `FaceJudgeItem` (role `face-judge` in `ROLES` and `testing.MODELS_RESULTS`): untouched judge face embeddings and pre-normalisation quality norms.
+- `clients.faces.save_embeddings(model, items, ...)` (`POST /api/faces/embeddings`, also in `FakeFaceStore`) and pure D23 identity metrics (`cosine_similarity`, `FaceIdentityMetrics`, `face_identity_metrics`).
 
 ## 0.2.35 (2026-12-01)
 
