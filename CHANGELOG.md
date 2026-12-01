@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `clients.faces.AGE_BANDS`, `AGE_SOURCES`, `age_at(birth_date, taken_at)`, `age_band(years)` and `set_face_ages(items, app=)` (`POST /api/faces/ages`, also in `FakeFaceStore`): shared chronological age-band math and append-only face age assertion client.
+
 ## 0.2.38 (2026-12-01)
 
 ### Added

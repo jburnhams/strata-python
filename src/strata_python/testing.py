@@ -641,6 +641,7 @@ class FakeFaceStore:
         self.images: dict[int, Json] = {}
         self.identities: dict[int, Json] = {}
         self.embeddings: dict[tuple[int, str], Json] = {}
+        self.ages: dict[int, list[Json]] = {}
         # face id -> its newest decision not undone (person, status, batch), as the real store reads it
         self.decisions: dict[int, tuple[int | None, str, int]] = {}
         self.batches: dict[int, list[int]] = {}  # batch not undone -> the face ids it decided
@@ -728,6 +729,34 @@ class FakeFaceStore:
                     "settings_hash": body.get("settings_hash"),
                 }
             return {"model": model, "saved": len(items)}
+
+        @app.post("/api/faces/ages")
+        def save_ages(body: Json) -> Json:  # pyright: ignore[reportUnusedFunction]
+            items = cast("list[Json]", body.get("items") or [])
+            app_name = str(body.get("app") or "")
+            for it in items:
+                fid = int(it["face_id"])
+                if self._face(fid) is None:
+                    raise missing("face")
+                source = str(it.get("source") or "human")
+                if source not in ("human", "model"):
+                    raise HTTPException(400, f"unknown age source {source!r}")
+                age_val = it.get("age_years")
+                if age_val is not None and not (0.0 <= float(age_val) <= 120.0):
+                    raise HTTPException(400, "age_years must be in [0, 120]")
+                self.ages.setdefault(fid, []).append(
+                    {
+                        "age_years": None if age_val is None else float(age_val),
+                        "age_min": None if it.get("age_min") is None else float(it["age_min"]),
+                        "age_max": None if it.get("age_max") is None else float(it["age_max"]),
+                        "source": source,
+                        "model": it.get("model"),
+                        "confidence": None if it.get("confidence") is None else float(it["confidence"]),
+                        "app": app_name,
+                        "note": it.get("note"),
+                    }
+                )
+            return {"saved": len(items)}
 
         @app.post("/api/faces/assign")
         def assign(body: Json) -> Json:  # pyright: ignore[reportUnusedFunction]
