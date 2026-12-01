@@ -36,6 +36,7 @@ import os
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import warnings
 from collections.abc import Generator, Mapping, Sequence
@@ -111,6 +112,102 @@ def request(
     """One call to any of the service's endpoints (`clients.faces` uses it for the face store), with this module's
     errors: `Unavailable` when it is down, `JobFailed` for a 400, 404 or 422 with the service's `detail`."""
     return _call(method, path, body, timeout, headers=headers, base_url=base_url)
+
+
+def put_eval_dataset(
+    name: str,
+    items: Sequence[Mapping[str, Any]],
+    *,
+    description: str = "",
+    base_url: str | None = None,
+    timeout: float = POLL_S + 15,
+) -> Json:
+    """Upsert a versioned eval dataset in `strata-models` (`PUT /api/evals/datasets/{name}`)."""
+    quoted = urllib.parse.quote(name, safe="")
+    return _call(
+        "PUT",
+        f"/api/evals/datasets/{quoted}",
+        {"description": description, "items": [dict(it) for it in items]},
+        timeout=timeout,
+        base_url=base_url,
+    )
+
+
+def put_eval_spec(
+    name: str,
+    spec: Mapping[str, Any],
+    *,
+    base_url: str | None = None,
+    timeout: float = POLL_S + 15,
+) -> Json:
+    """Create or update an eval experiment spec in `strata-models` (`PUT /api/evals/{name}/spec`)."""
+    quoted = urllib.parse.quote(name, safe="")
+    return _call("PUT", f"/api/evals/{quoted}/spec", dict(spec), timeout=timeout, base_url=base_url)
+
+
+def put_eval_outputs(
+    name: str,
+    candidate: str,
+    records: Sequence[Mapping[str, Any]],
+    *,
+    base_url: str | None = None,
+    timeout: float = POLL_S + 15,
+) -> Json:
+    """Upsert externally computed candidate outputs (`PUT /api/evals/{name}/outputs/{candidate}`)."""
+    q_name = urllib.parse.quote(name, safe="")
+    q_cand = urllib.parse.quote(candidate, safe="")
+    return _call(
+        "PUT",
+        f"/api/evals/{q_name}/outputs/{q_cand}",
+        {"records": [dict(r) for r in records]},
+        timeout=timeout,
+        base_url=base_url,
+    )
+
+
+def run_eval(
+    name: str,
+    *,
+    candidate: str | None = None,
+    limit: int | None = None,
+    base_url: str | None = None,
+    timeout: float = POLL_S + 15,
+) -> Json:
+    """Start or resume an eval run on `strata-models` (`POST /api/evals/{name}/run`)."""
+    q_name = urllib.parse.quote(name, safe="")
+    params: dict[str, str] = {}
+    if candidate is not None:
+        params["candidate"] = candidate
+    if limit is not None:
+        params["limit"] = str(limit)
+    qs = f"?{urllib.parse.urlencode(params)}" if params else ""
+    return _call("POST", f"/api/evals/{q_name}/run{qs}", timeout=timeout, base_url=base_url)
+
+
+def get_eval(name: str, *, base_url: str | None = None, timeout: float = POLL_S + 15) -> Json:
+    """Fetch the paired statistical analysis for an eval (`GET /api/evals/{name}`)."""
+    quoted = urllib.parse.quote(name, safe="")
+    return _call("GET", f"/api/evals/{quoted}", timeout=timeout, base_url=base_url)
+
+
+def get_eval_report(name: str, *, base_url: str | None = None, timeout: float = POLL_S + 15) -> str:
+    """Fetch the Markdown write-up for an eval (`GET /api/evals/{name}/report`)."""
+    target = url() if base_url is None else base_url.rstrip("/")
+    quoted = urllib.parse.quote(name, safe="")
+    req = urllib.request.Request(f"{target}/api/evals/{quoted}/report", method="GET")  # noqa: S310
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310
+            return cast("bytes", r.read()).decode("utf8")
+    except urllib.error.HTTPError as e:
+        try:
+            d = cast("Json", json.load(e))
+        except ValueError:
+            d = {}
+        if e.code in (400, 404, 422):
+            raise JobFailed(str(d.get("detail") or e), d.get("job")) from None
+        raise Unavailable(f"strata-models answered {e.code}: {d.get('detail') or e.reason}") from None
+    except (urllib.error.URLError, OSError) as e:
+        raise Unavailable(f"strata-models is not reachable at {target}: {e}") from None
 
 
 def available(timeout: float = 2.0) -> bool:
