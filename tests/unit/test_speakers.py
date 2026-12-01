@@ -14,6 +14,11 @@ def test_turns_come_from_a_diarize_answer_typed_or_not():
     assert S.from_diarization(raw) == S.from_diarization(sm.Diarization.from_json(raw))
     assert S.from_diarization(raw)[:2] == [T(0.5, 2.0, "S1"), T(1.8, 4.0, "S2")]
     assert S.from_diarization({}) == []
+    # a typed answer is read by its turns, so one built (or corrected) by hand keeps them
+    built = sm.Diarization(
+        turns=[sm.SpeakerTurn(0, 2, "S1")], voices=[], speech_s=2, overlap_s=0, duration=2, clip=None
+    )
+    assert S.from_diarization(built) == [T(0.0, 2.0, "S1")]
 
 
 def test_tidy_orders_rounds_and_drops_empty_turns():

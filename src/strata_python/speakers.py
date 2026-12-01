@@ -93,9 +93,12 @@ def tidy(turns: Iterable[Turn], ndigits: int = 3) -> list[Turn]:
 
 
 def from_diarization(answer: Any) -> list[Turn]:
-    """The turns of a `diarize` answer: the service's JSON, or `clients.models.Diarization`."""
-    raw = cast("Mapping[str, Any]", getattr(answer, "raw", answer))
-    items = cast("Sequence[Mapping[str, Any]]", raw.get("turns") or [])
+    """The turns of a `diarize` answer: the service's JSON, or `clients.models.Diarization` (its typed `turns`, which a
+    caller may have built or changed, not the JSON it was read from)."""
+    if not isinstance(answer, Mapping):
+        typed = cast("Iterable[Any]", answer.turns)
+        return tidy(Turn(float(t.start), float(t.end), str(t.speaker)) for t in typed)
+    items = cast("Sequence[Mapping[str, Any]]", cast("Mapping[str, Any]", answer).get("turns") or [])
     return tidy(Turn(float(t["start"]), float(t["end"]), str(t["speaker"])) for t in items)
 
 

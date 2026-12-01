@@ -11,6 +11,7 @@ Asked for: a video page in strata-reels to judge and correct who speaks on a tap
 - `src/strata_python/testing.py`: a `diarize` reply in `MODELS_RESULTS`.
 - `tests/unit/test_speakers.py` **new**, `tests/unit/test_clients_models.py`.
 - `README.md`, `CHANGELOG.md`.
+- `src/strata_python/speakers.py`: `from_diarization` reads a typed `Diarization` by its `turns`, not its `raw` JSON (Codex review on #106: one built or corrected by hand lost its turns); `tests/unit/test_speakers.py`.
 
 ## 2026-11-30
 
