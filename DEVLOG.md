@@ -4,6 +4,12 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-01
 
+**`clients.faces`: chronological age helpers (`age_at`, `age_band`, `AGE_BANDS`) and `set_face_ages` (branch `face-ages-client`)**
+Shared chronological age-band math (matching `visual-research` F7 bands `0-5`, `6-12`, `13-19`, `20-39`, `40-59`, `60+`) and append-only face age assertion client (`POST /api/faces/ages`) for `strata-models`, `strata-reels`, and `face-age` evals.
+- `src/strata_python/clients/faces.py`: `AGE_BANDS`, `AGE_SOURCES`, `age_at()`, `age_band()`, `set_face_ages()`.
+- `src/strata_python/testing.py`: `POST /api/faces/ages` on `FakeFaceStore`.
+- `tests/unit/test_clients_faces.py`, `tests/unit/test_testing.py`, `CHANGELOG.md`.
+
 **`clients.models.face_restore_blind`, `face_restore_ref` and `clients.faces.select_references` (branch `face-restore-clients`)**
 Milestones 4–5 of longitudinal face composition add blind face restoration (`face-restore-blind`), reference-guided face restoration (`face-restore-ref`), and consent-checked reference selection (`POST /api/identities/{id}/references`). Defining the client helpers, typed result shapes, and `FakeFaceStore` / `MODELS_RESULTS` fixtures here keeps `strata-models`, `strata-reels`, and eval scripts on one shared contract.
 - `src/strata_python/clients/models.py`: `"face-restore-blind"` and `"face-restore-ref"` in `ROLES`, `face_restore_blind()`, `face_restore_ref()`, `FaceRestoreAnswer`.

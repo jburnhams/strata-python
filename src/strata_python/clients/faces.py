@@ -50,8 +50,49 @@ DATE_PRECISIONS: tuple[str, ...] = ("second", "day", "month", "year", "circa")
 PARTIAL_DATE_PRECISIONS: tuple[str, ...] = ("day", "month", "year", "circa")
 DATE_SOURCES: tuple[str, ...] = ("exif", "human", "inferred")
 RELATIONS: tuple[str, ...] = ("sibling", "twin", "parent", "child")
+AGE_SOURCES: tuple[str, ...] = ("human", "model")
+AGE_BANDS: tuple[tuple[str, float, float], ...] = (
+    ("0-5", 0.0, 6.0),
+    ("6-12", 6.0, 13.0),
+    ("13-19", 13.0, 20.0),
+    ("20-39", 20.0, 40.0),
+    ("40-59", 40.0, 60.0),
+    ("60+", 60.0, 200.0),
+)
 
 _PARTIAL_DATE_RE = re.compile(r"^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$")
+
+
+def age_at(birth_date: str | None, taken_at: float | None) -> float | None:
+    """Chronological age in years from a partial ISO `birth_date` (`YYYY`, `YYYY-MM`, or `YYYY-MM-DD`) and a Unix
+    timestamp `taken_at`. Uses mid-year (Jul 1) for year-only and mid-month (15th) for month-only dates. Returns
+    `None` if either is missing/unparseable or if `taken_at` precedes birth by more than one year."""
+    if not birth_date or taken_at is None:
+        return None
+    m = _PARTIAL_DATE_RE.match(birth_date.strip())
+    if not m:
+        return None
+    year = int(m.group(1))
+    month = int(m.group(2)) if m.group(2) else 7
+    day = int(m.group(3)) if m.group(3) else (15 if m.group(2) else 1)
+    try:
+        birth_dt = datetime.datetime(year, month, day, tzinfo=datetime.UTC)
+    except ValueError:
+        return None
+    years = (float(taken_at) - birth_dt.timestamp()) / (365.25 * 86400.0)
+    if years < -1.0:
+        return None
+    return round(max(0.0, years), 2)
+
+
+def age_band(years: float | None) -> str | None:
+    """Map chronological `years` into the standard F7 age band (`0-5`, `6-12`, `13-19`, `20-39`, `40-59`, `60+`)."""
+    if years is None or years < 0.0:
+        return None
+    for label, lo, hi in AGE_BANDS:
+        if lo <= years < hi:
+            return label
+    return AGE_BANDS[-1][0]
 
 
 def face_geometry(
@@ -808,3 +849,16 @@ def select_references(
     return ReferenceBundle.from_json(
         models.request("POST", f"/api/identities/{int(identity_id)}/references", body, timeout=timeout)
     )
+
+
+def set_face_ages(
+    items: Sequence[Mapping[str, Any]],
+    *,
+    app: str,
+    timeout: float = 60,
+) -> int:
+    """Record append-only age assertions or model guesses on existing faces (`POST /api/faces/ages`).
+    Each item is `{face_id, age_years, age_min?, age_max?, source?: 'human'|'model', model?, confidence?, note?}`.
+    Human confirmations take precedence over model guesses. Returns the number of saved assertions."""
+    body: Json = {"app": app, "items": [dict(it) for it in items]}
+    return int(models.request("POST", "/api/faces/ages", body, timeout=timeout)["saved"])
