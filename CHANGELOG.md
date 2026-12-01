@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 0.2.36 (2026-12-01)
+
 ### Added
 
 - `render.stream_copy(path, span, *, container=, probe=, chunk_size=)`, `render.stream_container(probe)`, `render.stream_copy_command(path, span, container)` and `StreamContainer` (`MP4`, `MKV`): stream a direct `-c copy` crop of a video span over `pipe:1` with zero re-encoding, preserved A/V sync (`-ss`/`-to` before `-i`, `-avoid_negative_ts make_zero`), automatic fragmented MP4 vs Matroska container selection and clean ffmpeg termination on close.
