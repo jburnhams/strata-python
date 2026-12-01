@@ -526,9 +526,15 @@ def test_age_at_age_band_and_set_face_ages(server):
     assert fs.age_at("2019-06-15", t_2024) == pytest.approx(5.0, abs=0.05)
     assert fs.age_at("2019-06", t_2024) == pytest.approx(5.0, abs=0.05)
     assert fs.age_at("2019", t_2024) == pytest.approx(4.96, abs=0.06)
-    # Two days before 6th birthday stays strictly < 6.0 -> age band "0-5"
-    t_before_6 = datetime.datetime(2024, 6, 13, tzinfo=datetime.UTC).timestamp()
-    assert fs.age_band(fs.age_at("2018-06-15", t_before_6)) == "0-5"
+    # Exact calendar-anniversary transitions (including leap-year spans & leap-day births)
+    t_bday_6 = datetime.datetime(2030, 6, 15, tzinfo=datetime.UTC).timestamp()
+    assert fs.age_at("2024-06-15", t_bday_6) == 6.0
+    assert fs.age_band(fs.age_at("2024-06-15", t_bday_6)) == "6-12"
+    t_day_before_6 = datetime.datetime(2024, 6, 14, 12, 0, tzinfo=datetime.UTC).timestamp()
+    assert fs.age_at("2018-06-15", t_day_before_6) < 6.0
+    assert fs.age_band(fs.age_at("2018-06-15", t_day_before_6)) == "0-5"
+    t_leap_1 = datetime.datetime(2021, 2, 28, tzinfo=datetime.UTC).timestamp()
+    assert fs.age_at("2020-02-29", t_leap_1) == 1.0
     assert fs.age_at("2030-01-01", t_2024) is None
     assert fs.age_at(None, t_2024) is None
     assert fs.age_at("2019-06-15", None) is None

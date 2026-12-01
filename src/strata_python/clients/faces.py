@@ -23,6 +23,7 @@ search); `tags` narrows to pictures with any of those tags."""
 
 from __future__ import annotations
 
+import calendar
 import datetime
 import math
 import re
@@ -63,10 +64,15 @@ AGE_BANDS: tuple[tuple[str, float, float], ...] = (
 _PARTIAL_DATE_RE = re.compile(r"^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$")
 
 
+def _anniversary(year: int, month: int, day: int) -> datetime.datetime:
+    return datetime.datetime(year, month, min(day, calendar.monthrange(year, month)[1]), tzinfo=datetime.UTC)
+
+
 def age_at(birth_date: str | None, taken_at: float | None) -> float | None:
     """Chronological age in years from a partial ISO `birth_date` (`YYYY`, `YYYY-MM`, or `YYYY-MM-DD`) and a Unix
-    timestamp `taken_at`. Uses mid-year (Jul 1) for year-only and mid-month (15th) for month-only dates. Returns
-    `None` if either is missing/unparseable or if `taken_at` precedes birth by more than one year."""
+    timestamp `taken_at`, computed from completed calendar anniversaries plus the fractional remainder between
+    anniversaries. Uses mid-year (Jul 1) for year-only and mid-month (15th) for month-only dates. Returns `None` if
+    either is missing/unparseable or if `taken_at` precedes birth by more than one calendar year."""
     if not birth_date or taken_at is None:
         return None
     m = _PARTIAL_DATE_RE.match(birth_date.strip())
@@ -77,12 +83,21 @@ def age_at(birth_date: str | None, taken_at: float | None) -> float | None:
     day = int(m.group(3)) if m.group(3) else (15 if m.group(2) else 1)
     try:
         birth_dt = datetime.datetime(year, month, day, tzinfo=datetime.UTC)
-    except ValueError:
+        taken_dt = datetime.datetime.fromtimestamp(float(taken_at), tz=datetime.UTC)
+    except (ValueError, OSError, OverflowError):
         return None
-    years = (float(taken_at) - birth_dt.timestamp()) / (365.25 * 86400.0)
-    if years < -1.0:
-        return None
-    return max(0.0, years)
+    if taken_dt < birth_dt:
+        if taken_dt < _anniversary(year - 1, month, day):
+            return None
+        return 0.0
+    completed = taken_dt.year - year
+    prev_anniv = _anniversary(year + completed, month, day)
+    if taken_dt < prev_anniv:
+        completed -= 1
+        prev_anniv = _anniversary(year + completed, month, day)
+    next_anniv = _anniversary(year + completed + 1, month, day)
+    frac = (taken_dt - prev_anniv).total_seconds() / (next_anniv - prev_anniv).total_seconds()
+    return completed + frac
 
 
 def age_band(years: float | None) -> str | None:
