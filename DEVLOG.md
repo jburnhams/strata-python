@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-01
+
+**`clients.faces`: capture metadata, face geometry and identity profile validation (branch `face-metadata`)**
+Milestone 1 of longitudinal face composition across `strata-models` and `strata-reels` needs typed capture metadata on indexed pictures, native face pixel size / inter-ocular distance on stored faces, and shared validation for partial birth dates, relatives and compose consent on identities.
+- `src/strata_python/clients/faces.py`: `CAPTURE_TYPES`, `DATE_PRECISIONS`, `PARTIAL_DATE_PRECISIONS`, `DATE_SOURCES`, `RELATIONS`, `face_geometry()`, `validate_partial_date()`, `validate_identity_fields()`; `width_px`/`height_px`/`iod_px` on `StoredFace`; `taken_at`/`capture_type`/`taken_precision`/`taken_source` on `IndexedImage` and `index()`.
+- `src/strata_python/testing.py`: `FakeFaceStore` stores capture metadata and returns computed `width_px`, `height_px`, `iod_px` on faces.
+- `tests/unit/test_clients_faces.py`, `CHANGELOG.md`.
+
 ## 2026-11-30
 
 **`files.BlobStore`: one content-addressed folder (branch `claude/blob-store`)**

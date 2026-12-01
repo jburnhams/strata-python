@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `clients.faces`: capture metadata (`capture_type`, `taken_precision`, `taken_source`) on `index()` and `IndexedImage`; native face geometry (`width_px`, `height_px`, `iod_px`, `face_geometry()`) on `StoredFace`; shared constants (`CAPTURE_TYPES`, `DATE_PRECISIONS`, `PARTIAL_DATE_PRECISIONS`, `DATE_SOURCES`, `RELATIONS`) and validators (`validate_partial_date()`, `validate_identity_fields()`) for identity birth dates, relatives and consent. `FakeFaceStore` stores capture metadata and computes face geometry.
+
 ## 0.2.31 (2026-11-30)
 
 ### Added

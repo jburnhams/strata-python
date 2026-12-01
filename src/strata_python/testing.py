@@ -641,9 +641,14 @@ class FakeFaceStore:
                 faces.append({"id": self._faces, "box": [float(x) for x in cast("list[Any]", f["bbox"])], "det_score": f.get("det_score"),
                               "kps": f.get("kps") or [], "pose": f.get("pose") or [], "embedding": f.get("embedding")})  # fmt: skip
             n = len(self.images) + 1
-            img: Json = {"id": n, "app": app_name, "ref": ref, "path": body.get("path"), "url": body.get("url"),
-                   "tags": [app_name, *[str(t) for t in cast("list[Any]", body.get("tags") or []) if t != app_name]],
-                   "width": int(body.get("width") or 0), "height": int(body.get("height") or 0), "faces": faces}  # fmt: skip
+            img: Json = {
+                "id": n, "app": app_name, "ref": ref, "path": body.get("path"), "url": body.get("url"),
+                "tags": [app_name, *[str(t) for t in cast("list[Any]", body.get("tags") or []) if t != app_name]],
+                "width": int(body.get("width") or 0), "height": int(body.get("height") or 0),
+                "taken_at": body.get("taken_at"), "capture_type": body.get("capture_type"),
+                "taken_precision": body.get("taken_precision"), "taken_source": body.get("taken_source"),
+                "faces": faces,
+            }  # fmt: skip
             for f in faces:
                 f["image_id"] = n
             self.images[n] = img
@@ -778,10 +783,16 @@ class FakeFaceStore:
         return next((f for i in self.images.values() for f in i["faces"] if f["id"] == face_id), None)
 
     def _image(self, img: Json) -> Json:
+        from strata_python.clients.faces import face_geometry
+
         faces: list[Json] = []
         for f in cast("list[Json]", img["faces"]):
             who, status, _ = self.decisions.get(int(f["id"]), (None, None, 0))
-            faces.append({k: v for k, v in f.items() if k != "embedding"} | {"identity_id": who, "status": status})
+            w, h, iod = face_geometry(cast("list[float]", f["box"]), cast("list[list[float]]", f.get("kps") or []))
+            faces.append(
+                {k: v for k, v in f.items() if k != "embedding"}
+                | {"identity_id": who, "status": status, "width_px": w, "height_px": h, "iod_px": iod}
+            )
         return {**img, "faces": faces}
 
     def _person(self, p: Json) -> Json:

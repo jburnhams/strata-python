@@ -235,3 +235,102 @@ def test_index_sends_the_pictures_size_with_faces_found_already(server):
         "buffalo_l",
         [{"bbox": [1, 2, 3, 4]}],
     )
+
+
+def test_index_sends_capture_metadata_and_reads_geometry(server):
+    face_with_eyes = dict(FACE, kps=[[10.0, 20.0], [30.0, 20.0], [20.0, 30.0], [12.0, 40.0], [28.0, 40.0]])
+    img_payload = dict(
+        IMAGE,
+        taken_at=100.0,
+        capture_type="scan_print",
+        taken_precision="year",
+        taken_source="human",
+        faces=[face_with_eyes],
+    )
+    server.route("POST", "/api/faces/images", img_payload)
+    img = fs.index(
+        "myapp",
+        "p:3",
+        "/data/p.jpg",
+        taken_at=100.0,
+        capture_type="scan_print",
+        taken_precision="year",
+        taken_source="human",
+    )
+    body = server.requests[0].json()
+    assert (body["capture_type"], body["taken_precision"], body["taken_source"]) == ("scan_print", "year", "human")
+    assert (img.taken_at, img.capture_type, img.taken_precision, img.taken_source) == (
+        100.0,
+        "scan_print",
+        "year",
+        "human",
+    )
+    f = img.faces[0]
+    assert (f.width_px, f.height_px, f.iod_px) == (40.0, 50.0, 20.0)
+
+
+def test_face_geometry_handles_missing_eyes():
+    assert fs.face_geometry([10, 20, 50, 70]) == (40.0, 50.0, None)
+    assert fs.face_geometry([10, 20, 50, 70], [[0, 0], [3, 4]]) == (40.0, 50.0, 5.0)
+    assert fs.face_geometry([50, 70, 10, 20], [[1, 2]]) == (0.0, 0.0, None)
+
+
+def test_validate_partial_date():
+    assert fs.validate_partial_date("1985") == ("1985", "year")
+    assert fs.validate_partial_date("1985-06") == ("1985-06", "month")
+    assert fs.validate_partial_date("1985-06-15") == ("1985-06-15", "day")
+    assert fs.validate_partial_date("1985", "circa") == ("1985", "circa")
+    assert fs.validate_partial_date("1985-06", "circa") == ("1985-06", "circa")
+    assert fs.validate_partial_date("2000-02-29", "day") == ("2000-02-29", "day")
+    for bad_val, bad_prec in [
+        ("1985-13", None),
+        ("1985-02-29", None),
+        ("0000", None),
+        ("85", None),
+        ("1985", "month"),
+        ("1985-06", "day"),
+        ("1985", "second"),
+    ]:
+        with pytest.raises(ValueError, match=r"invalid|out of range|does not match"):
+            fs.validate_partial_date(bad_val, bad_prec)
+
+
+def test_validate_identity_fields():
+    cleaned = fs.validate_identity_fields(
+        {
+            "birth_date": "1985-06",
+            "birth_source": "human",
+            "relatives": [
+                {"identity_id": 2, "relation": "sibling"},
+                {"identity_id": 2, "relation": "sibling"},
+                {"identity_id": 3, "relation": "parent"},
+            ],
+            "consent": {"allow_compose": True},
+            "custom": "kept",
+        }
+    )
+    assert cleaned == {
+        "birth_date": "1985-06",
+        "birth_precision": "month",
+        "birth_source": "human",
+        "relatives": [{"identity_id": 2, "relation": "sibling"}, {"identity_id": 3, "relation": "parent"}],
+        "consent": {"allow_compose": True},
+        "custom": "kept",
+    }
+    # Clearing birth_date removes both keys; None clears optional fields.
+    assert fs.validate_identity_fields({"birth_date": "", "birth_source": "", "relatives": None, "consent": None}) == {}
+    for bad in [
+        {"birth_precision": "year"},
+        {"birth_date": 1985},
+        {"birth_date": "1985", "birth_precision": 1},
+        {"birth_source": "guess"},
+        {"relatives": "bad"},
+        {"relatives": ["bad"]},
+        {"relatives": [{"identity_id": 0, "relation": "sibling"}]},
+        {"relatives": [{"identity_id": True, "relation": "sibling"}]},
+        {"relatives": [{"identity_id": 2, "relation": "cousin"}]},
+        {"consent": "yes"},
+        {"consent": {"allow_compose": "yes"}},
+    ]:
+        with pytest.raises(ValueError, match=r"invalid|must be|requires"):
+            fs.validate_identity_fields(bad)

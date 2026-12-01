@@ -23,6 +23,9 @@ search); `tags` narrows to pictures with any of those tags."""
 
 from __future__ import annotations
 
+import datetime
+import math
+import re
 import urllib.parse
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -33,6 +36,133 @@ from strata_python.clients import models
 Json = dict[str, Any]
 Status = Literal["confirmed", "rejected", "suggested"]
 Box = tuple[float, float, float, float]
+
+CAPTURE_TYPES: tuple[str, ...] = (
+    "born_digital",
+    "scan_print",
+    "scan_negative",
+    "rephotographed",
+    "video_frame",
+    "derivative",
+    "generated",
+)
+DATE_PRECISIONS: tuple[str, ...] = ("second", "day", "month", "year", "circa")
+PARTIAL_DATE_PRECISIONS: tuple[str, ...] = ("day", "month", "year", "circa")
+DATE_SOURCES: tuple[str, ...] = ("exif", "human", "inferred")
+RELATIONS: tuple[str, ...] = ("sibling", "twin", "parent", "child")
+
+_PARTIAL_DATE_RE = re.compile(r"^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$")
+
+
+def face_geometry(
+    box: Sequence[float], kps: Sequence[Sequence[float]] | None = None
+) -> tuple[float, float, float | None]:
+    """Native pixel size `(width_px, height_px, iod_px)` from an upright bounding box and 5-point landmarks (`kps[0]`
+    and `kps[1]` are the eyes; `iod_px` is None when fewer than two 2D landmarks are present)."""
+    w = max(0.0, float(box[2]) - float(box[0])) if len(box) >= 4 else 0.0
+    h = max(0.0, float(box[3]) - float(box[1])) if len(box) >= 4 else 0.0
+    iod: float | None = None
+    if kps and len(kps) >= 2 and len(kps[0]) >= 2 and len(kps[1]) >= 2:
+        iod = math.hypot(float(kps[1][0]) - float(kps[0][0]), float(kps[1][1]) - float(kps[0][1]))
+    return w, h, iod
+
+
+def validate_partial_date(value: str, precision: str | None = None) -> tuple[str, str]:
+    """Validate an ISO partial date (`YYYY`, `YYYY-MM`, or `YYYY-MM-DD`) and its precision (`day`, `month`, `year`, or
+    `circa`). Returns `(normalised_date, precision)` or raises ValueError."""
+    raw = value.strip()
+    m = _PARTIAL_DATE_RE.match(raw)
+    if not m:
+        raise ValueError(f"invalid partial date {value!r}: expected YYYY, YYYY-MM or YYYY-MM-DD")
+    y_s, mo_s, d_s = m.groups()
+    y = int(y_s)
+    if not (1 <= y <= 9999):
+        raise ValueError(f"year out of range in {value!r}")
+    if mo_s is not None:
+        mo = int(mo_s)
+        if not (1 <= mo <= 12):
+            raise ValueError(f"month out of range in {value!r}")
+        if d_s is not None:
+            datetime.date(y, mo, int(d_s))  # validates day for the month and leap years
+            inferred = "day"
+        else:
+            inferred = "month"
+    else:
+        inferred = "year"
+    if precision is None or precision == "":
+        return raw, inferred
+    if precision not in PARTIAL_DATE_PRECISIONS:
+        raise ValueError(f"invalid date precision {precision!r}: expected one of {PARTIAL_DATE_PRECISIONS}")
+    if precision != "circa" and precision != inferred:
+        raise ValueError(f"date {raw!r} has {inferred} format, which does not match precision {precision!r}")
+    return raw, precision
+
+
+def validate_identity_fields(fields: Mapping[str, Any]) -> Json:
+    """Validate the shared profile keys in an identity's `fields` (`birth_date`, `birth_precision`, `birth_source`,
+    `relatives`, `consent`), leaving any other keys untouched. Returns a cleaned copy."""
+    out: Json = dict(fields)
+    raw_birth = out.get("birth_date")
+    raw_prec = out.get("birth_precision")
+    if raw_birth is None or raw_birth == "":
+        if raw_prec is not None and raw_prec != "":
+            raise ValueError("birth_precision requires birth_date")
+        out.pop("birth_date", None)
+        out.pop("birth_precision", None)
+    else:
+        if not isinstance(raw_birth, str):
+            raise ValueError("birth_date must be a string")
+        if raw_prec is not None and not isinstance(raw_prec, str):
+            raise ValueError("birth_precision must be a string")
+        bd, bp = validate_partial_date(raw_birth, raw_prec)
+        out["birth_date"] = bd
+        out["birth_precision"] = bp
+
+    raw_src = out.get("birth_source")
+    if raw_src is None or raw_src == "":
+        out.pop("birth_source", None)
+    else:
+        if not isinstance(raw_src, str) or raw_src not in DATE_SOURCES:
+            raise ValueError(f"invalid birth_source {raw_src!r}: expected one of {DATE_SOURCES}")
+
+    if "relatives" in out:
+        rels = out["relatives"]
+        if rels is None:
+            out.pop("relatives", None)
+        else:
+            if not isinstance(rels, list):
+                raise ValueError("relatives must be a list")
+            cleaned: list[Json] = []
+            seen: set[tuple[int, str]] = set()
+            for item in cast("list[Any]", rels):
+                if not isinstance(item, dict):
+                    raise ValueError("each relative must be an object with identity_id and relation")
+                d = cast("Json", item)
+                rid = d.get("identity_id")
+                rel = d.get("relation")
+                if isinstance(rid, bool) or not isinstance(rid, int) or rid <= 0:
+                    raise ValueError(f"invalid relative identity_id {rid!r}")
+                if not isinstance(rel, str) or rel not in RELATIONS:
+                    raise ValueError(f"invalid relation {rel!r}: expected one of {RELATIONS}")
+                key = (rid, rel)
+                if key not in seen:
+                    seen.add(key)
+                    cleaned.append({"identity_id": rid, "relation": rel})
+            out["relatives"] = cleaned
+
+    if "consent" in out:
+        consent = out["consent"]
+        if consent is None:
+            out.pop("consent", None)
+        else:
+            if not isinstance(consent, dict):
+                raise ValueError("consent must be an object")
+            cd = dict(cast("Json", consent))
+            if "allow_compose" in cd and not isinstance(cd["allow_compose"], bool):
+                raise ValueError("consent.allow_compose must be a boolean")
+            out["consent"] = cd
+
+    return out
 
 
 def _q(**params: object) -> str:
@@ -68,20 +198,31 @@ class StoredFace:
     pose: list[float] = field(default_factory=lambda: [])
     identity_id: int | None = None
     status: str | None = None
+    width_px: float = 0.0
+    height_px: float = 0.0
+    iod_px: float | None = None
     raw: Json = field(default_factory=lambda: {}, repr=False)
 
     @classmethod
     def from_json(cls, d: Json) -> StoredFace:
         b = [float(x) for x in _list(d.get("box"))]
+        kps = [[float(c) for c in _list(p)] for p in _list(d.get("kps"))]
+        w_calc, h_calc, iod_calc = face_geometry(b, kps)
+        w = float(d["width_px"]) if d.get("width_px") is not None else w_calc
+        h = float(d["height_px"]) if d.get("height_px") is not None else h_calc
+        iod = float(d["iod_px"]) if d.get("iod_px") is not None else iod_calc
         return cls(
             id=int(d["id"]),
             image_id=int(d["image_id"]),
             box=(b[0], b[1], b[2], b[3]),
             det_score=float(d.get("det_score") or 0.0),
-            kps=[[float(c) for c in _list(p)] for p in _list(d.get("kps"))],
+            kps=kps,
             pose=[float(x) for x in _list(d.get("pose"))],
             identity_id=None if d.get("identity_id") is None else int(d["identity_id"]),
             status=d.get("status"),
+            width_px=w,
+            height_px=h,
+            iod_px=iod,
             raw=d,
         )
 
@@ -99,6 +240,10 @@ class IndexedImage:
     width: int
     height: int
     faces: list[StoredFace]
+    taken_at: float | None = None
+    capture_type: str | None = None
+    taken_precision: str | None = None
+    taken_source: str | None = None
     raw: Json = field(default_factory=lambda: {}, repr=False)
 
     @classmethod
@@ -113,6 +258,10 @@ class IndexedImage:
             width=int(d.get("width") or 0),
             height=int(d.get("height") or 0),
             faces=[StoredFace.from_json(f) for f in _list(d.get("faces"))],
+            taken_at=None if d.get("taken_at") is None else float(d["taken_at"]),
+            capture_type=d.get("capture_type"),
+            taken_precision=d.get("taken_precision"),
+            taken_source=d.get("taken_source"),
             raw=d,
         )
 
@@ -236,6 +385,9 @@ def index(
     tags: Sequence[str] = (),
     url: str | None = None,
     taken_at: float | None = None,
+    capture_type: str | None = None,
+    taken_precision: str | None = None,
+    taken_source: str | None = None,
     priority: models.Priority = "low",
     det_thresh: float | None = None,
     faces: Sequence[Mapping[str, Any]] | None = None,
@@ -248,7 +400,7 @@ def index(
     `clip:frame`). Indexing the same `ref` again with the same model settings answers the stored picture without a
     job. `faces` gives detections already made (an import of embeddings made with `model`, boxes in the picture's own
     pixels), and then no job runs; `width` and `height` are the picture's, read from the file when not given."""
-    body = {
+    body: Json = {
         "app": app,
         "ref": ref,
         "path": path,
@@ -262,6 +414,12 @@ def index(
         "width": width,
         "height": height,
     }
+    if capture_type is not None:
+        body["capture_type"] = capture_type
+    if taken_precision is not None:
+        body["taken_precision"] = taken_precision
+    if taken_source is not None:
+        body["taken_source"] = taken_source
     return IndexedImage.from_json(models.request("POST", "/api/faces/images", body, timeout=timeout))
 
 
