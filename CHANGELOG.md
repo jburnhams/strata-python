@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 0.2.38 (2026-12-01)
+
 ### Added
 
 - `clients.models.face_restore_blind(path, app, ...)`, `clients.models.face_restore_ref(path, references, app, ...)` and shape `FaceRestoreAnswer` (roles `face-restore-blind` and `face-restore-ref` in `ROLES` and `testing.MODELS_RESULTS`): blind and reference-guided face restoration with D15 evidence provenance (`evidence_class`, `evidence_mask`).
