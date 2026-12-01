@@ -14,6 +14,7 @@ One shortcut per role the service runs (`ROLES`), each with its result shape:
     transcribe(-fast) Transcript      speak            Speech           denoise_audio    CleanAudio
     audio_quality    AudioQuality     generate_image   GeneratedImage   embed            Embeddings
     enhance_video    EnhancedVideo    shot_boundaries  Shots            speaker_embeddings SpeakerEmbeddings
+    face_tracks      FaceTracks       diarize          Diarization
     ask (vision-language, text, judge-text, judge-vision, judge-audio)  Answer
     chat / chat_submit (chat, /v1/chat/completions)  ChatAnswer
 
@@ -290,6 +291,7 @@ ROLES = (
     "video-enhance",
     "shot-boundaries",
     "face-tracks",
+    "diarize",
     "vision-language",
     "text",
     "chat",
@@ -586,6 +588,19 @@ def face_tracks(path: str, app: str, priority: Priority = "normal", model: str |
     if params.get("out_dir"):
         params["out_dir"] = os.path.abspath(str(params["out_dir"]))
     return run("face-tracks", params, app, priority=priority, model=model)
+
+
+def diarize(path: str, app: str, priority: Priority = "normal", model: str | None = None, **params: Any) -> Json:
+    """Who spoke when (role `diarize`, `Diarization.from_json`): params clip [start, end] seconds, num_speakers or
+    min_speakers / max_speakers when known, min_turn_s, tracks (True: one FLAC per voice as well, the source's own sound
+    silenced outside that voice's turns, written where the service keeps its outputs: copy them if they must last),
+    pad_s, fade_s. Voices are anonymous (S1, S2, ... in order of first speech) and times are seconds in the file. A tape
+    takes a minute or two on the GPU: give `timeout` to `run` instead when the app must not wait that long. Pick a
+    model with `model=` (pyannote-community-1, diarizen-large-v2, nemotron-3-diarization) to compare them."""
+    params["path"] = os.path.abspath(path)
+    if params.get("clip"):
+        params["clip"] = [float(x) for x in params["clip"]]
+    return run("diarize", params, app, priority=priority, model=model)
 
 
 def role_model(role: str) -> str | None:
@@ -1296,4 +1311,59 @@ class FaceTracks:
             [FaceTrack.from_json(t) for t in cast("list[Json]", d.get("tracks") or [])], pairs,
             int(d.get("width") or 0), int(d.get("height") or 0), _opt_float(d, "fps"), _opt_float(d, "duration"),
             _opt_str(d, "tracker"), _opt_float(d, "seconds"), d,
+        )  # fmt: skip
+
+
+@dataclass(frozen=True)
+class SpeakerTurn:
+    start: float
+    end: float
+    speaker: str
+
+
+@dataclass(frozen=True)
+class Voice:
+    """One voice of a diarization: its seconds of speech, its turns and when it first spoke."""
+
+    id: str
+    seconds: float
+    turns: int
+    first: float
+
+
+@dataclass(frozen=True)
+class VoiceTrack:
+    """One voice's track: the source's sound (its rate and channels) silenced outside that voice's padded turns."""
+
+    speaker: str
+    path: str
+
+
+@dataclass(frozen=True)
+class Diarization:
+    """Role `diarize`: the turns in time order (overlapping where two speak at once), each voice's totals, the speech
+    and the overlap in seconds, and with `tracks` one file per voice. `clip` is the part looked at, None for all."""
+
+    turns: list[SpeakerTurn]
+    voices: list[Voice]
+    speech_s: float | None
+    overlap_s: float | None
+    duration: float | None
+    clip: tuple[float, float] | None
+    tracks: list[VoiceTrack] = field(default_factory=lambda: [])
+    engine: str | None = None
+    model: str | None = None
+    seconds: float | None = None
+    raw: Json = field(default_factory=lambda: {}, repr=False, compare=False)
+
+    @classmethod
+    def from_json(cls, d: Json) -> Diarization:
+        clip = _floats(d.get("clip") or [])
+        span = (clip[0], clip[1]) if len(clip) == 2 else None
+        return cls(
+            [SpeakerTurn(float(t["start"]), float(t["end"]), str(t["speaker"])) for t in cast("list[Json]", d.get("turns") or [])],
+            [Voice(str(v["id"]), float(v.get("seconds", 0.0)), int(v.get("turns", 0)), float(v.get("first", 0.0))) for v in cast("list[Json]", d.get("speakers") or [])],
+            _opt_float(d, "speech_s"), _opt_float(d, "overlap_s"), _opt_float(d, "duration"), span,
+            [VoiceTrack(str(t["speaker"]), str(t["path"])) for t in cast("list[Json]", d.get("tracks") or [])],
+            _opt_str(d, "engine"), _opt_str(d, "model"), _opt_float(d, "seconds"), d,
         )  # fmt: skip

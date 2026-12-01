@@ -243,6 +243,23 @@ def test_shot_boundaries_sends_an_absolute_path_and_reads_typed(service):
     assert (bare.black, bare.fps, bare.scores) == ([], None, [0.1, 0.9])
 
 
+def test_diarize_sends_an_absolute_path_and_reads_typed(service):
+    sm.diarize("tape.mkv", app="strata-reels", model="nemotron-3-diarization", clip=(650, 1250), tracks=True)
+    job = service.jobs[0]
+    assert (job["role"], job["model"], job["params"]["clip"], job["params"]["tracks"]) == (
+        "diarize", "nemotron-3-diarization", [650.0, 1250.0], True,
+    )  # fmt: skip
+    assert job["params"]["path"].endswith("tape.mkv")
+    assert job["params"]["path"] != "tape.mkv"
+    d = sm.Diarization.from_json(RESULTS["diarize"])
+    assert (d.turns[1], d.voices[0]) == (sm.SpeakerTurn(1.8, 4.0, "S2"), sm.Voice("S1", 3.1, 2, 0.5))
+    assert (d.speech_s, d.overlap_s, d.clip, d.tracks[1], d.model) == (
+        5.3, 0.2, None, sm.VoiceTrack("S2", "/out/tape-S2.flac"), "pyannote/speaker-diarization-community-1",
+    )  # fmt: skip
+    bare = sm.Diarization.from_json({"turns": [], "clip": [1, 2]})
+    assert (bare.voices, bare.tracks, bare.clip, bare.duration) == ([], [], (1.0, 2.0), None)
+
+
 def test_normal_and_low_work_is_queued_in_bulk_and_only_high_alone(service):
     sm.submit("faces", {"path": "/a.jpg"}, app="x", priority="high")
     sm.submit("faces", {"path": "/b.jpg"}, app="x", priority="low")

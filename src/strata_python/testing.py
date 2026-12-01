@@ -324,6 +324,13 @@ MODELS_RESULTS: dict[str, Json] = {
         "black": [{"start": 3.6, "end": 4.0}], "fps": 25.0, "frames": 300, "duration": 12.0, "threshold": 0.3,
         "min_shot_s": 0.6, "width": 160, "deinterlace": True, "engine": "ffmpeg 7.1", "seconds": 0.4, "model": "ffmpeg-scene-score",
     },
+    "diarize": {
+        "turns": [{"start": 0.5, "end": 2.0, "speaker": "S1"}, {"start": 1.8, "end": 4.0, "speaker": "S2"}, {"start": 4.4, "end": 6.0, "speaker": "S1"}],
+        "speakers": [{"id": "S1", "seconds": 3.1, "turns": 2, "first": 0.5}, {"id": "S2", "seconds": 2.2, "turns": 1, "first": 1.8}],
+        "speech_s": 5.3, "overlap_s": 0.2, "duration": 8.0, "clip": None,
+        "tracks": [{"speaker": "S1", "path": "/out/tape-S1.flac"}, {"speaker": "S2", "path": "/out/tape-S2.flac"}],
+        "engine": "pyannote.audio 4.0.1", "device": "cuda", "seconds": 1.4, "model": "pyannote/speaker-diarization-community-1",
+    },
 }  # fmt: skip
 """One reply per role in the service's own shapes (taken from its runtimes), so `Shape.from_json` reads each one."""
 for _role in ("transcribe-fast",):

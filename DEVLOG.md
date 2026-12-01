@@ -4,6 +4,14 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-01
 
+**`diarize` client and `speakers` (branch `claude/project-thread-8xtijk`)**
+Asked for: a video page in strata-reels to judge and correct who speaks on a tape, with "any common code in strata-python". strata-models gained the `diarize` role (strata-models#185, three models compared); strata-reels shows it first and strata-voice's recordings of several people next, so the client, the label tracks a person corrects by ear, and the agreement score are here.
+- `src/strata_python/clients/models.py`: `diarize`, `Diarization`, `SpeakerTurn`, `Voice`, `VoiceTrack`; `ROLES`.
+- `src/strata_python/speakers.py` **new**: turns, Audacity labels, `compare` (exact, on the turns' edges by one sweep, with a Kuhn-Munkres mapping: the same definition as strata-models' eval, which works on a 10 ms grid).
+- `src/strata_python/testing.py`: a `diarize` reply in `MODELS_RESULTS`.
+- `tests/unit/test_speakers.py` **new**, `tests/unit/test_clients_models.py`.
+- `README.md`, `CHANGELOG.md`.
+- `src/strata_python/speakers.py`: `from_diarization` reads a typed `Diarization` by its `turns`, not its `raw` JSON (Codex review on #106: one built or corrected by hand lost its turns); `tests/unit/test_speakers.py`.
 **`clients.faces`: capture metadata, face geometry and identity profile validation (branch `face-metadata`)**
 Milestone 1 of longitudinal face composition across `strata-models` and `strata-reels` needs typed capture metadata on indexed pictures, native face pixel size / inter-ocular distance on stored faces, and shared validation for partial birth dates, relatives and compose consent on identities.
 - `src/strata_python/clients/faces.py`: `CAPTURE_TYPES`, `DATE_PRECISIONS`, `PARTIAL_DATE_PRECISIONS`, `DATE_SOURCES`, `RELATIONS`, `face_geometry()`, `validate_partial_date()`, `validate_identity_fields()`; `width_px`/`height_px`/`iod_px` on `StoredFace`; `taken_at`/`capture_type`/`taken_precision`/`taken_source` on `IndexedImage` and `index()`.
