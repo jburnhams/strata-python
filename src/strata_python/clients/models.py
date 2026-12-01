@@ -278,6 +278,7 @@ def run_with_provenance(
 
 ROLES = (
     "faces",
+    "face-judge",
     "face-kind",
     "transcribe",
     "transcribe-fast",
@@ -590,6 +591,25 @@ def face_tracks(path: str, app: str, priority: Priority = "normal", model: str |
     return run("face-tracks", params, app, priority=priority, model=model)
 
 
+def face_judge(
+    items: Sequence[Mapping[str, Any]],
+    app: str,
+    priority: Priority = "low",
+    model: str | None = None,
+    **params: Any,
+) -> Json:
+    """Embed aligned face crops with the untouched judge recogniser (role `face-judge`, `FaceJudgeAnswer.from_json`):
+    each item is `{path, kps?, box?}`, returning one unit-normalised embedding and its pre-normalisation quality `norm`."""
+    out_items: list[Json] = []
+    for it in items:
+        d = dict(it)
+        if isinstance(d.get("path"), str) and d["path"]:
+            d["path"] = os.path.abspath(d["path"])
+        out_items.append(d)
+    params["items"] = out_items
+    return run("face-judge", params, app, priority=priority, model=model)
+
+
 def diarize(path: str, app: str, priority: Priority = "normal", model: str | None = None, **params: Any) -> Json:
     """Who spoke when (role `diarize`, `Diarization.from_json`): params clip [start, end] seconds, num_speakers or
     min_speakers / max_speakers when known, min_turn_s, tracks (True: one FLAC per voice as well, the source's own sound
@@ -608,6 +628,35 @@ def role_model(role: str) -> str | None:
     caches on it, so output made by an earlier model is made again when an eval changes the role's model."""
     roles = cast("list[Json]", _call("GET", "/api/registry").get("roles", []))
     return next((cast("str", r["model"]) for r in roles if r["key"] == role), None)
+
+
+@dataclass(frozen=True)
+class FaceJudgeItem:
+    """One face scored by `face-judge`: its unit-normalised embedding and pre-normalisation quality `norm`."""
+
+    embedding: list[float]
+    norm: float
+
+    @classmethod
+    def from_json(cls, d: Json) -> FaceJudgeItem:
+        emb = cast("list[Any]", d.get("embedding") or [])
+        return cls([float(x) for x in emb], float(d.get("norm") or 0.0))
+
+
+@dataclass(frozen=True)
+class FaceJudgeAnswer:
+    """Typed answer of the `face-judge` role: one embedding + quality norm per input item."""
+
+    dim: int
+    items: list[FaceJudgeItem]
+    raw: Json = field(default_factory=lambda: {}, repr=False)
+
+    @classmethod
+    def from_json(cls, d: Json) -> FaceJudgeAnswer:
+        raw_items = cast("list[Json]", d.get("items") or [])
+        items = [FaceJudgeItem.from_json(x) for x in raw_items]
+        dim = int(d.get("dim") or (len(items[0].embedding) if items else 0))
+        return cls(dim=dim, items=items, raw=d)
 
 
 @dataclass(frozen=True)

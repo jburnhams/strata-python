@@ -4,6 +4,13 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-01
 
+**`clients.models.face_judge`, `clients.faces.save_embeddings` and D23 identity metrics (branch `face-judge-client`)**
+Milestone 2 of longitudinal face composition adds the untouched judge recogniser (`face-judge`, AdaFace) and embedding backfill. Sharing the typed role client, backfill client and D23 identity metrics (`id_truth`, `id_copy`, `sibling_margin`, `id_input`) here keeps `strata-models`, `strata-reels` and eval scripts on one contract.
+- `src/strata_python/clients/models.py`: `"face-judge"` in `ROLES`, `face_judge()`, `FaceJudgeItem`, `FaceJudgeAnswer`.
+- `src/strata_python/clients/faces.py`: `save_embeddings()`, `cosine_similarity()`, `FaceIdentityMetrics`, `face_identity_metrics()`.
+- `src/strata_python/testing.py`: `MODELS_RESULTS["face-judge"]` and `POST /api/faces/embeddings` on `FakeFaceStore`.
+- `tests/unit/test_clients_faces.py`, `CHANGELOG.md`.
+
 **Streamed `-c copy` clip extraction and download response (`render.stream_copy`, `web.stream_download`, branch `stream-copy`)**
 Asked for: streamed direct clip downloads (chapter, scene and shot) in strata-reels with zero re-encoding and preserved A/V sync, with common code placed in strata-python. Any video app that offers direct clip downloads needs the same container selection (fragmented MP4 vs Matroska), sync-safe ffmpeg stream-copy command, startup verification, clean process teardown on client cancel and attachment streaming response.
 - `src/strata_python/render.py`: `StreamContainer`, `MP4`, `MKV`, `MP4_VIDEO`, `MP4_AUDIO`, `stream_container`, `stream_copy_command`, `stream_copy`.
