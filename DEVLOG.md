@@ -4,6 +4,12 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-01
 
+**`clients.faces`: preserve positional `StoredFace`/`IndexedImage` constructors (branch `fix-faces-dataclass-compat`)**
+Follow-up to Codex review on #107: inserting the new fields before `raw` shifted the positional `raw` argument on both dataclasses.
+- `src/strata_python/clients/faces.py`: moved `width_px`/`height_px`/`iod_px` (`StoredFace`) and `taken_at`/`capture_type`/`taken_precision`/`taken_source` (`IndexedImage`) after `raw` as `kw_only=True`.
+- `tests/unit/test_clients_faces.py`: regression test constructing both dataclasses with positional `raw`.
+- `CHANGELOG.md`.
+
 **`diarize` client and `speakers` (branch `claude/project-thread-8xtijk`)**
 Asked for: a video page in strata-reels to judge and correct who speaks on a tape, with "any common code in strata-python". strata-models gained the `diarize` role (strata-models#185, three models compared); strata-reels shows it first and strata-voice's recordings of several people next, so the client, the label tracks a person corrects by ear, and the agreement score are here.
 - `src/strata_python/clients/models.py`: `diarize`, `Diarization`, `SpeakerTurn`, `Voice`, `VoiceTrack`; `ROLES`.
