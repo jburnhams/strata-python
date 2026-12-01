@@ -82,7 +82,7 @@ def age_at(birth_date: str | None, taken_at: float | None) -> float | None:
     years = (float(taken_at) - birth_dt.timestamp()) / (365.25 * 86400.0)
     if years < -1.0:
         return None
-    return round(max(0.0, years), 2)
+    return max(0.0, years)
 
 
 def age_band(years: float | None) -> str | None:
