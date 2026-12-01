@@ -4,6 +4,13 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-01
 
+**`clients.models.face_restore_blind`, `face_restore_ref` and `clients.faces.select_references` (branch `face-restore-clients`)**
+Milestones 4–5 of longitudinal face composition add blind face restoration (`face-restore-blind`), reference-guided face restoration (`face-restore-ref`), and consent-checked reference selection (`POST /api/identities/{id}/references`). Defining the client helpers, typed result shapes, and `FakeFaceStore` / `MODELS_RESULTS` fixtures here keeps `strata-models`, `strata-reels`, and eval scripts on one shared contract.
+- `src/strata_python/clients/models.py`: `"face-restore-blind"` and `"face-restore-ref"` in `ROLES`, `face_restore_blind()`, `face_restore_ref()`, `FaceRestoreAnswer`.
+- `src/strata_python/clients/faces.py`: `SelectedReference`, `ReferenceBundle`, `select_references()`.
+- `src/strata_python/testing.py`: `MODELS_RESULTS["face-restore-blind"]`, `MODELS_RESULTS["face-restore-ref"]`, and `POST /api/identities/{id}/references` on `FakeFaceStore`.
+- `tests/unit/test_clients_faces.py`, `tests/unit/test_testing.py`, `CHANGELOG.md`.
+
 **`clients.models.face_judge`, `clients.faces.save_embeddings` and D23 identity metrics (branch `face-judge-client`)**
 Milestone 2 of longitudinal face composition adds the untouched judge recogniser (`face-judge`, AdaFace) and embedding backfill. Sharing the typed role client, backfill client and D23 identity metrics (`id_truth`, `id_copy`, `sibling_margin`, `id_input`) here keeps `strata-models`, `strata-reels` and eval scripts on one contract.
 - `src/strata_python/clients/models.py`: `"face-judge"` in `ROLES`, `face_judge()`, `FaceJudgeItem`, `FaceJudgeAnswer`.

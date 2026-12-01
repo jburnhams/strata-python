@@ -704,3 +704,107 @@ def crop_url(face_id: int, px: int = 160, pad: float = 1.6) -> str:
 def picture_url(image_id: int) -> str:
     """Where the stored medium copy of an indexed picture is served (1600 px WebP), to show a face in its picture."""
     return f"{models.url()}/api/faces/images/{int(image_id)}/picture"
+
+
+@dataclass(frozen=True)
+class SelectedReference:
+    """One reference face chosen by `select_references` (`POST /api/identities/{id}/references`) for reference-guided
+    face restoration (C4): quality, native inter-ocular distance, age gap from the target, and normalised weight."""
+
+    face_id: int
+    image_id: int
+    path: str | None
+    taken_at: float | None
+    age_gap_years: float | None
+    norm: float | None
+    iod_px: float | None
+    score: float
+    weight: float
+    pose: list[float] = field(default_factory=lambda: [])
+    box: list[float] = field(default_factory=lambda: [])
+    kps: list[list[float]] = field(default_factory=lambda: [])
+    raw: Json = field(default_factory=lambda: {}, repr=False, compare=False)
+
+    @classmethod
+    def from_json(cls, d: Json) -> SelectedReference:
+        kps = [[float(v) for v in cast("Sequence[Any]", p)] for p in cast("list[Any]", d.get("kps") or [])]
+        return cls(
+            face_id=int(d["face_id"]),
+            image_id=int(d["image_id"]),
+            path=str(d["path"]) if d.get("path") is not None else None,
+            taken_at=float(d["taken_at"]) if d.get("taken_at") is not None else None,
+            age_gap_years=float(d["age_gap_years"]) if d.get("age_gap_years") is not None else None,
+            norm=float(d["norm"]) if d.get("norm") is not None else None,
+            iod_px=float(d["iod_px"]) if d.get("iod_px") is not None else None,
+            score=float(d.get("score") or 0.0),
+            weight=float(d.get("weight") or 0.0),
+            pose=[float(x) for x in cast("Sequence[Any]", d.get("pose") or [])],
+            box=[float(x) for x in cast("Sequence[Any]", d.get("box") or [])],
+            kps=kps,
+            raw=d,
+        )
+
+
+@dataclass(frozen=True)
+class ReferenceBundle:
+    """Result of `select_references`: whether composition is allowed by identity consent (`allowed`, `reason`) and the
+    ranked, deduplicated, pose-diverse reference faces."""
+
+    identity_id: int
+    allowed: bool
+    reason: str | None
+    references: list[SelectedReference]
+    target_taken_at: float | None = None
+    raw: Json = field(default_factory=lambda: {}, repr=False, compare=False)
+
+    @classmethod
+    def from_json(cls, d: Json) -> ReferenceBundle:
+        return cls(
+            identity_id=int(d["identity_id"]),
+            allowed=bool(d.get("allowed", True)),
+            reason=str(d["reason"]) if d.get("reason") is not None else None,
+            references=[SelectedReference.from_json(_dict(r)) for r in _list(d.get("references"))],
+            target_taken_at=float(d["target_taken_at"]) if d.get("target_taken_at") is not None else None,
+            raw=d,
+        )
+
+
+def select_references(
+    identity_id: int,
+    *,
+    target_taken_at: float | None = None,
+    k: int = 5,
+    max_age_gap_years: float | None = None,
+    min_iod_px: float | None = None,
+    min_norm: float | None = None,
+    exclude_image_ids: Sequence[int] = (),
+    exclude_refs: Sequence[str] = (),
+    exclude_day_window_s: float | None = None,
+    tags: Sequence[str] | None = None,
+    include: Sequence[str] = (),
+    timeout: float = 60,
+) -> ReferenceBundle:
+    """Select verified, consent-checked, deduplicated, age- and pose-weighted reference faces for `identity_id`
+    (`POST /api/identities/{identity_id}/references`)."""
+    body: Json = {"k": int(k)}
+    if target_taken_at is not None:
+        body["target_taken_at"] = float(target_taken_at)
+    if max_age_gap_years is not None:
+        body["max_age_gap_years"] = float(max_age_gap_years)
+    if min_iod_px is not None:
+        body["min_iod_px"] = float(min_iod_px)
+    if min_norm is not None:
+        body["min_norm"] = float(min_norm)
+    if exclude_image_ids:
+        body["exclude_image_ids"] = [int(i) for i in exclude_image_ids]
+    if exclude_refs:
+        body["exclude_refs"] = [str(r) for r in exclude_refs]
+    if exclude_day_window_s is not None:
+        body["exclude_day_window_s"] = float(exclude_day_window_s)
+    if tags is not None:
+        body["tags"] = list(tags)
+    if include:
+        body["include"] = list(include)
+    return ReferenceBundle.from_json(
+        models.request("POST", f"/api/identities/{int(identity_id)}/references", body, timeout=timeout)
+    )

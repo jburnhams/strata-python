@@ -210,3 +210,64 @@ def test_fake_face_store_names_people_through_the_real_client(fake_models):
         assert r.read().startswith(b"\x89PNG")
     with pytest.raises(sm.JobFailed, match="no such person"):
         fs.assign([img.faces[0].id], 99, app="reels")
+
+    # select_references on FakeFaceStore: confirmed-only + consent check + filters
+    t0 = 1_700_000_000.0
+    img2 = fs.index(
+        "immich",
+        "photo:2",
+        "/p2.jpg",
+        tags=["immich"],
+        taken_at=t0 + 10 * 86400.0,
+        faces=[
+            {"bbox": [0, 0, 120, 120], "kps": [[30, 50], [90, 50], [60, 70], [40, 95], [80, 95]], "embedding": [1, 0]}
+        ],
+    )
+    img3 = fs.index(
+        "private",
+        "photo:3",
+        "/p3.jpg",
+        tags=["private-optin"],
+        taken_at=t0,
+        faces=[
+            {"bbox": [0, 0, 120, 120], "kps": [[30, 50], [90, 50], [60, 70], [40, 95], [80, 95]], "embedding": [1, 0]}
+        ],
+    )
+    fs.set_tag("private-optin", opt_in=True)
+    fs.assign([img.faces[0].id, img2.faces[0].id, img3.faces[0].id], ann.id, app="reels")
+    fs.save_embeddings("adaface", [{"face_id": img2.faces[0].id, "embedding": [1.0, 0.0], "norm": 21.0}])
+
+    bundle = fs.select_references(ann.id, target_taken_at=t0, k=5, tags=["immich"])
+    assert bundle.allowed is True
+    assert [r.face_id for r in bundle.references] == [img2.faces[0].id]
+    assert bundle.references[0].norm == 21.0
+    # exclude_day_window_s drops img3 (taken at t0); max_age_gap_years and min_norm filter appropriately
+    assert (
+        fs.select_references(
+            ann.id, target_taken_at=t0, tags=["private-optin"], include=["private-optin"], exclude_day_window_s=86400.0
+        ).references
+        == []
+    )
+    assert fs.select_references(ann.id, target_taken_at=t0, tags=["private-optin"]).references == []
+    assert (
+        len(
+            fs.select_references(
+                ann.id, target_taken_at=t0, tags=["private-optin"], include=["private-optin"]
+            ).references
+        )
+        == 1
+    )
+    assert (
+        fs.select_references(
+            ann.id, target_taken_at=t0 + 20 * 365.25 * 86400.0, tags=["immich"], max_age_gap_years=1.0
+        ).references
+        == []
+    )
+    assert fs.select_references(ann.id, target_taken_at=t0, tags=["immich"], min_norm=25.0).references == []
+    assert fs.select_references(ann.id, exclude_image_ids=[img.id, img2.id, img3.id]).references == []
+
+    disallowed = fs.create_identity(name="NoComp", fields={"consent": {"allow_compose": False}})
+    denied = fs.select_references(disallowed.id)
+    assert denied.allowed is False
+    assert denied.reason == "consent_disallowed"
+    assert denied.references == []
