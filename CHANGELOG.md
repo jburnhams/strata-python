@@ -4,6 +4,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `render.stream_copy(path, span, *, container=, probe=, chunk_size=)`, `render.stream_container(probe)`, `render.stream_copy_command(path, span, container)` and `StreamContainer` (`MP4`, `MKV`): stream a direct `-c copy` crop of a video span over `pipe:1` with zero re-encoding, preserved A/V sync (`-ss`/`-to` before `-i`, `-avoid_negative_ts make_zero`), automatic fragmented MP4 vs Matroska container selection and clean ffmpeg termination on close.
+- `web.content_disposition(filename)` and `web.stream_download(chunks, *, media_type, filename, cache_control="no-store")`: safe `Content-Disposition: attachment` header and `StreamingResponse` helper for streamed file downloads.
+
 ## 0.2.35 (2026-12-01)
 
 ## 0.2.34 (2026-12-01)

@@ -167,3 +167,125 @@ def test_sound_starts_with_the_cut_s_first_frame_not_at_the_seek(sources, tmp_pa
     )
     # 20 ms (960 samples) late before the trim; AAC smears an onset by a few dozen samples at most.
     assert loud < 200
+
+
+def test_stream_container_picks_mp4_or_mkv():
+    def _probe(streams):
+        return media.Probe.from_json("x", {"format": {"duration": "10"}, "streams": streams})
+
+    assert (
+        render.stream_container(
+            _probe([{"codec_type": "video", "codec_name": "h264"}, {"codec_type": "audio", "codec_name": "aac"}])
+        )
+        == render.MP4
+    )
+    assert render.stream_container(_probe([{"codec_type": "video", "codec_name": "h264"}])) == render.MP4
+    assert (
+        render.stream_container(
+            _probe(
+                [{"codec_type": "video", "codec_name": "dvvideo"}, {"codec_type": "audio", "codec_name": "pcm_s16le"}]
+            )
+        )
+        == render.MKV
+    )
+    assert (
+        render.stream_container(
+            _probe([{"codec_type": "video", "codec_name": "h264"}, {"codec_type": "audio", "codec_name": "pcm_s16le"}])
+        )
+        == render.MKV
+    )
+    assert render.stream_container(_probe([])) == render.MKV
+
+
+def test_stream_copy_command_and_empty_span():
+    cmd0 = render.stream_copy_command("a.mp4", Span.of(0, 5), render.MP4)
+    assert "-ss" not in cmd0
+    assert cmd0[cmd0.index("-c") : cmd0.index("-f")] == ["-c", "copy", "-avoid_negative_ts", "make_zero"]
+    assert "-movflags" in cmd0
+    assert cmd0[-1] == "pipe:1"
+
+    cmd1 = render.stream_copy_command("a.mkv", Span.of("5/2", "15/2"), render.MKV)
+    assert cmd1[cmd1.index("-ss") : cmd1.index("-ss") + 4] == ["-ss", "2.500000", "-to", "7.500000"]
+    assert "-movflags" not in cmd1
+
+    with pytest.raises(ValueError, match="non-empty"):
+        render.stream_copy_command("a.mp4", Span.of(5, 5), render.MP4)
+
+
+def test_stream_copy_streams_mp4_and_mkv_without_reencoding(sources, tmp_path):
+    # H.264 + AAC -> fragmented MP4
+    container, chunks = render.stream_copy(sources["a"], Span.of(1, 3))
+    assert container == render.MP4
+    out_mp4 = tmp_path / "cut.mp4"
+    out_mp4.write_bytes(b"".join(chunks))
+    probed = media.probe(out_mp4)
+    assert probed.video is not None
+    assert probed.video.codec == "h264"
+    assert probed.audio is not None
+    assert probed.audio.codec == "aac"
+    assert probed.duration is not None
+    assert 1.8 <= probed.duration <= 3.2
+
+    # H.264 + PCM -> Matroska (PCM is not MP4-compatible)
+    pcm_mkv = _make(
+        tmp_path / "pcm.mkv",
+        "-f", "lavfi", "-i", "color=c=black:size=160x120:rate=25:duration=3",
+        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=3",
+        "-c:v", "libx264", "-g", "25", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le",
+    )  # fmt: skip
+    container2, chunks2 = render.stream_copy(pcm_mkv, Span.of(1, 2))
+    assert container2 == render.MKV
+    out_mkv = tmp_path / "cut.mkv"
+    out_mkv.write_bytes(b"".join(chunks2))
+    probed2 = media.probe(out_mkv)
+    assert probed2.video is not None
+    assert probed2.video.codec == "h264"
+    assert probed2.audio is not None
+    assert probed2.audio.codec == "pcm_s16le"
+
+
+def test_stream_copy_early_close_and_error(sources, tmp_path):
+    # Closing the iterator before the first next() still terminates ffmpeg and closes handles.
+    _, unstarted = render.stream_copy(sources["a"], Span.of(0, 4), chunk_size=1024)
+    unstarted.close()  # type: ignore[attr-defined]
+    assert unstarted._proc.poll() is not None  # pyright: ignore[reportAttributeAccessIssue, reportPrivateUsage]
+    assert list(unstarted) == []
+
+    # Closing the iterator mid-stream stops ffmpeg cleanly without leaking.
+    _, chunks = render.stream_copy(sources["a"], Span.of(0, 4), chunk_size=1024)
+    first = next(chunks)
+    assert len(first) > 0
+    chunks.close()  # type: ignore[attr-defined]
+    assert chunks._proc.poll() is not None  # pyright: ignore[reportAttributeAccessIssue, reportPrivateUsage]
+
+    # Corrupt input fails before streaming starts.
+    bad = tmp_path / "bad.mp4"
+    bad.write_bytes(b"not a video")
+    with pytest.raises(media.MediaError, match="could not stream-copy"):
+        render.stream_copy(bad, Span.of(0, 1), container=render.MP4)
+
+
+def test_stream_copy_raises_on_midstream_nonzero_exit():
+    import sys
+    import tempfile
+
+    # Real child process: emits bytes, writes an error to stderr, then exits 1.
+    err = tempfile.TemporaryFile()  # noqa: SIM115 - owned and closed by _StreamChunks
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import sys; sys.stdout.buffer.write(b'partial'); sys.stdout.buffer.flush(); "
+            "sys.stderr.write('corrupt packet\\n'); sys.exit(1)",
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=err,
+    )
+    assert proc.stdout is not None
+    first = proc.stdout.read(4)
+    chunks = render._StreamChunks(proc, proc.stdout, err, first, 4, "x.mp4")  # pyright: ignore[reportPrivateUsage]
+    assert next(chunks) == b"part"
+    assert next(chunks) == b"ial"
+    with pytest.raises(media.MediaError, match="corrupt packet"):
+        next(chunks)

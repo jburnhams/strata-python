@@ -4,6 +4,12 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-01
 
+**Streamed `-c copy` clip extraction and download response (`render.stream_copy`, `web.stream_download`, branch `stream-copy`)**
+Asked for: streamed direct clip downloads (chapter, scene and shot) in strata-reels with zero re-encoding and preserved A/V sync, with common code placed in strata-python. Any video app that offers direct clip downloads needs the same container selection (fragmented MP4 vs Matroska), sync-safe ffmpeg stream-copy command, startup verification, clean process teardown on client cancel and attachment streaming response.
+- `src/strata_python/render.py`: `StreamContainer`, `MP4`, `MKV`, `MP4_VIDEO`, `MP4_AUDIO`, `stream_container`, `stream_copy_command`, `stream_copy`.
+- `src/strata_python/web.py`: `content_disposition`, `stream_download`.
+- `tests/unit/test_render.py`, `tests/unit/test_web.py`, `CHANGELOG.md`.
+
 **`clients.faces`: preserve positional `StoredFace`/`IndexedImage` constructors (branch `fix-faces-dataclass-compat`)**
 Follow-up to Codex review on #107: inserting the new fields before `raw` shifted the positional `raw` argument on both dataclasses.
 - `src/strata_python/clients/faces.py`: moved `width_px`/`height_px`/`iod_px` (`StoredFace`) and `taken_at`/`capture_type`/`taken_precision`/`taken_source` (`IndexedImage`) after `raw` as `kw_only=True`.
