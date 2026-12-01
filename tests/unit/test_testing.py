@@ -271,3 +271,7 @@ def test_fake_face_store_names_people_through_the_real_client(fake_models):
     assert denied.allowed is False
     assert denied.reason == "consent_disallowed"
     assert denied.references == []
+
+    # set_face_ages on FakeFaceStore
+    assert fs.set_face_ages([{"face_id": img.faces[0].id, "age_years": 8.0, "source": "human"}], app="reels") == 1
+    assert fake_models.faces.ages[img.faces[0].id][0]["age_years"] == 8.0

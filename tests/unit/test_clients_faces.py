@@ -517,3 +517,32 @@ def test_face_restore_ref_and_select_references(server, tmp_path):
     assert sent["k"] == 5
     assert sent["exclude_image_ids"] == [99]
     assert sent["tags"] == ["immich"]
+
+
+def test_age_at_age_band_and_set_face_ages(server):
+    import datetime
+
+    t_2024 = datetime.datetime(2024, 6, 15, tzinfo=datetime.UTC).timestamp()
+    assert fs.age_at("2019-06-15", t_2024) == pytest.approx(5.0, abs=0.05)
+    assert fs.age_at("2019-06", t_2024) == pytest.approx(5.0, abs=0.05)
+    assert fs.age_at("2019", t_2024) == pytest.approx(4.96, abs=0.06)
+    assert fs.age_at("2030-01-01", t_2024) is None
+    assert fs.age_at(None, t_2024) is None
+    assert fs.age_at("2019-06-15", None) is None
+
+    assert fs.age_band(0.0) == "0-5"
+    assert fs.age_band(5.9) == "0-5"
+    assert fs.age_band(6.0) == "6-12"
+    assert fs.age_band(15.0) == "13-19"
+    assert fs.age_band(35.0) == "20-39"
+    assert fs.age_band(55.0) == "40-59"
+    assert fs.age_band(72.0) == "60+"
+    assert fs.age_band(-1.0) is None
+    assert fs.age_band(None) is None
+
+    server.route("POST", "/api/faces/ages", {"saved": 1})
+    assert fs.set_face_ages([{"face_id": 42, "age_years": 7.0, "source": "human"}], app="strata-models") == 1
+    assert server.requests[-1].json() == {
+        "app": "strata-models",
+        "items": [{"face_id": 42, "age_years": 7.0, "source": "human"}],
+    }
