@@ -378,3 +378,79 @@ def test_chat_submit_and_nonblocking_poll(service):
     assert sm.poll(bad_id) is None
     with pytest.raises(sm.JobFailed, match="rate limited"):
         sm.poll(bad_id)
+
+
+def test_eval_http_push_helpers():
+    import http.server
+    import json
+    import threading
+
+    seen: list[tuple[str, str, object]] = []
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+        def _read_json(self) -> object:
+            n = int(self.headers.get("Content-Length") or 0)
+            return json.loads(self.rfile.read(n).decode("utf8")) if n else None
+
+        def _send(self, code: int, body: bytes, ctype: str = "application/json") -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_PUT(self) -> None:
+            body = self._read_json()
+            seen.append(("PUT", self.path, body))
+            self._send(200, json.dumps({"ok": True, "path": self.path}).encode())
+
+        def do_POST(self) -> None:
+            body = self._read_json()
+            seen.append(("POST", self.path, body))
+            self._send(202, json.dumps({"state": "running", "path": self.path}).encode())
+
+        def do_GET(self) -> None:
+            seen.append(("GET", self.path, None))
+            if self.path == "/api/evals/demo/report":
+                self._send(200, b"# demo\n\nAll good.\n", "text/plain")
+            elif self.path == "/api/evals/missing/report":
+                self._send(404, json.dumps({"detail": "no experiment"}).encode())
+            elif self.path == "/api/evals/broken/report":
+                self._send(503, b"not json", "text/plain")
+            else:
+                self._send(200, json.dumps({"name": "demo"}).encode())
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        assert sm.put_eval_dataset("ds 1", [{"id": "a", "input": {}}], description="desc", base_url=base)["ok"] is True
+        assert sm.put_eval_spec("demo", {"role": "echo"}, base_url=base)["ok"] is True
+        assert (
+            sm.put_eval_outputs("demo", "arm a", [{"item_id": "a", "output": {"text": "x"}}], base_url=base)["ok"]
+            is True
+        )
+        assert sm.run_eval("demo", candidate="arm a", limit=5, base_url=base)["state"] == "running"
+        assert sm.run_eval("demo", base_url=base)["state"] == "running"
+        assert sm.get_eval("demo", base_url=base)["name"] == "demo"
+        assert sm.get_eval_report("demo", base_url=base).startswith("# demo")
+
+        with pytest.raises(sm.JobFailed, match="no experiment"):
+            sm.get_eval_report("missing", base_url=base)
+        with pytest.raises(sm.Unavailable, match="503"):
+            sm.get_eval_report("broken", base_url=base)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    with pytest.raises(sm.Unavailable):
+        sm.get_eval_report("demo", base_url="http://127.0.0.1:1", timeout=0.5)
+
+    assert ("PUT", "/api/evals/datasets/ds%201", {"description": "desc", "items": [{"id": "a", "input": {}}]}) in seen
+    assert ("PUT", "/api/evals/demo/outputs/arm%20a", {"records": [{"item_id": "a", "output": {"text": "x"}}]}) in seen
+    assert ("POST", "/api/evals/demo/run?candidate=arm+a&limit=5", None) in seen
+    assert ("POST", "/api/evals/demo/run", None) in seen

@@ -4,6 +4,12 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-01
 
+**`clients.models`: HTTP eval push and report helpers (`put_eval_dataset`, `put_eval_spec`, `put_eval_outputs`, `run_eval`, `get_eval`, `get_eval_report`) (branch `feat/models-eval-push-helpers`)**
+Asked for: extend `strata-models` evals so external apps (`strata-agent`, `strata-voice`, `strata-scan`, etc.) can push versioned datasets and pre-computed / multi-turn candidate outputs over HTTP without duplicating eval machinery or writing into `strata-models`'s data directory.
+- `src/strata_python/clients/models.py`: added `put_eval_dataset()`, `put_eval_spec()`, `put_eval_outputs()`, `run_eval()`, `get_eval()`, and `get_eval_report()`.
+- `tests/unit/test_clients_models.py`: HTTP test covering all six helpers plus 404/503/unreachable error paths on `get_eval_report()`.
+- `CHANGELOG.md`, `DEVLOG.md`.
+
 **`clients.faces`: chronological age helpers (`age_at`, `age_band`, `AGE_BANDS`) and `set_face_ages` (branch `face-ages-client`)**
 Shared chronological age-band math (matching `visual-research` F7 bands `0-5`, `6-12`, `13-19`, `20-39`, `40-59`, `60+`) and append-only face age assertion client (`POST /api/faces/ages`) for `strata-models`, `strata-reels`, and `face-age` evals.
 - `src/strata_python/clients/faces.py`: `AGE_BANDS`, `AGE_SOURCES`, `age_at()`, `age_band()`, `set_face_ages()`.
