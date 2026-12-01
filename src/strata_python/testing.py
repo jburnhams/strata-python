@@ -807,18 +807,38 @@ class FakeFaceStore:
             excl_imgs = {int(i) for i in cast("list[Any]", body.get("exclude_image_ids") or [])}
             excl_refs = {str(r) for r in cast("list[Any]", body.get("exclude_refs") or [])}
             min_iod = float(body["min_iod_px"]) if body.get("min_iod_px") is not None else None
+            min_norm = float(body["min_norm"]) if body.get("min_norm") is not None else None
+            max_gap = float(body["max_age_gap_years"]) if body.get("max_age_gap_years") is not None else None
+            excl_win = float(body["exclude_day_window_s"]) if body.get("exclude_day_window_s") is not None else None
+            want_tags = set(cast("list[str]", body["tags"])) if body.get("tags") is not None else None
+            inc_tags = set(cast("list[str]", body.get("include") or []))
             cands: list[Json] = []
             for img in self.images.values():
                 if int(img["id"]) in excl_imgs or str(img["ref"]) in excl_refs:
                     continue
+                img_tags = set(cast("list[str]", img.get("tags") or []))
+                if want_tags is not None and not (img_tags & want_tags):
+                    continue
+                if any(self.tags.get(t) and t not in inc_tags and t not in self.shared for t in img_tags):
+                    continue
                 taken_at = float(img["taken_at"]) if img.get("taken_at") is not None else None
+                if (
+                    excl_win is not None
+                    and taken_at is not None
+                    and target_t is not None
+                    and abs(taken_at - target_t) <= excl_win
+                ):
+                    continue
                 gap = (
                     abs(taken_at - target_t) / (365.25 * 86400.0)
                     if taken_at is not None and target_t is not None
                     else None
                 )
+                if max_gap is not None and (gap is None or gap > max_gap):
+                    continue
                 for f in cast("list[Json]", img["faces"]):
-                    who, status, _ = self.decisions.get(int(f["id"]), (None, None, 0))
+                    fid = int(f["id"])
+                    who, status, _ = self.decisions.get(fid, (None, None, 0))
                     if who != identity_id or status != "confirmed":
                         continue
                     _w, _h, iod = face_geometry(
@@ -826,15 +846,23 @@ class FakeFaceStore:
                     )
                     if min_iod is not None and (iod is None or iod < min_iod):
                         continue
-                    score = (iod or 40.0) / (1.0 + (gap or 0.0))
+                    norms = [
+                        float(v["norm"])
+                        for (efid, _m), v in self.embeddings.items()
+                        if efid == fid and v.get("norm") is not None
+                    ]
+                    norm = max(norms) if norms else None
+                    if min_norm is not None and (norm is None or norm < min_norm):
+                        continue
+                    score = (iod or 40.0) * ((norm or 20.0) / 20.0) / (1.0 + (gap or 0.0))
                     cands.append(
                         {
-                            "face_id": int(f["id"]),
+                            "face_id": fid,
                             "image_id": int(img["id"]),
                             "path": img.get("path"),
                             "taken_at": taken_at,
                             "age_gap_years": gap,
-                            "norm": None,
+                            "norm": norm,
                             "iod_px": iod,
                             "score": score,
                             "weight": 0.0,
