@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.mcp`: shared Streamable HTTP MCP client (`McpHttpClient`) and FastAPI server (`McpServer`) implementing MCP `2026-07-28` (backward-compatible with `2025-11-25` and `2025-03-26`) with the `io.modelcontextprotocol/tasks` extension (`CreateTaskResult`, `tasks/get`, `tasks/result`, `tasks/list`, `tasks/cancel`, `execution.taskSupport`), single-`TextContent` helpers (`tool_ok`, `tool_err`), and localhost `Origin` / `application/json` security guards.
+
 ## 0.3.0 (2026-12-01)
 
 ## 0.2.39 (2026-12-01)

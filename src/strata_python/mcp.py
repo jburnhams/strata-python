@@ -1,0 +1,859 @@
+"""Shared Streamable HTTP Model Context Protocol (MCP) client and FastAPI server helpers.
+
+Implements the MCP Streamable HTTP transport (`2026-07-28`, backward-compatible with `2025-11-25` and
+`2025-03-26`) including the **`io.modelcontextprotocol/tasks`** extension for long-running operations
+(`tools/call` task augmentation -> `CreateTaskResult`, `tasks/get`, `tasks/result`, `tasks/list`,
+`tasks/cancel`, and tool-level `execution.taskSupport`: `"optional" | "required" | "forbidden"`).
+
+Design conventions (per `prompts/agent-design/`):
+- Tool results return a single `TextContent` block (`tool_ok` / `tool_err`), never `structuredContent`
+  or `resource_link`, with actionable `isError: true` recovery messages on domain/parameter failures.
+- Server endpoints enforce a localhost `Origin` allowlist (`403`) and `Content-Type: application/json`
+  (`415`) per the MCP Streamable HTTP DNS-rebinding / CSRF security requirements.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any, Literal, cast
+from urllib.parse import urlparse
+
+from fastapi import FastAPI, Request, Response
+from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
+
+MCP_PROTOCOL_VERSION = "2026-07-28"
+SUPPORTED_PROTOCOL_VERSIONS = ("2026-07-28", "2025-11-25", "2025-03-26")
+TASKS_EXTENSION = "io.modelcontextprotocol/tasks"
+TASK_TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled"})
+MAX_MCP_DESCRIPTION_CHARS = 4096
+DEFAULT_TASK_TTL_MS = 600_000
+DEFAULT_POLL_INTERVAL_MS = 1000
+_ALLOWED_ORIGIN_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+TaskSupport = Literal["forbidden", "optional", "required"]
+TaskStatus = Literal["working", "input_required", "completed", "failed", "cancelled"]
+
+
+def _as_dict(value: Any) -> dict[str, Any] | None:
+    return cast(dict[str, Any], value) if isinstance(value, dict) else None
+
+
+def _as_list(value: Any) -> list[Any] | None:
+    return cast(list[Any], value) if isinstance(value, list) else None
+
+
+class McpError(RuntimeError):
+    """Raised when an MCP transport or JSON-RPC protocol error occurs."""
+
+
+@dataclass(frozen=True)
+class McpToolInfo:
+    """Normalized metadata for a tool advertised by an MCP server."""
+
+    name: str
+    description: str
+    input_schema: dict[str, Any] = field(default_factory=lambda: {"type": "object", "properties": {}})
+    task_support: TaskSupport = "forbidden"
+    annotations: dict[str, Any] | None = None
+
+    def to_wire(self) -> dict[str, Any]:
+        out: dict[str, Any] = {
+            "name": self.name,
+            "description": self.description[:MAX_MCP_DESCRIPTION_CHARS],
+            "inputSchema": self.input_schema,
+        }
+        if self.task_support != "forbidden":
+            out["execution"] = {"taskSupport": self.task_support}
+        if self.annotations:
+            out["annotations"] = dict(self.annotations)
+        return out
+
+    @classmethod
+    def from_wire(cls, raw: dict[str, Any]) -> McpToolInfo:
+        name = str(raw.get("name") or "").strip()
+        if not name:
+            raise McpError("MCP tool entry is missing 'name'.")
+        desc = str(raw.get("description") or "").strip()
+        if len(desc) > MAX_MCP_DESCRIPTION_CHARS:
+            desc = desc[: MAX_MCP_DESCRIPTION_CHARS - 1] + "…"
+        schema = _as_dict(raw.get("inputSchema"))
+        input_schema: dict[str, Any] = dict(schema) if schema is not None else {"type": "object", "properties": {}}
+        execution = _as_dict(raw.get("execution"))
+        ts_raw = execution.get("taskSupport") if execution is not None else None
+        task_support: TaskSupport = ts_raw if ts_raw in ("forbidden", "optional", "required") else "forbidden"
+        ann = _as_dict(raw.get("annotations"))
+        return cls(
+            name=name,
+            description=desc,
+            input_schema=input_schema,
+            task_support=task_support,
+            annotations=dict(ann) if ann is not None else None,
+        )
+
+
+@dataclass(frozen=True)
+class McpTask:
+    """Durable handle for a long-running MCP Task (`io.modelcontextprotocol/tasks` / `2025-11-25`)."""
+
+    task_id: str
+    status: TaskStatus
+    created_at: str | None = None
+    last_updated_at: str | None = None
+    ttl: int | None = None
+    poll_interval: int | None = None
+    status_message: str | None = None
+    result: dict[str, Any] | None = None
+    input_requests: dict[str, Any] | list[dict[str, Any]] | None = None
+
+    def to_wire(self, *, include_result: bool = True) -> dict[str, Any]:
+        out: dict[str, Any] = {"taskId": self.task_id, "status": self.status}
+        if self.created_at is not None:
+            out["createdAt"] = self.created_at
+        if self.last_updated_at is not None:
+            out["lastUpdatedAt"] = self.last_updated_at
+        if self.ttl is not None:
+            out["ttl"] = self.ttl
+        if self.poll_interval is not None:
+            out["pollInterval"] = self.poll_interval
+        if self.status_message is not None:
+            out["statusMessage"] = self.status_message
+        if self.input_requests is not None:
+            out["inputRequests"] = self.input_requests
+        if include_result and self.result is not None:
+            out["result"] = self.result
+        return out
+
+    @classmethod
+    def from_wire(cls, raw: dict[str, Any]) -> McpTask:
+        # Handle both bare Task object (tasks/get) and CreateTaskResult wrapper ({"task": {...}}).
+        nested = _as_dict(raw.get("task"))
+        obj: dict[str, Any] = nested if nested is not None else raw
+        task_id = str(obj.get("taskId") or "").strip()
+        status_raw = str(obj.get("status") or "").strip()
+        if not task_id or status_raw not in ("working", "input_required", "completed", "failed", "cancelled"):
+            raise McpError(f"Malformed MCP task payload: {raw!r}")
+        poll_raw = obj.get("pollInterval", obj.get("pollIntervalMs"))
+        ttl_raw = obj.get("ttl")
+        res_raw = _as_dict(obj.get("result"))
+        raw_reqs_dict = _as_dict(obj.get("inputRequests"))
+        raw_reqs_list = _as_list(obj.get("inputRequests"))
+        input_reqs: dict[str, Any] | list[dict[str, Any]] | None
+        if raw_reqs_dict is not None:
+            input_reqs = dict(raw_reqs_dict)
+        elif raw_reqs_list is not None:
+            input_reqs = [dict(d) for item in raw_reqs_list if (d := _as_dict(item)) is not None]
+        else:
+            input_reqs = None
+        return cls(
+            task_id=task_id,
+            status=status_raw,
+            created_at=str(obj["createdAt"]) if obj.get("createdAt") is not None else None,
+            last_updated_at=str(obj["lastUpdatedAt"]) if obj.get("lastUpdatedAt") is not None else None,
+            ttl=int(ttl_raw) if isinstance(ttl_raw, (int, float)) else None,
+            poll_interval=int(poll_raw) if isinstance(poll_raw, (int, float)) else None,
+            status_message=str(obj["statusMessage"]) if obj.get("statusMessage") is not None else None,
+            result=dict(res_raw) if res_raw is not None else None,
+            input_requests=input_reqs,
+        )
+
+
+def tool_ok(text: str) -> dict[str, Any]:
+    """Build a single-TextContent-block MCP tool success payload."""
+    return {"content": [{"type": "text", "text": text}], "isError": False}
+
+
+def tool_err(text: str) -> dict[str, Any]:
+    """Build an actionable single-TextContent-block MCP tool error payload."""
+    return {"content": [{"type": "text", "text": text}], "isError": True}
+
+
+def rpc_ok(req_id: Any, result: dict[str, Any]) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": req_id, "result": result}
+
+
+def rpc_err(req_id: Any, code: int, message: str, *, data: dict[str, Any] | None = None) -> dict[str, Any]:
+    err: dict[str, Any] = {"code": code, "message": message}
+    if data is not None:
+        err["data"] = data
+    return {"jsonrpc": "2.0", "id": req_id, "error": err}
+
+
+def origin_allowed(origin: str | None, *, extra_hosts: tuple[str, ...] = ()) -> bool:
+    """Validate browser Origin against local loopback hosts per MCP Streamable HTTP security requirements."""
+    if not origin:
+        return True
+    parsed = urlparse(origin.strip())
+    allowed = _ALLOWED_ORIGIN_HOSTS | frozenset(extra_hosts)
+    return parsed.scheme in ("http", "https") and parsed.hostname in allowed
+
+
+def is_json_content_type(content_type: str | None) -> bool:
+    media = (content_type or "").split(";", 1)[0].strip().lower()
+    return media == "application/json"
+
+
+def _is_task_result(res: dict[str, Any]) -> bool:
+    """True for both 2026-07-28 flat (`resultType == 'task'`) and 2025-11-25 wrapped (`{'task': {...}}`) task results."""
+    return res.get("resultType") == "task" or isinstance(res.get("task"), dict)
+
+
+def _read_sse_response(resp: Any, req_id: int) -> dict[str, Any]:
+    """Incrementally read a text/event-stream response until the matching JSON-RPC id arrives."""
+    event_data: list[str] = []
+    while True:
+        raw_line = resp.readline()
+        if not raw_line:
+            break
+        line = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
+        if line.startswith("data:"):
+            event_data.append(line[5:].lstrip())
+            continue
+        if line == "" and event_data:
+            chunk = "\n".join(event_data).strip()
+            event_data.clear()
+            if not chunk or chunk == "[DONE]":
+                continue
+            try:
+                raw_parsed = json.loads(chunk)
+            except json.JSONDecodeError as exc:
+                raise McpError(f"Invalid JSON in MCP SSE event: {exc}") from exc
+            parsed = _as_dict(raw_parsed)
+            if parsed is not None and parsed.get("id") == req_id:
+                return parsed
+    if event_data:
+        chunk = "\n".join(event_data).strip()
+        if chunk and chunk != "[DONE]":
+            try:
+                raw_parsed = json.loads(chunk)
+            except json.JSONDecodeError as exc:
+                raise McpError(f"Invalid JSON in MCP SSE event: {exc}") from exc
+            parsed = _as_dict(raw_parsed)
+            if parsed is not None and parsed.get("id") == req_id:
+                return parsed
+    raise McpError(f"MCP SSE stream ended without a JSON-RPC response matching id={req_id}.")
+
+
+class McpHttpClient:
+    """Stdlib-only Streamable HTTP MCP client supporting `2026-07-28`, `2025-11-25`, and `2025-03-26` + Tasks."""
+
+    def __init__(
+        self,
+        url: str,
+        *,
+        timeout: float = 30.0,
+        headers: dict[str, str] | None = None,
+        client_name: str = "strata-python",
+        client_version: str = "0.3",
+    ) -> None:
+        if not url.startswith(("http://", "https://")):
+            raise McpError(f"Unsupported MCP URL scheme (expected http:// or https://): {url!r}")
+        self.url = url
+        self.timeout = float(timeout)
+        self.headers = dict(headers or {})
+        self.client_name = client_name
+        self.client_version = client_version
+        self.session_id: str | None = None
+        self.protocol_version: str | None = None
+        self.server_capabilities: dict[str, Any] = {}
+        self.server_info: dict[str, Any] = {}
+        self._initialized = False
+        self._tools_listed = False
+        self._next_id = 1
+        self._tools_cache: dict[str, McpToolInfo] = {}
+
+    @property
+    def supports_tasks(self) -> bool:
+        """True if the server advertised either `io.modelcontextprotocol/tasks` or `2025-11-25` `tasks`."""
+        exts = self.server_capabilities.get("extensions")
+        if isinstance(exts, dict) and TASKS_EXTENSION in exts:
+            return True
+        tasks_cap = self.server_capabilities.get("tasks")
+        return isinstance(tasks_cap, dict)
+
+    def _build_headers(self) -> dict[str, str]:
+        hdrs = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+            **self.headers,
+        }
+        if self.session_id:
+            hdrs["Mcp-Session-Id"] = self.session_id
+        if self.protocol_version:
+            hdrs["MCP-Protocol-Version"] = self.protocol_version
+        return hdrs
+
+    def _notify(self, method: str, params: dict[str, Any] | None = None) -> None:
+        payload: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
+        if params is not None:
+            payload["params"] = params
+        req = urllib.request.Request(  # noqa: S310 - scheme validated in __init__
+            self.url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers=self._build_headers(),
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310
+                sid = resp.headers.get("Mcp-Session-Id")
+                if sid:
+                    self.session_id = sid
+        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise McpError(f"MCP notification {method!r} failed: {exc}") from exc
+
+    def _rpc(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        req_id = self._next_id
+        self._next_id += 1
+        payload: dict[str, Any] = {"jsonrpc": "2.0", "id": req_id, "method": method}
+        if params is not None:
+            payload["params"] = params
+        req = urllib.request.Request(  # noqa: S310 - scheme validated in __init__
+            self.url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers=self._build_headers(),
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310
+                sid = resp.headers.get("Mcp-Session-Id")
+                if sid:
+                    self.session_id = sid
+                ctype = (resp.headers.get("Content-Type") or "").lower()
+                if "text/event-stream" in ctype:
+                    envelope = _read_sse_response(resp, req_id)
+                else:
+                    raw = resp.read().decode("utf-8", errors="replace")
+                    try:
+                        envelope = json.loads(raw)
+                    except json.JSONDecodeError as exc:
+                        raise McpError(f"Invalid JSON from MCP server on {method!r}: {exc}") from exc
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")[:300]
+            raise McpError(f"MCP HTTP {exc.code} on {method!r}: {body}") from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise McpError(f"MCP transport error on {method!r}: {exc}") from exc
+
+        env = _as_dict(envelope)
+        if env is None:
+            raise McpError(f"Unexpected MCP response type on {method!r}: {type(envelope).__name__}")
+        if "error" in env and env["error"] is not None:
+            err = _as_dict(env["error"])
+            msg = err.get("message") if err is not None else str(env["error"])
+            code = err.get("code") if err is not None else None
+            raise McpError(f"MCP error ({code}) on {method!r}: {msg}")
+        result = _as_dict(env.get("result"))
+        if result is None:
+            raise McpError(f"MCP response on {method!r} missing object 'result'.")
+        return result
+
+    def initialize(self) -> dict[str, Any]:
+        """Negotiate MCP protocol version and capabilities, then send `notifications/initialized`."""
+        result = self._rpc(
+            "initialize",
+            {
+                "protocolVersion": MCP_PROTOCOL_VERSION,
+                "capabilities": {
+                    "extensions": {TASKS_EXTENSION: {}},
+                    "tasks": {"requests": {"tools": {"call": {}}}},
+                },
+                "clientInfo": {"name": self.client_name, "version": self.client_version},
+            },
+        )
+        ver = result.get("protocolVersion")
+        self.protocol_version = str(ver) if isinstance(ver, str) and ver else MCP_PROTOCOL_VERSION
+        caps = _as_dict(result.get("capabilities"))
+        self.server_capabilities = dict(caps) if caps is not None else {}
+        info = _as_dict(result.get("serverInfo"))
+        self.server_info = dict(info) if info is not None else {}
+        self._initialized = True
+        self._notify("notifications/initialized")
+        return result
+
+    def ensure_initialized(self) -> None:
+        if not self._initialized:
+            self.initialize()
+
+    def list_tools(self) -> list[McpToolInfo]:
+        """List all tools advertised by the server (following cursor pagination)."""
+        self.ensure_initialized()
+        tools: list[McpToolInfo] = []
+        cursor: str | None = None
+        seen_cursors: set[str] = set()
+        while True:
+            params = {"cursor": cursor} if cursor else {}
+            res = self._rpc("tools/list", params)
+            raw_tools = _as_list(res.get("tools") if res.get("tools") is not None else [])
+            if raw_tools is None:
+                raise McpError("MCP tools/list 'tools' field is not a list.")
+            for item in raw_tools:
+                item_dict = _as_dict(item)
+                if item_dict is not None:
+                    info = McpToolInfo.from_wire(item_dict)
+                    tools.append(info)
+                    self._tools_cache[info.name] = info
+            nxt = res.get("nextCursor")
+            if not isinstance(nxt, str) or not nxt or nxt in seen_cursors:
+                break
+            seen_cursors.add(nxt)
+            cursor = nxt
+        self._tools_listed = True
+        return tools
+
+    def start_task(
+        self,
+        name: str,
+        arguments: dict[str, Any] | None = None,
+        *,
+        ttl_ms: int = DEFAULT_TASK_TTL_MS,
+    ) -> McpTask:
+        """Invoke a tool as a durable MCP Task, returning the initial `McpTask` handle immediately."""
+        self.ensure_initialized()
+        params: dict[str, Any] = {
+            "name": name,
+            "arguments": dict(arguments or {}),
+            "task": {"ttl": int(ttl_ms)},
+            "_meta": {TASKS_EXTENSION: {"ttl": int(ttl_ms)}},
+        }
+        res = self._rpc("tools/call", params)
+        if not _is_task_result(res):
+            raise McpError(f"Server did not return a task handle for task-augmented tools/call {name!r}.")
+        return McpTask.from_wire(res)
+
+    def get_task(self, task_id: str) -> McpTask:
+        """Poll `tasks/get` for a task's current status (and final result when completed under `2026-07-28`)."""
+        self.ensure_initialized()
+        res = self._rpc("tasks/get", {"taskId": task_id})
+        return McpTask.from_wire(res)
+
+    def get_task_result(self, task_id: str) -> dict[str, Any]:
+        """Retrieve a completed task's `CallToolResult` via `tasks/result`."""
+        self.ensure_initialized()
+        return self._rpc("tasks/result", {"taskId": task_id})
+
+    def list_tasks(self, *, cursor: str | None = None) -> tuple[list[McpTask], str | None]:
+        """List tasks known to the server via `tasks/list`."""
+        self.ensure_initialized()
+        res = self._rpc("tasks/list", {"cursor": cursor} if cursor else {})
+        raw = _as_list(res.get("tasks") if res.get("tasks") is not None else []) or []
+        tasks = [McpTask.from_wire(d) for item in raw if (d := _as_dict(item)) is not None]
+        nxt = res.get("nextCursor")
+        return tasks, nxt if isinstance(nxt, str) and nxt else None
+
+    def update_task(
+        self,
+        task_id: str,
+        input_responses: dict[str, Any],
+    ) -> McpTask:
+        """Supply keyed `inputResponses` to an `input_required` task via `tasks/update`."""
+        self.ensure_initialized()
+        nested = _as_dict(input_responses.get("inputResponses")) if len(input_responses) == 1 else None
+        responses = dict(nested) if nested is not None else dict(input_responses)
+        res = self._rpc("tasks/update", {"taskId": task_id, "inputResponses": responses})
+        return McpTask.from_wire(res)
+
+    def cancel_task(self, task_id: str) -> McpTask:
+        """Request cooperative cancellation of a task via `tasks/cancel`."""
+        self.ensure_initialized()
+        res = self._rpc("tasks/cancel", {"taskId": task_id})
+        return McpTask.from_wire(res)
+
+    def wait_for_task(
+        self,
+        task: McpTask,
+        *,
+        max_wait_s: float | None = None,
+        on_input_required: Callable[[McpTask], dict[str, Any] | None] | None = None,
+    ) -> dict[str, Any]:
+        """Poll `tasks/get` respecting `pollInterval` until terminal, returning the `CallToolResult`.
+
+        When a task transitions to `input_required`, invokes `on_input_required(task)` and sends the reply
+        via `tasks/update` if provided; otherwise immediately returns an actionable error surfacing the
+        pending `inputRequests` instead of polling until timeout.
+        """
+        budget = max_wait_s if max_wait_s is not None else max(self.timeout, 300.0)
+        deadline = time.monotonic() + max(float(budget), 0.0)
+        current = task
+        while current.status not in TASK_TERMINAL_STATUSES:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise McpError(f"MCP task {current.task_id!r} timed out after {budget:g}s (status={current.status!r}).")
+            if current.status == "input_required":
+                if on_input_required is not None:
+                    reply = on_input_required(current)
+                    if reply is not None:
+                        current = self.update_task(current.task_id, reply)
+                        continue
+                reqs = json.dumps(current.input_requests or [])
+                return tool_err(
+                    f"MCP task {current.task_id!r} requires input (inputRequests={reqs}); respond via tasks/update."
+                )
+            interval_s = (current.poll_interval or DEFAULT_POLL_INTERVAL_MS) / 1000.0
+            sleep_s = max(interval_s, 0.05)
+            if sleep_s >= remaining:
+                time.sleep(remaining)
+                raise McpError(f"MCP task {current.task_id!r} timed out after {budget:g}s (status={current.status!r}).")
+            time.sleep(sleep_s)
+            current = self.get_task(current.task_id)
+
+        if current.status == "completed":
+            if current.result is not None:
+                return current.result
+            return self.get_task_result(current.task_id)
+        if current.status == "cancelled":
+            return tool_err(f"MCP task {current.task_id!r} was cancelled.")
+        if current.result is not None and "content" in current.result:
+            return current.result
+        msg = current.status_message or f"MCP task {current.task_id!r} failed."
+        return tool_err(msg)
+
+    def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any] | None = None,
+        *,
+        use_task: bool | None = None,
+        task_ttl_ms: int = DEFAULT_TASK_TTL_MS,
+        poll_until_done: bool = True,
+        max_wait_s: float | None = None,
+    ) -> dict[str, Any]:
+        """Call a tool on the server, automatically using MCP Tasks when supported and requested.
+
+        If `use_task` is `None` (default), task augmentation is enabled automatically when the server
+        advertises task support and the tool's `execution.taskSupport` is `"optional"` or `"required"`.
+        """
+        self.ensure_initialized()
+        if use_task is None and self.supports_tasks and name not in self._tools_cache and not self._tools_listed:
+            self.list_tools()
+        cached = self._tools_cache.get(name)
+        should_use_task = (
+            bool(use_task)
+            if use_task is not None
+            else (self.supports_tasks and cached is not None and cached.task_support in ("optional", "required"))
+        )
+        params: dict[str, Any] = {"name": name, "arguments": dict(arguments or {})}
+        if should_use_task:
+            params["task"] = {"ttl": int(task_ttl_ms)}
+            params["_meta"] = {TASKS_EXTENSION: {"ttl": int(task_ttl_ms)}}
+
+        res = self._rpc("tools/call", params)
+        if _is_task_result(res):
+            task = McpTask.from_wire(res)
+            if not poll_until_done:
+                return res
+            return self.wait_for_task(task, max_wait_s=max_wait_s)
+        return res
+
+
+ToolHandler = Callable[[dict[str, Any]], dict[str, Any]]
+TaskStarter = Callable[[dict[str, Any], int], McpTask]
+TaskGetter = Callable[[str], McpTask | None]
+TaskResultGetter = Callable[[str], dict[str, Any] | None]
+TaskLister = Callable[[str | None], tuple[list[McpTask], str | None]]
+TaskUpdater = Callable[[str, dict[str, Any]], McpTask | None]
+TaskCanceller = Callable[[str], McpTask | None]
+
+
+@dataclass
+class _RegisteredTool:
+    info: McpToolInfo
+    handler: ToolHandler
+    task_starter: TaskStarter | None = None
+
+
+def _format_result(result: dict[str, Any], *, protocol_version: str) -> dict[str, Any]:
+    """Attach `resultType: 'complete'` for 2026-07-28 responses unless already discriminated (e.g. `resultType: 'task'`)."""
+    if protocol_version == MCP_PROTOCOL_VERSION and "resultType" not in result:
+        return {"resultType": "complete", **result}
+    return result
+
+
+class McpServer:
+    """Reusable FastAPI Streamable HTTP MCP server (`2026-07-28` + `io.modelcontextprotocol/tasks`)."""
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        version: str,
+        extra_origin_hosts: tuple[str, ...] = (),
+    ) -> None:
+        self.name = name
+        self.version = version
+        self.extra_origin_hosts = extra_origin_hosts
+        self._tools: dict[str, _RegisteredTool] = {}
+        self._get_task: TaskGetter | None = None
+        self._get_task_result: TaskResultGetter | None = None
+        self._list_tasks: TaskLister | None = None
+        self._update_task: TaskUpdater | None = None
+        self._cancel_task: TaskCanceller | None = None
+
+    def register_tool(
+        self,
+        name: str,
+        description: str,
+        input_schema: dict[str, Any],
+        handler: ToolHandler,
+        *,
+        task_support: TaskSupport = "forbidden",
+        task_starter: TaskStarter | None = None,
+        annotations: dict[str, Any] | None = None,
+    ) -> None:
+        info = McpToolInfo(
+            name=name,
+            description=description,
+            input_schema=input_schema,
+            task_support=task_support,
+            annotations=annotations,
+        )
+        self._tools[name] = _RegisteredTool(info=info, handler=handler, task_starter=task_starter)
+
+    def set_task_backend(
+        self,
+        *,
+        get_task: TaskGetter,
+        get_task_result: TaskResultGetter | None = None,
+        list_tasks: TaskLister | None = None,
+        update_task: TaskUpdater | None = None,
+        cancel_task: TaskCanceller | None = None,
+    ) -> None:
+        """Wire durable task lookup/result/list/update/cancel callbacks for `io.modelcontextprotocol/tasks`."""
+        self._get_task = get_task
+        self._get_task_result = get_task_result
+        self._list_tasks = list_tasks
+        self._update_task = update_task
+        self._cancel_task = cancel_task
+
+    @property
+    def has_tasks(self) -> bool:
+        return self._get_task is not None and any(t.task_starter is not None for t in self._tools.values())
+
+    def _capabilities(self) -> dict[str, Any]:
+        caps: dict[str, Any] = {"tools": {"listChanged": False}}
+        if self.has_tasks:
+            caps["extensions"] = {TASKS_EXTENSION: {}}
+            tasks_cap: dict[str, Any] = {"requests": {"tools": {"call": {}}}}
+            if self._list_tasks is not None:
+                tasks_cap["list"] = {}
+            if self._cancel_task is not None:
+                tasks_cap["cancel"] = {}
+            caps["tasks"] = tasks_cap
+        return caps
+
+    def _wants_task(self, params: dict[str, Any]) -> tuple[bool, int]:
+        raw_task = _as_dict(params.get("task"))
+        if raw_task is not None:
+            ttl = raw_task.get("ttl")
+            return True, int(ttl) if isinstance(ttl, (int, float)) and ttl > 0 else DEFAULT_TASK_TTL_MS
+        meta = _as_dict(params.get("_meta"))
+        if meta is not None and TASKS_EXTENSION in meta:
+            ext_val = _as_dict(meta[TASKS_EXTENSION])
+            ttl = ext_val.get("ttl") if ext_val is not None else None
+            return True, int(ttl) if isinstance(ttl, (int, float)) and ttl > 0 else DEFAULT_TASK_TTL_MS
+        return False, DEFAULT_TASK_TTL_MS
+
+    def _dispatch_tool_call(
+        self, params: dict[str, Any], *, protocol_version: str = MCP_PROTOCOL_VERSION
+    ) -> dict[str, Any]:
+        name = str(params.get("name") or "").strip()
+        reg = self._tools.get(name)
+        if reg is None:
+            known = ", ".join(self._tools)
+            return tool_err(f"Unknown tool {name!r}. Available tools: {known}.")
+
+        raw_args = params.get("arguments")
+        if raw_args is None:
+            args: dict[str, Any] = {}
+        elif (args_dict := _as_dict(raw_args)) is not None:
+            args = args_dict
+        else:
+            return tool_err("Tool arguments must be a JSON object.")
+
+        wants_task, ttl_ms = self._wants_task(params)
+        if wants_task:
+            if reg.task_starter is not None and reg.info.task_support in ("optional", "required"):
+                task = reg.task_starter(args, ttl_ms)
+                wire = task.to_wire(include_result=False)
+                # 2026-07-28 ext-tasks uses flat payload with resultType='task'; 2025-11-25 wraps under {'task': ...}.
+                if protocol_version == "2025-11-25":
+                    return {"task": wire}
+                return {"resultType": "task", **wire}
+            if reg.info.task_support == "forbidden":
+                return tool_err(f"Tool {name!r} does not support task-augmented execution.")
+        elif reg.info.task_support == "required":
+            return tool_err(
+                f"Tool {name!r} requires task-augmented execution (pass `task` or `_meta[{TASKS_EXTENSION!r}]`)."
+            )
+
+        return reg.handler(args)
+
+    def mount(self, app: FastAPI, *, path: str = "/mcp") -> None:
+        """Mount the Streamable HTTP MCP JSON-RPC 2.0 endpoint on `app`."""
+
+        @app.post(path)
+        async def post_mcp(request: Request) -> Response:
+            origin = request.headers.get("origin")
+            if not origin_allowed(origin, extra_hosts=self.extra_origin_hosts):
+                return JSONResponse(
+                    status_code=403,
+                    content=rpc_err(None, -32000, f"Forbidden Origin: {origin!r}. Only localhost origins are allowed."),
+                )
+
+            if not is_json_content_type(request.headers.get("content-type")):
+                return JSONResponse(
+                    status_code=415,
+                    content=rpc_err(None, -32700, "Unsupported Media Type: expected 'application/json'."),
+                )
+
+            raw = await request.body()
+            try:
+                raw_payload = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                return JSONResponse(status_code=400, content=rpc_err(None, -32700, f"Parse error: {exc}"))
+
+            payload = _as_dict(raw_payload)
+            if payload is None or payload.get("jsonrpc") != "2.0" or not isinstance(payload.get("method"), str):
+                req_id = payload.get("id") if payload is not None else None
+                return JSONResponse(
+                    status_code=400,
+                    content=rpc_err(req_id, -32600, "Invalid JSON-RPC 2.0 request object."),
+                )
+
+            method: str = payload["method"]
+            req_id = payload.get("id")
+            params = _as_dict(payload.get("params")) or {}
+
+            if "id" not in payload or req_id is None:
+                return Response(status_code=202)
+
+            req_proto = (request.headers.get("mcp-protocol-version") or "").strip()
+            if req_proto and req_proto not in SUPPORTED_PROTOCOL_VERSIONS:
+                return JSONResponse(
+                    status_code=400,
+                    content=rpc_err(
+                        req_id,
+                        -32022,
+                        f"Unsupported MCP-Protocol-Version {req_proto!r}. "
+                        f"Supported versions: {', '.join(SUPPORTED_PROTOCOL_VERSIONS)}.",
+                        data={"supported": list(SUPPORTED_PROTOCOL_VERSIONS)},
+                    ),
+                )
+            proto = req_proto or MCP_PROTOCOL_VERSION
+
+            if method == "initialize":
+                client_ver = params.get("protocolVersion")
+                ver = (
+                    client_ver
+                    if isinstance(client_ver, str) and client_ver in SUPPORTED_PROTOCOL_VERSIONS
+                    else MCP_PROTOCOL_VERSION
+                )
+                return JSONResponse(
+                    content=rpc_ok(
+                        req_id,
+                        _format_result(
+                            {
+                                "protocolVersion": ver,
+                                "capabilities": self._capabilities(),
+                                "serverInfo": {"name": self.name, "version": self.version},
+                            },
+                            protocol_version=ver,
+                        ),
+                    )
+                )
+
+            if method == "ping":
+                return JSONResponse(content=rpc_ok(req_id, _format_result({}, protocol_version=proto)))
+
+            if method == "tools/list":
+                return JSONResponse(
+                    content=rpc_ok(
+                        req_id,
+                        _format_result(
+                            {"tools": [t.info.to_wire() for t in self._tools.values()]},
+                            protocol_version=proto,
+                        ),
+                    )
+                )
+
+            if method == "tools/call":
+                name = params.get("name")
+                if not isinstance(name, str) or not name.strip():
+                    return JSONResponse(content=rpc_err(req_id, -32602, "tools/call requires string 'name'."))
+                result = await run_in_threadpool(self._dispatch_tool_call, params, protocol_version=proto)
+                return JSONResponse(content=rpc_ok(req_id, _format_result(result, protocol_version=proto)))
+
+            if method == "tasks/get":
+                if self._get_task is None:
+                    return JSONResponse(
+                        content=rpc_err(req_id, -32601, "Tasks extension is not enabled on this server.")
+                    )
+                task_id = params.get("taskId")
+                if not isinstance(task_id, str) or not task_id.strip():
+                    return JSONResponse(content=rpc_err(req_id, -32602, "tasks/get requires string 'taskId'."))
+                task = await run_in_threadpool(self._get_task, task_id.strip())
+                if task is None:
+                    return JSONResponse(content=rpc_err(req_id, -32602, f"Unknown taskId: {task_id!r}"))
+                return JSONResponse(
+                    content=rpc_ok(req_id, _format_result(task.to_wire(include_result=True), protocol_version=proto))
+                )
+
+            if method == "tasks/result":
+                if self._get_task is None:
+                    return JSONResponse(
+                        content=rpc_err(req_id, -32601, "Tasks extension is not enabled on this server.")
+                    )
+                task_id = params.get("taskId")
+                if not isinstance(task_id, str) or not task_id.strip():
+                    return JSONResponse(content=rpc_err(req_id, -32602, "tasks/result requires string 'taskId'."))
+                tid = task_id.strip()
+                if self._get_task_result is not None:
+                    res = await run_in_threadpool(self._get_task_result, tid)
+                else:
+                    task = await run_in_threadpool(self._get_task, tid)
+                    res = task.result if task is not None else None
+                if res is None:
+                    return JSONResponse(content=rpc_err(req_id, -32602, f"Result not available for taskId: {tid!r}"))
+                return JSONResponse(content=rpc_ok(req_id, _format_result(res, protocol_version=proto)))
+
+            if method == "tasks/list":
+                if self._list_tasks is None:
+                    return JSONResponse(content=rpc_err(req_id, -32601, "tasks/list is not enabled on this server."))
+                cursor = params.get("cursor")
+                cursor_str = cursor if isinstance(cursor, str) and cursor else None
+                tasks, next_cursor = await run_in_threadpool(self._list_tasks, cursor_str)
+                body: dict[str, Any] = {"tasks": [t.to_wire(include_result=False) for t in tasks]}
+                if next_cursor:
+                    body["nextCursor"] = next_cursor
+                return JSONResponse(content=rpc_ok(req_id, _format_result(body, protocol_version=proto)))
+
+            if method == "tasks/update":
+                if self._update_task is None:
+                    return JSONResponse(content=rpc_err(req_id, -32601, "tasks/update is not enabled on this server."))
+                task_id = params.get("taskId")
+                if not isinstance(task_id, str) or not task_id.strip():
+                    return JSONResponse(content=rpc_err(req_id, -32602, "tasks/update requires string 'taskId'."))
+                task = await run_in_threadpool(self._update_task, task_id.strip(), params)
+                if task is None:
+                    return JSONResponse(content=rpc_err(req_id, -32602, f"Unknown taskId: {task_id!r}"))
+                return JSONResponse(
+                    content=rpc_ok(req_id, _format_result(task.to_wire(include_result=True), protocol_version=proto))
+                )
+
+            if method == "tasks/cancel":
+                if self._cancel_task is None:
+                    return JSONResponse(content=rpc_err(req_id, -32601, "tasks/cancel is not enabled on this server."))
+                task_id = params.get("taskId")
+                if not isinstance(task_id, str) or not task_id.strip():
+                    return JSONResponse(content=rpc_err(req_id, -32602, "tasks/cancel requires string 'taskId'."))
+                task = await run_in_threadpool(self._cancel_task, task_id.strip())
+                if task is None:
+                    return JSONResponse(content=rpc_err(req_id, -32602, f"Unknown taskId: {task_id!r}"))
+                return JSONResponse(
+                    content=rpc_ok(req_id, _format_result(task.to_wire(include_result=False), protocol_version=proto))
+                )
+
+            return JSONResponse(content=rpc_err(req_id, -32601, f"Method not found: {method!r}"))
