@@ -439,7 +439,10 @@ class McpHttpClient:
             if remaining <= 0:
                 raise McpError(f"MCP task {current.task_id!r} timed out after {budget:g}s (status={current.status!r}).")
             interval_s = (current.poll_interval or DEFAULT_POLL_INTERVAL_MS) / 1000.0
-            sleep_s = min(max(interval_s, 0.05), 5.0, remaining)
+            sleep_s = max(interval_s, 0.05)
+            if sleep_s >= remaining:
+                time.sleep(remaining)
+                raise McpError(f"MCP task {current.task_id!r} timed out after {budget:g}s (status={current.status!r}).")
             time.sleep(sleep_s)
             current = self.get_task(current.task_id)
 
