@@ -606,13 +606,14 @@ def embed_text(
 ) -> TextEmbeddings:
     """Vectors of texts for retrieval and comparison (role `text-embed`), one per text in order: the texts go in
     batches of `batch` (the service's own cap on a call), and a batch answered with the wrong number of vectors is a
-    `JobFailed` naming it, not a silent misalignment. `model` is the one that made them (the same for every batch),
+    `JobFailed` naming it, not a silent misalignment. `model` is the one that made them (the same for every batch: later batches are pinned to the one the first resolved),
     which a store should keep with each vector: vectors of two models are not comparable."""
     vectors: list[list[float]] = []
     made: str | None = None
     for i in range(0, len(texts), batch):
         part = list(texts[i : i + batch])
-        result, provenance = run_with_provenance("text-embed", {"texts": part}, app, priority, model, timeout)
+        # Pin later batches to the model the first one resolved, so a default that changes mid-call cannot mix spaces.
+        result, provenance = run_with_provenance("text-embed", {"texts": part}, app, priority, model or made, timeout)
         got = result.get("vectors")
         if not isinstance(got, list) or len(cast("list[Any]", got)) != len(part):
             raise JobFailed(f"text-embed answered {len(part)} texts without one vector for each")
