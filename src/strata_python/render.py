@@ -50,13 +50,28 @@ _X264_THREADS = 4
 
 
 @dataclass(frozen=True)
+class AudioStem:
+    """One timeline-aligned audio stem (e.g. music, sfx, residual, or an isolated speaker track) mixed into a `Cut`."""
+
+    path: str
+    gain_db: float = 0.0
+    mute: bool = False
+
+    def to_json(self) -> dict[str, Any]:
+        return {"path": self.path, "gain_db": self.gain_db, "mute": self.mute}
+
+
+@dataclass(frozen=True)
 class Cut:
-    """A stretch `[span.start, span.end)` of a file, in its own time. `interlace` None finds it (`derive.interlacing`)."""
+    """A stretch `[span.start, span.end)` of a file, in its own time. `interlace` None finds it (`derive.interlacing`).
+    When `audio_stems` is non-empty, those stems (aligned to the same source timeline) are mixed with per-stem `gain_db`/`mute`
+    in place of the video file's own audio stream (at unity sum via `amix=normalize=0`, followed by `gain_db` and a peak limiter)."""
 
     path: str
     span: mediatime.Span
     gain_db: float = 0.0
     interlace: derive.Interlace | None = None
+    audio_stems: tuple[AudioStem, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -184,6 +199,7 @@ def render(
     at = Fraction(0)
     sample = 0
     total_frames = 0
+    inp = 0
     for k, c in enumerate(cuts):
         info = infos[c.path]
         own = _rate_of(info)
@@ -193,6 +209,8 @@ def render(
         first_frame = own.time_of(kept.start)
         # Half a frame early: the seek keeps frames from there, so the frame before the cut is dropped and its first kept.
         seek = max(Fraction(0), first_frame - own.frame_s / 2)
+        v_in = inp
+        inp += 1
         args += ["-ss", _seconds(seek), "-i", c.path]
         # A cut's own interlace wins; otherwise each file is measured once (it decodes up to 500 frames), not per cut.
         if c.interlace is not None:
@@ -215,14 +233,45 @@ def render(
             f"pad=w={width}:h={height}:x=(ow-iw)/2:y=(oh-ih)/2,setsar=1",
             "format=yuv420p",
         ]
-        graph.append(f"[{k}:v:0]{','.join(video)}[v{k}]")
+        graph.append(f"[{v_in}:v:0]{','.join(video)}[v{k}]")
         # The samples this cut owns in the edit, rounded once from the edit's start so no error adds up.
         end_sample = round((at + Fraction(frames_out) / rate.fps) * output.audio_rate)
         samples = end_sample - sample
-        if info.audio is not None:
+        preroll = round((first_frame - seek) * output.audio_rate)
+        if c.audio_stems:
+            active = [s for s in c.audio_stems if not s.mute]
+            if not active:
+                graph.append(f"anullsrc=r={output.audio_rate}:cl=stereo,atrim=end_sample={samples}[a{k}]")
+            else:
+                stem_labels: list[str] = []
+                for j, st in enumerate(active):
+                    s_in = inp
+                    inp += 1
+                    args += ["-ss", _seconds(seek), "-i", st.path]
+                    gain = st.gain_db + c.gain_db if len(active) == 1 else st.gain_db
+                    sa = [
+                        f"aresample={output.audio_rate}",
+                        "aformat=channel_layouts=stereo",
+                        *([f"atrim=start_sample={preroll}"] if preroll else []),
+                        "asetpts=N/SR/TB",
+                        *([f"volume={gain}dB"] if gain else []),
+                        "apad",
+                        f"atrim=end_sample={samples}",
+                    ]
+                    lbl = f"a{k}" if len(active) == 1 else f"a{k}s{j}"
+                    graph.append(f"[{s_in}:a:0]{','.join(sa)}[{lbl}]")
+                    stem_labels.append(f"[{lbl}]")
+                if len(active) > 1:
+                    mix_chain = [
+                        f"amix=inputs={len(active)}:duration=longest:normalize=0",
+                        *([f"volume={c.gain_db}dB"] if c.gain_db else []),
+                        "alimiter=limit=0.98:attack=5:release=50:level=0",
+                        f"atrim=end_sample={samples}",
+                    ]
+                    graph.append(f"{''.join(stem_labels)}{','.join(mix_chain)}[a{k}]")
+        elif info.audio is not None:
             # The seek keeps sound from the seek point, half a frame before the first frame kept: trimmed here, or the
             # sound would run that much early against the picture.
-            preroll = round((first_frame - seek) * output.audio_rate)
             audio = [
                 f"aresample={output.audio_rate}",
                 "aformat=channel_layouts=stereo",
@@ -232,20 +281,21 @@ def render(
                 "apad",
                 f"atrim=end_sample={samples}",
             ]
-            graph.append(f"[{k}:a:0]{','.join(audio)}[a{k}]")
+            graph.append(f"[{v_in}:a:0]{','.join(audio)}[a{k}]")
         else:
             graph.append(f"anullsrc=r={output.audio_rate}:cl=stereo,atrim=end_sample={samples}[a{k}]")
         labels.append(f"[v{k}][a{k}]")
-        described.append(
-            {
-                "path": c.path,
-                "span": c.span.to_json(),
-                "frames": [kept.start, kept.stop],
-                "gain_db": c.gain_db,
-                "interlace": fi,
-                "at": mediatime.text(at),
-            }
-        )
+        cut_desc: dict[str, Any] = {
+            "path": c.path,
+            "span": c.span.to_json(),
+            "frames": [kept.start, kept.stop],
+            "gain_db": c.gain_db,
+            "interlace": fi,
+            "at": mediatime.text(at),
+        }
+        if c.audio_stems:
+            cut_desc["audio_stems"] = [s.to_json() for s in c.audio_stems]
+        described.append(cut_desc)
         at += Fraction(frames_out) / rate.fps
         sample = end_sample
         total_frames += frames_out

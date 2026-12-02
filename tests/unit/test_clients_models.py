@@ -485,3 +485,62 @@ def test_embedding_batches_are_pinned_to_the_first_model(service):
     got = sm.embed_text(["a", "b"], app="x", batch=1)
     assert got.model == "first"
     assert [j["model"] for j in service.jobs if j["role"] == "text-embed"] == ["first", "first"]
+
+
+def test_separate_audio_and_speech_wrappers_and_shapes(monkeypatch):
+    calls: list[tuple[str, dict[str, object], str, str, str | None]] = []
+
+    def fake_run(role, params, app, priority="normal", model=None, timeout=None):
+        calls.append((role, dict(params), app, priority, model))
+        if role == "separate-audio":
+            return {
+                "stems": {
+                    "speech": "/out/speech.flac",
+                    "music": "/out/music.flac",
+                    "sfx": "/out/sfx.flac",
+                    "residual": "/out/residual.flac",
+                },
+                "levels_db": {"mix": -14.2, "speech": -16.0, "music": -22.5, "sfx": -25.1, "residual": -48.0},
+                "duration": 10.5,
+                "sample_rate": 48000,
+                "clip": [1.0, 11.5],
+                "engine": "bandit-v2",
+                "model": "bandit-v2-multi",
+                "seconds": 4.2,
+            }
+        return {
+            "sources": ["/out/src0.flac", "/out/src1.flac"],
+            "levels_db": {"mix": -18.0, "sources": [-20.1, -21.4]},
+            "duration": 3.0,
+            "sample_rate": 16000,
+            "clip": [2.0, 5.0],
+            "engine": "tiger",
+            "model": "tiger-speech",
+            "seconds": 0.3,
+        }
+
+    monkeypatch.setattr(sm, "run", fake_run)
+    assert "separate-audio" in sm.ROLES
+    assert "separate-speech" in sm.ROLES
+
+    raw_a = sm.separate_audio("clip.mkv", app="strata-reels", clip=(1, 11.5), stems=["speech", "music"], out_dir="out")
+    sa = sm.SeparatedAudio.from_json(raw_a)
+    assert sa.stems["speech"] == "/out/speech.flac"
+    assert sa.levels_db["residual"] == -48.0
+    assert sa.sample_rate == 48000
+    assert sa.clip == (1.0, 11.5)
+    assert sa.model == "bandit-v2-multi"
+
+    raw_s = sm.separate_speech("speech.flac", app="strata-reels", clip=(2, 5), out_dir="out2")
+    ss = sm.SeparatedSpeech.from_json(raw_s)
+    assert ss.sources == ["/out/src0.flac", "/out/src1.flac"]
+    assert ss.mix_level_db == -18.0
+    assert ss.source_levels_db == [-20.1, -21.4]
+    assert ss.sample_rate == 16000
+    assert ss.clip == (2.0, 5.0)
+    assert ss.model == "tiger-speech"
+
+    assert calls[0][0] == "separate-audio"
+    assert calls[0][1]["clip"] == [1.0, 11.5]
+    assert calls[1][0] == "separate-speech"
+    assert calls[1][1]["clip"] == [2.0, 5.0]

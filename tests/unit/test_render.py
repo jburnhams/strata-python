@@ -289,3 +289,131 @@ def test_stream_copy_raises_on_midstream_nonzero_exit():
     assert next(chunks) == b"ial"
     with pytest.raises(media.MediaError, match="corrupt packet"):
         next(chunks)
+
+
+def _rms_s16(path: str) -> float:
+    import array
+    import math
+
+    raw = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", path, "-map", "0:a:0", "-f", "s16le", "-ac", "1", "-"],
+        check=True,
+        capture_output=True,
+    ).stdout
+    samples = array.array("h")
+    samples.frombytes(raw)
+    if not samples:
+        return 0.0
+    return math.sqrt(sum(s * s for s in samples) / len(samples))
+
+
+def test_audio_stems_mix_gain_mute_and_manifest(sources, tmp_path):
+    stem_lo = _make(
+        tmp_path / "stem_lo.flac",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:sample_rate=48000:duration=4",
+        "-af",
+        "volume=-12dB",
+        "-c:a",
+        "flac",
+    )
+    stem_hi = _make(
+        tmp_path / "stem_hi.flac",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=880:sample_rate=48000:duration=4",
+        "-af",
+        "volume=-12dB",
+        "-c:a",
+        "flac",
+    )
+
+    # Multi-stem mix (unity sum via amix=normalize=0) + single-stem fast path + all-muted silence
+    cuts = [
+        render.Cut(
+            sources["a"],
+            Span.of("0.4", "1.4"),
+            interlace="progressive",
+            audio_stems=(
+                render.AudioStem(stem_lo, gain_db=0.0),
+                render.AudioStem(stem_hi, gain_db=-6.0),
+            ),
+        ),
+        render.Cut(
+            sources["a"],
+            Span.of("1.4", "2.0"),
+            interlace="progressive",
+            gain_db=-3.0,
+            audio_stems=(
+                render.AudioStem(stem_lo, gain_db=0.0),
+                render.AudioStem(stem_hi, mute=True),
+            ),
+        ),
+        render.Cut(
+            sources["a"],
+            Span.of("2.0", "2.4"),
+            interlace="progressive",
+            audio_stems=(
+                render.AudioStem(stem_lo, mute=True),
+                render.AudioStem(stem_hi, mute=True),
+            ),
+        ),
+    ]
+    out_mix = tmp_path / "stems_mix.mp4"
+    made = render.render(cuts, out_mix, output=render.Output(preset="ultrafast"))
+    assert made.duration == Fraction(2, 1)
+    assert abs(_samples(str(out_mix)) - made.duration * 48000) <= 1024
+    # Manifest records audio_stems per cut cleanly
+    assert made.cuts[0]["audio_stems"] == [
+        {"path": stem_lo, "gain_db": 0.0, "mute": False},
+        {"path": stem_hi, "gain_db": -6.0, "mute": False},
+    ]
+    assert made.cuts[2]["audio_stems"][0]["mute"] is True
+
+    # Two equal stems mixed at unity should be ~+3 dB (~1.41x) louder than one stem alone (proves normalize=0)
+    out_one = tmp_path / "one_stem.mp4"
+    out_two = tmp_path / "two_stems.mp4"
+    out_muted = tmp_path / "all_muted.mp4"
+    render.render(
+        [
+            render.Cut(
+                sources["a"], Span.of("0", "1"), interlace="progressive", audio_stems=(render.AudioStem(stem_lo),)
+            )
+        ],
+        out_one,
+        output=render.Output(preset="ultrafast"),
+    )
+    render.render(
+        [
+            render.Cut(
+                sources["a"],
+                Span.of("0", "1"),
+                interlace="progressive",
+                audio_stems=(render.AudioStem(stem_lo), render.AudioStem(stem_hi)),
+            )
+        ],
+        out_two,
+        output=render.Output(preset="ultrafast"),
+    )
+    render.render(
+        [
+            render.Cut(
+                sources["a"],
+                Span.of("0", "1"),
+                interlace="progressive",
+                audio_stems=(render.AudioStem(stem_lo, mute=True),),
+            )
+        ],
+        out_muted,
+        output=render.Output(preset="ultrafast"),
+    )
+    rms_one = _rms_s16(str(out_one))
+    rms_two = _rms_s16(str(out_two))
+    rms_muted = _rms_s16(str(out_muted))
+    assert rms_muted < 5.0
+    assert rms_one > 100.0
+    # Uncorrelated equal-level sines sum in power (+3 dB -> sqrt(2) ~= 1.414x RMS); normalize=1 would give ~0.707x
+    assert 1.25 <= rms_two / rms_one <= 1.60
