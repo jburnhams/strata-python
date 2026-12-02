@@ -4,6 +4,13 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-02
 
+**Multi-track `render.AudioStem`, `separate-audio`/`separate-speech` wrappers, and `clients.voices` (branch `feat/audio-stems-render`)**
+Stage 4A of the audio decomposition and multi-track remixing pipeline: allows apps (`strata-reels`, `strata-voice`) to separate soundtracks into stems, enroll and identify speakers against `strata-models`' shared voice store, and remix isolated stems per cut in `render.render()` with unity-gain summing and latency-compensated limiting (`alimiter=latency=1`).
+- `src/strata_python/render.py`: `AudioStem`, `Cut.audio_stems`, multi-stem ffmpeg filter graph (`amix=normalize=0`, `alimiter=latency=1`).
+- `src/strata_python/clients/models.py`, `src/strata_python/testing.py`: `separate-audio` and `separate-speech` roles, `separate_audio()`, `separate_speech()`, `SeparatedAudio`, `SeparatedSpeech`, and `MODELS_RESULTS` fixtures.
+- `src/strata_python/clients/voices.py`: stdlib-only voice store client (`StoredVoiceClip`, `VoiceHit`, `VoiceIdentityMatch`, `index`, `clip`, `clips`, `find_clip`, `search`, `identify`, `assign`, `undo`, `identity_voices`).
+- `tests/unit/test_render.py`, `tests/unit/test_clients_models.py`, `tests/unit/test_clients_voices.py`, `CHANGELOG.md`, `DEVLOG.md`.
+
 **`clients.models.embed_text` and the `write` / `text-embed` roles (branch `claude/project-thread-t3xqoh`)**
 Asked for (strata-voice's written-voice writer, which retrieves a person's own writing by embedding): put what the app would copy in the shared library. strata-voice's pilot and writer each carried the same loop (batch of 64, check one vector per text, keep the model's name).
 - `src/strata_python/clients/models.py`: `embed_text`, `TextEmbeddings`; `write` and `text-embed` added to `ROLES` and the module docstring.

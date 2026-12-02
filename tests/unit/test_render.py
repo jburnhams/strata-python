@@ -417,3 +417,66 @@ def test_audio_stems_mix_gain_mute_and_manifest(sources, tmp_path):
     assert rms_one > 100.0
     # Uncorrelated equal-level sines sum in power (+3 dB -> sqrt(2) ~= 1.414x RMS); normalize=1 would give ~0.707x
     assert 1.25 <= rms_two / rms_one <= 1.60
+
+    # Verify alimiter latency=1 keeps multi-stem onset aligned with single-stem onset (within <2 ms, not +5 ms late)
+    impulse = _make(
+        tmp_path / "impulse.flac",
+        "-f",
+        "lavfi",
+        "-i",
+        "aevalsrc='if(between(t,0.5,0.55),0.5*sin(2*PI*1000*t),0)':s=48000:d=2",
+        "-c:a",
+        "flac",
+    )
+    silence = _make(
+        tmp_path / "silence.flac",
+        "-f",
+        "lavfi",
+        "-i",
+        "anullsrc=r=48000:cl=mono",
+        "-t",
+        "2",
+        "-c:a",
+        "flac",
+    )
+    out_imp1 = tmp_path / "imp1.mp4"
+    out_imp2 = tmp_path / "imp2.mp4"
+    render.render(
+        [
+            render.Cut(
+                sources["a"],
+                Span.of("0", "1"),
+                interlace="progressive",
+                audio_stems=(render.AudioStem(impulse),),
+            )
+        ],
+        out_imp1,
+        output=render.Output(preset="ultrafast"),
+    )
+    render.render(
+        [
+            render.Cut(
+                sources["a"],
+                Span.of("0", "1"),
+                interlace="progressive",
+                audio_stems=(render.AudioStem(impulse), render.AudioStem(silence)),
+            )
+        ],
+        out_imp2,
+        output=render.Output(preset="ultrafast"),
+    )
+
+    def _first_loud_sample(path: str) -> int:
+        import array
+
+        raw = subprocess.run(
+            ["ffmpeg", "-v", "error", "-i", path, "-map", "0:a:0", "-f", "s16le", "-ac", "1", "-"],
+            check=True,
+            capture_output=True,
+        ).stdout
+        buf = array.array("h")
+        buf.frombytes(raw)
+        return next(i for i, v in enumerate(buf) if abs(v) > 2000)
+
+    # Without latency=1, attack=5 ms adds 240 samples of delay; with latency=1 they align within a few samples
+    assert abs(_first_loud_sample(str(out_imp2)) - _first_loud_sample(str(out_imp1))) <= 48

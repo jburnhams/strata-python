@@ -265,7 +265,7 @@ def render(
                     mix_chain = [
                         f"amix=inputs={len(active)}:duration=longest:normalize=0",
                         *([f"volume={c.gain_db}dB"] if c.gain_db else []),
-                        "alimiter=limit=0.98:attack=5:release=50:level=0",
+                        "alimiter=limit=0.98:attack=5:release=50:level=0:latency=1",
                         f"atrim=end_sample={samples}",
                     ]
                     graph.append(f"{''.join(stem_labels)}{','.join(mix_chain)}[a{k}]")
