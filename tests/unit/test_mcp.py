@@ -196,7 +196,7 @@ def test_mcp_server_security_lifecycle_and_tasks() -> None:
         "result"
     ]["isError"]
 
-    # Task-augmented call via _meta[TASKS_EXTENSION] returns immediate working handle
+    # Task-augmented call via _meta[TASKS_EXTENSION] returns flat 2026-07-28 resultType='task' handle
     started = _rpc(
         client,
         "tools/call",
@@ -206,8 +206,22 @@ def test_mcp_server_security_lifecycle_and_tasks() -> None:
             "_meta": {mcp.TASKS_EXTENSION: {"ttl": 30000}},
         },
     ).json()["result"]
-    tid = started["task"]["taskId"]
-    assert started["task"]["status"] == "working"
+    assert started["resultType"] == "task"
+    tid = started["taskId"]
+    assert started["status"] == "working"
+
+    # Legacy 2025-11-25 peer receives wrapped {'task': {...}} payload
+    legacy_started = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {"name": "slow_optional", "arguments": {"x": 1}, "task": {"ttl": 5000}},
+        },
+        headers={"MCP-Protocol-Version": "2025-11-25"},
+    ).json()["result"]
+    assert legacy_started["task"]["status"] == "working"
 
     # Poll tasks/get: poll 1 working, poll 2 completed with embedded result
     t1 = _rpc(client, "tasks/get", {"taskId": tid}).json()["result"]
@@ -219,7 +233,7 @@ def test_mcp_server_security_lifecycle_and_tasks() -> None:
     # tasks/result & tasks/list & tasks/cancel
     assert _rpc(client, "tasks/result", {"taskId": tid}).json()["result"] == mcp.tool_ok("result:42")
     listed = _rpc(client, "tasks/list").json()["result"]["tasks"]
-    assert [t["taskId"] for t in listed] == [tid]
+    assert tid in [t["taskId"] for t in listed]
     cancelled = _rpc(client, "tasks/cancel", {"taskId": tid}).json()["result"]
     assert cancelled["status"] == "cancelled"
 
@@ -341,21 +355,14 @@ def test_mcp_http_client_real_http_tasks_sse_and_errors() -> None:
                     self.wfile.write(b"event: message\ndata: " + payload + b"\n\n")
                     return
                 if name == "slow_gpu" and ("task" in params or mcp.TASKS_EXTENSION in (params.get("_meta") or {})):
-                    tid = f"t-{args.get('mode', 'ok')}"
+                    mode = args.get("mode", "ok")
+                    tid = f"t-{mode}"
                     state["polls"][tid] = 0
-                    self._send_json(
-                        mcp.rpc_ok(
-                            req_id,
-                            {
-                                "task": {
-                                    "taskId": tid,
-                                    "status": "working",
-                                    "pollInterval": 50,
-                                    "ttl": 60000,
-                                }
-                            },
-                        )
-                    )
+                    task_obj = {"taskId": tid, "status": "working", "pollInterval": 50, "ttl": 60000}
+                    if mode == "legacy":
+                        self._send_json(mcp.rpc_ok(req_id, {"task": task_obj}))
+                    else:
+                        self._send_json(mcp.rpc_ok(req_id, {"resultType": "task", **task_obj}))
                     return
                 self._send_json(mcp.rpc_ok(req_id, mcp.tool_ok(f"sync:{name}")))
                 return
@@ -449,9 +456,10 @@ def test_mcp_http_client_real_http_tasks_sse_and_errors() -> None:
         cancelled = client.cancel_task(handle.task_id)
         assert cancelled.status == "cancelled"
         assert client.wait_for_task(cancelled)["isError"] is True
-        # poll_until_done=False returns task wrapper immediately
+        # poll_until_done=False returns flat 2026-07-28 task result immediately
         raw_handle = client.call_tool("slow_gpu", {"mode": "hang2"}, poll_until_done=False)
-        assert raw_handle["task"]["taskId"] == "t-hang2"
+        assert raw_handle["resultType"] == "task"
+        assert raw_handle["taskId"] == "t-hang2"
         # Timeout on hanging task
         hang = client.start_task("slow_gpu", {"mode": "hang2"})
         with pytest.raises(mcp.McpError, match="timed out"):

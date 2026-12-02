@@ -182,6 +182,11 @@ def is_json_content_type(content_type: str | None) -> bool:
     return media == "application/json"
 
 
+def _is_task_result(res: dict[str, Any]) -> bool:
+    """True for both 2026-07-28 flat (`resultType == 'task'`) and 2025-11-25 wrapped (`{'task': {...}}`) task results."""
+    return res.get("resultType") == "task" or isinstance(res.get("task"), dict)
+
+
 def _read_sse_response(resp: Any, req_id: int) -> dict[str, Any]:
     """Incrementally read a text/event-stream response until the matching JSON-RPC id arrives."""
     event_data: list[str] = []
@@ -399,7 +404,7 @@ class McpHttpClient:
             "_meta": {TASKS_EXTENSION: {"ttl": int(ttl_ms)}},
         }
         res = self._rpc("tools/call", params)
-        if "task" not in res:
+        if not _is_task_result(res):
             raise McpError(f"Server did not return a task handle for task-augmented tools/call {name!r}.")
         return McpTask.from_wire(res)
 
@@ -487,7 +492,7 @@ class McpHttpClient:
             params["_meta"] = {TASKS_EXTENSION: {"ttl": int(task_ttl_ms)}}
 
         res = self._rpc("tools/call", params)
-        if "task" in res and isinstance(res["task"], dict):
+        if _is_task_result(res):
             task = McpTask.from_wire(res)
             if not poll_until_done:
                 return res
@@ -591,7 +596,9 @@ class McpServer:
             return True, int(ttl) if isinstance(ttl, (int, float)) and ttl > 0 else DEFAULT_TASK_TTL_MS
         return False, DEFAULT_TASK_TTL_MS
 
-    def _dispatch_tool_call(self, params: dict[str, Any]) -> dict[str, Any]:
+    def _dispatch_tool_call(
+        self, params: dict[str, Any], *, protocol_version: str = MCP_PROTOCOL_VERSION
+    ) -> dict[str, Any]:
         name = str(params.get("name") or "").strip()
         reg = self._tools.get(name)
         if reg is None:
@@ -610,7 +617,11 @@ class McpServer:
         if wants_task:
             if reg.task_starter is not None and reg.info.task_support in ("optional", "required"):
                 task = reg.task_starter(args, ttl_ms)
-                return {"task": task.to_wire(include_result=False)}
+                wire = task.to_wire(include_result=False)
+                # 2026-07-28 ext-tasks uses flat payload with resultType='task'; 2025-11-25 wraps under {'task': ...}.
+                if protocol_version == "2025-11-25":
+                    return {"task": wire}
+                return {"resultType": "task", **wire}
             if reg.info.task_support == "forbidden":
                 return tool_err(f"Tool {name!r} does not support task-augmented execution.")
         elif reg.info.task_support == "required":
@@ -687,7 +698,9 @@ class McpServer:
                 name = params.get("name")
                 if not isinstance(name, str) or not name.strip():
                     return JSONResponse(content=rpc_err(req_id, -32602, "tools/call requires string 'name'."))
-                result = await run_in_threadpool(self._dispatch_tool_call, params)
+                req_proto = (request.headers.get("mcp-protocol-version") or "").strip()
+                proto = req_proto if req_proto in SUPPORTED_PROTOCOL_VERSIONS else MCP_PROTOCOL_VERSION
+                result = await run_in_threadpool(self._dispatch_tool_call, params, protocol_version=proto)
                 return JSONResponse(content=rpc_ok(req_id, result))
 
             if method == "tasks/get":
