@@ -109,7 +109,7 @@ class McpTask:
     poll_interval: int | None = None
     status_message: str | None = None
     result: dict[str, Any] | None = None
-    input_requests: list[dict[str, Any]] | None = None
+    input_requests: dict[str, Any] | list[dict[str, Any]] | None = None
 
     def to_wire(self, *, include_result: bool = True) -> dict[str, Any]:
         out: dict[str, Any] = {"taskId": self.task_id, "status": self.status}
@@ -141,10 +141,15 @@ class McpTask:
         poll_raw = obj.get("pollInterval", obj.get("pollIntervalMs"))
         ttl_raw = obj.get("ttl")
         res_raw = _as_dict(obj.get("result"))
-        raw_reqs = _as_list(obj.get("inputRequests"))
-        input_reqs = (
-            [dict(d) for item in raw_reqs if (d := _as_dict(item)) is not None] if raw_reqs is not None else None
-        )
+        raw_reqs_dict = _as_dict(obj.get("inputRequests"))
+        raw_reqs_list = _as_list(obj.get("inputRequests"))
+        input_reqs: dict[str, Any] | list[dict[str, Any]] | None
+        if raw_reqs_dict is not None:
+            input_reqs = dict(raw_reqs_dict)
+        elif raw_reqs_list is not None:
+            input_reqs = [dict(d) for item in raw_reqs_list if (d := _as_dict(item)) is not None]
+        else:
+            input_reqs = None
         return cls(
             task_id=task_id,
             status=status_raw,
@@ -439,16 +444,13 @@ class McpHttpClient:
     def update_task(
         self,
         task_id: str,
-        input_responses: list[dict[str, Any]] | dict[str, Any],
+        input_responses: dict[str, Any],
     ) -> McpTask:
-        """Supply requested input to an `input_required` task via `tasks/update`."""
+        """Supply keyed `inputResponses` to an `input_required` task via `tasks/update`."""
         self.ensure_initialized()
-        params: dict[str, Any] = {"taskId": task_id}
-        if isinstance(input_responses, list):
-            params["inputResponses"] = input_responses
-        else:
-            params.update(input_responses)
-        res = self._rpc("tasks/update", params)
+        nested = _as_dict(input_responses.get("inputResponses")) if len(input_responses) == 1 else None
+        responses = dict(nested) if nested is not None else dict(input_responses)
+        res = self._rpc("tasks/update", {"taskId": task_id, "inputResponses": responses})
         return McpTask.from_wire(res)
 
     def cancel_task(self, task_id: str) -> McpTask:
@@ -462,7 +464,7 @@ class McpHttpClient:
         task: McpTask,
         *,
         max_wait_s: float | None = None,
-        on_input_required: Callable[[McpTask], list[dict[str, Any]] | dict[str, Any] | None] | None = None,
+        on_input_required: Callable[[McpTask], dict[str, Any] | None] | None = None,
     ) -> dict[str, Any]:
         """Poll `tasks/get` respecting `pollInterval` until terminal, returning the `CallToolResult`.
 

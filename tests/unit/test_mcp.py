@@ -395,7 +395,7 @@ def test_mcp_http_client_real_http_tasks_sse_and_errors() -> None:
                             {
                                 "taskId": tid,
                                 "status": "input_required",
-                                "inputRequests": [{"id": "req-1", "prompt": "confirm?"}],
+                                "inputRequests": {"req-1": {"prompt": "confirm?"}},
                             },
                         )
                     )
@@ -430,6 +430,10 @@ def test_mcp_http_client_real_http_tasks_sse_and_errors() -> None:
 
             if method == "tasks/update":
                 tid = params["taskId"]
+                responses = params.get("inputResponses")
+                if not isinstance(responses, dict) or "req-1" not in responses:
+                    self._send_json(mcp.rpc_err(req_id, -32602, "expected keyed inputResponses object"))
+                    return
                 self._send_json(
                     mcp.rpc_ok(
                         req_id,
@@ -503,12 +507,14 @@ def test_mcp_http_client_real_http_tasks_sse_and_errors() -> None:
         surfaced = client.wait_for_task(need_in, max_wait_s=5.0)
         assert surfaced["isError"] is True
         assert "confirm?" in surfaced["content"][0]["text"]
-        # input_required with on_input_required handler sends tasks/update and completes
+        # input_required with on_input_required handler sends keyed tasks/update inputResponses and completes
         need_in2 = client.start_task("slow_gpu", {"mode": "need-input"})
         completed = client.wait_for_task(
             need_in2,
             max_wait_s=5.0,
-            on_input_required=lambda task: [{"id": (task.input_requests or [{}])[0].get("id"), "value": "yes"}],
+            on_input_required=lambda task: {
+                k: {"action": "accept"} for k in (task.input_requests if isinstance(task.input_requests, dict) else {})
+            },
         )
         assert completed == mcp.tool_ok("updated-ok")
 
