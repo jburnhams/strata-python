@@ -14,6 +14,7 @@ Design conventions (per `prompts/agent-design/`):
 
 from __future__ import annotations
 
+import inspect
 import json
 import time
 import urllib.error
@@ -25,6 +26,7 @@ from urllib.parse import urlparse
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 MCP_PROTOCOL_VERSION = "2026-07-28"
@@ -611,6 +613,49 @@ class McpServer:
             annotations=annotations,
         )
         self._tools[name] = _RegisteredTool(info=info, handler=handler, task_starter=task_starter)
+
+    def tool(
+        self,
+        name: str | None = None,
+        *,
+        description: str | None = None,
+        input: type[BaseModel] | None = None,
+        errors: tuple[type[BaseException], ...] = (ValueError,),
+        annotations: dict[str, Any] | None = None,
+    ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+        """Register a function as a synchronous tool, so an app writes the function and not the protocol. `input` is a
+        pydantic model: its JSON schema is the tool's `inputSchema`, the arguments are validated into it (a bad one is
+        an actionable `isError` sentence naming the field, never an exception), and the function is called with the
+        model (no argument when there is no `input`). The function returns the text to answer (one `TextContent`
+        block) or a ready `tool_ok`/`tool_err` dict; an exception in `errors` (a `ValueError` by default, the app's
+        "refused" sentence) becomes `tool_err(str(e))`. The name is the function's and the description its docstring
+        unless given. Returns the function unchanged, so it stays callable and testable on its own."""
+
+        def register(fn: Callable[..., Any]) -> Callable[..., Any]:
+            tool_name = name or getattr(fn, "__name__", "tool")
+            text = description if description is not None else inspect.getdoc(fn)
+            if not text:
+                raise ValueError(f"tool {tool_name!r} needs a description or a docstring")
+            schema: dict[str, Any] = {"type": "object", "properties": {}}
+            if input is not None:
+                schema = {k: v for k, v in input.model_json_schema().items() if k != "title"}
+
+            def handler(args: dict[str, Any]) -> dict[str, Any]:
+                try:
+                    parsed = input.model_validate(args) if input is not None else None
+                except ValidationError as e:
+                    why = "; ".join(f"{'.'.join(map(str, x['loc'])) or 'arguments'}: {x['msg']}" for x in e.errors())
+                    return tool_err(f"Invalid arguments ({why}). Fix them and call the tool again.")
+                try:
+                    out = fn() if parsed is None else fn(parsed)
+                except errors as e:
+                    return tool_err(str(e))
+                return cast("dict[str, Any]", out) if isinstance(out, dict) else tool_ok(str(out))
+
+            self.register_tool(tool_name, text, schema, handler, annotations=annotations)
+            return fn
+
+        return register
 
     def set_task_backend(
         self,

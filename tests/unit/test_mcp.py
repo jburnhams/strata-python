@@ -639,3 +639,60 @@ def test_mcp_wire_and_sse_edge_cases() -> None:
     assert _rpc(c, "tasks/update", {"taskId": "t1", "inputResponses": []}).json()["result"]["status"] == "completed"
     assert _rpc(c, "tasks/update", {}).json()["error"]["code"] == -32602
     assert _rpc(c, "tasks/update", {"taskId": "missing"}).json()["error"]["code"] == -32602
+
+
+def test_a_function_becomes_a_tool_with_its_schema_validation_and_refusals() -> None:
+    from pydantic import BaseModel, Field
+
+    class Args(BaseModel):
+        text: str
+        times: int = Field(default=1, ge=1, le=3)
+
+    app = FastAPI()
+    srv = mcp.McpServer(name="t", version="1")
+
+    @srv.tool(annotations={"readOnlyHint": True}, input=Args)
+    def shout(args: Args) -> str:
+        """Repeat the text loudly."""
+        if args.text == "no":
+            raise ValueError("That text is refused. Send another.")
+        return (args.text.upper() + " ") * args.times
+
+    @srv.tool("ping", description="Answer pong.")
+    def _ping() -> dict[str, Any]:
+        return mcp.tool_ok("pong")
+
+    @srv.tool(errors=(KeyError,))
+    def lookup() -> str:
+        """Look something up."""
+        raise KeyError("missing")
+
+    srv.mount(app)
+    assert shout(Args(text="a")) == "A "  # unchanged, callable on its own
+    client = TestClient(app)
+
+    def rpc(method: str, params: dict[str, Any]) -> dict[str, Any]:
+        r = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+        assert r.status_code == 200
+        return r.json()["result"]
+
+    tools = {t["name"]: t for t in rpc("tools/list", {})["tools"]}
+    assert set(tools) == {"shout", "ping", "lookup"}
+    assert tools["shout"]["description"] == "Repeat the text loudly."
+    assert tools["shout"]["inputSchema"]["required"] == ["text"]
+    assert "title" not in tools["shout"]["inputSchema"]
+    assert tools["shout"]["annotations"] == {"readOnlyHint": True}
+
+    def call(name: str, **arguments: Any) -> dict[str, Any]:
+        return rpc("tools/call", {"name": name, "arguments": arguments})
+
+    assert call("shout", text="hi", times=2)["content"][0]["text"] == "HI HI "
+    bad = call("shout", times=9)
+    assert bad["isError"] is True
+    assert "text: Field required" in bad["content"][0]["text"]
+    assert "times: Input should be less than or equal to 3" in bad["content"][0]["text"]
+    assert call("shout", text="no") == {"resultType": "complete", **mcp.tool_err("That text is refused. Send another.")}
+    assert call("ping")["content"][0]["text"] == "pong"
+    assert call("lookup")["isError"] is True
+    with pytest.raises(ValueError, match="needs a description"):
+        srv.tool()(lambda: "x")

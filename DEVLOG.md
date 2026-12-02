@@ -9,6 +9,7 @@ Asked for (strata-voice's written-voice writer, which retrieves a person's own w
 - `src/strata_python/clients/models.py`: `embed_text`, `TextEmbeddings`; `write` and `text-embed` added to `ROLES` and the module docstring.
 - `src/strata_python/testing.py`: `MODELS_RESULTS` has a reply for both roles (the test that every role has one stays true).
 - `tests/unit/test_clients_models.py`: batching, order, the empty list and both wrong-count answers.
+- `src/strata_python/mcp.py`: `McpServer.tool`, the decorator. Asked for ("improve strata-python") after exposing strata-voice's writer as MCP tools by hand: three hand-written JSON schemas, `args.get(...)` plumbing and an exception-to-`tool_err` wrapper in every tool. A pydantic model already is the schema and the validator, so the app now writes a function and a model. `tests/unit/test_mcp.py`: schema, defaults, validation messages, refusals, a function left callable.
 - `CHANGELOG.md`, `DEVLOG.md`.
 
 **`strata_python.mcp`: shared Streamable HTTP MCP 2026-07-28 client and FastAPI server with `io.modelcontextprotocol/tasks` (branch `feat/mcp-2026-tasks`)**
