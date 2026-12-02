@@ -331,6 +331,18 @@ MODELS_RESULTS: dict[str, Json] = {
         "tracks": [{"speaker": "S1", "path": "/out/tape-S1.flac"}, {"speaker": "S2", "path": "/out/tape-S2.flac"}],
         "engine": "pyannote.audio 4.0.1", "device": "cuda", "seconds": 1.4, "model": "pyannote/speaker-diarization-community-1",
     },
+    "separate-audio": {
+        "stems": {"speech": "/out/speech.flac", "music": "/out/music.flac", "sfx": "/out/sfx.flac", "residual": "/out/residual.flac"},
+        "levels_db": {"mix": -14.0, "speech": -16.0, "music": -22.0, "sfx": -24.0, "residual": -48.0},
+        "duration": 8.0, "sample_rate": 48000, "clip": None,
+        "engine": "bandit-v2", "device": "cuda", "seconds": 3.8, "model": "bandit-v2-multi",
+    },
+    "separate-speech": {
+        "sources": ["/out/src0.flac", "/out/src1.flac"],
+        "levels_db": {"mix": -18.0, "sources": [-20.0, -21.0]},
+        "duration": 2.0, "sample_rate": 16000, "clip": [1.8, 2.0],
+        "engine": "tiger", "device": "cuda", "seconds": 0.2, "model": "tiger-speech",
+    },
     "face-judge": {
         "dim": 4,
         "items": [{"embedding": [1.0, 0.0, 0.0, 0.0], "norm": 22.5}],

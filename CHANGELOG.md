@@ -8,6 +8,9 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `render.AudioStem(path, gain_db=0.0, mute=False)` and `Cut.audio_stems`: multi-track timeline-aligned stem remixing at unity gain (`amix=normalize=0`, latency-compensated `alimiter=latency=1`), per-stem gain/mute, and deterministic manifest recording.
+- `clients.models.separate_audio` / `SeparatedAudio` and `clients.models.separate_speech` / `SeparatedSpeech` (roles `separate-audio` and `separate-speech` in `ROLES` and `testing.MODELS_RESULTS`).
+- `clients.voices`: stdlib-only client for `strata-models`' shared voice store (`/api/voices/...`, linked to shared `identities`): `index`, `clip`, `clips`, `find_clip`, `search`, `identify`, `assign`, `undo`, `identity_voices`.
 - `clients.models.embed_text(texts, app, batch=64)` and `TextEmbeddings` (`vectors`, `model`, `dim`): vectors of texts from the `text-embed` role in batches, one per text in order, a wrong count a `JobFailed`; `write` and `text-embed` join `ROLES` (and `testing.MODELS_RESULTS`), and `ask(..., role="write")` reaches the cloud writer. Replaces an app's own batching loop.
 - `McpServer.tool(name=None, *, description=None, input=None, errors=(ValueError,), annotations=None)`: a decorator that makes a function an MCP tool: a pydantic `input` model gives the `inputSchema` and validates the arguments (a bad one is an `isError` sentence naming the field), the function returns the text (or a `tool_ok`/`tool_err` dict), and an exception in `errors` becomes `tool_err(str(e))`. The docstring is the description. No schema or argument-dict plumbing in the app.
 

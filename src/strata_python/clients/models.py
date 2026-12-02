@@ -385,6 +385,8 @@ ROLES = (
     "ocr",
     "speak",
     "denoise-audio",
+    "separate-audio",
+    "separate-speech",
     "audio-quality",
     "speaker-embedding",
     "image-generate",
@@ -791,6 +793,33 @@ def diarize(path: str, app: str, priority: Priority = "normal", model: str | Non
     if params.get("clip"):
         params["clip"] = [float(x) for x in params["clip"]]
     return run("diarize", params, app, priority=priority, model=model)
+
+
+def separate_audio(path: str, app: str, priority: Priority = "normal", model: str | None = None, **params: Any) -> Json:
+    """Split a soundtrack into speech, music, sound effects (`sfx`) and a lossless `residual` stem (role
+    `separate-audio`, `SeparatedAudio.from_json`): params `clip` ([start, end] seconds), `stems` (subset of
+    ["speech", "music", "sfx", "residual"], default all four), `out_dir` (where the 24-bit 48 kHz mono FLACs are
+    written). Copy the returned files if they must last."""
+    params["path"] = os.path.abspath(path)
+    if params.get("clip"):
+        params["clip"] = [float(x) for x in params["clip"]]
+    if params.get("out_dir"):
+        params["out_dir"] = os.path.abspath(str(params["out_dir"]))
+    return run("separate-audio", params, app, priority=priority, model=model)
+
+
+def separate_speech(
+    path: str, app: str, priority: Priority = "normal", model: str | None = None, **params: Any
+) -> Json:
+    """Separate overlapping speakers in a speech clip into individual 16 kHz mono tracks (role `separate-speech`,
+    `SeparatedSpeech.from_json`): params `clip` ([start, end] seconds), `out_dir` (where the 24-bit 16 kHz mono
+    FLACs are written). Copy the returned files if they must last."""
+    params["path"] = os.path.abspath(path)
+    if params.get("clip"):
+        params["clip"] = [float(x) for x in params["clip"]]
+    if params.get("out_dir"):
+        params["out_dir"] = os.path.abspath(str(params["out_dir"]))
+    return run("separate-speech", params, app, priority=priority, model=model)
 
 
 def role_model(role: str) -> str | None:
@@ -1621,5 +1650,61 @@ class Diarization:
             [Voice(str(v["id"]), float(v.get("seconds", 0.0)), int(v.get("turns", 0)), float(v.get("first", 0.0))) for v in cast("list[Json]", d.get("speakers") or [])],
             _opt_float(d, "speech_s"), _opt_float(d, "overlap_s"), _opt_float(d, "duration"), span,
             [VoiceTrack(str(t["speaker"]), str(t["path"])) for t in cast("list[Json]", d.get("tracks") or [])],
+            _opt_str(d, "engine"), _opt_str(d, "model"), _opt_float(d, "seconds"), d,
+        )  # fmt: skip
+
+
+@dataclass(frozen=True)
+class SeparatedAudio:
+    """Role `separate-audio`: isolated `speech`, `music`, `sfx`, and lossless `residual` FLAC stems plus per-stem RMS
+    levels in dBFS."""
+
+    stems: dict[str, str]
+    levels_db: dict[str, float]
+    duration: float | None
+    sample_rate: int | None
+    clip: tuple[float, float] | None
+    engine: str | None = None
+    model: str | None = None
+    seconds: float | None = None
+    raw: Json = field(default_factory=lambda: {}, repr=False, compare=False)
+
+    @classmethod
+    def from_json(cls, d: Json) -> SeparatedAudio:
+        clip = _floats(d.get("clip") or [])
+        span = (clip[0], clip[1]) if len(clip) == 2 else None
+        stems = {str(k): str(v) for k, v in cast("Mapping[str, Any]", d.get("stems") or {}).items()}
+        levels = {str(k): float(v) for k, v in cast("Mapping[str, Any]", d.get("levels_db") or {}).items()}
+        return cls(
+            stems, levels, _opt_float(d, "duration"), _opt_int(d, "sample_rate"), span,
+            _opt_str(d, "engine"), _opt_str(d, "model"), _opt_float(d, "seconds"), d,
+        )  # fmt: skip
+
+
+@dataclass(frozen=True)
+class SeparatedSpeech:
+    """Role `separate-speech`: individual speaker tracks separated from an overlapping speech clip."""
+
+    sources: list[str]
+    mix_level_db: float | None
+    source_levels_db: list[float]
+    duration: float | None
+    sample_rate: int | None
+    clip: tuple[float, float] | None
+    engine: str | None = None
+    model: str | None = None
+    seconds: float | None = None
+    raw: Json = field(default_factory=lambda: {}, repr=False, compare=False)
+
+    @classmethod
+    def from_json(cls, d: Json) -> SeparatedSpeech:
+        clip = _floats(d.get("clip") or [])
+        span = (clip[0], clip[1]) if len(clip) == 2 else None
+        levels = cast("Mapping[str, Any]", d.get("levels_db") or {})
+        return cls(
+            [str(p) for p in cast("list[Any]", d.get("sources") or [])],
+            _opt_float(cast("Json", levels), "mix"),
+            _floats(levels.get("sources") or []),
+            _opt_float(d, "duration"), _opt_int(d, "sample_rate"), span,
             _opt_str(d, "engine"), _opt_str(d, "model"), _opt_float(d, "seconds"), d,
         )  # fmt: skip

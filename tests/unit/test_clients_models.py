@@ -485,3 +485,35 @@ def test_embedding_batches_are_pinned_to_the_first_model(service):
     got = sm.embed_text(["a", "b"], app="x", batch=1)
     assert got.model == "first"
     assert [j["model"] for j in service.jobs if j["role"] == "text-embed"] == ["first", "first"]
+
+
+def test_separate_audio_and_speech_wrappers_and_shapes(service):
+    assert "separate-audio" in sm.ROLES
+    assert "separate-speech" in sm.ROLES
+
+    raw_a = sm.separate_audio("clip.mkv", app="strata-reels", clip=(1, 11.5), stems=["speech", "music"], out_dir="out")
+    sa = sm.SeparatedAudio.from_json(raw_a)
+    assert sa.stems["speech"] == "/out/speech.flac"
+    assert sa.levels_db["residual"] == -48.0
+    assert sa.sample_rate == 48000
+    assert sa.model == "bandit-v2-multi"
+
+    raw_s = sm.separate_speech("speech.flac", app="strata-reels", clip=(2, 5), out_dir="out2")
+    ss = sm.SeparatedSpeech.from_json(raw_s)
+    assert ss.sources == ["/out/src0.flac", "/out/src1.flac"]
+    assert ss.mix_level_db == -18.0
+    assert ss.source_levels_db == [-20.0, -21.0]
+    assert ss.sample_rate == 16000
+    assert ss.clip == (1.8, 2.0)
+    assert ss.model == "tiger-speech"
+
+    job_a, job_s = service.jobs[0], service.jobs[1]
+    assert job_a["role"] == "separate-audio"
+    assert job_a["params"]["path"].endswith("clip.mkv")
+    assert job_a["params"]["clip"] == [1.0, 11.5]
+    assert job_a["params"]["stems"] == ["speech", "music"]
+    assert job_a["params"]["out_dir"].endswith("out")
+    assert job_s["role"] == "separate-speech"
+    assert job_s["params"]["path"].endswith("speech.flac")
+    assert job_s["params"]["clip"] == [2.0, 5.0]
+    assert job_s["params"]["out_dir"].endswith("out2")
