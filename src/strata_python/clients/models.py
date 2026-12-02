@@ -15,7 +15,8 @@ One shortcut per role the service runs (`ROLES`), each with its result shape:
     audio_quality    AudioQuality     generate_image   GeneratedImage   embed            Embeddings
     enhance_video    EnhancedVideo    shot_boundaries  Shots            speaker_embeddings SpeakerEmbeddings
     face_tracks      FaceTracks       diarize          Diarization
-    ask (vision-language, text, judge-text, judge-vision, judge-audio)  Answer
+    ask (vision-language, text, write, judge-text, judge-vision, judge-audio)  Answer
+    embed_text (text-embed)  TextEmbeddings
     chat / chat_submit (chat, /v1/chat/completions)  ChatAnswer
 
 The service URL is STRATA_MODELS_URL (default http://127.0.0.1:8366). Inputs are file paths: the service runs on the
@@ -394,6 +395,8 @@ ROLES = (
     "diarize",
     "vision-language",
     "text",
+    "write",
+    "text-embed",
     "chat",
     "judge-text",
     "judge-vision",
@@ -590,6 +593,33 @@ def embed(
     if isinstance(params.get("array"), dict):
         params["array"] = {**params["array"], "path": os.path.abspath(params["array"]["path"])}
     return run("image-embed", params, app, priority=priority, model=model)
+
+
+def embed_text(
+    texts: Sequence[str],
+    app: str,
+    priority: Priority = "normal",
+    model: str | None = None,
+    *,
+    batch: int = 64,
+    timeout: float | None = None,
+) -> TextEmbeddings:
+    """Vectors of texts for retrieval and comparison (role `text-embed`), one per text in order: the texts go in
+    batches of `batch` (the service's own cap on a call), and a batch answered with the wrong number of vectors is a
+    `JobFailed` naming it, not a silent misalignment. `model` is the one that made them (the same for every batch: later batches are pinned to the one the first resolved),
+    which a store should keep with each vector: vectors of two models are not comparable."""
+    vectors: list[list[float]] = []
+    made: str | None = None
+    for i in range(0, len(texts), batch):
+        part = list(texts[i : i + batch])
+        # Pin later batches to the model the first one resolved, so a default that changes mid-call cannot mix spaces.
+        result, provenance = run_with_provenance("text-embed", {"texts": part}, app, priority, model or made, timeout)
+        got = result.get("vectors")
+        if not isinstance(got, list) or len(cast("list[Any]", got)) != len(part):
+            raise JobFailed(f"text-embed answered {len(part)} texts without one vector for each")
+        vectors.extend(_floats(v) for v in cast("list[Any]", got))
+        made = made or provenance.model
+    return TextEmbeddings(vectors, made, len(vectors[0]) if vectors else 0)
 
 
 def face_kind(
@@ -1133,6 +1163,15 @@ class Answer:
             str(d.get("text", "")), d.get("json"), _opt_int(d, "tokens_in"), _opt_int(d, "tokens_out"),
             _opt_float(d, "seconds"), _opt_str(d, "model"), _opt_float(d, "cost_usd"), _opt_str(d, "provider"), d,
         )  # fmt: skip
+
+
+@dataclass(frozen=True)
+class TextEmbeddings:
+    """`embed_text`: one vector per text, in the order sent, the model that made them and their width (0 for no texts)."""
+
+    vectors: list[list[float]]
+    model: str | None
+    dim: int
 
 
 @dataclass(frozen=True)

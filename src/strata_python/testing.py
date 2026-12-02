@@ -335,6 +335,7 @@ MODELS_RESULTS: dict[str, Json] = {
         "dim": 4,
         "items": [{"embedding": [1.0, 0.0, 0.0, 0.0], "norm": 22.5}],
     },
+    "text-embed": {"vectors": [[0.6, 0.8, 0.0]], "dim": 3, "model": "bge-m3"},
     "face-restore-blind": {
         "path": "/out/face-blind.png",
         "evidence_class": "synthesised",
@@ -357,7 +358,7 @@ MODELS_RESULTS: dict[str, Json] = {
 """One reply per role in the service's own shapes (taken from its runtimes), so `Shape.from_json` reads each one."""
 for _role in ("transcribe-fast",):
     MODELS_RESULTS[_role] = MODELS_RESULTS["transcribe"]
-for _role in ("text", "judge-text", "judge-vision", "judge-audio"):
+for _role in ("text", "write", "judge-text", "judge-vision", "judge-audio"):
     MODELS_RESULTS[_role] = MODELS_RESULTS["vision-language"]
 
 

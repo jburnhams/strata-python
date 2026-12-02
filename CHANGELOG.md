@@ -4,6 +4,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `clients.models.embed_text(texts, app, batch=64)` and `TextEmbeddings` (`vectors`, `model`, `dim`): vectors of texts from the `text-embed` role in batches, one per text in order, a wrong count a `JobFailed`; `write` and `text-embed` join `ROLES` (and `testing.MODELS_RESULTS`), and `ask(..., role="write")` reaches the cloud writer. Replaces an app's own batching loop.
+- `McpServer.tool(name=None, *, description=None, input=None, errors=(ValueError,), annotations=None)`: a decorator that makes a function an MCP tool: a pydantic `input` model gives the `inputSchema` and validates the arguments (a bad one is an `isError` sentence naming the field), the function returns the text (or a `tool_ok`/`tool_err` dict), and an exception in `errors` becomes `tool_err(str(e))`. The docstring is the description. No schema or argument-dict plumbing in the app.
+
 ## 0.4.0 (2026-12-02)
 
 ### Added
