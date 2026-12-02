@@ -159,7 +159,7 @@ def test_mcp_server_security_lifecycle_and_tasks() -> None:
         headers={"Origin": "http://localhost:5173"},
     )
     assert r.status_code == 200
-    assert r.json()["result"] == {}
+    assert r.json()["result"] == {"resultType": "complete"}
 
     # Parse & envelope errors
     assert client.post("/mcp", content=b"{bad", headers={"Content-Type": "application/json"}).status_code == 400
@@ -184,13 +184,26 @@ def test_mcp_server_security_lifecycle_and_tasks() -> None:
     assert by_name["slow_optional"]["execution"] == {"taskSupport": "optional"}
     assert by_name["slow_required"]["execution"] == {"taskSupport": "required"}
 
-    # Sync call works on echo & slow_optional, refused on slow_required
-    assert _rpc(client, "tools/call", {"name": "echo", "arguments": {"text": "hi"}}).json()["result"] == mcp.tool_ok(
-        "echo:hi"
-    )
-    assert _rpc(client, "tools/call", {"name": "slow_optional", "arguments": {"x": 7}}).json()["result"] == mcp.tool_ok(
-        "sync:7"
-    )
+    # Sync call works on echo & slow_optional (2026 includes resultType='complete'; legacy omits it)
+    assert _rpc(client, "tools/call", {"name": "echo", "arguments": {"text": "hi"}}).json()["result"] == {
+        "resultType": "complete",
+        **mcp.tool_ok("echo:hi"),
+    }
+    legacy_echo = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {"name": "echo", "arguments": {"text": "hi"}},
+        },
+        headers={"MCP-Protocol-Version": "2025-11-25"},
+    ).json()["result"]
+    assert legacy_echo == mcp.tool_ok("echo:hi")
+    assert _rpc(client, "tools/call", {"name": "slow_optional", "arguments": {"x": 7}}).json()["result"] == {
+        "resultType": "complete",
+        **mcp.tool_ok("sync:7"),
+    }
     assert _rpc(client, "tools/call", {"name": "slow_required", "arguments": {"x": 7}}).json()["result"]["isError"]
     assert _rpc(client, "tools/call", {"name": "echo", "arguments": {"text": "hi"}, "task": {"ttl": 5000}}).json()[
         "result"
@@ -231,7 +244,10 @@ def test_mcp_server_security_lifecycle_and_tasks() -> None:
     assert t2["result"] == mcp.tool_ok("done:42")
 
     # tasks/result & tasks/list & tasks/cancel
-    assert _rpc(client, "tasks/result", {"taskId": tid}).json()["result"] == mcp.tool_ok("result:42")
+    assert _rpc(client, "tasks/result", {"taskId": tid}).json()["result"] == {
+        "resultType": "complete",
+        **mcp.tool_ok("result:42"),
+    }
     listed = _rpc(client, "tasks/list").json()["result"]["tasks"]
     assert tid in [t["taskId"] for t in listed]
     cancelled = _rpc(client, "tasks/cancel", {"taskId": tid}).json()["result"]
@@ -557,4 +573,7 @@ def test_mcp_wire_and_sse_edge_cases() -> None:
     )
     srv.mount(app)
     c = TestClient(app)
-    assert _rpc(c, "tasks/result", {"taskId": "t1"}).json()["result"] == mcp.tool_ok("embedded")
+    assert _rpc(c, "tasks/result", {"taskId": "t1"}).json()["result"] == {
+        "resultType": "complete",
+        **mcp.tool_ok("embedded"),
+    }

@@ -515,6 +515,13 @@ class _RegisteredTool:
     task_starter: TaskStarter | None = None
 
 
+def _format_result(result: dict[str, Any], *, protocol_version: str) -> dict[str, Any]:
+    """Attach `resultType: 'complete'` for 2026-07-28 responses unless already discriminated (e.g. `resultType: 'task'`)."""
+    if protocol_version == MCP_PROTOCOL_VERSION and "resultType" not in result:
+        return {"resultType": "complete", **result}
+    return result
+
+
 class McpServer:
     """Reusable FastAPI Streamable HTTP MCP server (`2026-07-28` + `io.modelcontextprotocol/tasks`)."""
 
@@ -670,6 +677,9 @@ class McpServer:
             if "id" not in payload or req_id is None:
                 return Response(status_code=202)
 
+            req_proto = (request.headers.get("mcp-protocol-version") or "").strip()
+            proto = req_proto if req_proto in SUPPORTED_PROTOCOL_VERSIONS else MCP_PROTOCOL_VERSION
+
             if method == "initialize":
                 client_ver = params.get("protocolVersion")
                 ver = (
@@ -680,28 +690,37 @@ class McpServer:
                 return JSONResponse(
                     content=rpc_ok(
                         req_id,
-                        {
-                            "protocolVersion": ver,
-                            "capabilities": self._capabilities(),
-                            "serverInfo": {"name": self.name, "version": self.version},
-                        },
+                        _format_result(
+                            {
+                                "protocolVersion": ver,
+                                "capabilities": self._capabilities(),
+                                "serverInfo": {"name": self.name, "version": self.version},
+                            },
+                            protocol_version=ver,
+                        ),
                     )
                 )
 
             if method == "ping":
-                return JSONResponse(content=rpc_ok(req_id, {}))
+                return JSONResponse(content=rpc_ok(req_id, _format_result({}, protocol_version=proto)))
 
             if method == "tools/list":
-                return JSONResponse(content=rpc_ok(req_id, {"tools": [t.info.to_wire() for t in self._tools.values()]}))
+                return JSONResponse(
+                    content=rpc_ok(
+                        req_id,
+                        _format_result(
+                            {"tools": [t.info.to_wire() for t in self._tools.values()]},
+                            protocol_version=proto,
+                        ),
+                    )
+                )
 
             if method == "tools/call":
                 name = params.get("name")
                 if not isinstance(name, str) or not name.strip():
                     return JSONResponse(content=rpc_err(req_id, -32602, "tools/call requires string 'name'."))
-                req_proto = (request.headers.get("mcp-protocol-version") or "").strip()
-                proto = req_proto if req_proto in SUPPORTED_PROTOCOL_VERSIONS else MCP_PROTOCOL_VERSION
                 result = await run_in_threadpool(self._dispatch_tool_call, params, protocol_version=proto)
-                return JSONResponse(content=rpc_ok(req_id, result))
+                return JSONResponse(content=rpc_ok(req_id, _format_result(result, protocol_version=proto)))
 
             if method == "tasks/get":
                 if self._get_task is None:
@@ -714,7 +733,9 @@ class McpServer:
                 task = await run_in_threadpool(self._get_task, task_id.strip())
                 if task is None:
                     return JSONResponse(content=rpc_err(req_id, -32602, f"Unknown taskId: {task_id!r}"))
-                return JSONResponse(content=rpc_ok(req_id, task.to_wire(include_result=True)))
+                return JSONResponse(
+                    content=rpc_ok(req_id, _format_result(task.to_wire(include_result=True), protocol_version=proto))
+                )
 
             if method == "tasks/result":
                 if self._get_task is None:
@@ -732,7 +753,7 @@ class McpServer:
                     res = task.result if task is not None else None
                 if res is None:
                     return JSONResponse(content=rpc_err(req_id, -32602, f"Result not available for taskId: {tid!r}"))
-                return JSONResponse(content=rpc_ok(req_id, res))
+                return JSONResponse(content=rpc_ok(req_id, _format_result(res, protocol_version=proto)))
 
             if method == "tasks/list":
                 if self._list_tasks is None:
@@ -743,7 +764,7 @@ class McpServer:
                 body: dict[str, Any] = {"tasks": [t.to_wire(include_result=False) for t in tasks]}
                 if next_cursor:
                     body["nextCursor"] = next_cursor
-                return JSONResponse(content=rpc_ok(req_id, body))
+                return JSONResponse(content=rpc_ok(req_id, _format_result(body, protocol_version=proto)))
 
             if method == "tasks/cancel":
                 if self._cancel_task is None:
@@ -754,6 +775,8 @@ class McpServer:
                 task = await run_in_threadpool(self._cancel_task, task_id.strip())
                 if task is None:
                     return JSONResponse(content=rpc_err(req_id, -32602, f"Unknown taskId: {task_id!r}"))
-                return JSONResponse(content=rpc_ok(req_id, task.to_wire(include_result=False)))
+                return JSONResponse(
+                    content=rpc_ok(req_id, _format_result(task.to_wire(include_result=False), protocol_version=proto))
+                )
 
             return JSONResponse(content=rpc_err(req_id, -32601, f"Method not found: {method!r}"))
