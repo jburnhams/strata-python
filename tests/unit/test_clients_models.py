@@ -454,3 +454,22 @@ def test_eval_http_push_helpers():
     assert ("PUT", "/api/evals/demo/outputs/arm%20a", {"records": [{"item_id": "a", "output": {"text": "x"}}]}) in seen
     assert ("POST", "/api/evals/demo/run?candidate=arm+a&limit=5", None) in seen
     assert ("POST", "/api/evals/demo/run", None) in seen
+
+
+def test_texts_are_embedded_in_batches_one_vector_each_in_order(service):
+    service.results["text-embed"] = lambda p: {"vectors": [[float(len(t)), 1.0] for t in p["texts"]]}
+    got = sm.embed_text(["a", "bb", "ccc", "dddd", "eeeee"], app="x", batch=2)
+    assert got.vectors == [[1.0, 1.0], [2.0, 1.0], [3.0, 1.0], [4.0, 1.0], [5.0, 1.0]]
+    assert got.dim == 2
+    assert [j["params"]["texts"] for j in service.jobs if j["role"] == "text-embed"] == [
+        ["a", "bb"],
+        ["ccc", "dddd"],
+        ["eeeee"],
+    ]
+    assert sm.embed_text([], app="x") == sm.TextEmbeddings([], None, 0)
+    service.results["text-embed"] = lambda p: {"vectors": [[1.0]]}
+    with pytest.raises(sm.JobFailed, match="2 texts without one vector for each"):
+        sm.embed_text(["a", "b"], app="x")
+    service.results["text-embed"] = lambda p: {"vectors": "none"}
+    with pytest.raises(sm.JobFailed, match="1 texts without"):
+        sm.embed_text(["a"], app="x")

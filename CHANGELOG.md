@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `clients.models.embed_text(texts, app, batch=64)` and `TextEmbeddings` (`vectors`, `model`, `dim`): vectors of texts from the `text-embed` role in batches, one per text in order, a wrong count a `JobFailed`; `write` and `text-embed` join `ROLES` (and `testing.MODELS_RESULTS`), and `ask(..., role="write")` reaches the cloud writer. Replaces an app's own batching loop.
+
 ## 0.4.0 (2026-12-02)
 
 ### Added

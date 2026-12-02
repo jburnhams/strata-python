@@ -4,6 +4,13 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-02
 
+**`clients.models.embed_text` and the `write` / `text-embed` roles (branch `claude/project-thread-t3xqoh`)**
+Asked for (strata-voice's written-voice writer, which retrieves a person's own writing by embedding): put what the app would copy in the shared library. strata-voice's pilot and writer each carried the same loop (batch of 64, check one vector per text, keep the model's name).
+- `src/strata_python/clients/models.py`: `embed_text`, `TextEmbeddings`; `write` and `text-embed` added to `ROLES` and the module docstring.
+- `src/strata_python/testing.py`: `MODELS_RESULTS` has a reply for both roles (the test that every role has one stays true).
+- `tests/unit/test_clients_models.py`: batching, order, the empty list and both wrong-count answers.
+- `CHANGELOG.md`, `DEVLOG.md`.
+
 **`strata_python.mcp`: shared Streamable HTTP MCP 2026-07-28 client and FastAPI server with `io.modelcontextprotocol/tasks` (branch `feat/mcp-2026-tasks`)**
 Asked for: put reusable MCP client and server code in `strata-python` using the latest MCP specification (`2026-07-28`, backward-compatible with `2025-11-25` and `2025-03-26`) and making full use of MCP Tasks (`io.modelcontextprotocol/tasks`) for slow model runs.
 - `src/strata_python/mcp.py` **new**: `McpHttpClient`, `McpServer`, `McpToolInfo`, `McpTask`, `McpError`, `tool_ok`, `tool_err`, `rpc_ok`, `rpc_err`, `origin_allowed`, `is_json_content_type`. Supports `initialize` capability negotiation, `notifications/initialized`, `Mcp-Session-Id`, paginated `tools/list` with `execution.taskSupport`, automatic task-augmented `tools/call` + `tasks/get` polling + `tasks/result` fallback + `tasks/list` + `tasks/cancel`, strict SSE response-id matching, and localhost `Origin` / `application/json` server guards.
