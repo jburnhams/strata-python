@@ -425,6 +425,10 @@ def test_mcp_http_client_real_http_tasks_sse_and_errors() -> None:
         assert len(tools[1].description) == mcp.MAX_MCP_DESCRIPTION_CHARS
         assert tools[1].task_support == "optional"
 
+        # Fresh client calling call_tool() directly discovers execution.taskSupport before invoking
+        fresh = mcp.McpHttpClient(f"http://127.0.0.1:{port}/mcp", timeout=5.0)
+        assert fresh.call_tool("slow_gpu", {"mode": "ok"}) == mcp.tool_ok("gpu-done")
+
         # Auto task augmentation on slow_gpu (2026 embedded result)
         assert client.call_tool("slow_gpu", {"mode": "ok"}) == mcp.tool_ok("gpu-done")
         # Legacy 2025 fallback via tasks/result
@@ -518,9 +522,10 @@ def test_mcp_wire_and_sse_edge_cases() -> None:
     with pytest.raises(mcp.McpError, match="Malformed MCP task"):
         mcp.McpTask.from_wire({"taskId": "", "status": "bogus"})
 
-    # SSE multi-event with [DONE], non-matching id, trailing data without blank line, empty stream, bad JSON
+    # SSE multi-event with [DONE], non-matching id raises McpError, trailing data with matching id succeeds
     s1 = io.BytesIO(b'data: [DONE]\n\ndata: {"jsonrpc":"2.0","id":99,"result":{}}\n\n')
-    assert mcp._read_sse_response(s1, 1)["id"] == 99
+    with pytest.raises(mcp.McpError, match="matching id=1"):
+        mcp._read_sse_response(s1, 1)
     s2 = io.BytesIO(b'data: {"jsonrpc":"2.0","id":1,"result":{"ok":true}}')
     assert mcp._read_sse_response(s2, 1)["result"] == {"ok": True}
     with pytest.raises(mcp.McpError, match="without a JSON-RPC"):

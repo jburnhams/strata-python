@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-02
+
+**`strata_python.mcp`: shared Streamable HTTP MCP 2026-07-28 client and FastAPI server with `io.modelcontextprotocol/tasks` (branch `feat/mcp-2026-tasks`)**
+Asked for: put reusable MCP client and server code in `strata-python` using the latest MCP specification (`2026-07-28`, backward-compatible with `2025-11-25` and `2025-03-26`) and making full use of MCP Tasks (`io.modelcontextprotocol/tasks`) for slow model runs.
+- `src/strata_python/mcp.py` **new**: `McpHttpClient`, `McpServer`, `McpToolInfo`, `McpTask`, `McpError`, `tool_ok`, `tool_err`, `rpc_ok`, `rpc_err`, `origin_allowed`, `is_json_content_type`. Supports `initialize` capability negotiation, `notifications/initialized`, `Mcp-Session-Id`, paginated `tools/list` with `execution.taskSupport`, automatic task-augmented `tools/call` + `tasks/get` polling + `tasks/result` fallback + `tasks/list` + `tasks/cancel`, strict SSE response-id matching, and localhost `Origin` / `application/json` server guards.
+- `tests/unit/test_mcp.py` **new**: unit tests for `McpServer` (FastAPI `TestClient`) and `McpHttpClient` (real `ThreadingHTTPServer`) covering Tasks, SSE, pagination, security guards, and error paths.
+- `CHANGELOG.md`, `DEVLOG.md`.
+
 ## 2026-12-01
 
 **`clients.models`: HTTP eval push and report helpers (`put_eval_dataset`, `put_eval_spec`, `put_eval_outputs`, `run_eval`, `get_eval`, `get_eval_report`) (branch `feat/models-eval-push-helpers`)**

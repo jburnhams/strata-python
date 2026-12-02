@@ -185,7 +185,6 @@ def is_json_content_type(content_type: str | None) -> bool:
 def _read_sse_response(resp: Any, req_id: int) -> dict[str, Any]:
     """Incrementally read a text/event-stream response until the matching JSON-RPC id arrives."""
     event_data: list[str] = []
-    last_json: dict[str, Any] | None = None
     while True:
         raw_line = resp.readline()
         if not raw_line:
@@ -204,10 +203,8 @@ def _read_sse_response(resp: Any, req_id: int) -> dict[str, Any]:
             except json.JSONDecodeError as exc:
                 raise McpError(f"Invalid JSON in MCP SSE event: {exc}") from exc
             parsed = _as_dict(raw_parsed)
-            if parsed is not None:
-                last_json = parsed
-                if parsed.get("id") == req_id:
-                    return parsed
+            if parsed is not None and parsed.get("id") == req_id:
+                return parsed
     if event_data:
         chunk = "\n".join(event_data).strip()
         if chunk and chunk != "[DONE]":
@@ -216,11 +213,9 @@ def _read_sse_response(resp: Any, req_id: int) -> dict[str, Any]:
             except json.JSONDecodeError as exc:
                 raise McpError(f"Invalid JSON in MCP SSE event: {exc}") from exc
             parsed = _as_dict(raw_parsed)
-            if parsed is not None:
-                last_json = parsed
-    if last_json is not None:
-        return last_json
-    raise McpError("MCP SSE stream ended without a JSON-RPC response.")
+            if parsed is not None and parsed.get("id") == req_id:
+                return parsed
+    raise McpError(f"MCP SSE stream ended without a JSON-RPC response matching id={req_id}.")
 
 
 class McpHttpClient:
@@ -247,6 +242,7 @@ class McpHttpClient:
         self.server_capabilities: dict[str, Any] = {}
         self.server_info: dict[str, Any] = {}
         self._initialized = False
+        self._tools_listed = False
         self._next_id = 1
         self._tools_cache: dict[str, McpToolInfo] = {}
 
@@ -384,6 +380,7 @@ class McpHttpClient:
                 break
             seen_cursors.add(nxt)
             cursor = nxt
+        self._tools_listed = True
         return tools
 
     def start_task(
@@ -473,6 +470,8 @@ class McpHttpClient:
         advertises task support and the tool's `execution.taskSupport` is `"optional"` or `"required"`.
         """
         self.ensure_initialized()
+        if use_task is None and self.supports_tasks and name not in self._tools_cache and not self._tools_listed:
+            self.list_tools()
         cached = self._tools_cache.get(name)
         should_use_task = (
             bool(use_task)
