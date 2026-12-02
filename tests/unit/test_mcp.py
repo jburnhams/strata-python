@@ -161,6 +161,16 @@ def test_mcp_server_security_lifecycle_and_tasks() -> None:
     assert r.status_code == 200
     assert r.json()["result"] == {"resultType": "complete"}
 
+    # Explicitly unsupported MCP-Protocol-Version -> -32022 before dispatch
+    r = client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
+        headers={"MCP-Protocol-Version": "1999-01-01"},
+    )
+    assert r.status_code == 400
+    assert r.json()["error"]["code"] == -32022
+    assert mcp.MCP_PROTOCOL_VERSION in r.json()["error"]["data"]["supported"]
+
     # Parse & envelope errors
     assert client.post("/mcp", content=b"{bad", headers={"Content-Type": "application/json"}).status_code == 400
     assert client.post("/mcp", json={"foo": "bar"}).status_code == 400

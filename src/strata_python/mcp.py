@@ -177,8 +177,11 @@ def rpc_ok(req_id: Any, result: dict[str, Any]) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": req_id, "result": result}
 
 
-def rpc_err(req_id: Any, code: int, message: str) -> dict[str, Any]:
-    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
+def rpc_err(req_id: Any, code: int, message: str, *, data: dict[str, Any] | None = None) -> dict[str, Any]:
+    err: dict[str, Any] = {"code": code, "message": message}
+    if data is not None:
+        err["data"] = data
+    return {"jsonrpc": "2.0", "id": req_id, "error": err}
 
 
 def origin_allowed(origin: str | None, *, extra_hosts: tuple[str, ...] = ()) -> bool:
@@ -728,7 +731,18 @@ class McpServer:
                 return Response(status_code=202)
 
             req_proto = (request.headers.get("mcp-protocol-version") or "").strip()
-            proto = req_proto if req_proto in SUPPORTED_PROTOCOL_VERSIONS else MCP_PROTOCOL_VERSION
+            if req_proto and req_proto not in SUPPORTED_PROTOCOL_VERSIONS:
+                return JSONResponse(
+                    status_code=400,
+                    content=rpc_err(
+                        req_id,
+                        -32022,
+                        f"Unsupported MCP-Protocol-Version {req_proto!r}. "
+                        f"Supported versions: {', '.join(SUPPORTED_PROTOCOL_VERSIONS)}.",
+                        data={"supported": list(SUPPORTED_PROTOCOL_VERSIONS)},
+                    ),
+                )
+            proto = req_proto or MCP_PROTOCOL_VERSION
 
             if method == "initialize":
                 client_ver = params.get("protocolVersion")
