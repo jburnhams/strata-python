@@ -388,6 +388,18 @@ def test_mcp_http_client_real_http_tasks_sse_and_errors() -> None:
                 if tid in state["cancelled"]:
                     self._send_json(mcp.rpc_ok(req_id, {"taskId": tid, "status": "cancelled"}))
                     return
+                if tid == "t-need-input":
+                    self._send_json(
+                        mcp.rpc_ok(
+                            req_id,
+                            {
+                                "taskId": tid,
+                                "status": "input_required",
+                                "inputRequests": [{"id": "req-1", "prompt": "confirm?"}],
+                            },
+                        )
+                    )
+                    return
                 state["polls"][tid] = state["polls"].get(tid, 0) + 1
                 if tid.startswith("t-hang"):
                     self._send_json(mcp.rpc_ok(req_id, {"taskId": tid, "status": "working", "pollInterval": 50}))
@@ -413,6 +425,16 @@ def test_mcp_http_client_real_http_tasks_sse_and_errors() -> None:
             if method == "tasks/list":
                 self._send_json(
                     mcp.rpc_ok(req_id, {"tasks": [{"taskId": k, "status": "working"} for k in state["polls"]]})
+                )
+                return
+
+            if method == "tasks/update":
+                tid = params["taskId"]
+                self._send_json(
+                    mcp.rpc_ok(
+                        req_id,
+                        {"taskId": tid, "status": "completed", "result": mcp.tool_ok("updated-ok")},
+                    )
                 )
                 return
 
@@ -476,6 +498,20 @@ def test_mcp_http_client_real_http_tasks_sse_and_errors() -> None:
         raw_handle = client.call_tool("slow_gpu", {"mode": "hang2"}, poll_until_done=False)
         assert raw_handle["resultType"] == "task"
         assert raw_handle["taskId"] == "t-hang2"
+        # input_required without handler surfaces inputRequests immediately instead of timing out
+        need_in = client.start_task("slow_gpu", {"mode": "need-input"})
+        surfaced = client.wait_for_task(need_in, max_wait_s=5.0)
+        assert surfaced["isError"] is True
+        assert "confirm?" in surfaced["content"][0]["text"]
+        # input_required with on_input_required handler sends tasks/update and completes
+        need_in2 = client.start_task("slow_gpu", {"mode": "need-input"})
+        completed = client.wait_for_task(
+            need_in2,
+            max_wait_s=5.0,
+            on_input_required=lambda task: [{"id": (task.input_requests or [{}])[0].get("id"), "value": "yes"}],
+        )
+        assert completed == mcp.tool_ok("updated-ok")
+
         # Timeout on hanging task
         hang = client.start_task("slow_gpu", {"mode": "hang2"})
         with pytest.raises(mcp.McpError, match="timed out"):
@@ -569,7 +605,14 @@ def test_mcp_wire_and_sse_edge_cases() -> None:
         task_starter=lambda a, ttl: mcp.McpTask("t1", "working"),
     )
     srv.set_task_backend(
-        get_task=lambda tid: mcp.McpTask(tid, "completed", result=mcp.tool_ok("embedded")) if tid == "t1" else None
+        get_task=lambda tid: (
+            mcp.McpTask(tid, "completed", result=mcp.tool_ok("embedded"), input_requests=[{"id": "q1"}])
+            if tid == "t1"
+            else None
+        ),
+        update_task=lambda tid, params: (
+            mcp.McpTask(tid, "completed", result=mcp.tool_ok("updated")) if tid == "t1" else None
+        ),
     )
     srv.mount(app)
     c = TestClient(app)
@@ -577,3 +620,6 @@ def test_mcp_wire_and_sse_edge_cases() -> None:
         "resultType": "complete",
         **mcp.tool_ok("embedded"),
     }
+    assert _rpc(c, "tasks/update", {"taskId": "t1", "inputResponses": []}).json()["result"]["status"] == "completed"
+    assert _rpc(c, "tasks/update", {}).json()["error"]["code"] == -32602
+    assert _rpc(c, "tasks/update", {"taskId": "missing"}).json()["error"]["code"] == -32602

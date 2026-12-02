@@ -109,6 +109,7 @@ class McpTask:
     poll_interval: int | None = None
     status_message: str | None = None
     result: dict[str, Any] | None = None
+    input_requests: list[dict[str, Any]] | None = None
 
     def to_wire(self, *, include_result: bool = True) -> dict[str, Any]:
         out: dict[str, Any] = {"taskId": self.task_id, "status": self.status}
@@ -122,6 +123,8 @@ class McpTask:
             out["pollInterval"] = self.poll_interval
         if self.status_message is not None:
             out["statusMessage"] = self.status_message
+        if self.input_requests is not None:
+            out["inputRequests"] = self.input_requests
         if include_result and self.result is not None:
             out["result"] = self.result
         return out
@@ -138,6 +141,10 @@ class McpTask:
         poll_raw = obj.get("pollInterval", obj.get("pollIntervalMs"))
         ttl_raw = obj.get("ttl")
         res_raw = _as_dict(obj.get("result"))
+        raw_reqs = _as_list(obj.get("inputRequests"))
+        input_reqs = (
+            [dict(d) for item in raw_reqs if (d := _as_dict(item)) is not None] if raw_reqs is not None else None
+        )
         return cls(
             task_id=task_id,
             status=status_raw,
@@ -147,6 +154,7 @@ class McpTask:
             poll_interval=int(poll_raw) if isinstance(poll_raw, (int, float)) else None,
             status_message=str(obj["statusMessage"]) if obj.get("statusMessage") is not None else None,
             result=dict(res_raw) if res_raw is not None else None,
+            input_requests=input_reqs,
         )
 
 
@@ -428,18 +436,54 @@ class McpHttpClient:
         nxt = res.get("nextCursor")
         return tasks, nxt if isinstance(nxt, str) and nxt else None
 
+    def update_task(
+        self,
+        task_id: str,
+        input_responses: list[dict[str, Any]] | dict[str, Any],
+    ) -> McpTask:
+        """Supply requested input to an `input_required` task via `tasks/update`."""
+        self.ensure_initialized()
+        params: dict[str, Any] = {"taskId": task_id}
+        if isinstance(input_responses, list):
+            params["inputResponses"] = input_responses
+        else:
+            params.update(input_responses)
+        res = self._rpc("tasks/update", params)
+        return McpTask.from_wire(res)
+
     def cancel_task(self, task_id: str) -> McpTask:
         """Request cooperative cancellation of a task via `tasks/cancel`."""
         self.ensure_initialized()
         res = self._rpc("tasks/cancel", {"taskId": task_id})
         return McpTask.from_wire(res)
 
-    def wait_for_task(self, task: McpTask, *, max_wait_s: float | None = None) -> dict[str, Any]:
-        """Poll `tasks/get` respecting `pollInterval` until terminal, returning the `CallToolResult`."""
+    def wait_for_task(
+        self,
+        task: McpTask,
+        *,
+        max_wait_s: float | None = None,
+        on_input_required: Callable[[McpTask], list[dict[str, Any]] | dict[str, Any] | None] | None = None,
+    ) -> dict[str, Any]:
+        """Poll `tasks/get` respecting `pollInterval` until terminal, returning the `CallToolResult`.
+
+        When a task transitions to `input_required`, invokes `on_input_required(task)` and sends the reply
+        via `tasks/update` if provided; otherwise immediately returns an actionable error surfacing the
+        pending `inputRequests` instead of polling until timeout.
+        """
         budget = max_wait_s if max_wait_s is not None else max(self.timeout, 300.0)
         deadline = time.monotonic() + max(float(budget), 0.0)
         current = task
         while current.status not in TASK_TERMINAL_STATUSES:
+            if current.status == "input_required":
+                if on_input_required is not None:
+                    reply = on_input_required(current)
+                    if reply is not None:
+                        current = self.update_task(current.task_id, reply)
+                        continue
+                reqs = json.dumps(current.input_requests or [])
+                return tool_err(
+                    f"MCP task {current.task_id!r} requires input (inputRequests={reqs}); respond via tasks/update."
+                )
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise McpError(f"MCP task {current.task_id!r} timed out after {budget:g}s (status={current.status!r}).")
@@ -505,6 +549,7 @@ TaskStarter = Callable[[dict[str, Any], int], McpTask]
 TaskGetter = Callable[[str], McpTask | None]
 TaskResultGetter = Callable[[str], dict[str, Any] | None]
 TaskLister = Callable[[str | None], tuple[list[McpTask], str | None]]
+TaskUpdater = Callable[[str, dict[str, Any]], McpTask | None]
 TaskCanceller = Callable[[str], McpTask | None]
 
 
@@ -539,6 +584,7 @@ class McpServer:
         self._get_task: TaskGetter | None = None
         self._get_task_result: TaskResultGetter | None = None
         self._list_tasks: TaskLister | None = None
+        self._update_task: TaskUpdater | None = None
         self._cancel_task: TaskCanceller | None = None
 
     def register_tool(
@@ -567,12 +613,14 @@ class McpServer:
         get_task: TaskGetter,
         get_task_result: TaskResultGetter | None = None,
         list_tasks: TaskLister | None = None,
+        update_task: TaskUpdater | None = None,
         cancel_task: TaskCanceller | None = None,
     ) -> None:
-        """Wire durable task lookup/result/list/cancel callbacks for `io.modelcontextprotocol/tasks`."""
+        """Wire durable task lookup/result/list/update/cancel callbacks for `io.modelcontextprotocol/tasks`."""
         self._get_task = get_task
         self._get_task_result = get_task_result
         self._list_tasks = list_tasks
+        self._update_task = update_task
         self._cancel_task = cancel_task
 
     @property
@@ -765,6 +813,19 @@ class McpServer:
                 if next_cursor:
                     body["nextCursor"] = next_cursor
                 return JSONResponse(content=rpc_ok(req_id, _format_result(body, protocol_version=proto)))
+
+            if method == "tasks/update":
+                if self._update_task is None:
+                    return JSONResponse(content=rpc_err(req_id, -32601, "tasks/update is not enabled on this server."))
+                task_id = params.get("taskId")
+                if not isinstance(task_id, str) or not task_id.strip():
+                    return JSONResponse(content=rpc_err(req_id, -32602, "tasks/update requires string 'taskId'."))
+                task = await run_in_threadpool(self._update_task, task_id.strip(), params)
+                if task is None:
+                    return JSONResponse(content=rpc_err(req_id, -32602, f"Unknown taskId: {task_id!r}"))
+                return JSONResponse(
+                    content=rpc_ok(req_id, _format_result(task.to_wire(include_result=True), protocol_version=proto))
+                )
 
             if method == "tasks/cancel":
                 if self._cancel_task is None:
