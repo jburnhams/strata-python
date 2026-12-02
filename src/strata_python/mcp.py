@@ -479,6 +479,9 @@ class McpHttpClient:
         deadline = time.monotonic() + max(float(budget), 0.0)
         current = task
         while current.status not in TASK_TERMINAL_STATUSES:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise McpError(f"MCP task {current.task_id!r} timed out after {budget:g}s (status={current.status!r}).")
             if current.status == "input_required":
                 if on_input_required is not None:
                     reply = on_input_required(current)
@@ -489,9 +492,6 @@ class McpHttpClient:
                 return tool_err(
                     f"MCP task {current.task_id!r} requires input (inputRequests={reqs}); respond via tasks/update."
                 )
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise McpError(f"MCP task {current.task_id!r} timed out after {budget:g}s (status={current.status!r}).")
             interval_s = (current.poll_interval or DEFAULT_POLL_INTERVAL_MS) / 1000.0
             sleep_s = max(interval_s, 0.05)
             if sleep_s >= remaining:
