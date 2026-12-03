@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-03
+
+**`clients.models.role_models`: the models a role can be asked for (branch `claude/project-thread-t3xqoh`)**
+Jonathan: strata-voice's writer should offer a choice of model, and strata-models should list them (strata-models `GET /api/roles/{role}/models`, same day). Any app with a model picker needs the same call.
+- `src/strata_python/clients/models.py`: `RoleModel` and `role_models`.
+- `src/strata_python/testing.py`: the stand-in serves the endpoint (`FakeModels.choices`).
+- `tests/unit/test_clients_models.py`, `CHANGELOG.md`, `README.md`, `DEVLOG.md`.
+
 ## 2026-12-02
 
 **Multi-track `render.AudioStem`, `separate-audio`/`separate-speech` wrappers, and `clients.voices` (branch `feat/audio-stems-render`)**
