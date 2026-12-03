@@ -517,3 +517,27 @@ def test_separate_audio_and_speech_wrappers_and_shapes(service):
     assert job_s["params"]["path"].endswith("speech.flac")
     assert job_s["params"]["clip"] == [2.0, 5.0]
     assert job_s["params"]["out_dir"].endswith("out2")
+
+
+def test_a_role_lists_the_models_an_app_can_pick(service):
+    service.models["ocr"] = "tesseract"
+    only = sm.role_models("ocr")
+    assert only == [sm.RoleModel("tesseract", "tesseract", "fake", "local", None, False, True)]
+    service.choices["ocr"] = [
+        {"key": "tesseract", "name": "Tesseract"},
+        {
+            "key": "claude-sonnet",
+            "name": "Claude Sonnet",
+            "backend": "claude-api",
+            "kind": "api",
+            "tier": 3,
+            "leaves": True,
+        },
+    ]
+    got = sm.role_models("ocr")
+    assert [(m.key, m.current, m.leaves, m.tier) for m in got] == [
+        ("tesseract", True, False, None),
+        ("claude-sonnet", False, True, 3),
+    ]
+    with pytest.raises(sm.JobFailed, match="no role"):
+        sm.role_models("nope")

@@ -10,6 +10,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `clients.models.role_models(role)` and `RoleModel` (`key`, `name`, `backend`, `kind`, `tier`, `leaves`, `current`): the models that can serve a role and are callable now, from strata-models' `GET /api/roles/{role}/models`, for a model picker (pass a `key` as `model=`); an unknown role is a `JobFailed`. The `fake_models` stand-in serves it (`fake_models.choices[role] = [...]`, default just the role's own model).
 - `render.AudioStem(path, gain_db=0.0, mute=False)` and `Cut.audio_stems`: multi-track timeline-aligned stem remixing at unity gain (`amix=normalize=0`, latency-compensated `alimiter=latency=1`), per-stem gain/mute, and deterministic manifest recording.
 - `clients.models.separate_audio` / `SeparatedAudio` and `clients.models.separate_speech` / `SeparatedSpeech` (roles `separate-audio` and `separate-speech` in `ROLES` and `testing.MODELS_RESULTS`).
 - `clients.voices`: stdlib-only client for `strata-models`' shared voice store (`/api/voices/...`, linked to shared `identities`): `index`, `clip`, `clips`, `find_clip`, `search`, `identify`, `assign`, `undo`, `identity_voices`.

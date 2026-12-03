@@ -423,6 +423,9 @@ class FakeModels:
         self.released: list[int] = []
         self.busy = False
         self.refuse = False  # a lease request ends at once, without the GPU
+        self.choices: dict[
+            str, list[Json]
+        ] = {}  # role -> the models /api/roles/{role}/models lists (default: just its own)
         self.down = False
         self._failures: list[tuple[str | None, str]] = []
         self._polls: dict[int, int] = {}
@@ -446,6 +449,28 @@ class FakeModels:
         def registry() -> Json:  # pyright: ignore[reportUnusedFunction]
             return {
                 "roles": [{"key": r, "model": self._model(r), "settings_hash": self._hash(r)} for r in self.results]
+            }
+
+        @app.get("/api/roles/{role}/models")
+        def role_models(role: str) -> Json:  # pyright: ignore[reportUnusedFunction]
+            if role not in self.results:
+                raise HTTPException(404, f"no role {role!r}")
+            default = self._model(role)
+            rows = self.choices.get(role) or [{"key": default, "name": default}]
+            return {
+                "role": role,
+                "current": default,
+                "models": [
+                    {
+                        "backend": "fake",
+                        "kind": "local",
+                        "tier": None,
+                        "leaves": False,
+                        **r,
+                        "current": r["key"] == default,
+                    }
+                    for r in rows
+                ],
             }
 
         def add(body: Json) -> Json:

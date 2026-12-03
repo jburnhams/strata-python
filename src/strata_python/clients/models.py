@@ -830,6 +830,39 @@ def role_model(role: str) -> str | None:
 
 
 @dataclass(frozen=True)
+class RoleModel:
+    """One model an app can ask for by key in a role (`model=` on `run`, `submit` and the shortcuts): its `key`, display
+    `name`, the `backend` and `kind` (`local`, `api`, `subscription`) that serve it, its quality `tier` (or None), whether
+    its inputs `leaves` this machine, and whether it is the role's `current` default."""
+
+    key: str
+    name: str
+    backend: str
+    kind: str
+    tier: int | None
+    leaves: bool
+    current: bool
+
+
+def role_models(role: str) -> list[RoleModel]:
+    """The models that can serve `role` and are callable now (`GET /api/roles/{role}/models`), for a model picker: pass
+    a `key` as `model=` to ask for it, or nothing for the role's default. An unknown role is a `JobFailed` naming it."""
+    rows = cast("list[Json]", _call("GET", f"/api/roles/{urllib.parse.quote(role)}/models").get("models", []))
+    return [
+        RoleModel(
+            key=str(r["key"]),
+            name=str(r.get("name") or r["key"]),
+            backend=str(r.get("backend") or ""),
+            kind=str(r.get("kind") or ""),
+            tier=None if r.get("tier") is None else int(r["tier"]),
+            leaves=bool(r.get("leaves")),
+            current=bool(r.get("current")),
+        )
+        for r in rows
+    ]
+
+
+@dataclass(frozen=True)
 class FaceJudgeItem:
     """One face scored by `face-judge`: its unit-normalised embedding and pre-normalisation quality `norm`."""
 
