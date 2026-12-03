@@ -456,7 +456,9 @@ class FakeModels:
             if role not in self.results:
                 raise HTTPException(404, f"no role {role!r}")
             default = self._model(role)
-            rows = self.choices.get(role) or [{"key": default, "name": default}]
+            rows = self.choices.get(
+                role, [{"key": default, "name": default}]
+            )  # an empty list is a role with no callable model
             return {
                 "role": role,
                 "current": default,

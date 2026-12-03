@@ -539,5 +539,7 @@ def test_a_role_lists_the_models_an_app_can_pick(service):
         ("tesseract", True, False, None),
         ("claude-sonnet", False, True, 3),
     ]
+    service.choices["ocr"] = []
+    assert sm.role_models("ocr") == []  # none callable: not the default made up
     with pytest.raises(sm.JobFailed, match="no role"):
         sm.role_models("nope")
