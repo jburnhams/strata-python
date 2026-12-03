@@ -365,14 +365,14 @@ def reached_band(
                 return False
         return True
 
-    for band_idx in range(len(bundle.bands) - 1, 0, -1):
-        # Find the immediately preceding populated band
-        prev = band_idx - 1
-        while prev > 0 and not by_band.get(prev):
-            prev -= 1
-        if by_band.get(prev) and _band_passed(prev):
-            return band_idx
-    return 0
+    populated = sorted(by_band)
+    if not populated:
+        return 0
+
+    for pos in range(len(populated) - 1, 0, -1):
+        if _band_passed(populated[pos - 1]):
+            return populated[pos]
+    return populated[0]
 
 
 __all__ = [

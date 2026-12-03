@@ -252,3 +252,26 @@ def test_pacing_gate_prevents_single_subject_runaway() -> None:
         )
         == 2
     )
+
+
+def test_pacing_gate_opens_first_populated_band_when_earlier_bands_empty() -> None:
+    bundle = CurriculumBundle.model_validate(_sample_raw())
+    # App only implements skills in Band 1 (L0.2) and Band 2 (L1.1); Band 0 (L0.1) is empty.
+    later_only = [
+        "maths.number.cardinality.count_objects",
+        "english.word_reading.letters_same",
+        "maths.number.add_sub.add_within_20",
+    ]
+    # New learner with nothing shown gets Band 1 (first populated band), not locked at Band 0.
+    assert reached_band(bundle, shown=lambda _: False, implemented_skills=later_only) == 1
+    # Passing Band 1 opens Band 2.
+    assert (
+        reached_band(
+            bundle,
+            shown=lambda s: s in {"maths.number.cardinality.count_objects", "english.word_reading.letters_same"},
+            implemented_skills=later_only,
+        )
+        == 2
+    )
+    # No implemented skills at all returns 0 safely.
+    assert reached_band(bundle, shown=lambda _: False, implemented_skills=[]) == 0
