@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.curriculum`: typed Pydantic v2 loader (`load_bundle`, `CurriculumBundle`, `compute_content_hash`) for slim runtime curriculum bundles exported by `learning-research`, with SHA-256 content-hash verification, DAG acyclicity & progression-band monotonicity checks, indexed prerequisite/ancestor/stage queries, optional-track filtering, and the cross-subject `reached_band` pacing gate.
+
 ## 0.4.2 (2026-12-02)
 
 ## 0.4.1 (2026-12-02)
