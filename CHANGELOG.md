@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 0.5.1 (2026-12-04)
+
 ### Fixed
 
 - `strata_python.tasks.queue.Worker.stop` no longer leaves a job running when it is stopped just as the job is claimed: a job that starts during a stop is stopped and released to `queued`. A handler that calls `check` during a shutdown is released too, without counting an attempt. Apps need no change.
