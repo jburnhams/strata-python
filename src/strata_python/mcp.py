@@ -31,7 +31,17 @@ from starlette.concurrency import run_in_threadpool
 
 MCP_PROTOCOL_VERSION = "2026-07-28"
 SUPPORTED_PROTOCOL_VERSIONS = ("2026-07-28", "2025-11-25", "2025-03-26")
+# Proposed to a server that speaks neither 2026-07-28 nor anything better: the newest version before it (2025-11-25).
+LEGACY_PROTOCOL_VERSION = "2025-11-25"
 TASKS_EXTENSION = "io.modelcontextprotocol/tasks"
+# 2026-07-28 moves protocol version, client info and capabilities into each request's `_meta`, and the server's
+# identity into each result's `_meta`.
+META_PROTOCOL_VERSION = "io.modelcontextprotocol/protocolVersion"
+META_CLIENT_INFO = "io.modelcontextprotocol/clientInfo"
+META_CLIENT_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
+META_SERVER_INFO = "io.modelcontextprotocol/serverInfo"
+JSONRPC_METHOD_NOT_FOUND = -32601
+JSONRPC_UNSUPPORTED_PROTOCOL_VERSION = -32022
 TASK_TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled"})
 MAX_MCP_DESCRIPTION_CHARS = 4096
 DEFAULT_TASK_TTL_MS = 600_000
@@ -52,6 +62,15 @@ def _as_list(value: Any) -> list[Any] | None:
 
 class McpError(RuntimeError):
     """Raised when an MCP transport or JSON-RPC protocol error occurs."""
+
+
+class McpRpcError(McpError):
+    """A JSON-RPC error the server answered with, carrying its `code` and `data` so a caller can act on them."""
+
+    def __init__(self, message: str, *, code: int | None, data: Any = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.data = data
 
 
 @dataclass(frozen=True)
@@ -294,6 +313,8 @@ class McpHttpClient:
         self.server_capabilities: dict[str, Any] = {}
         self.server_info: dict[str, Any] = {}
         self._initialized = False
+        # True once negotiated to 2026-07-28: no handshake, and every request carries its version in `_meta`.
+        self._stateless = False
         self._tools_listed = False
         self._next_id = 1
         self._tools_cache: dict[str, McpToolInfo] = {}
@@ -340,6 +361,11 @@ class McpHttpClient:
     def _rpc(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         req_id = self._next_id
         self._next_id += 1
+        if self._stateless:
+            params = {
+                **(params or {}),
+                "_meta": {**self._request_meta(), **(_as_dict((params or {}).get("_meta")) or {})},
+            }
         payload: dict[str, Any] = {"jsonrpc": "2.0", "id": req_id, "method": method}
         if params is not None:
             payload["params"] = params
@@ -376,18 +402,76 @@ class McpHttpClient:
             err = _as_dict(env["error"])
             msg = err.get("message") if err is not None else str(env["error"])
             code = err.get("code") if err is not None else None
-            raise McpError(f"MCP error ({code}) on {method!r}: {msg}")
+            data = err.get("data") if err is not None else None
+            raise McpRpcError(f"MCP error ({code}) on {method!r}: {msg}", code=code, data=data)
         result = _as_dict(env.get("result"))
         if result is None:
             raise McpError(f"MCP response on {method!r} missing object 'result'.")
         return result
 
+    def _request_meta(self) -> dict[str, Any]:
+        """The per-request `_meta` a 2026-07-28 client sends: its version, identity and capabilities."""
+        return {
+            META_PROTOCOL_VERSION: MCP_PROTOCOL_VERSION,
+            META_CLIENT_INFO: {"name": self.client_name, "version": self.client_version},
+            META_CLIENT_CAPABILITIES: {
+                "extensions": {TASKS_EXTENSION: {}},
+                "tasks": {"requests": {"tools": {"call": {}}}},
+            },
+        }
+
+    def _discover(self) -> tuple[list[str], dict[str, Any] | None]:
+        """Ask `server/discover` which versions the server speaks (2026-07-28 MUSTs it).
+
+        Returns the offered versions and the discover result when the server answered it, else `None`. A server
+        that does not know the method (-32601) or refuses 2026-07-28 (-32022, which lists what it does speak) is
+        not an error: the caller falls back to the `initialize` handshake. Any other failure falls back too, since
+        a server that refuses discover may still speak an older protocol.
+        """
+        self.protocol_version = MCP_PROTOCOL_VERSION
+        self._stateless = True
+        try:
+            res = self._rpc("server/discover", {})
+        except McpRpcError as exc:
+            self._stateless = False
+            self.protocol_version = None
+            if exc.code == JSONRPC_UNSUPPORTED_PROTOCOL_VERSION:
+                listed: Any = (_as_dict(exc.data) or {}).get("supported")
+                return _version_strings(listed), None
+            return [], None
+        except McpError:
+            # Any other failure (an HTTP 400 that refuses the 2026 version header, a transport error) also falls back:
+            # a server that rejects discover may still speak an older protocol, and if it does not, the handshake fails.
+            self._stateless = False
+            self.protocol_version = None
+            return [], None
+        return _version_strings(res.get("supportedVersions")), res
+
     def initialize(self) -> dict[str, Any]:
-        """Negotiate MCP protocol version and capabilities, then send `notifications/initialized`."""
+        """Negotiate the protocol version, preferring 2026-07-28 and accepting an older server.
+
+        2026-07-28 has no handshake: `server/discover` says what the server speaks, and if that includes 2026-07-28
+        every request carries its version in `_meta`. Otherwise (an older server, or one without discover) the
+        client sends `initialize`, proposing the newest version it speaks that the server offered, else 2025-11-25,
+        and adopts the version the server answers with.
+        """
+        offered, discovered = self._discover()
+        if discovered is not None and MCP_PROTOCOL_VERSION in offered:
+            caps = _as_dict(discovered.get("capabilities"))
+            self.server_capabilities = dict(caps) if caps is not None else {}
+            meta = _as_dict(discovered.get("_meta")) or {}
+            info = _as_dict(meta.get(META_SERVER_INFO))
+            self.server_info = dict(info) if info is not None else {}
+            self._initialized = True
+            return discovered
+        proposal = next(
+            (v for v in SUPPORTED_PROTOCOL_VERSIONS if v in offered and v != MCP_PROTOCOL_VERSION),
+            LEGACY_PROTOCOL_VERSION,
+        )
         result = self._rpc(
             "initialize",
             {
-                "protocolVersion": MCP_PROTOCOL_VERSION,
+                "protocolVersion": proposal,
                 "capabilities": {
                     "extensions": {TASKS_EXTENSION: {}},
                     "tasks": {"requests": {"tools": {"call": {}}}},
@@ -396,7 +480,7 @@ class McpHttpClient:
             },
         )
         ver = result.get("protocolVersion")
-        self.protocol_version = str(ver) if isinstance(ver, str) and ver else MCP_PROTOCOL_VERSION
+        self.protocol_version = str(ver) if isinstance(ver, str) and ver else proposal
         caps = _as_dict(result.get("capabilities"))
         self.server_capabilities = dict(caps) if caps is not None else {}
         info = _as_dict(result.get("serverInfo"))
@@ -615,6 +699,13 @@ class _RegisteredTool:
     info: McpToolInfo
     handler: ToolHandler
     task_starter: TaskStarter | None = None
+
+
+def _version_strings(value: Any) -> list[str]:
+    """The protocol versions in a JSON list, ignoring anything that is not a string."""
+    if not isinstance(value, list):
+        return []
+    return [v for v in cast(list[Any], value) if isinstance(v, str)]
 
 
 def _format_result(result: dict[str, Any], *, protocol_version: str) -> dict[str, Any]:
@@ -862,6 +953,23 @@ class McpServer:
 
             if method == "ping":
                 return JSONResponse(content=rpc_ok(req_id, _format_result({}, protocol_version=proto)))
+
+            if method == "server/discover":
+                # 2026-07-28's up-front version selection: the versions this server speaks, its capabilities and its
+                # identity in `_meta`. Any client can ask, whatever version it will speak afterwards.
+                return JSONResponse(
+                    content=rpc_ok(
+                        req_id,
+                        _format_result(
+                            {
+                                "supportedVersions": list(SUPPORTED_PROTOCOL_VERSIONS),
+                                "capabilities": self._capabilities(),
+                                "_meta": {META_SERVER_INFO: {"name": self.name, "version": self.version}},
+                            },
+                            protocol_version=MCP_PROTOCOL_VERSION,
+                        ),
+                    )
+                )
 
             if method == "tools/list":
                 return JSONResponse(

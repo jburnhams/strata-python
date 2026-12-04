@@ -4,6 +4,12 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-04
 
+**Lenient version negotiation (Jonathan: prefer 2026-07-28, accept earlier).** 2026-07-28 removes the `initialize` handshake and makes `server/discover` the up-front selection (spec pages read 2026-12-04: changelog and the discover page). The client now tries discover first and uses 2026-07-28 when the server speaks it; any failure of discover (-32601, -32022 with `data.supported`, or an HTTP 400 that refuses the 2026 header, which the suite's tools_call server sends) falls back to `initialize`, proposing the newest version both sides speak, else 2025-11-25. The spec does not define that fallback; it is our design.
+
+- `src/strata_python/mcp.py`: `McpRpcError` (code and data); `McpHttpClient._discover`, `_request_meta` (per-request `_meta` in stateless mode), `initialize` rewritten as the negotiation; `McpServer` answers `server/discover`.
+- `tests/unit/test_mcp_negotiation.py` (new): the stateless, legacy, refusing and HTTP 400 shapes over real HTTP, and our own server end to end.
+- `tests/conformance/expected-failures.yaml`: emptied; the three client scenarios all pass against 0.2.0-alpha.12 (the MRTR scenario had failed only on the handshake).
+
 **Conformance suite pinned to 0.2.0-alpha.12; the MRTR scenario added.** The suite on npm moved on from 0.1.16. Its latest build adds `sep-2322-client-request-state` (2026-07-28 MRTR: requestState echo, no-state omission, JSON-RPC id, parallel isolation, default resultType), and its `initialize` scenario now passes with our 2026-07-28 proposal, so that baseline entry is gone.
 
 - `scripts/mcp-conformance`: pinned `@modelcontextprotocol/conformance@0.2.0-alpha.12`; runs initialize, tools_call and sep-2322-client-request-state.
