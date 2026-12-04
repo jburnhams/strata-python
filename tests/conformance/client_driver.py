@@ -27,6 +27,12 @@ def main() -> int:
         if result.get("isError"):
             print(f"add_numbers failed: {result}", file=sys.stderr)
             return 1
+        # The suite's server answers with exactly this text. Checking it catches a client that drops or corrupts
+        # the tool result, which a bare "not an error" check would pass.
+        texts = [b.get("text") for b in result.get("content") or [] if isinstance(b, dict)]
+        if "The sum of 1 and 2 is 3" not in texts:
+            print(f"add_numbers returned the wrong content: {result}", file=sys.stderr)
+            return 1
     return 0
 
 

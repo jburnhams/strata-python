@@ -4,6 +4,8 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-04
 
+**Cubic review on #133: the conformance driver checks the tool result.** `tests/conformance/client_driver.py` now requires the `add_numbers` result to contain the scenario's text (`The sum of 1 and 2 is 3`), so a client that drops or corrupts the result fails the `tools_call` run. `scripts/mcp-conformance` still passes against the real suite.
+
 **Cubic review on #133: echo requestState on the retry.** The 2026-07-28 MRTR page (client requirement 2) says the retry MUST echo the exact `requestState` when the input-required result has one, and MUST NOT include it otherwise. Checked against the spec page, not assumed.
 
 - `src/strata_python/mcp.py`: `call_tool` copies `requestState` into the reissue only when the result carried one.
