@@ -12,6 +12,7 @@ Design: a browser is not available to a headless service, so the caller passes `
 - `src/strata_python/mcp.py`: `McpHttpClient` takes `auth=`, adds the bearer on each request, and `_post_once` retries once after a 401 that a sign-in can fix. The 401 retry is on POSTs only; notifications (`_notify`) do not retry, which a later PR should close.
 - `tests/unit/test_mcp_auth.py` (new): 24 tests against a real local HTTP server that plays both the resource and the authorization server. The fake checks PKCE and the resource, so a client that skips either fails. Covers refusal, forged state, wrong and missing `iss`, refresh (including a refused refresh that falls back to sign-in), and token file permissions.
 - `CHANGELOG.md`: an Added line.
+- **Windows CI fix:** the first run failed `test_tokens_are_stored_mode_600_and_reused` on Windows (mode 0o666, not 0o600): Windows ignores POSIX mode bits. The mode check is now a POSIX-only test (`skipif` on `os.name == "nt"`, with the reason), and the reuse check runs everywhere. The 600 claim in `TokenStore` is POSIX-only; on Windows the file relies on the profile ACL.
 
 **Not yet run:** `scripts/mcp-conformance` still runs only initialize, tools_call and the MRTR scenarios. The auth scenarios need a driver that performs the sign-in through the suite's fake servers, so they are not wired into the script yet.
 

@@ -92,7 +92,8 @@ class TokenStore:
     def save(self, tokens: OAuthTokens) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_name(self.path.name + ".tmp")
-        # Created 600 from the start, so the secret is never readable by others, even for a moment.
+        # Created 600 from the start, so the secret is never readable by others, even for a moment. POSIX only: on
+        # Windows the mode is advisory and the file rests on the user profile's ACL.
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(tokens.to_wire(), fh)

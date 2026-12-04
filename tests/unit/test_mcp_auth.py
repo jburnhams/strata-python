@@ -288,10 +288,19 @@ def test_sign_in_runs_pkce_and_resource_indicators(auth_server: FakeAuthServer, 
     assert token_req["code_verifier"]
 
 
-def test_tokens_are_stored_mode_600_and_reused(auth_server: FakeAuthServer, tmp_path: Path) -> None:
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="Windows ignores POSIX mode bits (os.open's mode is advisory there); the file is protected by the profile ACL",
+)
+def test_token_file_is_mode_600(auth_server: FakeAuthServer, tmp_path: Path) -> None:
     store_path = tmp_path / "tokens.json"
     _oauth(auth_server, store_path).sign_in()
     assert stat.S_IMODE(os.stat(store_path).st_mode) == 0o600
+
+
+def test_tokens_are_stored_and_reused(auth_server: FakeAuthServer, tmp_path: Path) -> None:
+    store_path = tmp_path / "tokens.json"
+    _oauth(auth_server, store_path).sign_in()
     # A second client finds the stored token and does not sign in again.
     before = len(auth_server.authorize_requests)
     assert _oauth(auth_server, store_path).access_token() in auth_server.access_tokens
