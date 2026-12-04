@@ -6,6 +6,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Changed
 
+- `strata_python.mcp.McpHttpClient` sends the 2026-07-28 routing headers (SEP-2243) on stateless requests: `Mcp-Method` on every request and `Mcp-Name` on `tools/call`. A discover that lists only older versions no longer leaves 2026 metadata or the 2026 header on the fallback `initialize`. Apps need no change.
 - `strata_python.mcp.McpHttpClient` negotiates the protocol lenient-first: it asks `server/discover`, uses 2026-07-28 (no handshake, each request carries its version in `_meta`) when the server speaks it, and otherwise runs the `initialize` handshake proposing the newest version it shares with the server (2025-11-25 by default). A server that rejects discover, with -32601, -32022 or HTTP 400, falls back the same way. Apps need no change.
 
 ### Added

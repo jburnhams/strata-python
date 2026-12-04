@@ -328,7 +328,7 @@ class McpHttpClient:
         tasks_cap = self.server_capabilities.get("tasks")
         return isinstance(tasks_cap, dict)
 
-    def _build_headers(self) -> dict[str, str]:
+    def _build_headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
         hdrs = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
@@ -338,6 +338,8 @@ class McpHttpClient:
             hdrs["Mcp-Session-Id"] = self.session_id
         if self.protocol_version:
             hdrs["MCP-Protocol-Version"] = self.protocol_version
+        if extra:
+            hdrs.update(extra)
         return hdrs
 
     def _notify(self, method: str, params: dict[str, Any] | None = None) -> None:
@@ -369,10 +371,18 @@ class McpHttpClient:
         payload: dict[str, Any] = {"jsonrpc": "2.0", "id": req_id, "method": method}
         if params is not None:
             payload["params"] = params
+        # SEP-2243 (2026-07-28): routing headers mirror the body. `Mcp-Method` is on every request, and `Mcp-Name` on
+        # tools/call, whose body names the tool. Older protocols do not define them, so they are sent only when stateless.
+        extra: dict[str, str] = {}
+        if self._stateless:
+            extra["Mcp-Method"] = method
+            tool_name = (params or {}).get("name")
+            if method == "tools/call" and isinstance(tool_name, str):
+                extra["Mcp-Name"] = tool_name
         req = urllib.request.Request(  # noqa: S310 - scheme validated in __init__
             self.url,
             data=json.dumps(payload).encode("utf-8"),
-            headers=self._build_headers(),
+            headers=self._build_headers(extra),
             method="POST",
         )
         try:
@@ -445,7 +455,12 @@ class McpHttpClient:
             self._stateless = False
             self.protocol_version = None
             return [], None
-        return _version_strings(res.get("supportedVersions")), res
+        offered = _version_strings(res.get("supportedVersions"))
+        if MCP_PROTOCOL_VERSION not in offered:
+            # Discover answered, but with older versions only: fall back to the handshake without 2026 metadata or header.
+            self._stateless = False
+            self.protocol_version = None
+        return offered, res
 
     def initialize(self) -> dict[str, Any]:
         """Negotiate the protocol version, preferring 2026-07-28 and accepting an older server.

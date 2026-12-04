@@ -32,7 +32,8 @@ def _serve(mode: str) -> tuple[ThreadingHTTPServer, list[dict[str, Any]]]:
 
         def do_POST(self) -> None:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or "0")).decode("utf-8"))
-            recorded.append(body)
+            # Each recorded body carries the request's lowercased headers, so a test can check the SEP-2243 routing headers.
+            recorded.append({**body, "_headers": {k.lower(): v for k, v in self.headers.items()}})
             req_id = body.get("id")
             if req_id is None:  # notifications/initialized
                 self.send_response(202)
@@ -40,13 +41,15 @@ def _serve(mode: str) -> tuple[ThreadingHTTPServer, list[dict[str, Any]]]:
                 return
             method, params = body.get("method"), body.get("params") or {}
             if method == "server/discover":
-                if mode == "stateless":
+                if mode in ("stateless", "older_discover"):
                     self._send(
                         mcp.rpc_ok(
                             req_id,
                             {
                                 "resultType": "complete",
-                                "supportedVersions": ["2026-07-28", "2025-11-25"],
+                                "supportedVersions": (
+                                    ["2025-11-25"] if mode == "older_discover" else ["2026-07-28", "2025-11-25"]
+                                ),
                                 "capabilities": {"tools": {"listChanged": False}},
                                 "_meta": {mcp.META_SERVER_INFO: {"name": "fake", "version": "1"}},
                             },
@@ -167,5 +170,34 @@ def test_our_own_server_is_negotiated_stateless_end_to_end(live_app: Any) -> Non
 def test_a_400_on_discover_falls_back_to_the_handshake_not_an_error() -> None:
     client, recorded, result = _run("http400")
     assert [r["method"] for r in recorded][:2] == ["server/discover", "initialize"]
+    assert client.protocol_version == "2025-11-25"
+    assert result["content"] == [{"type": "text", "text": "ok"}]
+
+
+def test_stateless_requests_carry_the_sep_2243_routing_headers() -> None:
+    _, recorded, _ = _run("stateless")
+    assert recorded[0]["_headers"]["mcp-method"] == "server/discover"
+    assert recorded[1]["_headers"]["mcp-method"] == "tools/call"
+    assert recorded[1]["_headers"]["mcp-name"] == "anything"
+    assert recorded[1]["_headers"]["mcp-protocol-version"] == "2026-07-28"
+
+
+def test_older_protocols_send_no_sep_2243_headers() -> None:
+    _, recorded, _ = _run("legacy")
+    assert "mcp-method" not in recorded[3]["_headers"]
+    assert recorded[3]["_headers"]["mcp-protocol-version"] == "2025-11-25"
+
+
+def test_discover_listing_only_older_versions_falls_back_with_no_2026_metadata_or_header() -> None:
+    client, recorded, result = _run("older_discover")
+    assert [r["method"] for r in recorded] == [
+        "server/discover",
+        "initialize",
+        "notifications/initialized",
+        "tools/call",
+    ]
+    assert "_meta" not in recorded[1]["params"]  # the handshake carries no 2026 per-request meta
+    assert "mcp-protocol-version" not in recorded[1]["_headers"]  # ...and no 2026 header
+    assert "_meta" not in recorded[3]["params"]  # the older protocol's later calls stay plain
     assert client.protocol_version == "2025-11-25"
     assert result["content"] == [{"type": "text", "text": "ok"}]
