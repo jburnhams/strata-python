@@ -136,6 +136,8 @@ class AuthorizationServer:
     token_endpoint: str
     code_challenge_methods: tuple[str, ...]
     iss_parameter_supported: bool
+    # RFC 8414: when the metadata omits this, the default is client_secret_basic.
+    token_endpoint_auth_methods: tuple[str, ...]
 
 
 RedirectHandler = Callable[[str], str]
@@ -193,13 +195,20 @@ def _get_json(url: str, timeout: float) -> dict[str, Any] | None:
     return cast(dict[str, Any], body) if isinstance(body, dict) else None
 
 
-def _post_form(url: str, fields: dict[str, str], timeout: float) -> dict[str, Any]:
+def _post_form(
+    url: str, fields: dict[str, str], timeout: float, *, basic: tuple[str, str] | None = None
+) -> dict[str, Any]:
     _require_safe_url(url, "Token endpoint")
     data = urllib.parse.urlencode(fields).encode("utf-8")
+    headers = {"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"}
+    if basic is not None:
+        # RFC 6749 section 2.3.1: the id and secret are form-encoded before they are joined and base64'd.
+        pair = f"{urllib.parse.quote(basic[0], safe='')}:{urllib.parse.quote(basic[1], safe='')}"
+        headers["Authorization"] = "Basic " + base64.b64encode(pair.encode("ascii")).decode("ascii")
     req = urllib.request.Request(  # noqa: S310 - scheme checked above
         url,
         data=data,
-        headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
+        headers=headers,
         method="POST",
     )
     try:
@@ -322,6 +331,7 @@ def discover_authorization_server(issuer: str, *, timeout: float = 30.0) -> Auth
             token_endpoint=token_ep,
             code_challenge_methods=_strings(meta.get("code_challenge_methods_supported")),
             iss_parameter_supported=meta.get("authorization_response_iss_parameter_supported") is True,
+            token_endpoint_auth_methods=_strings(meta.get("token_endpoint_auth_methods_supported")),
         )
     raise McpAuthError(f"No authorization server metadata found for issuer {issuer}.")
 
@@ -351,11 +361,14 @@ class OAuthClient:
         store: TokenStore,
         scope: str | None = None,
         timeout: float = 30.0,
+        client_secret: str | None = None,
     ) -> None:
         if not mcp_url.startswith(("http://", "https://")) or not redirect_uri:
             raise McpAuthError("OAuthClient needs an http(s) MCP URL and a redirect URI.")
         self.mcp_url = mcp_url
         self.client_id = client_id
+        # None is a public client (PKCE only). A secret is sent the way the server advertises it, see _client_auth.
+        self.client_secret = client_secret
         self.redirect_uri = redirect_uri
         self.redirect_handler = redirect_handler
         self.store = store
@@ -459,9 +472,26 @@ class OAuthClient:
             "code_verifier": verifier,
             "resource": resource.resource,
         }
-        tokens = self._token_response(server.token_endpoint, fields)
+        fields, basic = self._client_auth(server, fields)
+        tokens = self._token_response(server.token_endpoint, fields, basic=basic)
         self.store.save(tokens)
         return tokens
+
+    def _client_auth(
+        self, server: AuthorizationServer, fields: dict[str, str]
+    ) -> tuple[dict[str, str], tuple[str, str] | None]:
+        """How this client authenticates at the token endpoint: nothing for a public client, else whichever secret
+        method the server advertises (basic is the RFC 8414 default). Never both at once."""
+        if self.client_secret is None:
+            return fields, None
+        methods = server.token_endpoint_auth_methods
+        if not methods or "client_secret_basic" in methods:
+            return fields, (self.client_id, self.client_secret)
+        if "client_secret_post" in methods:
+            return {**fields, "client_secret": self.client_secret}, None
+        raise McpAuthError(
+            f"Authorization server {server.issuer} advertises neither client_secret_basic nor client_secret_post."
+        )
 
     def _discover_resource(self, www_authenticate: str | None) -> ProtectedResource:
         if self._resource is None:
@@ -503,12 +533,15 @@ class OAuthClient:
             "client_id": self.client_id,
             "resource": resource.resource,
         }
-        tokens = self._token_response(server.token_endpoint, fields)
+        fields, basic = self._client_auth(server, fields)
+        tokens = self._token_response(server.token_endpoint, fields, basic=basic)
         self.store.save(tokens)
         return tokens
 
-    def _token_response(self, token_endpoint: str, fields: dict[str, str]) -> OAuthTokens:
-        body = _post_form(token_endpoint, fields, self.timeout)
+    def _token_response(
+        self, token_endpoint: str, fields: dict[str, str], *, basic: tuple[str, str] | None = None
+    ) -> OAuthTokens:
+        body = _post_form(token_endpoint, fields, self.timeout, basic=basic)
         access = body.get("access_token")
         if not isinstance(access, str) or not access:
             raise McpAuthError("Token response carried no access_token.")

@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `OAuthClient(..., client_secret=...)` signs in a pre-registered confidential client. The secret is sent as HTTP Basic or in the form body, whichever the authorization server advertises (`token_endpoint_auth_methods_supported`, Basic when it is absent). Without a secret the client stays public, as before. Dynamic client registration and client ID metadata documents are not supported yet.
+
 ## 0.5.2 (2026-12-04)
 
 ### Added
