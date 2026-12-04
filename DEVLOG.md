@@ -2,6 +2,36 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-04
+
+**Lenient version negotiation (prefer 2026-07-28, accept earlier).** 2026-07-28 removes the `initialize` handshake and makes `server/discover` the up-front selection (spec pages read 2026-12-04: changelog and the discover page). The client now tries discover first and uses 2026-07-28 when the server speaks it; any failure of discover (-32601, -32022 with `data.supported`, or an HTTP 400 that refuses the 2026 header, which the suite's tools_call server sends) falls back to `initialize`, proposing the newest version both sides speak, else 2025-11-25. The spec does not define that fallback; it is our design.
+
+- `src/strata_python/mcp.py`: `McpRpcError` (code and data); `McpHttpClient._discover`, `_request_meta` (per-request `_meta` in stateless mode), `initialize` rewritten as the negotiation; `McpServer` answers `server/discover`.
+- `tests/unit/test_mcp_negotiation.py` (new): the stateless, legacy, refusing and HTTP 400 shapes over real HTTP, and our own server end to end.
+- `tests/conformance/expected-failures.yaml`: emptied; the three client scenarios all pass against 0.2.0-alpha.12 (the MRTR scenario had failed only on the handshake).
+
+**Conformance suite pinned to 0.2.0-alpha.12; the MRTR scenario added.** The suite on npm moved on from 0.1.16. Its latest build adds `sep-2322-client-request-state` (2026-07-28 MRTR: requestState echo, no-state omission, JSON-RPC id, parallel isolation, default resultType), and its `initialize` scenario now passes with our 2026-07-28 proposal, so that baseline entry is gone.
+
+- `scripts/mcp-conformance`: pinned `@modelcontextprotocol/conformance@0.2.0-alpha.12`; runs initialize, tools_call and sep-2322-client-request-state.
+- `tests/conformance/client_driver.py`: the MRTR scenario calls its four `test_mrtr_*` tools with a responder that answers every request, so the reissue path runs.
+- `tests/conformance/expected-failures.yaml`: `sep-2322-client-request-state` is an expected failure. `McpHttpClient` always sends `initialize` first, and a stateless 2026-07-28 server answers it with "Method not found", so all five MRTR checks fail on the handshake alone. A scratch probe that skipped the handshake passed all five checks (not committed), so the retry logic itself is right; the open item is how the client should skip the handshake against stateless servers.
+
+**Cubic review on #133: the conformance driver checks the tool result.** `tests/conformance/client_driver.py` now requires the `add_numbers` result to contain the scenario's text (`The sum of 1 and 2 is 3`), so a client that drops or corrupts the result fails the `tools_call` run. `scripts/mcp-conformance` still passes against the real suite.
+
+**Cubic review on #133: echo requestState on the retry.** The 2026-07-28 MRTR page (client requirement 2) says the retry MUST echo the exact `requestState` when the input-required result has one, and MUST NOT include it otherwise. Checked against the spec page, not assumed.
+
+- `src/strata_python/mcp.py`: `call_tool` copies `requestState` into the reissue only when the result carried one.
+- `tests/unit/test_mcp_input_required.py`: new `test_retry_echoes_the_servers_request_state_exactly`; the existing reissue test asserts no `requestState` when the server sent none.
+- `CHANGELOG.md`: reworded the caller-migration line as cubic asked.
+
+**MCP input requests are cancelled by default, answered only by a responder (branch `claude/project-thread-8tgoxr`)**
+Jonathan: Keel's MCP client should follow the design's elicitation rule (agent-design `DEC-KEEL-ELICITATION` and `DEC-KEEL-RESPONDER-REISSUE`), and reusable MCP code belongs in this library, not in the app. Before this, a `tools/call` that returned an input-required result was handed to the app as an ordinary result, so an unattended run had no defined outcome for it.
+- `src/strata_python/mcp.py`: `input_requests_of`, `input_cancelled_result`, and `McpHttpClient.call_tool(on_input_required=...)`. The reissue sends `inputResponses` in the `tools/call` params, an assumption about the 2026-07-28 wire format that is not yet checked against a real server.
+- `tests/unit/test_mcp_input_required.py` **new**: real local HTTP server; cancel without reissue, answer with one reissue, a second request cancelled, both result shapes.
+- `CHANGELOG.md`, `DEVLOG.md`.
+- `tests/conformance/` **new** (`client_driver.py`, `expected-failures.yaml`) and `scripts/mcp-conformance` **new**: the official suite `@modelcontextprotocol/conformance@0.1.16` against `McpHttpClient`. `tools_call` passes; `initialize` is a known failure (the suite checks that the client proposes 2025-11-25, and this client proposes 2026-07-28 first). The suite's scenarios stop at 2025-11-25 plus `draft` auth, so 2026-07-28 behaviour is still untested by it.
+- `.github/workflows/ci.yml`: **new** `mcp-conformance` job (Node 22, the pinned suite).
+
 ## 2026-12-03
 
 **`clients.models.role_models`: the models a role can be asked for (branch `claude/project-thread-t3xqoh`)**

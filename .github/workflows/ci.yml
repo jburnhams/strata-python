@@ -84,3 +84,19 @@ jobs:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
       - run: uv audit --locked
+
+  # The official MCP conformance suite, pinned, against McpHttpClient (scripts/mcp-conformance). Its scenarios are
+  # the 2025-11-25 client set; the known exceptions are listed in tests/conformance/expected-failures.yaml.
+  mcp-conformance:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: uv sync --locked
+      - run: scripts/mcp-conformance

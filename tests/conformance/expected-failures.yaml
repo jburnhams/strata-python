@@ -1,0 +1,5 @@
+# Scenarios of the official MCP conformance suite (`scripts/mcp-conformance`) that strata-python's client is known to
+# fail. Each entry must still fail: a scenario that starts passing fails the run, so delete its line then.
+# Empty now: the client negotiates 2026-07-28 (server/discover, stateless) and falls back to the initialize handshake
+# for an older server, so the initialize, tools_call and 2026-07-28 request-state scenarios all pass.
+client: []

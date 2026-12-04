@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# The official MCP conformance suite (npm, pinned) against strata-python's MCP client. Fails on any scenario that
+# fails and is not in tests/conformance/expected-failures.yaml, and on a listed one that now passes.
+# Needs Node (npx) and uv. Run: scripts/mcp-conformance
+set -euo pipefail
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SUITE="@modelcontextprotocol/conformance@0.2.0-alpha.12"
+DRIVER="uv run --locked python $DIR/tests/conformance/client_driver.py"
+BASELINE="$DIR/tests/conformance/expected-failures.yaml"
+status=0
+for scenario in initialize tools_call sep-2322-client-request-state; do
+  echo "==> client scenario: $scenario"
+  npx -y "$SUITE" client --command "$DRIVER" --scenario "$scenario" --expected-failures "$BASELINE" || status=1
+done
+exit "$status"

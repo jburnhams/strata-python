@@ -4,6 +4,18 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Changed
+
+- `strata_python.mcp.McpHttpClient` sends the 2026-07-28 routing headers (SEP-2243) on stateless requests: `Mcp-Method` on every request and `Mcp-Name` on `tools/call`. A discover that lists only older versions no longer leaves 2026 metadata or the 2026 header on the fallback `initialize`. Apps need no change.
+- `strata_python.mcp.McpHttpClient` negotiates the protocol lenient-first: it asks `server/discover`, uses 2026-07-28 (no handshake, each request carries its version in `_meta`) when the server speaks it, and otherwise runs the `initialize` handshake proposing the newest version it shares with the server (2025-11-25 by default). A server that rejects discover, with -32601, -32022 or HTTP 400, falls back the same way. Apps need no change.
+
+### Added
+
+- `strata_python.mcp.McpServer` answers `server/discover` (2026-07-28's up-front version selection): its supported versions, capabilities and identity in `_meta`. Apps need no change.
+- `strata_python.mcp.McpRpcError` (a subclass of `McpError`) carries the JSON-RPC `code` and `data` of a server's error, so a caller can act on a specific refusal.
+- `strata_python.mcp.McpHttpClient.call_tool(..., on_input_required=...)`: a `tools/call` that the server answers with `resultType: 'input_required'` is no longer returned as if it were a result. Without a callback, or when it returns `None`, the request is cancelled and the call returns an error with `inputCancelled: true` whose text says the call may have done part of its work. A callback that returns answers reissues the call once with `inputResponses`; a second request for input is cancelled. Callers that handled raw input-required results should check `inputCancelled`; other callers need no change, since the parameter is optional. The retry echoes the server's `requestState` when it sends one, as the 2026-07-28 spec requires.
+- `strata_python.mcp.input_requests_of(result)` and `input_cancelled_result(requests)`: the parsed requests of an input-required result (keyed or list form) and the cancelled-result builder.
+
 ## 0.5.0 (2026-12-03)
 
 ### Added
