@@ -4,6 +4,12 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-04
 
+**Conformance suite pinned to 0.2.0-alpha.12; the MRTR scenario added.** The suite on npm moved on from 0.1.16. Its latest build adds `sep-2322-client-request-state` (2026-07-28 MRTR: requestState echo, no-state omission, JSON-RPC id, parallel isolation, default resultType), and its `initialize` scenario now passes with our 2026-07-28 proposal, so that baseline entry is gone.
+
+- `scripts/mcp-conformance`: pinned `@modelcontextprotocol/conformance@0.2.0-alpha.12`; runs initialize, tools_call and sep-2322-client-request-state.
+- `tests/conformance/client_driver.py`: the MRTR scenario calls its four `test_mrtr_*` tools with a responder that answers every request, so the reissue path runs.
+- `tests/conformance/expected-failures.yaml`: `sep-2322-client-request-state` is an expected failure. `McpHttpClient` always sends `initialize` first, and a stateless 2026-07-28 server answers it with "Method not found", so all five MRTR checks fail on the handshake alone. A scratch probe that skipped the handshake passed all five checks (not committed), so the retry logic itself is right; the open item is how the client should skip the handshake against stateless servers.
+
 **Cubic review on #133: the conformance driver checks the tool result.** `tests/conformance/client_driver.py` now requires the `add_numbers` result to contain the scenario's text (`The sum of 1 and 2 is 3`), so a client that drops or corrupts the result fails the `tools_call` run. `scripts/mcp-conformance` still passes against the real suite.
 
 **Cubic review on #133: echo requestState on the retry.** The 2026-07-28 MRTR page (client requirement 2) says the retry MUST echo the exact `requestState` when the input-required result has one, and MUST NOT include it otherwise. Checked against the spec page, not assumed.

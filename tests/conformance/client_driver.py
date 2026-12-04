@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import sys
+from typing import Any
 
 from strata_python import mcp
 
@@ -33,7 +34,21 @@ def main() -> int:
         if "The sum of 1 and 2 is 3" not in texts:
             print(f"add_numbers returned the wrong content: {result}", file=sys.stderr)
             return 1
+    if scenario == "sep-2322-client-request-state":
+        # The suite's MRTR server asks for input on two tools and answers the retry with a plain result. The
+        # responder answers each request, so the client reissues the call and the suite can check requestState echo,
+        # omission, the id, and that another call does not reuse the first one's state.
+        for name in ("test_mrtr_echo_state", "test_mrtr_no_state", "test_mrtr_unrelated", "test_mrtr_no_result_type"):
+            result = client.call_tool(name, {}, on_input_required=_answer_all)
+            if result.get("isError"):
+                print(f"{name} failed: {result}", file=sys.stderr)
+                return 1
     return 0
+
+
+def _answer_all(requests: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """A responder that answers every request, so the reissue path runs. The suite checks what comes back, not the answer."""
+    return {str(r["key"]): {"action": "accept", "content": {"confirmed": True}} for r in requests}
 
 
 if __name__ == "__main__":
