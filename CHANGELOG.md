@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 0.5.2 (2026-12-04)
+
 ### Added
 
 - `strata_python.mcp_auth` signs an MCP client in with OAuth 2.1 (the authorization code flow with PKCE S256 and RFC 8707 `resource`), for servers that need a sign-in. `OAuthClient(mcp_url, client_id=..., redirect_uri=..., redirect_handler=..., store=TokenStore(path))` discovers the protected resource (RFC 9728) and its authorization server (RFC 8414, OpenID fallback), refreshes an expired token, and checks `state` and `iss` on the redirect. The `redirect_handler` takes the authorization URL, sends the user through it and returns the URL the server redirected to. Tokens live in `TokenStore`, a JSON file written mode 600. Pass it as `McpHttpClient(url, auth=OAuthClient(...))`: the bearer goes on every request, and a 401 triggers one sign-in and retry. Apps that use no sign-in change nothing.
