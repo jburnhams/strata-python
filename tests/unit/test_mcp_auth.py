@@ -137,6 +137,36 @@ def _make_handler(server: FakeAuthServer) -> type[BaseHTTPRequestHandler]:
                         "code_challenge_methods_supported": ["S256"],
                     },
                 )
+            elif url.path == "/.well-known/oauth-authorization-server/noissuer":
+                self._json(
+                    200,
+                    {
+                        "authorization_endpoint": f"{server.base}/authorize",
+                        "token_endpoint": f"{server.base}/token",
+                        "code_challenge_methods_supported": ["S256"],
+                    },
+                )
+            elif url.path == "/.well-known/oauth-authorization-server/slash":
+                # RFC 8414 section 3.3 compares the issuer exactly: a trailing slash is a different issuer.
+                self._json(
+                    200,
+                    {
+                        "issuer": f"{server.base}/slash/",
+                        "authorization_endpoint": f"{server.base}/authorize",
+                        "token_endpoint": f"{server.base}/token",
+                        "code_challenge_methods_supported": ["S256"],
+                    },
+                )
+            elif url.path == "/.well-known/oauth-authorization-server/plainhttp":
+                self._json(
+                    200,
+                    {
+                        "issuer": f"{server.base}/plainhttp",
+                        "authorization_endpoint": "http://auth.example.com/authorize",
+                        "token_endpoint": f"{server.base}/token",
+                        "code_challenge_methods_supported": ["S256"],
+                    },
+                )
             elif url.path == "/redirect-away":
                 self.send_response(302)
                 self.send_header("Location", "http://example.com/elsewhere")
@@ -207,6 +237,10 @@ def _make_handler(server: FakeAuthServer) -> type[BaseHTTPRequestHandler]:
                     if form.get("refresh_token") not in server.refresh_tokens:
                         self._json(400, {"error": "invalid_grant"})
                         return
+                    # Rotation, as OAuth servers do it: the refresh token is single-use. The pause widens the window in
+                    # which two clients holding the same token would both try to spend it.
+                    del server.refresh_tokens[form["refresh_token"]]
+                    time.sleep(0.05)
                 else:
                     self._json(400, {"error": "unsupported_grant_type"})
                     return
@@ -614,6 +648,64 @@ def test_resource_that_differs_from_the_mcp_url_is_refused(auth_server: FakeAuth
 def test_authorization_server_naming_another_issuer_is_refused(auth_server: FakeAuthServer) -> None:
     with pytest.raises(mcp_auth.McpAuthError, match="names issuer"):
         mcp_auth.discover_authorization_server(f"{auth_server.base}/wrongiss", timeout=5.0)
+
+
+def test_authorization_server_metadata_without_an_issuer_is_refused(auth_server: FakeAuthServer) -> None:
+    # Without a declared issuer there is nothing to check the redirect's `iss` against.
+    with pytest.raises(mcp_auth.McpAuthError, match="has no issuer"):
+        mcp_auth.discover_authorization_server(f"{auth_server.base}/noissuer", timeout=5.0)
+
+
+def test_issuer_is_compared_exactly_not_after_slash_normalisation(auth_server: FakeAuthServer) -> None:
+    with pytest.raises(mcp_auth.McpAuthError, match="names issuer"):
+        mcp_auth.discover_authorization_server(f"{auth_server.base}/slash", timeout=5.0)
+
+
+def test_authorization_endpoint_over_plain_http_is_refused_before_any_redirect(auth_server: FakeAuthServer) -> None:
+    # The user would type their credentials into this page, so a remote http endpoint must never reach the browser.
+    with pytest.raises(mcp_auth.McpAuthError, match="Authorization endpoint"):
+        mcp_auth.discover_authorization_server(f"{auth_server.base}/plainhttp", timeout=5.0)
+
+
+def test_concurrent_refreshes_spend_the_refresh_token_once(auth_server: FakeAuthServer, tmp_path: Path) -> None:
+    # The fake server rotates refresh tokens. Four clients on one token file all find it expired at once: with the
+    # file lock, one refresh happens and the others read its fresh tokens. Without it, the losers would be refused
+    # (`invalid_grant`) and would sign in again.
+    store_path = tmp_path / "t.json"
+    first = _oauth(auth_server, store_path).sign_in()
+    mcp_auth.TokenStore(store_path).save(
+        mcp_auth.OAuthTokens(first.access_token, "Bearer", time.time() - 1, first.refresh_token, None)
+    )
+    sign_ins_before = len(auth_server.authorize_requests)
+    refreshes_before = sum(1 for form in auth_server.token_requests if form["grant_type"] == "refresh_token")
+    clients = [_oauth(auth_server, store_path) for _ in range(4)]
+    barrier = threading.Barrier(len(clients))
+    results: list[str] = []
+    errors: list[Exception] = []
+    results_lock = threading.Lock()
+
+    def run(client: mcp_auth.OAuthClient) -> None:
+        try:
+            barrier.wait(timeout=10)
+            token = client.access_token()
+            with results_lock:
+                results.append(token)
+        except Exception as exc:  # collected and re-raised in the test, so a worker's failure is not swallowed
+            with results_lock:
+                errors.append(exc)
+
+    threads = [threading.Thread(target=run, args=(client,)) for client in clients]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert errors == []
+    assert len(results) == len(clients)
+    assert len(set(results)) == 1  # everyone got the one token the single refresh produced
+    assert len(auth_server.authorize_requests) == sign_ins_before  # nobody fell back to a browser sign-in
+    refreshes = sum(1 for form in auth_server.token_requests if form["grant_type"] == "refresh_token")
+    assert refreshes == refreshes_before + 1
+    assert mcp_auth.TokenStore(store_path).load() is not None
 
 
 def test_plain_http_to_a_remote_host_is_refused_before_any_request(tmp_path: Path) -> None:

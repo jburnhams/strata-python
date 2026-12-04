@@ -304,12 +304,15 @@ def discover_authorization_server(issuer: str, *, timeout: float = 30.0) -> Auth
             raise McpAuthError(
                 f"Authorization server metadata at {url} lacks authorization_endpoint or token_endpoint."
             )
-        # RFC 8414 section 3.3: the issuer in the metadata must be the one the metadata was asked for. The redirect's
-        # `iss` is checked against this value, so an unchecked issuer would let another issuer pass that check.
+        # The user's credentials are typed into the authorization endpoint, so it must not be plain http off loopback.
+        _require_safe_url(auth_ep, "Authorization endpoint")
+        # RFC 8414 section 3.3: the issuer is required and must match exactly the one the metadata was asked for (no
+        # trailing-slash normalisation). The redirect's `iss` is checked against this value, so a looser check here
+        # would let another issuer pass that check.
         declared_issuer: object = meta.get("issuer")
-        if declared_issuer is not None and (
-            not isinstance(declared_issuer, str) or declared_issuer.rstrip("/") != issuer.rstrip("/")
-        ):
+        if not isinstance(declared_issuer, str):
+            raise McpAuthError(f"Authorization server metadata at {url} has no issuer; RFC 8414 requires one.")
+        if declared_issuer != issuer:
             raise McpAuthError(
                 f"Authorization server metadata at {url} names issuer {declared_issuer!r}, not {issuer!r}."
             )
@@ -395,8 +398,8 @@ class OAuthClient:
                 except McpTokenRejected as exc:
                     if exc.error != "invalid_grant":
                         raise  # a transient or client problem: the refresh token may still be good
-                    # The refresh token itself was refused: it is as good as none, so sign in again.
-                    self.store.clear()
+                    # The refresh token itself was refused: it is as good as none, so sign in again. The stored
+                    # tokens stay until a sign-in succeeds and overwrites them, so a failed sign-in loses nothing.
             return self._sign_in().access_token
 
     def handle_unauthorized(self, www_authenticate: str | None) -> None:
@@ -417,7 +420,7 @@ class OAuthClient:
                 except McpTokenRejected as exc:
                     if exc.error != "invalid_grant":
                         raise
-                    self.store.clear()
+                    # Refused refresh token: sign in below. The stored tokens are not cleared first (see access_token).
             self._sign_in(www_authenticate=www_authenticate)
 
     def sign_in(self, *, www_authenticate: str | None = None) -> OAuthTokens:
