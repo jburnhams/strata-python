@@ -659,3 +659,21 @@ def test_failed_sign_in_during_a_401_surfaces_as_mcp_error(auth_server: FakeAuth
     )
     with pytest.raises(mcp.McpError, match="sign-in failed"):
         client.initialize()
+
+
+def test_failed_sign_in_during_discovery_is_not_retried_as_a_protocol_fallback(
+    auth_server: FakeAuthServer, tmp_path: Path
+) -> None:
+    # Discovery gets the 401, the sign-in is refused, and the error must reach the caller. Before the fix the discover
+    # fallback caught it and ran initialize, which would sign in a second time.
+    def refused(auth_url: str) -> str:
+        params = urllib.parse.parse_qs(urllib.parse.urlsplit(auth_url).query)
+        return f"{params['redirect_uri'][0]}?error=access_denied&state={params['state'][0]}"
+
+    client = mcp.McpHttpClient(
+        f"{auth_server.base}/mcp", timeout=10.0, auth=_oauth(auth_server, tmp_path / "t.json", redirect=refused)
+    )
+    with pytest.raises(mcp.McpSignInError):
+        client.initialize()
+    assert "initialize" not in auth_server.mcp_calls
+    assert len(auth_server.authorize_requests) == 0

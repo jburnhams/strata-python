@@ -66,6 +66,10 @@ class McpError(RuntimeError):
     """Raised when an MCP transport or JSON-RPC protocol error occurs."""
 
 
+class McpSignInError(McpError):
+    """Signing in for the MCP client failed. Discovery must not treat it as "older server" and fall back."""
+
+
 class McpRpcError(McpError):
     """A JSON-RPC error the server answered with, carrying its `code` and `data` so a caller can act on them."""
 
@@ -348,7 +352,7 @@ class McpHttpClient:
                 hdrs["Authorization"] = f"Bearer {self.auth.access_token()}"
             except McpAuthError as exc:
                 # Callers catch McpError for every failure of this client, so a failed sign-in must arrive as one too.
-                raise McpError(f"MCP sign-in failed: {exc}") from exc
+                raise McpSignInError(f"MCP sign-in failed: {exc}") from exc
         if extra:
             hdrs.update(extra)
         return hdrs
@@ -398,7 +402,7 @@ class McpHttpClient:
                     try:
                         self.auth.handle_unauthorized(exc.headers.get("WWW-Authenticate"))
                     except McpAuthError as auth_exc:
-                        raise McpError(f"MCP sign-in failed on {method!r}: {auth_exc}") from auth_exc
+                        raise McpSignInError(f"MCP sign-in failed on {method!r}: {auth_exc}") from auth_exc
                     continue
                 body = exc.read().decode("utf-8", errors="replace")[:300]
                 raise McpError(f"MCP HTTP {exc.code} on {method!r}: {body}") from exc
@@ -471,6 +475,8 @@ class McpHttpClient:
                 listed: Any = (_as_dict(exc.data) or {}).get("supported")
                 return _version_strings(listed), None
             return [], None
+        except McpSignInError:
+            raise  # a failed sign-in is not a protocol answer: falling back would just sign in again
         except McpError:
             # Any other failure (an HTTP 400 that refuses the 2026 version header, a transport error) also falls back:
             # a server that rejects discover may still speak an older protocol, and if it does not, the handshake fails.
