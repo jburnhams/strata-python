@@ -642,6 +642,10 @@ class Worker:
                 continue
             with self._lock:
                 self._running[job.id] = job
+                # `claim` already wrote state="running". If `stop` ran between that write and this registration it
+                # saw no job to signal, so a job that starts during a stop is told now, or its handler runs to the end.
+                if self._stop.is_set():
+                    job.stop_event.set()
             try:
                 if slot is not None:
                     self._run_isolated(job, slot)

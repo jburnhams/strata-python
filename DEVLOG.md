@@ -4,6 +4,10 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-04
 
+**Worker.stop raced with claim (Windows CI on d2d347a).** `test_worker_threads_run_jobs_and_time_out_and_stop` failed on Windows: after `stop` the shutdown job was still `running`. `claim()` writes `state="running"` to the database before `_claim_and_run` registers the job in `_running`. A `stop` in that gap saw no job to signal, so the `forever` handler, which only ends on `job.stopping`, ran until the 10 s join gave up. The test waits on the database state, so it lands in that window on a slow machine. Fixed in the worker: a job registered while a stop is in progress is signalled at once. The test is unchanged; it still expects `queued` after `stop`.
+
+- `src/strata_python/tasks/queue.py`: `Worker._claim_and_run` sets `job.stop_event` under the lock when `_stop` is already set.
+
 **Lenient version negotiation (prefer 2026-07-28, accept earlier).** 2026-07-28 removes the `initialize` handshake and makes `server/discover` the up-front selection (spec pages read 2026-12-04: changelog and the discover page). The client now tries discover first and uses 2026-07-28 when the server speaks it; any failure of discover (-32601, -32022 with `data.supported`, or an HTTP 400 that refuses the 2026 header, which the suite's tools_call server sends) falls back to `initialize`, proposing the newest version both sides speak, else 2025-11-25. The spec does not define that fallback; it is our design.
 
 - `src/strata_python/mcp.py`: `McpRpcError` (code and data); `McpHttpClient._discover`, `_request_meta` (per-request `_meta` in stateless mode), `initialize` rewritten as the negotiation; `McpServer` answers `server/discover`.
