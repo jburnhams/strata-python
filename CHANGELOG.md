@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Fixed
+
+- `strata_python.tasks.queue.Worker.stop` no longer leaves a job running when it is stopped just as the job is claimed: a job that starts during a stop is stopped and released to `queued`. A handler that calls `check` during a shutdown is released too, without counting an attempt. Apps need no change.
+
 ### Changed
 
 - `strata_python.mcp.McpHttpClient` sends the 2026-07-28 routing headers (SEP-2243) on stateless requests: `Mcp-Method` on every request and `Mcp-Name` on `tools/call`. A discover that lists only older versions no longer leaves 2026 metadata or the 2026 header on the fallback `initialize`. Apps need no change.

@@ -279,6 +279,25 @@ def test_prune_deletes_old_finished_jobs(setup):
     assert q.get(keep) is not None
 
 
+def test_a_handler_that_checks_during_a_shutdown_is_released_not_failed(setup):
+    # `check` raises JobCancelled once the worker stops. That must put the job back without an attempt, as it would
+    # for a handler that returned early: a shutdown is not a failure and must not count toward the retry limit.
+    q, _, _ = setup
+
+    def checks(job: Job):
+        job.stop_event.set()  # the worker stopping while this job runs
+        q.check(job)
+        return "unreachable"
+
+    jid = q.enqueue("checks")
+    job = q.claim(["checks"])
+    assert job is not None
+    assert job.id == jid
+    q.run(job, checks)
+    row = q.get(jid)
+    assert (row.state, row.attempts, row.error) == ("queued", 0, None)
+
+
 def test_worker_threads_run_jobs_and_time_out_and_stop(setup):
     q, _, _ = setup
     q.clock = time.time  # the worker's heartbeat compares real time
