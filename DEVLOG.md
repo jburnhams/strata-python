@@ -4,6 +4,12 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-04
 
+**Cubic review on #133: echo requestState on the retry.** The 2026-07-28 MRTR page (client requirement 2) says the retry MUST echo the exact `requestState` when the input-required result has one, and MUST NOT include it otherwise. Checked against the spec page, not assumed.
+
+- `src/strata_python/mcp.py`: `call_tool` copies `requestState` into the reissue only when the result carried one.
+- `tests/unit/test_mcp_input_required.py`: new `test_retry_echoes_the_servers_request_state_exactly`; the existing reissue test asserts no `requestState` when the server sent none.
+- `CHANGELOG.md`: reworded the caller-migration line as cubic asked.
+
 **MCP input requests are cancelled by default, answered only by a responder (branch `claude/project-thread-8tgoxr`)**
 Jonathan: Keel's MCP client should follow the design's elicitation rule (agent-design `DEC-KEEL-ELICITATION` and `DEC-KEEL-RESPONDER-REISSUE`), and reusable MCP code belongs in this library, not in the app. Before this, a `tools/call` that returned an input-required result was handed to the app as an ordinary result, so an unattended run had no defined outcome for it.
 - `src/strata_python/mcp.py`: `input_requests_of`, `input_cancelled_result`, and `McpHttpClient.call_tool(on_input_required=...)`. The reissue sends `inputResponses` in the `tools/call` params, an assumption about the 2026-07-28 wire format that is not yet checked against a real server.

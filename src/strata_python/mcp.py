@@ -583,7 +583,12 @@ class McpHttpClient:
             answers = on_input_required(requests) if on_input_required is not None else None
             if answers is None:
                 return input_cancelled_result(requests)
-            res = self._rpc("tools/call", {**params, "inputResponses": answers})
+            # The spec (2026-07-28 MRTR, client requirement 2) says the retry MUST echo the server's requestState
+            # exactly when the input-required result carries one, and MUST NOT include it otherwise.
+            retry_params: dict[str, Any] = {**params, "inputResponses": answers}
+            if "requestState" in res:
+                retry_params["requestState"] = res["requestState"]
+            res = self._rpc("tools/call", retry_params)
             # One reissue only: a second request for input is cancelled, not answered again.
             requests = input_requests_of(res)
             if requests is not None:

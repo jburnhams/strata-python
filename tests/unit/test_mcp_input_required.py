@@ -15,10 +15,11 @@ from typing import Any
 from strata_python import mcp
 
 
-def _serve(always_ask: bool) -> tuple[ThreadingHTTPServer, list[dict[str, Any]]]:
+def _serve(always_ask: bool, request_state: str | None = None) -> tuple[ThreadingHTTPServer, list[dict[str, Any]]]:
     """A real local MCP server whose `ask` tool asks for input until it is given `inputResponses`.
 
-    `always_ask` makes it ask even after an answer, to test the single reissue. Every `tools/call` is recorded.
+    `always_ask` makes it ask even after an answer, to test the single reissue. `request_state` is returned with each
+    input request, as the spec allows, so the client's echo on the retry can be checked. Every `tools/call` is recorded.
     """
     calls: list[dict[str, Any]] = []
 
@@ -63,6 +64,8 @@ def _serve(always_ask: bool) -> tuple[ThreadingHTTPServer, list[dict[str, Any]]]
                         "resultType": "input_required",
                         "inputRequests": {"confirm": {"method": "elicitation/create", "message": "Sure?"}},
                     }
+                    if request_state is not None:
+                        result["requestState"] = request_state
                 self._send(mcp.rpc_ok(req_id, result))
                 return
             self._send(mcp.rpc_err(req_id, -32601, f"no method {method}"))
@@ -107,6 +110,24 @@ def test_responder_answers_and_the_call_is_reissued_once_with_the_answers() -> N
     assert "isError" not in res
     assert seen == [[{"key": "confirm", "method": "elicitation/create", "message": "Sure?"}]]
     assert len(calls) == 2
+    assert calls[1]["inputResponses"] == {"confirm": {"action": "accept"}}
+    assert "requestState" not in calls[1]  # the server sent none, so the retry must not carry one
+
+
+def test_retry_echoes_the_servers_request_state_exactly() -> None:
+    # 2026-07-28 MRTR, client requirement 2: echo the exact requestState when the input_required result has one.
+    server, calls = _serve(always_ask=False, request_state="opaque-token-7")
+
+    def responder(requests: list[dict[str, Any]]) -> dict[str, Any]:
+        return {"confirm": {"action": "accept"}}
+
+    try:
+        res = _client(server).call_tool("ask", {"q": 1}, on_input_required=responder)
+    finally:
+        server.shutdown()
+    assert res["content"] == [{"type": "text", "text": "done"}]
+    assert len(calls) == 2
+    assert calls[1]["requestState"] == "opaque-token-7"
     assert calls[1]["inputResponses"] == {"confirm": {"action": "accept"}}
 
 
