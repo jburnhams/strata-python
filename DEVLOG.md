@@ -4,6 +4,16 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-04
 
+**Dynamic client registration for the MCP OAuth client, and three more auth conformance scenarios (PR 2, part 2).** Asked for: continue PR 2 after the pre-registration scenario. Dynamic registration (RFC 7591) is the path the suite's `metadata-default` and `token-endpoint-auth-none` scenarios take.
+
+- `src/strata_python/mcp_auth.py`: `OAuthClient(client_id=None)` registers on first sign-in when no `client_id` is configured. `_client(server)` picks the configured ID, else the stored registration, else registers. The registration is stored in `<token file>.client`, mode 600, next to the tokens. `AuthorizationServer.registration_endpoint` is read from the metadata. `_register_client` asks for `token_endpoint_auth_method: none`, and it ignores any `client_secret` the server returns. The first live run showed why: the suite's server returns a secret with no method echoed, and sending it failed every sign-in.
+- `tests/unit/test_mcp_auth.py`: the fake root metadata advertises `/register`, which returns a secret on purpose. Tests cover registration, reuse from the store, no registration endpoint, and `client_secret` without a `client_id`.
+- `tests/conformance/client_driver.py`: no longer refuses scenarios without a pre-registered client; it registers.
+- `scripts/mcp-conformance`: adds `auth/metadata-default` (17/17) and `auth/token-endpoint-auth-none` (18/18).
+- `CHANGELOG.md`: one `### Added` line under Unreleased.
+- Correction to the PR 2 part 1 entry: it listed dynamic registration as not done. It is done now.
+- Still not passing, and not in the script: `auth/basic-cimd` passes its 12 checks but warns that the client should use a client ID metadata document (CIMD); this client registers instead. Supporting CIMD needs an HTTPS URL that serves the document, which the project does not have. `auth/scope-from-www-authenticate` passes 11 checks but warns that the client ignores the scope in `WWW-Authenticate`, and it exits with an error after sign-in. `auth/2025-03-26-oauth-metadata-backcompat` fails all four checks; that is the 2025-03-26 back-compat work.
+
 **Pre-registered client secrets for the MCP OAuth client, and the first auth conformance scenario (PR 2, part 1).** Asked for: the auth work continues, with the pinned suite's pre-registration scenario as the first target. That scenario gives the client a client ID and secret, and the server does not support dynamic registration. `OAuthClient` was public-only, so it could not use the secret at all.
 
 - `src/strata_python/mcp_auth.py`: `OAuthClient(client_secret=...)`. `AuthorizationServer.token_endpoint_auth_methods` is read from the metadata (RFC 8414, Basic when absent). `_client_auth` chooses Basic or the form body, never both. `_post_form` takes `basic=` and form-encodes the id and secret before base64 (RFC 6749 section 2.3.1).

@@ -40,6 +40,7 @@ class FakeAuthServer:
     access_tokens: set[str] = field(default_factory=set)
     refresh_tokens: dict[str, str] = field(default_factory=dict)
     token_requests: list[dict[str, str]] = field(default_factory=list)
+    registrations: list[dict[str, Any]] = field(default_factory=list)
     authorize_requests: list[dict[str, str]] = field(default_factory=list)
     mcp_calls: list[str] = field(default_factory=list)
     _counter: int = 0
@@ -87,6 +88,7 @@ def _make_handler(server: FakeAuthServer) -> type[BaseHTTPRequestHandler]:
                         "issuer": server.base,
                         "authorization_endpoint": f"{server.base}/authorize",
                         "token_endpoint": f"{server.base}/token",
+                        "registration_endpoint": f"{server.base}/register",
                         "code_challenge_methods_supported": ["S256"],
                         "authorization_response_iss_parameter_supported": True,
                     },
@@ -228,6 +230,12 @@ def _make_handler(server: FakeAuthServer) -> type[BaseHTTPRequestHandler]:
                 self._json(200, [])  # type: ignore[arg-type]
             elif path == "/token-refused":
                 self._json(400, {"error": "invalid_request"})
+            elif path == "/register":
+                length = int(self.headers.get("Content-Length") or 0)
+                request: dict[str, Any] = json.loads(self.rfile.read(length) or b"{}")
+                server.registrations.append(request)
+                # Some servers return a secret even to a public registration. The client must not use it.
+                self._json(201, {"client_id": server._new("dcr"), "client_secret": "ignored-secret"})
             elif path in ("/token", "/token-secret", "/token-post"):
                 form = self._body_form()
                 # The two secret endpoints each insist on one way of presenting the pre-registered secret.
@@ -561,6 +569,72 @@ def test_metadata_without_method_list_defaults_to_basic(auth_server: FakeAuthSer
     server = _secret_server(auth_server.base, "secret", [], "/token-secret")
     _, basic = oauth._client_auth(server, {"grant_type": "client_credentials"})
     assert basic == (_PRE_REGISTERED_ID, _PRE_REGISTERED_SECRET)
+
+
+def _dynamic(auth_server: FakeAuthServer, store_path: Path) -> mcp_auth.OAuthClient:
+    return mcp_auth.OAuthClient(
+        f"{auth_server.base}/mcp",
+        client_id=None,
+        redirect_uri="http://127.0.0.1:9/callback",
+        redirect_handler=_browser,
+        store=mcp_auth.TokenStore(store_path),
+        timeout=10.0,
+    )
+
+
+def test_dynamic_registration_is_used_when_no_client_id_is_configured(
+    auth_server: FakeAuthServer, tmp_path: Path
+) -> None:
+    store_path = tmp_path / "t.json"
+    _dynamic(auth_server, store_path).sign_in()
+    assert len(auth_server.registrations) == 1
+    assert auth_server.registrations[0]["redirect_uris"] == ["http://127.0.0.1:9/callback"]
+    assert auth_server.registrations[0]["token_endpoint_auth_method"] == "none"  # a public client: PKCE, no secret
+    issued = auth_server.authorize_requests[-1]["client_id"]
+    assert issued.startswith("dcr-")
+    assert auth_server.token_requests[-1]["client_id"] == issued
+    assert mcp_auth.TokenStore(store_path).load_registration() == mcp_auth.ClientRegistration(issued, None)
+
+
+def test_registered_client_is_reused_from_the_store(auth_server: FakeAuthServer, tmp_path: Path) -> None:
+    store_path = tmp_path / "t.json"
+    first = _dynamic(auth_server, store_path)
+    first.sign_in()
+    issued = auth_server.authorize_requests[-1]["client_id"]
+    # A new process with the same store must not register again: each registration is a new client at the server.
+    _dynamic(auth_server, store_path).handle_unauthorized(None)
+    assert len(auth_server.registrations) == 1
+    assert auth_server.token_requests[-1]["client_id"] == issued  # the later refresh used the stored client ID
+
+
+def test_no_client_id_and_no_registration_endpoint_is_an_error(tmp_path: Path) -> None:
+    server = mcp_auth.AuthorizationServer(
+        issuer="http://127.0.0.1:9",
+        authorization_endpoint="http://127.0.0.1:9/authorize",
+        token_endpoint="http://127.0.0.1:9/token",
+        code_challenge_methods=("S256",),
+        iss_parameter_supported=False,
+        token_endpoint_auth_methods=(),
+    )
+    oauth = mcp_auth.OAuthClient(
+        "http://127.0.0.1:9/mcp",
+        redirect_uri="http://127.0.0.1:9/callback",
+        redirect_handler=_browser,
+        store=mcp_auth.TokenStore(tmp_path / "t.json"),
+    )
+    with pytest.raises(mcp_auth.McpAuthError, match="registration endpoint"):
+        oauth._client(server)
+
+
+def test_client_secret_without_a_client_id_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(mcp_auth.McpAuthError, match="needs a client_id"):
+        mcp_auth.OAuthClient(
+            "http://127.0.0.1:9/mcp",
+            redirect_uri="http://127.0.0.1:9/callback",
+            redirect_handler=_browser,
+            store=mcp_auth.TokenStore(tmp_path / "t.json"),
+            client_secret="orphan",
+        )
 
 
 def test_pkce_pair_is_s256_of_verifier() -> None:

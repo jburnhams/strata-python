@@ -59,14 +59,11 @@ def main() -> int:
 def _auth_scenario(url: str, scenario: str) -> int:
     """Signs in through the suite's authorization server, then checks the protected server accepts the session.
 
-    The suite passes its pre-registered client in MCP_CONFORMANCE_CONTEXT. Scenarios that need dynamic registration
-    or client ID metadata are not wired up yet, so they fail here rather than pass by accident.
+    With a pre-registered client in MCP_CONFORMANCE_CONTEXT the client uses it; without one it registers dynamically
+    (RFC 7591) and keeps the issued client ID in its store. Client ID metadata documents are not wired up yet.
     """
     context = json.loads(os.environ.get("MCP_CONFORMANCE_CONTEXT") or "{}")
-    client_id = context.get("client_id")
-    if not isinstance(client_id, str):
-        print(f"{scenario}: this driver only signs in with a pre-registered client yet", file=sys.stderr)
-        return 1
+    client_id = context.get("client_id") if isinstance(context.get("client_id"), str) else None
     store = mcp_auth.TokenStore(Path(tempfile.mkdtemp(prefix="strata-conformance-")) / "tokens.json")
     oauth = mcp_auth.OAuthClient(
         url,
