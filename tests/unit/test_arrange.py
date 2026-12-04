@@ -56,7 +56,7 @@ def test_a_circle_is_evenly_spaced_round_from_the_top():
     first = points[0]
     assert first[0] == pytest.approx(0.5, abs=1e-3)  # the top, where counting starts
     assert first[1] < 0.5
-    side = [_dist(a, b) for a, b in itertools.pairwise(points)]
+    side = [_dist(a, b) for a, b in itertools.pairwise([*points, points[0]])]  # the closing edge too
     assert max(side) - min(side) < 1e-2
 
 
@@ -80,10 +80,15 @@ def test_scattered_points_come_back_in_reading_order():
     assert points == sorted(points, key=lambda p: (p[1], p[0]))
 
 
-def test_a_layout_that_runs_out_of_tries_is_refused_rather_than_crowded():
+def test_a_hundred_dots_with_a_seed_that_jams_its_first_run_still_come_back():
+    # The first run of seed 55 jams at dot 99; a supported count must come back from a later run, not raise.
+    assert len(arrange("scattered", 100, seed=55)) == 100
+
+
+def test_a_layout_that_jams_every_run_is_refused_rather_than_crowded():
     # A dot that finds no free spot within its tries stops the layout with an error, never a crowded picture.
     with pytest.raises(ValueError, match="cannot scatter 20 dots"):
-        _scattered(20, seed=1, tries=1)
+        _scattered(20, seed=1, tries=1, restarts=3)
     assert len(_scattered(20, seed=1)) == 20
 
 

@@ -9,9 +9,9 @@ repeats exactly and the picture is drawn by the browser from the points alone (`
     KINDS                           # ("line", "array", "circle", "scattered")
 
 Points keep a margin of 0.08 from every edge, so a dot drawn with a radius fits the picture. "scattered" is the only
-kind that uses the seed: random points with a minimum gap that shrinks as the count grows (0.7 / (sqrt(n) + 1)),
-placed one at a time and retried a few hundred times each. A layout that cannot be placed raises `ValueError` rather
-than returning a crowded picture, so a bad count shows up in a test, not in front of a child.
+kind that uses the seed: random points with a minimum gap that shrinks as the count grows (0.7 / (sqrt(n) + 1)), placed
+one at a time with a few hundred tries per dot. A run that jams is started again from the seed's next draws; only a
+layout that jams every run raises `ValueError`, rather than returning a crowded picture.
 """
 
 from __future__ import annotations
@@ -25,11 +25,16 @@ KINDS: tuple[Kind, ...] = ("line", "array", "circle", "scattered")
 MAX_COUNT = 100
 MARGIN = 0.08
 _TRIES = 400
+_RESTARTS = 50
 _ROUND = 3
 
 
 def arrange(kind: Kind, count: int, seed: int = 0) -> list[tuple[float, float]]:
-    """The points of `count` dots in `kind`'s arrangement, in reading order (left to right, top to bottom)."""
+    """The points of `count` dots in `kind`'s arrangement, in the order a child counts them.
+
+    A line, an array and scattered dots are in reading order (left to right, top to bottom); a circle starts at the top
+    and goes clockwise.
+    """
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {', '.join(KINDS)}, not {kind!r}")
     if type(count) is not int or not 0 <= count <= MAX_COUNT:  # a bool or a float is not a count of dots
@@ -59,7 +64,7 @@ def _line(count: int) -> list[tuple[float, float]]:
 
 def _array(count: int) -> list[tuple[float, float]]:
     # Columns are the square root rounded up, so 4 is 2 by 2, 6 is three then three and 7 is three, three, then one:
-    # a row is only ever short at the end, as a child counting one row then the next expects.
+    # every row holds that many dots at most and only the last may be short, as a child counting row by row expects.
     cols = math.ceil(math.sqrt(count))
     rows = math.ceil(count / cols)
     xs = _spread(cols)
@@ -81,21 +86,27 @@ def _circle(count: int) -> list[tuple[float, float]]:
     ]
 
 
-def _scattered(count: int, seed: int, tries: int = _TRIES) -> list[tuple[float, float]]:
+def _scattered(count: int, seed: int, tries: int = _TRIES, restarts: int = _RESTARTS) -> list[tuple[float, float]]:
+    # Random sequential placement jams near the densest packing, so one dot can find no room after many tries. A
+    # jammed run is started again from the seed's next draws rather than refused: a supported count must always
+    # come back, and only a count that cannot fit in the square (none up to MAX_COUNT) raises.
     rng = random.Random(seed)  # noqa: S311 - a seeded layout, not a secret
     gap = 0.7 / (math.sqrt(count) + 1)
     low, high = MARGIN, 1 - MARGIN
-    points: list[tuple[float, float]] = []
-    for _ in range(count):
-        for _ in range(tries):
-            x, y = rng.uniform(low, high), rng.uniform(low, high)
-            if all((x - px) ** 2 + (y - py) ** 2 >= gap * gap for px, py in points):
-                points.append((_round(x), _round(y)))
-                break
+    for _ in range(restarts):
+        points: list[tuple[float, float]] = []
+        for _ in range(count):
+            for _ in range(tries):
+                x, y = rng.uniform(low, high), rng.uniform(low, high)
+                if all((x - px) ** 2 + (y - py) ** 2 >= gap * gap for px, py in points):
+                    points.append((_round(x), _round(y)))
+                    break
+            else:
+                break  # jammed: this run is abandoned and the next one starts from the same generator
         else:
-            raise ValueError(f"cannot scatter {count} dots with seed {seed}: no room left for dot {len(points) + 1}")
-    # Reading order, so the same set of dots always comes back the same way whatever order it was placed in.
-    return sorted(points, key=lambda p: (p[1], p[0]))
+            # Reading order, so the same set of dots always comes back the same way whatever order it was placed in.
+            return sorted(points, key=lambda p: (p[1], p[0]))
+    raise ValueError(f"cannot scatter {count} dots with seed {seed}: the square jammed in {restarts} runs")
 
 
 def _round(v: float) -> float:
