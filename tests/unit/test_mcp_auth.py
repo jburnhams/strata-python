@@ -186,6 +186,19 @@ def _make_handler(server: FakeAuthServer) -> type[BaseHTTPRequestHandler]:
                 )
             elif url.path == "/.well-known/oauth-authorization-server/no-token-endpoint":
                 self._json(200, {"issuer": server.base, "authorization_endpoint": f"{server.base}/authorize"})
+            elif url.path.removeprefix("/.well-known/oauth-authorization-server/") in _SECRET_SERVERS:
+                name = url.path.removeprefix("/.well-known/oauth-authorization-server/")
+                methods, token_path = _SECRET_SERVERS[name]
+                self._json(
+                    200,
+                    {
+                        "issuer": f"{server.base}/{name}",
+                        "authorization_endpoint": f"{server.base}/authorize",
+                        "token_endpoint": f"{server.base}{token_path}",
+                        "code_challenge_methods_supported": ["S256"],
+                        "token_endpoint_auth_methods_supported": methods,
+                    },
+                )
             elif url.path == "/.well-known/oauth-authorization-server/list":
                 self._json(200, [])  # type: ignore[arg-type]
             elif url.path == "/.well-known/oauth-authorization-server/fails":
@@ -215,10 +228,19 @@ def _make_handler(server: FakeAuthServer) -> type[BaseHTTPRequestHandler]:
                 self._json(200, [])  # type: ignore[arg-type]
             elif path == "/token-refused":
                 self._json(400, {"error": "invalid_request"})
-            elif path == "/token":
+            elif path in ("/token", "/token-secret", "/token-post"):
                 form = self._body_form()
+                # The two secret endpoints each insist on one way of presenting the pre-registered secret.
+                if path == "/token-secret" and self.headers.get("Authorization") != _BASIC_PRE_REGISTERED:
+                    self._json(401, {"error": "invalid_client"})
+                    return
+                if path == "/token-post" and form.get("client_secret") != _PRE_REGISTERED_SECRET:
+                    self._json(401, {"error": "invalid_client"})
+                    return
                 server.token_requests.append(form)
-                if form.get("grant_type") == "authorization_code":
+                if form.get("grant_type") == "client_credentials":
+                    pass  # no user involved: a token, and no refresh token
+                elif form.get("grant_type") == "authorization_code":
                     grant = server.codes.get(form.get("code", ""))
                     if grant is None:
                         self._json(400, {"error": "invalid_grant"})
@@ -295,6 +317,19 @@ def auth_server() -> Iterator[FakeAuthServer]:
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+_PRE_REGISTERED_ID = "pre-client"
+_PRE_REGISTERED_SECRET = "pre-secret"
+_BASIC_PRE_REGISTERED = "Basic " + base64.b64encode(f"{_PRE_REGISTERED_ID}:{_PRE_REGISTERED_SECRET}".encode()).decode()
+
+
+# Authorization servers that advertise one client-authentication method each, and where their token endpoint is.
+_SECRET_SERVERS: dict[str, tuple[list[str], str]] = {
+    "secret": (["client_secret_basic"], "/token-secret"),
+    "secret-post": (["client_secret_post"], "/token-post"),
+    "secret-neither": (["private_key_jwt"], "/token"),
+}
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -448,6 +483,84 @@ def test_protected_resource_metadata_missing_is_an_error(tmp_path: Path) -> None
     # Nothing answers on this port's well-known paths, so discovery reports that rather than guessing an issuer.
     with pytest.raises(mcp_auth.McpAuthError):
         mcp_auth.discover_protected_resource("http://127.0.0.1:9/mcp", timeout=2.0)
+
+
+def _secret_server(base: str, name: str, methods: list[str], token_path: str) -> mcp_auth.AuthorizationServer:
+    return mcp_auth.AuthorizationServer(
+        issuer=f"{base}/{name}",
+        authorization_endpoint=f"{base}/authorize",
+        token_endpoint=f"{base}{token_path}",
+        code_challenge_methods=("S256",),
+        iss_parameter_supported=False,
+        token_endpoint_auth_methods=tuple(methods),
+    )
+
+
+def _pre_registered(auth_server: FakeAuthServer, tmp_path: Path, secret: str | None) -> mcp_auth.OAuthClient:
+    return mcp_auth.OAuthClient(
+        f"{auth_server.base}/mcp",
+        client_id=_PRE_REGISTERED_ID,
+        redirect_uri="http://127.0.0.1:9/callback",
+        redirect_handler=_browser,
+        store=mcp_auth.TokenStore(tmp_path / "t.json"),
+        timeout=10.0,
+        client_secret=secret,
+    )
+
+
+def test_client_secret_is_sent_as_basic_when_the_server_advertises_it(
+    auth_server: FakeAuthServer, tmp_path: Path
+) -> None:
+    oauth = _pre_registered(auth_server, tmp_path, _PRE_REGISTERED_SECRET)
+    server = _secret_server(auth_server.base, "secret", ["client_secret_basic"], "/token-secret")
+    fields, basic = oauth._client_auth(server, {"grant_type": "client_credentials"})
+    assert basic == (_PRE_REGISTERED_ID, _PRE_REGISTERED_SECRET)
+    assert "client_secret" not in fields  # never both methods at once
+    tokens = oauth._token_response(server.token_endpoint, fields, basic=basic)  # the endpoint rejects anything else
+    assert tokens.access_token in auth_server.access_tokens
+
+
+def test_client_secret_goes_in_the_body_when_only_post_is_advertised(
+    auth_server: FakeAuthServer, tmp_path: Path
+) -> None:
+    oauth = _pre_registered(auth_server, tmp_path, _PRE_REGISTERED_SECRET)
+    server = _secret_server(auth_server.base, "secret-post", ["client_secret_post"], "/token-post")
+    fields, basic = oauth._client_auth(server, {"grant_type": "client_credentials"})
+    assert basic is None
+    assert fields["client_secret"] == _PRE_REGISTERED_SECRET
+    tokens = oauth._token_response(server.token_endpoint, fields, basic=basic)
+    assert tokens.access_token in auth_server.access_tokens
+
+
+def test_wrong_client_secret_is_refused_as_invalid_client(auth_server: FakeAuthServer, tmp_path: Path) -> None:
+    oauth = _pre_registered(auth_server, tmp_path, "not-the-secret")
+    server = _secret_server(auth_server.base, "secret", ["client_secret_basic"], "/token-secret")
+    fields, basic = oauth._client_auth(server, {"grant_type": "client_credentials"})
+    with pytest.raises(mcp_auth.McpTokenRejected, match="invalid_client") as caught:
+        oauth._token_response(server.token_endpoint, fields, basic=basic)
+    assert caught.value.error == "invalid_client"
+
+
+def test_public_client_sends_no_secret(auth_server: FakeAuthServer, tmp_path: Path) -> None:
+    oauth = _pre_registered(auth_server, tmp_path, None)
+    server = _secret_server(auth_server.base, "secret", ["client_secret_basic"], "/token-secret")
+    fields = {"grant_type": "client_credentials"}
+    assert oauth._client_auth(server, fields) == (fields, None)
+
+
+def test_server_advertising_no_secret_method_is_an_error(auth_server: FakeAuthServer, tmp_path: Path) -> None:
+    oauth = _pre_registered(auth_server, tmp_path, _PRE_REGISTERED_SECRET)
+    server = _secret_server(auth_server.base, "secret-neither", ["private_key_jwt"], "/token")
+    with pytest.raises(mcp_auth.McpAuthError, match="neither"):
+        oauth._client_auth(server, {"grant_type": "client_credentials"})
+
+
+def test_metadata_without_method_list_defaults_to_basic(auth_server: FakeAuthServer, tmp_path: Path) -> None:
+    # RFC 8414 section 2: an absent token_endpoint_auth_methods_supported means client_secret_basic.
+    oauth = _pre_registered(auth_server, tmp_path, _PRE_REGISTERED_SECRET)
+    server = _secret_server(auth_server.base, "secret", [], "/token-secret")
+    _, basic = oauth._client_auth(server, {"grant_type": "client_credentials"})
+    assert basic == (_PRE_REGISTERED_ID, _PRE_REGISTERED_SECRET)
 
 
 def test_pkce_pair_is_s256_of_verifier() -> None:

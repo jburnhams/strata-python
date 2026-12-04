@@ -4,6 +4,16 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-04
 
+**Pre-registered client secrets for the MCP OAuth client, and the first auth conformance scenario (PR 2, part 1).** Asked for: the auth work continues, with the pinned suite's pre-registration scenario as the first target. That scenario gives the client a client ID and secret, and the server does not support dynamic registration. `OAuthClient` was public-only, so it could not use the secret at all.
+
+- `src/strata_python/mcp_auth.py`: `OAuthClient(client_secret=...)`. `AuthorizationServer.token_endpoint_auth_methods` is read from the metadata (RFC 8414, Basic when absent). `_client_auth` chooses Basic or the form body, never both. `_post_form` takes `basic=` and form-encodes the id and secret before base64 (RFC 6749 section 2.3.1).
+- `tests/unit/test_mcp_auth.py`: the fake server gets `/token-secret` (requires the Basic header), `/token-post` (requires the body secret), a `client_credentials` grant and three metadata routes. Tests cover Basic, body, a wrong secret (`invalid_client`), a public client, an unadvertised method and the Basic default.
+- `tests/conformance/client_driver.py`: for `auth/*` scenarios, reads the suite's `MCP_CONFORMANCE_CONTEXT`, signs in through the suite's authorization server (one request, then the `Location` is returned, as a browser would), and initializes with the bearer. A scenario without a pre-registered client exits non-zero rather than passing.
+- `scripts/mcp-conformance`: adds `auth/pre-registration`. It passes 12 of 12 against the pinned suite.
+- `CHANGELOG.md`: one `### Added` line under Unreleased for `client_secret`.
+- Correction to the PR 1 entry above: it said `scripts/mcp-conformance` runs only the initialize, tools_call and MRTR scenarios and does not yet cover auth. That was true then and is no longer true. Auth now runs `auth/pre-registration`.
+- Not done: dynamic client registration (`auth/metadata-default`, `auth/basic-cimd`, the `token-endpoint-auth-*` scenarios, which need the suite to register a client), client ID metadata documents, and the 2025-03-26 back-compat scenarios.
+
 **OAuth sign-in for the MCP client, PR 1 (discovery, PKCE, refresh).** Asked for: the client had no auth flows, so a hosted MCP server that requires a sign-in could not be reached. The pinned conformance suite (0.2.0-alpha.12) has about 40 client auth scenarios; the first baseline run failed all three that were tried (`auth/basic-cimd`, `auth/metadata-default`, `auth/pre-registration`), because `McpHttpClient` could only send fixed headers. This PR covers the flow every metadata scenario needs. Client registration, the 2025-03-26 back-compat paths, scope step-up, DPoP and the JWT client-auth extensions are PRs 2 and 3.
 
 Design: a browser is not available to a headless service, so the caller passes `redirect_handler`, which takes the authorization URL and returns the URL the server redirected to. The client does the rest: `state` and `iss` checks (RFC 9207), PKCE with S256 only, `resource` set to the MCP URL exactly as the server publishes it. Tokens go in a JSON file written mode 600 (`TokenStore`), so a refresh token never sits in code. Only a public client (no secret) is supported in this PR.
