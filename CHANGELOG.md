@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.arrange`: `arrange(kind, count, seed=0)` gives the points of a counting picture's dots in the unit square, for `kind` `line`, `array`, `circle` or `scattered` (`KINDS`). Deterministic from the seed, with a margin so a dot fits its picture. The points come in each kind's counting order: reading order for `line`, `array` and `scattered`, from the top clockwise for `circle`. A `scattered` layout that jams in every run raises `ValueError` rather than crowding. Counts 0 to 100.
+
 ## 0.5.0 (2026-12-03)
 
 ### Added
