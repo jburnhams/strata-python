@@ -6,8 +6,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `OAuthClient(..., client_metadata_url=...)` uses an https URL that serves the client's metadata document (the CIMD draft) as its client ID, where the server supports it. Dynamic registration is the fallback.
+- `OAuthClient` follows the scope a server asks for: the `scope` in a `WWW-Authenticate` challenge is requested first, then the caller's `scope`, then the resource's `scopes_supported`. A 403 `insufficient_scope` triggers one sign-in for the challenged scope. A server that publishes no resource metadata is treated as its own authorization server (2025-03-26), with the default endpoints when it publishes no metadata either.
 - `OAuthClient` without a `client_id` registers the client with the authorization server (RFC 7591, as a public client) when it first signs in, and keeps the issued client ID beside the tokens, so a later process reuses it. Pass a `client_id` to skip registration, as before.
-- `OAuthClient(..., client_secret=...)` signs in a pre-registered confidential client. The secret is sent as HTTP Basic or in the form body, whichever the authorization server advertises (`token_endpoint_auth_methods_supported`, Basic when it is absent). Without a secret the client stays public, as before. Client ID metadata documents are not supported yet.
+- `OAuthClient(..., client_secret=...)` signs in a pre-registered confidential client. The secret is sent as HTTP Basic or in the form body, whichever the authorization server advertises (`token_endpoint_auth_methods_supported`, Basic when it is absent). Without a secret the client stays public, as before. 
 
 ## 0.5.2 (2026-12-04)
 

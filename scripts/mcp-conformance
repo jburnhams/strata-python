@@ -8,7 +8,7 @@ SUITE="@modelcontextprotocol/conformance@0.2.0-alpha.12"
 DRIVER="uv run --locked python $DIR/tests/conformance/client_driver.py"
 BASELINE="$DIR/tests/conformance/expected-failures.yaml"
 status=0
-for scenario in initialize tools_call sep-2322-client-request-state auth/pre-registration auth/metadata-default auth/token-endpoint-auth-none; do
+for scenario in initialize tools_call sep-2322-client-request-state auth/pre-registration auth/metadata-default auth/token-endpoint-auth-none auth/basic-cimd auth/scope-from-www-authenticate auth/scope-from-scopes-supported auth/scope-omitted-when-undefined auth/scope-step-up auth/scope-retry-limit auth/2025-03-26-oauth-metadata-backcompat auth/2025-03-26-oauth-endpoint-fallback; do
   echo "==> client scenario: $scenario"
   npx -y "$SUITE" client --command "$DRIVER" --scenario "$scenario" --expected-failures "$BASELINE" || status=1
 done

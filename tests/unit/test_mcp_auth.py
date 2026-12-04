@@ -89,6 +89,7 @@ def _make_handler(server: FakeAuthServer) -> type[BaseHTTPRequestHandler]:
                         "authorization_endpoint": f"{server.base}/authorize",
                         "token_endpoint": f"{server.base}/token",
                         "registration_endpoint": f"{server.base}/register",
+                        "client_id_metadata_document_supported": True,
                         "code_challenge_methods_supported": ["S256"],
                         "authorization_response_iss_parameter_supported": True,
                     },
@@ -661,6 +662,108 @@ def test_client_secret_without_a_client_id_is_refused(tmp_path: Path) -> None:
             store=mcp_auth.TokenStore(tmp_path / "t.json"),
             client_secret="orphan",
         )
+
+
+def test_scope_from_challenge_reads_the_scope_parameter() -> None:
+    assert mcp_auth.scope_from_challenge('Bearer scope="files:read files:write", error="insufficient_scope"') == (
+        "files:read files:write"
+    )
+    assert mcp_auth.scope_from_challenge('Bearer error="insufficient_scope"') is None
+    assert mcp_auth.scope_from_challenge('Bearer scope=""') is None
+    assert mcp_auth.scope_from_challenge(None) is None
+
+
+def test_scope_precedence_is_challenge_then_caller_then_published(tmp_path: Path) -> None:
+    published = mcp_auth.ProtectedResource("http://127.0.0.1:9/mcp", ("http://127.0.0.1:9",), ("a", "b"))
+    bare = mcp_auth.ProtectedResource("http://127.0.0.1:9/mcp", ("http://127.0.0.1:9",), ())
+    store = mcp_auth.TokenStore(tmp_path / "t.json")
+    challenged = 'Bearer scope="from-challenge"'
+    caller = mcp_auth.OAuthClient(
+        "http://127.0.0.1:9/mcp",
+        client_id="c",
+        redirect_uri="http://127.0.0.1:9/cb",
+        redirect_handler=_browser,
+        store=store,
+        scope="from-caller",
+    )
+    assert caller._scope_for(published, challenged) == "from-challenge"
+    assert caller._scope_for(published, None) == "from-caller"
+    plain = mcp_auth.OAuthClient(
+        "http://127.0.0.1:9/mcp",
+        client_id="c",
+        redirect_uri="http://127.0.0.1:9/cb",
+        redirect_handler=_browser,
+        store=store,
+    )
+    assert plain._scope_for(published, None) == "a b"  # what the resource publishes
+    assert plain._scope_for(bare, None) is None  # no scope parameter at all
+
+
+def test_insufficient_scope_signs_in_again_for_the_challenged_scope(
+    auth_server: FakeAuthServer, tmp_path: Path
+) -> None:
+    store_path = tmp_path / "t.json"
+    oauth = _oauth(auth_server, store_path)
+    oauth.sign_in()
+    before = len(auth_server.authorize_requests)
+    # The stored refresh token would keep the old scope, so the step-up skips it and signs in for the new one.
+    oauth.handle_unauthorized('Bearer scope="files:write", error="insufficient_scope"', insufficient_scope=True)
+    assert len(auth_server.authorize_requests) == before + 1
+    assert auth_server.authorize_requests[-1]["scope"] == "files:write"
+    assert auth_server.token_requests[-1]["grant_type"] == "authorization_code"
+
+
+def test_client_metadata_url_is_the_client_id_where_the_server_supports_it(
+    auth_server: FakeAuthServer, tmp_path: Path
+) -> None:
+    store_path = tmp_path / "t.json"
+    metadata_url = "https://client.example/metadata.json"
+    oauth = mcp_auth.OAuthClient(
+        f"{auth_server.base}/mcp",
+        redirect_uri="http://127.0.0.1:9/callback",
+        redirect_handler=_browser,
+        store=mcp_auth.TokenStore(store_path),
+        timeout=10.0,
+        client_metadata_url=metadata_url,
+    )
+    oauth.sign_in()
+    assert auth_server.authorize_requests[-1]["client_id"] == metadata_url
+    assert auth_server.registrations == []  # the document replaces registration, so nothing is registered
+    assert mcp_auth.TokenStore(store_path).load_registration() is None
+
+
+def test_client_metadata_url_must_be_https_or_loopback(tmp_path: Path) -> None:
+    with pytest.raises(mcp_auth.McpAuthError, match="Client ID metadata URL"):
+        mcp_auth.OAuthClient(
+            "http://127.0.0.1:9/mcp",
+            redirect_uri="http://127.0.0.1:9/cb",
+            redirect_handler=_browser,
+            store=mcp_auth.TokenStore(tmp_path / "t.json"),
+            client_metadata_url="http://client.example/m.json",
+        )
+
+
+def test_server_without_resource_metadata_is_its_own_authorization_server(auth_server: FakeAuthServer) -> None:
+    # 2025-03-26: nothing publishes protected resource metadata, so the server's origin is the authorization base.
+    oauth = mcp_auth.OAuthClient(
+        f"{auth_server.base}/nothing/mcp",
+        client_id="c",
+        redirect_uri="http://127.0.0.1:9/cb",
+        redirect_handler=_browser,
+        store=mcp_auth.TokenStore(Path("/nonexistent/unused.json")),
+        timeout=10.0,
+    )
+    resource = oauth._discover_resource(None)
+    assert resource.authorization_servers == (auth_server.base,)
+    assert oauth._legacy is True
+
+
+def test_legacy_defaults_fill_in_endpoints_when_no_metadata_is_published(auth_server: FakeAuthServer) -> None:
+    server = mcp_auth.discover_authorization_server(f"{auth_server.base}/nowhere", timeout=5.0, legacy_defaults=True)
+    assert server.authorization_endpoint == f"{auth_server.base}/nowhere/authorize"
+    assert server.token_endpoint == f"{auth_server.base}/nowhere/token"
+    assert server.registration_endpoint == f"{auth_server.base}/nowhere/register"
+    assert server.code_challenge_methods == ("S256",)
 
 
 def test_pkce_pair_is_s256_of_verifier() -> None:

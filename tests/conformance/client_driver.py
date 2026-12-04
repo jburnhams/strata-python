@@ -20,6 +20,9 @@ from strata_python import mcp, mcp_auth
 
 # The suite's redirect URI for an auth scenario: its authorization server sends the code here.
 _REDIRECT_URI = "http://127.0.0.1:9/callback"
+# The suite's own client metadata URL. Where the server supports client ID metadata documents, the suite checks that
+# the authorization request names this exact URL as its client_id.
+_CLIENT_METADATA_URL = "https://conformance-test.local/client-metadata.json"
 
 
 def main() -> int:
@@ -73,9 +76,30 @@ def _auth_scenario(url: str, scenario: str) -> int:
         store=store,
         timeout=30.0,
         client_secret=context.get("client_secret") if isinstance(context.get("client_secret"), str) else None,
+        client_metadata_url=_CLIENT_METADATA_URL,
     )
     client = mcp.McpHttpClient(url, timeout=30.0, client_name="strata-python-conformance", auth=oauth)
-    client.initialize()
+    try:
+        client.initialize()
+        if scenario.startswith("auth/scope-"):
+            return _scope_scenario(client, scenario)
+    except mcp.McpError as exc:
+        # The retry-limit scenario keeps refusing the scope on purpose. The client must give up after its limit, and
+        # that refusal is the outcome the scenario checks, so it is reported and the run ends cleanly.
+        if scenario == "auth/scope-retry-limit":
+            print(f"{scenario}: refused after the client's retry limit: {exc}", file=sys.stderr)
+            return 0
+        raise
+    return 0
+
+
+def _scope_scenario(client: mcp.McpHttpClient, scenario: str) -> int:
+    """Calls a tool, so the server can refuse the token's scope (403 insufficient_scope) and the client steps up."""
+    tools = client.list_tools()
+    if not tools:
+        print(f"{scenario}: the server lists no tools to call", file=sys.stderr)
+        return 1
+    client.call_tool(tools[0].name, {})
     return 0
 
 

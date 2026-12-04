@@ -348,11 +348,15 @@ class McpHttpClient:
         if self.protocol_version:
             hdrs["MCP-Protocol-Version"] = self.protocol_version
         if self.auth is not None:
+            # Only a token already in hand goes out. Otherwise the request is sent bare: the 401 that comes back carries
+            # the WWW-Authenticate challenge (resource metadata and scope), and the sign-in is made from that challenge.
             try:
-                hdrs["Authorization"] = f"Bearer {self.auth.access_token()}"
+                token = self.auth.peek_access_token()
             except McpAuthError as exc:
                 # Callers catch McpError for every failure of this client, so a failed sign-in must arrive as one too.
                 raise McpSignInError(f"MCP sign-in failed: {exc}") from exc
+            if token is not None:
+                hdrs["Authorization"] = f"Bearer {token}"
         if extra:
             hdrs.update(extra)
         return hdrs
@@ -398,13 +402,19 @@ class McpHttpClient:
                     except json.JSONDecodeError as exc:
                         raise McpError(f"Invalid JSON from MCP server on {method!r}: {exc}") from exc
             except urllib.error.HTTPError as exc:
-                if exc.code == 401 and self.auth is not None and attempt == 1:
+                challenge = exc.headers.get("WWW-Authenticate")
+                body = exc.read().decode("utf-8", errors="replace")[:300]
+                # 401 is a missing or expired token. 403 insufficient_scope is a token with too little scope: a sign-in
+                # asks for the scope the challenge names (step-up, RFC 6750 section 3.1).
+                scope_refused = exc.code == 403 and (
+                    "insufficient_scope" in (challenge or "") or "insufficient_scope" in body
+                )
+                if self.auth is not None and attempt == 1 and (exc.code == 401 or scope_refused):
                     try:
-                        self.auth.handle_unauthorized(exc.headers.get("WWW-Authenticate"))
+                        self.auth.handle_unauthorized(challenge, insufficient_scope=scope_refused)
                     except McpAuthError as auth_exc:
                         raise McpSignInError(f"MCP sign-in failed on {method!r}: {auth_exc}") from auth_exc
                     continue
-                body = exc.read().decode("utf-8", errors="replace")[:300]
                 raise McpError(f"MCP HTTP {exc.code} on {method!r}: {body}") from exc
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
                 raise McpError(f"MCP transport error on {method!r}: {exc}") from exc

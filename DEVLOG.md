@@ -4,6 +4,16 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-04
 
+**Client ID metadata documents, scope from the challenge and step-up, and 2025-03-26 back-compat for the MCP OAuth client (PR 3).** Asked for: finish the auth work ("do all"): the remaining scenarios from PR 139's notes.
+
+- `src/strata_python/mcp_auth.py`: `client_metadata_url` makes the metadata URL the client ID where the server advertises `client_id_metadata_document_supported`; dynamic registration stays the fallback. `scope_from_challenge` reads the scope; `_scope_for` picks challenge, then caller, then `scopes_supported`. `handle_unauthorized(insufficient_scope=True)` signs in for the challenged scope without a refresh, since a refresh keeps the old scope. `peek_access_token` returns a stored token without signing in. `_NoResourceMetadata` marks a server with no resource metadata, which becomes its own authorization server; `discover_authorization_server(legacy_defaults=True)` fills in the fixed 2025-03-26 endpoints.
+- `src/strata_python/mcp.py`: the first request goes out bare when no fresh token is stored, so the 401's challenge (resource metadata and scope) drives the sign-in. A 403 with `insufficient_scope` steps up once, as a 401 does.
+- `tests/unit/test_mcp_auth.py`: scope precedence, step-up, metadata-URL client ID and its https rule, the 2025-03-26 origin and default endpoints. The fake's root metadata advertises client ID metadata support.
+- `tests/conformance/client_driver.py`: uses the suite's own metadata URL (`https://conformance-test.local/client-metadata.json`), which the suite checks in the authorization request. Scope scenarios call the first tool after `initialize`, because the 403 that drives step-up only comes from a tool call. The retry-limit scenario ends cleanly after its refusal.
+- `scripts/mcp-conformance`: adds eight auth scenarios. All pass in the script, bringing the auth total to 14.
+- Correction to the PR 2 part 2 entry: it said `auth/basic-cimd` and `auth/scope-from-www-authenticate` were not passing. Both pass now, and the 2025-03-26 back-compat scenarios pass too.
+- Not done: nothing in the pinned suite's auth scenarios for 2026-07-28 (the resource-mismatch and iss-* checks) or the extensions (client-credentials JWT, DPoP, enterprise, WIF). Those are the next PR, and the first is `auth/resource-mismatch` and `auth/iss-*`.
+
 **Dynamic client registration for the MCP OAuth client, and three more auth conformance scenarios (PR 2, part 2).** Asked for: continue PR 2 after the pre-registration scenario. Dynamic registration (RFC 7591) is the path the suite's `metadata-default` and `token-endpoint-auth-none` scenarios take.
 
 - `src/strata_python/mcp_auth.py`: `OAuthClient(client_id=None)` registers on first sign-in when no `client_id` is configured. `_client(server)` picks the configured ID, else the stored registration, else registers. The registration is stored in `<token file>.client`, mode 600, next to the tokens. `AuthorizationServer.registration_endpoint` is read from the metadata. `_register_client` asks for `token_endpoint_auth_method: none`, and it ignores any `client_secret` the server returns. The first live run showed why: the suite's server returns a secret with no method echoed, and sending it failed every sign-in.

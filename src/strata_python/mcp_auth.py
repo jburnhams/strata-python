@@ -40,10 +40,19 @@ from strata_python import oslib
 _EXPIRY_SKEW_S = 30.0
 _PKCE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
 _WWW_AUTH_RESOURCE_METADATA = re.compile(r'resource_metadata="([^"]+)"')
+_WWW_AUTH_SCOPE = re.compile(r'scope="([^"]*)"')
 
 
 class McpAuthError(RuntimeError):
     """Sign-in or token handling failed: discovery found nothing, the redirect was wrong, or the server refused."""
+
+
+class _NoResourceMetadata(McpAuthError):
+    """No protected resource metadata anywhere: a 2025-03-26 server, which is its own authorization server."""
+
+
+class _NoAuthServerMetadata(McpAuthError):
+    """No authorization server metadata anywhere at the issuer."""
 
 
 class McpTokenRejected(McpAuthError):
@@ -196,6 +205,9 @@ class AuthorizationServer:
     # RFC 8414: when the metadata omits this, the default is client_secret_basic.
     token_endpoint_auth_methods: tuple[str, ...]
     registration_endpoint: str | None = None
+    # When true, the client ID may be an https URL that points at a metadata document (the CIMD draft), which the
+    # server fetches. That is preferred over registering, so the client does not register at every server.
+    client_id_metadata_document_supported: bool = False
 
 
 RedirectHandler = Callable[[str], str]
@@ -312,6 +324,14 @@ def _strings(value: Any) -> tuple[str, ...]:
     return tuple(item for item in cast(list[object], value) if isinstance(item, str))
 
 
+def scope_from_challenge(www_authenticate: str | None) -> str | None:
+    """The `scope` parameter of a WWW-Authenticate challenge (RFC 6750 section 3, RFC 9728 section 5.1)."""
+    if not www_authenticate:
+        return None
+    match = _WWW_AUTH_SCOPE.search(www_authenticate)
+    return match.group(1) if match and match.group(1) else None
+
+
 def discover_protected_resource(
     mcp_url: str, *, www_authenticate: str | None = None, timeout: float = 30.0
 ) -> ProtectedResource:
@@ -345,10 +365,12 @@ def discover_protected_resource(
             authorization_servers=servers,
             scopes_supported=_strings(meta.get("scopes_supported")),
         )
-    raise McpAuthError(f"No protected resource metadata found for {mcp_url}.")
+    raise _NoResourceMetadata(f"No protected resource metadata found for {mcp_url}.")
 
 
-def discover_authorization_server(issuer: str, *, timeout: float = 30.0) -> AuthorizationServer:
+def discover_authorization_server(
+    issuer: str, *, timeout: float = 30.0, legacy_defaults: bool = False
+) -> AuthorizationServer:
     """RFC 8414 metadata for `issuer`, falling back to OpenID Connect discovery as the spec allows.
 
     For an issuer with a path, the well-known segment goes between the host and that path (RFC 8414 section 3.1).
@@ -393,8 +415,20 @@ def discover_authorization_server(issuer: str, *, timeout: float = 30.0) -> Auth
             registration_endpoint=meta["registration_endpoint"]
             if isinstance(meta.get("registration_endpoint"), str)
             else None,
+            client_id_metadata_document_supported=meta.get("client_id_metadata_document_supported") is True,
         )
-    raise McpAuthError(f"No authorization server metadata found for issuer {issuer}.")
+    if legacy_defaults:
+        # 2025-03-26 (section 2.3): with no metadata, the endpoints sit at fixed paths under the server's origin.
+        return AuthorizationServer(
+            issuer=issuer,
+            authorization_endpoint=f"{issuer.rstrip('/')}/authorize",
+            token_endpoint=f"{issuer.rstrip('/')}/token",
+            code_challenge_methods=("S256",),
+            iss_parameter_supported=False,
+            token_endpoint_auth_methods=(),
+            registration_endpoint=f"{issuer.rstrip('/')}/register",
+        )
+    raise _NoAuthServerMetadata(f"No authorization server metadata found for issuer {issuer}.")
 
 
 def _register_client(endpoint: str, redirect_uri: str, client_name: str, timeout: float) -> ClientRegistration:
@@ -463,6 +497,7 @@ class OAuthClient:
         timeout: float = 30.0,
         client_secret: str | None = None,
         client_name: str = "strata-python",
+        client_metadata_url: str | None = None,
     ) -> None:
         if not mcp_url.startswith(("http://", "https://")) or not redirect_uri:
             raise McpAuthError("OAuthClient needs an http(s) MCP URL and a redirect URI.")
@@ -476,6 +511,11 @@ class OAuthClient:
         # None is a public client (PKCE only). A secret is sent the way the server advertises it, see _client_auth.
         self.client_secret = client_secret
         self.client_name = client_name
+        if client_metadata_url is not None:
+            _require_safe_url(client_metadata_url, "Client ID metadata URL")
+        # The https URL at which this client's metadata document is served, used as the client ID where the server
+        # supports client ID metadata documents. The document must name this exact URL as its client_id.
+        self.client_metadata_url = client_metadata_url
         self.redirect_uri = redirect_uri
         self.redirect_handler = redirect_handler
         self.store = store
@@ -483,6 +523,8 @@ class OAuthClient:
         self.timeout = float(timeout)
         self._resource: ProtectedResource | None = None
         self._server: AuthorizationServer | None = None
+        # True when the server published no protected resource metadata (2025-03-26): it is its own authorization server.
+        self._legacy = False
         # Threads in one process take turns, and processes that share the token file take turns too (the file lock).
         # Without this, two refreshes of one rotating refresh token race: the loser's `invalid_grant` would clear the
         # winner's fresh tokens.
@@ -502,6 +544,10 @@ class OAuthClient:
         sent where the server does not know it."""
         if self.client_id is not None:
             return ClientRegistration(self.client_id, self.client_secret)
+        if self.client_metadata_url is not None and server is not None and server.client_id_metadata_document_supported:
+            return ClientRegistration(
+                self.client_metadata_url, None, issuer=server.issuer, redirect_uri=self.redirect_uri
+            )
         stored = self.store.load_registration()
         if (
             stored is not None
@@ -532,6 +578,14 @@ class OAuthClient:
             self.store.clear()
             return None
 
+    def peek_access_token(self) -> str | None:
+        """The stored token if it is fresh now, else None. Never signs in: the caller sends the request without it."""
+        with self._exclusive():
+            tokens = self._load_tokens()
+            if tokens is not None and tokens.is_fresh(time.time()):
+                return tokens.access_token
+            return None
+
     def access_token(self) -> str:
         """A token that is fresh now: the stored one, refreshed if it has expired, or a new sign-in if neither works."""
         with self._exclusive():
@@ -550,7 +604,7 @@ class OAuthClient:
                     # tokens stay until a sign-in succeeds and overwrites them, so a failed sign-in loses nothing.
             return self._sign_in().access_token
 
-    def handle_unauthorized(self, www_authenticate: str | None) -> None:
+    def handle_unauthorized(self, www_authenticate: str | None, *, insufficient_scope: bool = False) -> None:
         """The server answered 401: refresh the stored token if there is one, otherwise sign in again.
 
         The stored refresh token is used first. A token with no `expires_in` looks fresh forever, so a 401 is the only
@@ -561,7 +615,8 @@ class OAuthClient:
             self._resource = None
             self._server = None
             tokens = self._load_tokens()
-            if tokens is not None and tokens.refresh_token:
+            # A refresh keeps the scope the token already has, so it cannot answer insufficient_scope: sign in instead.
+            if not insufficient_scope and tokens is not None and tokens.refresh_token:
                 try:
                     self._refresh(tokens.refresh_token)
                     return
@@ -586,6 +641,7 @@ class OAuthClient:
         verifier, challenge = pkce_pair()
         state = secrets.token_urlsafe(24)
         client = self._client(server)
+        scope = self._scope_for(resource, www_authenticate)
         params: dict[str, str] = {
             "response_type": "code",
             "client_id": client.client_id,
@@ -595,8 +651,8 @@ class OAuthClient:
             "state": state,
             "resource": resource.resource,
         }
-        if self.scope:
-            params["scope"] = self.scope
+        if scope:
+            params["scope"] = scope
         auth_url = f"{server.authorization_endpoint}?{urllib.parse.urlencode(params)}"
         landed = self.redirect_handler(auth_url)
         code = self._code_from_redirect(landed, state=state, server=server)
@@ -630,17 +686,39 @@ class OAuthClient:
             f"Authorization server {server.issuer} advertises neither client_secret_basic nor client_secret_post."
         )
 
+    def _scope_for(self, resource: ProtectedResource, www_authenticate: str | None) -> str | None:
+        """The scope to ask for. The server's challenge is the most specific word, so it wins; then the caller's scope;
+        then what the resource publishes. Nothing at all means no scope parameter, not an empty one."""
+        challenged = scope_from_challenge(www_authenticate)
+        if challenged:
+            return challenged
+        if self.scope:
+            return self.scope
+        if resource.scopes_supported:
+            return " ".join(resource.scopes_supported)
+        return None
+
     def _discover_resource(self, www_authenticate: str | None) -> ProtectedResource:
         if self._resource is None:
-            self._resource = discover_protected_resource(
-                self.mcp_url, www_authenticate=www_authenticate, timeout=self.timeout
-            )
+            try:
+                self._resource = discover_protected_resource(
+                    self.mcp_url, www_authenticate=www_authenticate, timeout=self.timeout
+                )
+                self._legacy = False
+            except _NoResourceMetadata:
+                # 2025-03-26 (section 2.3.1): with no resource metadata, the server's base URL is the authorization base.
+                self._resource = ProtectedResource(
+                    resource=self.mcp_url, authorization_servers=(_origin(self.mcp_url),), scopes_supported=()
+                )
+                self._legacy = True
         return self._resource
 
     def _discover_server(self, resource: ProtectedResource) -> AuthorizationServer:
         if self._server is None:
             # The first advertised server is the one the resource names as primary (RFC 9728 section 2).
-            self._server = discover_authorization_server(resource.authorization_servers[0], timeout=self.timeout)
+            self._server = discover_authorization_server(
+                resource.authorization_servers[0], timeout=self.timeout, legacy_defaults=self._legacy
+            )
         return self._server
 
     def _code_from_redirect(self, landed: str, *, state: str, server: AuthorizationServer) -> str:
