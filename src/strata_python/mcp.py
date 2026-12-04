@@ -29,6 +29,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from strata_python.mcp_auth import OAuthClient
+
 MCP_PROTOCOL_VERSION = "2026-07-28"
 SUPPORTED_PROTOCOL_VERSIONS = ("2026-07-28", "2025-11-25", "2025-03-26")
 # Proposed to a server that speaks neither 2026-07-28 nor anything better: the newest version before it (2025-11-25).
@@ -300,12 +302,15 @@ class McpHttpClient:
         headers: dict[str, str] | None = None,
         client_name: str = "strata-python",
         client_version: str = "0.3",
+        auth: OAuthClient | None = None,
     ) -> None:
         if not url.startswith(("http://", "https://")):
             raise McpError(f"Unsupported MCP URL scheme (expected http:// or https://): {url!r}")
         self.url = url
         self.timeout = float(timeout)
         self.headers = dict(headers or {})
+        # OAuth sign-in (mcp_auth): the bearer is added per request, and a 401 triggers one re-sign-in and retry.
+        self.auth = auth
         self.client_name = client_name
         self.client_version = client_version
         self.session_id: str | None = None
@@ -338,6 +343,8 @@ class McpHttpClient:
             hdrs["Mcp-Session-Id"] = self.session_id
         if self.protocol_version:
             hdrs["MCP-Protocol-Version"] = self.protocol_version
+        if self.auth is not None:
+            hdrs["Authorization"] = f"Bearer {self.auth.access_token()}"
         if extra:
             hdrs.update(extra)
         return hdrs
@@ -360,6 +367,38 @@ class McpHttpClient:
         except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError) as exc:
             raise McpError(f"MCP notification {method!r} failed: {exc}") from exc
 
+    def _post_once(self, method: str, req_id: int, payload: dict[str, Any], extra: dict[str, str]) -> Any:
+        """One POST. A 401 with an OAuth client signs in again and retries once; a second 401 is the server refusing us."""
+        for attempt in (1, 2):
+            req = urllib.request.Request(  # noqa: S310 - scheme validated in __init__
+                self.url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers=self._build_headers(extra),
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310
+                    sid = resp.headers.get("Mcp-Session-Id")
+                    if sid:
+                        self.session_id = sid
+                    ctype = (resp.headers.get("Content-Type") or "").lower()
+                    if "text/event-stream" in ctype:
+                        return _read_sse_response(resp, req_id)
+                    raw = resp.read().decode("utf-8", errors="replace")
+                    try:
+                        return json.loads(raw)
+                    except json.JSONDecodeError as exc:
+                        raise McpError(f"Invalid JSON from MCP server on {method!r}: {exc}") from exc
+            except urllib.error.HTTPError as exc:
+                if exc.code == 401 and self.auth is not None and attempt == 1:
+                    self.auth.handle_unauthorized(exc.headers.get("WWW-Authenticate"))
+                    continue
+                body = exc.read().decode("utf-8", errors="replace")[:300]
+                raise McpError(f"MCP HTTP {exc.code} on {method!r}: {body}") from exc
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                raise McpError(f"MCP transport error on {method!r}: {exc}") from exc
+        raise McpError(f"MCP {method!r} still unauthorized after signing in again.")
+
     def _rpc(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         req_id = self._next_id
         self._next_id += 1
@@ -379,31 +418,7 @@ class McpHttpClient:
             tool_name = (params or {}).get("name")
             if method == "tools/call" and isinstance(tool_name, str):
                 extra["Mcp-Name"] = tool_name
-        req = urllib.request.Request(  # noqa: S310 - scheme validated in __init__
-            self.url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers=self._build_headers(extra),
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310
-                sid = resp.headers.get("Mcp-Session-Id")
-                if sid:
-                    self.session_id = sid
-                ctype = (resp.headers.get("Content-Type") or "").lower()
-                if "text/event-stream" in ctype:
-                    envelope = _read_sse_response(resp, req_id)
-                else:
-                    raw = resp.read().decode("utf-8", errors="replace")
-                    try:
-                        envelope = json.loads(raw)
-                    except json.JSONDecodeError as exc:
-                        raise McpError(f"Invalid JSON from MCP server on {method!r}: {exc}") from exc
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")[:300]
-            raise McpError(f"MCP HTTP {exc.code} on {method!r}: {body}") from exc
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise McpError(f"MCP transport error on {method!r}: {exc}") from exc
+        envelope = self._post_once(method, req_id, payload, extra)
 
         env = _as_dict(envelope)
         if env is None:

@@ -4,6 +4,17 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-04
 
+**OAuth sign-in for the MCP client, PR 1 (discovery, PKCE, refresh).** Asked for by Jonathan: the client had no auth flows, so Pangram's hosted MCP server could not be reached with a sign-in. The pinned conformance suite (0.2.0-alpha.12) has about 40 client auth scenarios; the first baseline run failed all three that were tried (`auth/basic-cimd`, `auth/metadata-default`, `auth/pre-registration`), because `McpHttpClient` could only send fixed headers. This PR covers the flow every metadata scenario needs. Client registration, the 2025-03-26 back-compat paths, scope step-up, DPoP and the JWT client-auth extensions are PRs 2 and 3.
+
+Design: a browser is not available to a headless service, so the caller passes `redirect_handler`, which takes the authorization URL and returns the URL the server redirected to. The client does the rest: `state` and `iss` checks (RFC 9207), PKCE with S256 only, `resource` set to the MCP URL exactly as the server publishes it. Tokens go in a JSON file written mode 600 (`TokenStore`), so a refresh token never sits in code. Only a public client (no secret) is supported in this PR.
+
+- `src/strata_python/mcp_auth.py` (new): `OAuthTokens`, `TokenStore`, `discover_protected_resource`, `discover_authorization_server`, `pkce_pair`, `OAuthClient` (`access_token`, `handle_unauthorized`, `sign_in`).
+- `src/strata_python/mcp.py`: `McpHttpClient` takes `auth=`, adds the bearer on each request, and `_post_once` retries once after a 401 that a sign-in can fix. The 401 retry is on POSTs only; notifications (`_notify`) do not retry, which a later PR should close.
+- `tests/unit/test_mcp_auth.py` (new): 24 tests against a real local HTTP server that plays both the resource and the authorization server. The fake checks PKCE and the resource, so a client that skips either fails. Covers refusal, forged state, wrong and missing `iss`, refresh (including a refused refresh that falls back to sign-in), and token file permissions.
+- `CHANGELOG.md`: an Added line.
+
+**Not yet run:** `scripts/mcp-conformance` still runs only initialize, tools_call and the MRTR scenarios. The auth scenarios need a driver that performs the sign-in through the suite's fake servers, so they are not wired into the script yet.
+
 **Worker.stop raced with claim (Windows CI on d2d347a).** `test_worker_threads_run_jobs_and_time_out_and_stop` failed on Windows: after `stop` the shutdown job was still `running`. `claim()` writes `state="running"` to the database before `_claim_and_run` registers the job in `_running`. A `stop` in that gap saw no job to signal, so the `forever` handler, which only ends on `job.stopping`, ran until the 10 s join gave up. The test waits on the database state, so it lands in that window on a slow machine. Fixed in the worker: a job registered while a stop is in progress is signalled at once. The test is unchanged; it still expects `queued` after `stop`.
 
 - `src/strata_python/tasks/queue.py`: `Worker._claim_and_run` sets `job.stop_event` under the lock when `_stop` is already set.
