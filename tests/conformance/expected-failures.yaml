@@ -1,0 +1,7 @@
+# Scenarios of the official MCP conformance suite (`scripts/mcp-conformance`) that strata-python's client is known to
+# fail. Each entry must still fail: a scenario that starts passing fails the run, so delete its line then.
+client:
+  # The suite's `initialize` scenario checks that the client proposes 2025-11-25. McpHttpClient proposes its own
+  # newest version, 2026-07-28, and adopts the server's answer, so this is the suite's version pin, not a bug in the
+  # handshake. The 2026-07-28 suite scenarios (none in 0.1.16 yet) are what would test that handshake.
+  - initialize

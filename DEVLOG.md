@@ -9,6 +9,8 @@ Jonathan: Keel's MCP client should follow the design's elicitation rule (agent-d
 - `src/strata_python/mcp.py`: `input_requests_of`, `input_cancelled_result`, and `McpHttpClient.call_tool(on_input_required=...)`. The reissue sends `inputResponses` in the `tools/call` params, an assumption about the 2026-07-28 wire format that is not yet checked against a real server.
 - `tests/unit/test_mcp_input_required.py` **new**: real local HTTP server; cancel without reissue, answer with one reissue, a second request cancelled, both result shapes.
 - `CHANGELOG.md`, `DEVLOG.md`.
+- `tests/conformance/` **new** (`client_driver.py`, `expected-failures.yaml`) and `scripts/mcp-conformance` **new**: the official suite `@modelcontextprotocol/conformance@0.1.16` against `McpHttpClient`. `tools_call` passes; `initialize` is a known failure (the suite checks that the client proposes 2025-11-25, and this client proposes 2026-07-28 first). The suite's scenarios stop at 2025-11-25 plus `draft` auth, so 2026-07-28 behaviour is still untested by it.
+- `.github/workflows/ci.yml`: **new** `mcp-conformance` job (Node 22, the pinned suite).
 
 ## 2026-12-03
 
