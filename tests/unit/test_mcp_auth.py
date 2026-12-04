@@ -125,6 +125,23 @@ def _make_handler(server: FakeAuthServer) -> type[BaseHTTPRequestHandler]:
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
+            elif url.path == "/.well-known/oauth-protected-resource/mismatch/mcp":
+                self._json(200, {"resource": f"{server.base}/other", "authorization_servers": [server.base]})
+            elif url.path == "/.well-known/oauth-authorization-server/wrongiss":
+                self._json(
+                    200,
+                    {
+                        "issuer": f"{server.base}/evil",
+                        "authorization_endpoint": f"{server.base}/authorize",
+                        "token_endpoint": f"{server.base}/token",
+                        "code_challenge_methods_supported": ["S256"],
+                    },
+                )
+            elif url.path == "/redirect-away":
+                self.send_response(302)
+                self.send_header("Location", "http://example.com/elsewhere")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
             elif url.path == "/.well-known/oauth-protected-resource/no-servers/mcp":
                 self._json(200, {"resource": f"{server.base}/no-servers/mcp"})
             elif url.path == "/.well-known/openid-configuration/tenant1":
@@ -184,6 +201,9 @@ def _make_handler(server: FakeAuthServer) -> type[BaseHTTPRequestHandler]:
                         self._json(400, {"error": "invalid_target", "error_description": "resource mismatch"})
                         return
                 elif form.get("grant_type") == "refresh_token":
+                    if form.get("refresh_token") == "broken":
+                        self._json(400, {"error": "invalid_client"})
+                        return
                     if form.get("refresh_token") not in server.refresh_tokens:
                         self._json(400, {"error": "invalid_grant"})
                         return
@@ -332,13 +352,29 @@ def test_refused_refresh_falls_back_to_sign_in(auth_server: FakeAuthServer, tmp_
 
 
 def test_mcp_401_triggers_one_sign_in_and_retry(auth_server: FakeAuthServer, tmp_path: Path) -> None:
-    # No stored token: the first request is refused with 401, the client signs in and the retry goes through.
-    client = mcp.McpHttpClient(f"{auth_server.base}/mcp", timeout=10.0, auth=_oauth(auth_server, tmp_path / "t.json"))
+    # A stored token the server does not know, with no expiry, so the client uses it. The server refuses it with 401,
+    # the client signs in once, and the retry carries the new token.
+    store_path = tmp_path / "t.json"
+    mcp_auth.TokenStore(store_path).save(mcp_auth.OAuthTokens("stale", "Bearer", None, None, None))
+    client = mcp.McpHttpClient(f"{auth_server.base}/mcp", timeout=10.0, auth=_oauth(auth_server, store_path))
     client.initialize()
-    # The first request (the 2026 discovery probe) was refused, so the client signed in once and retried with a token.
-    assert auth_server.mcp_calls[0] == "server/discover"
+    # The stale token was refused, so the discovery probe was sent twice around one sign-in.
+    assert auth_server.mcp_calls[:2] == ["server/discover", "server/discover"]
     assert len(auth_server.authorize_requests) == 1
     assert "initialize" in auth_server.mcp_calls
+
+
+def test_401_refreshes_with_the_stored_refresh_token_before_signing_in(
+    auth_server: FakeAuthServer, tmp_path: Path
+) -> None:
+    store_path = tmp_path / "t.json"
+    first = _oauth(auth_server, store_path).sign_in()
+    # Keep the refresh token, but store an access token the server no longer accepts and that never expires.
+    mcp_auth.TokenStore(store_path).save(mcp_auth.OAuthTokens("stale", "Bearer", None, first.refresh_token, None))
+    client = mcp.McpHttpClient(f"{auth_server.base}/mcp", timeout=10.0, auth=_oauth(auth_server, store_path))
+    client.initialize()
+    assert len(auth_server.authorize_requests) == 1  # only the first sign-in: the 401 was cured by a refresh
+    assert auth_server.token_requests[-1]["grant_type"] == "refresh_token"
 
 
 def test_redirect_with_wrong_state_is_refused(auth_server: FakeAuthServer, tmp_path: Path) -> None:
@@ -568,3 +604,58 @@ def test_redirect_without_a_code_is_refused(auth_server: FakeAuthServer, tmp_pat
 
     with pytest.raises(mcp_auth.McpAuthError, match="no code"):
         _oauth(auth_server, tmp_path / "t.json", redirect=no_code).sign_in()
+
+
+def test_resource_that_differs_from_the_mcp_url_is_refused(auth_server: FakeAuthServer) -> None:
+    with pytest.raises(mcp_auth.McpAuthError, match="is for"):
+        mcp_auth.discover_protected_resource(f"{auth_server.base}/mismatch/mcp", timeout=5.0)
+
+
+def test_authorization_server_naming_another_issuer_is_refused(auth_server: FakeAuthServer) -> None:
+    with pytest.raises(mcp_auth.McpAuthError, match="names issuer"):
+        mcp_auth.discover_authorization_server(f"{auth_server.base}/wrongiss", timeout=5.0)
+
+
+def test_plain_http_to_a_remote_host_is_refused_before_any_request(tmp_path: Path) -> None:
+    # Refused before a socket is opened: a metadata URL that is not https and not loopback must never be fetched.
+    with pytest.raises(mcp_auth.McpAuthError, match="must use https"):
+        mcp_auth.discover_protected_resource("http://example.com/mcp", timeout=2.0)
+
+
+def test_redirect_to_an_unsafe_url_is_refused(auth_server: FakeAuthServer) -> None:
+    # The first hop is loopback and safe; the redirect it returns is not, and the handler must check it.
+    hint = f'Bearer resource_metadata="{auth_server.base}/redirect-away"'
+    with pytest.raises(mcp_auth.McpAuthError, match="Redirect target"):
+        mcp_auth.discover_protected_resource(f"{auth_server.base}/mcp", www_authenticate=hint, timeout=5.0)
+
+
+def test_corrupt_token_file_is_replaced_by_a_fresh_sign_in(auth_server: FakeAuthServer, tmp_path: Path) -> None:
+    store_path = tmp_path / "t.json"
+    store_path.write_text("{truncated", encoding="utf-8")
+    token = _oauth(auth_server, store_path).access_token()
+    assert token in auth_server.access_tokens
+    assert mcp_auth.TokenStore(store_path).load() is not None
+
+
+def test_refresh_refused_for_another_reason_keeps_the_stored_tokens(
+    auth_server: FakeAuthServer, tmp_path: Path
+) -> None:
+    # `invalid_client` does not mean the refresh token is dead, so it is reported and the stored tokens are kept.
+    store_path = tmp_path / "t.json"
+    mcp_auth.TokenStore(store_path).save(mcp_auth.OAuthTokens("old", "Bearer", time.time() - 1, "broken", None))
+    with pytest.raises(mcp_auth.McpTokenRejected, match="invalid_client") as caught:
+        _oauth(auth_server, store_path).access_token()
+    assert caught.value.error == "invalid_client"
+    assert mcp_auth.TokenStore(store_path).load() is not None
+
+
+def test_failed_sign_in_during_a_401_surfaces_as_mcp_error(auth_server: FakeAuthServer, tmp_path: Path) -> None:
+    def refused(auth_url: str) -> str:
+        params = urllib.parse.parse_qs(urllib.parse.urlsplit(auth_url).query)
+        return f"{params['redirect_uri'][0]}?error=access_denied&state={params['state'][0]}"
+
+    client = mcp.McpHttpClient(
+        f"{auth_server.base}/mcp", timeout=10.0, auth=_oauth(auth_server, tmp_path / "t.json", redirect=refused)
+    )
+    with pytest.raises(mcp.McpError, match="sign-in failed"):
+        client.initialize()

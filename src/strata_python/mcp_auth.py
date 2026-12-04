@@ -16,19 +16,25 @@ not kept in code or the repo.
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import os
 import re
 import secrets
+import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
+
+from strata_python import oslib
 
 # Clock skew allowance: refresh a token this many seconds before it expires, so a request does not race the expiry.
 _EXPIRY_SKEW_S = 30.0
@@ -38,6 +44,18 @@ _WWW_AUTH_RESOURCE_METADATA = re.compile(r'resource_metadata="([^"]+)"')
 
 class McpAuthError(RuntimeError):
     """Sign-in or token handling failed: discovery found nothing, the redirect was wrong, or the server refused."""
+
+
+class McpTokenRejected(McpAuthError):
+    """The token endpoint answered 4xx with an OAuth error body. `error` is its `error` code (`invalid_grant`, ...).
+
+    Only `invalid_grant` means the refresh token itself is gone. Other codes (a bad client, a bad request) are not
+    cured by signing in again, so the caller must not clear the stored tokens on them.
+    """
+
+    def __init__(self, message: str, error: str | None) -> None:
+        super().__init__(message)
+        self.error = error
 
 
 @dataclass(frozen=True)
@@ -83,7 +101,8 @@ class TokenStore:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return None
-        except (OSError, json.JSONDecodeError) as exc:
+        except json.JSONDecodeError as exc:
+            # A file that is corrupt (a crash mid-write, a hand edit) is a damaged cache, not a permission problem.
             raise McpAuthError(f"Token file {self.path} is unreadable: {exc}") from exc
         if not isinstance(raw, dict) or "access_token" not in raw:
             raise McpAuthError(f"Token file {self.path} has no access_token.")
@@ -91,10 +110,10 @@ class TokenStore:
 
     def save(self, tokens: OAuthTokens) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_name(self.path.name + ".tmp")
-        # Created 600 from the start, so the secret is never readable by others, even for a moment. POSIX only: on
-        # Windows the mode is advisory and the file rests on the user profile's ACL.
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        # A unique temporary name per save: two overlapping saves must not share one file, or the second replace fails.
+        # mkstemp creates it 600 from the start, so the secret is never readable by others, even for a moment. POSIX
+        # only: on Windows the mode is advisory and the file rests on the user profile's ACL.
+        fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=self.path.name + ".", suffix=".tmp")
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(tokens.to_wire(), fh)
         os.replace(tmp, self.path)
@@ -122,12 +141,46 @@ class AuthorizationServer:
 RedirectHandler = Callable[[str], str]
 """Takes the authorization URL, sends the user through it, returns the URL the server redirected to."""
 
+_LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+def _require_safe_url(url: str, what: str) -> None:
+    """https always; http only to loopback, where a local test server or a dev setup has no TLS.
+
+    Every URL that comes from a server (a metadata hint, an authorization server, a token endpoint) passes here before
+    it is fetched, so a hostile server cannot make the client read a file or send a token in plain text.
+    """
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme == "https" or (parts.scheme == "http" and parts.hostname in _LOOPBACK_HOSTS):
+        return
+    raise McpAuthError(f"{what} {url!r} must use https (http is allowed only for loopback).")
+
+
+class _SafeRedirect(urllib.request.HTTPRedirectHandler):
+    """Re-checks each redirect target: a safe first URL must not lead to an unsafe second one."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        _require_safe_url(newurl, "Redirect target")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_SafeRedirect)
+
 
 def _get_json(url: str, timeout: float) -> dict[str, Any] | None:
     """The JSON object at `url`, or None when it is missing (404). Other failures raise, since they mean a broken server."""
-    req = urllib.request.Request(url, headers={"Accept": "application/json"}, method="GET")  # noqa: S310 - https or http only, checked by callers
+    _require_safe_url(url, "Metadata URL")
+    req = urllib.request.Request(url, headers={"Accept": "application/json"}, method="GET")  # noqa: S310 - scheme checked above
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
+        with _OPENER.open(req, timeout=timeout) as resp:
             body = json.loads(resp.read().decode("utf-8", errors="replace"))
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
@@ -141,21 +194,37 @@ def _get_json(url: str, timeout: float) -> dict[str, Any] | None:
 
 
 def _post_form(url: str, fields: dict[str, str], timeout: float) -> dict[str, Any]:
+    _require_safe_url(url, "Token endpoint")
     data = urllib.parse.urlencode(fields).encode("utf-8")
-    req = urllib.request.Request(  # noqa: S310 - https or http only, checked by callers
+    req = urllib.request.Request(  # noqa: S310 - scheme checked above
         url,
         data=data,
         headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
+        with _OPENER.open(req, timeout=timeout) as resp:
             body = json.loads(resp.read().decode("utf-8", errors="replace"))
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")[:300]
-        raise McpAuthError(f"POST {url} answered HTTP {exc.code}: {detail}") from exc
+        raw = exc.read().decode("utf-8", errors="replace")
+        if 400 <= exc.code < 500:
+            # RFC 6749 section 5.2: a refused grant is a 400 with an `error` code. Keep the code, so the caller can tell
+            # a dead refresh token from a transient or client-side problem.
+            code: str | None = None
+            parsed: object = None
+            with contextlib.suppress(json.JSONDecodeError):
+                parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                error_code: object = cast(dict[str, object], parsed).get("error")
+                if isinstance(error_code, str):
+                    code = error_code
+            raise McpTokenRejected(f"POST {url} refused with HTTP {exc.code}: {raw[:300]}", code) from exc
+        raise McpAuthError(f"POST {url} answered HTTP {exc.code}: {raw[:300]}") from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise McpAuthError(f"POST {url} failed: {exc}") from exc
+    except json.JSONDecodeError as exc:
+        # A proxy or captive-portal page answering 200 with HTML must end as McpAuthError, not a bare ValueError.
+        raise McpAuthError(f"POST {url} did not return JSON: {exc}") from exc
     if not isinstance(body, dict):
         raise McpAuthError(f"POST {url} did not return a JSON object.")
     return cast(dict[str, Any], body)
@@ -199,8 +268,13 @@ def discover_protected_resource(
         servers = _strings(meta.get("authorization_servers"))
         if not servers:
             raise McpAuthError(f"Protected resource metadata at {url} names no authorization_servers.")
+        # RFC 9728 section 3.3: the resource in the metadata must be the URL the client is calling. Otherwise a token
+        # would be requested for one resource and sent to another.
+        declared = str(meta.get("resource") or mcp_url)
+        if declared.rstrip("/") != mcp_url.rstrip("/"):
+            raise McpAuthError(f"Protected resource metadata at {url} is for {declared!r}, not {mcp_url!r}.")
         return ProtectedResource(
-            resource=str(meta.get("resource") or mcp_url),
+            resource=declared,
             authorization_servers=servers,
             scopes_supported=_strings(meta.get("scopes_supported")),
         )
@@ -230,8 +304,17 @@ def discover_authorization_server(issuer: str, *, timeout: float = 30.0) -> Auth
             raise McpAuthError(
                 f"Authorization server metadata at {url} lacks authorization_endpoint or token_endpoint."
             )
+        # RFC 8414 section 3.3: the issuer in the metadata must be the one the metadata was asked for. The redirect's
+        # `iss` is checked against this value, so an unchecked issuer would let another issuer pass that check.
+        declared_issuer: object = meta.get("issuer")
+        if declared_issuer is not None and (
+            not isinstance(declared_issuer, str) or declared_issuer.rstrip("/") != issuer.rstrip("/")
+        ):
+            raise McpAuthError(
+                f"Authorization server metadata at {url} names issuer {declared_issuer!r}, not {issuer!r}."
+            )
         return AuthorizationServer(
-            issuer=str(meta.get("issuer") or issuer),
+            issuer=issuer,
             authorization_endpoint=auth_ep,
             token_endpoint=token_ep,
             code_challenge_methods=_strings(meta.get("code_challenge_methods_supported")),
@@ -277,29 +360,72 @@ class OAuthClient:
         self.timeout = float(timeout)
         self._resource: ProtectedResource | None = None
         self._server: AuthorizationServer | None = None
+        # Threads in one process take turns, and processes that share the token file take turns too (the file lock).
+        # Without this, two refreshes of one rotating refresh token race: the loser's `invalid_grant` would clear the
+        # winner's fresh tokens.
+        self._thread_lock = threading.RLock()
+
+    @contextmanager
+    def _exclusive(self) -> Generator[None]:
+        with self._thread_lock:
+            self.store.path.parent.mkdir(parents=True, exist_ok=True)
+            lock_path = self.store.path.with_name(self.store.path.name + ".lock")
+            with open(lock_path, "a+b") as fh, oslib.file_lock(fh):
+                yield
+
+    def _load_tokens(self) -> OAuthTokens | None:
+        """The stored tokens, or None. A corrupt file is cleared: a damaged cache must not block the next sign-in."""
+        try:
+            return self.store.load()
+        except McpAuthError:
+            self.store.clear()
+            return None
 
     def access_token(self) -> str:
         """A token that is fresh now: the stored one, refreshed if it has expired, or a new sign-in if neither works."""
-        tokens = self.store.load()
-        if tokens is not None and tokens.is_fresh(time.time()):
-            return tokens.access_token
-        if tokens is not None and tokens.refresh_token:
-            try:
-                return self._refresh(tokens.refresh_token).access_token
-            except McpAuthError:
-                # A refresh token the server no longer accepts is as good as none: sign in again.
-                self.store.clear()
-        return self.sign_in().access_token
+        with self._exclusive():
+            # Read under the lock: another process may have refreshed while this one waited, and its tokens are the
+            # ones to use.
+            tokens = self._load_tokens()
+            if tokens is not None and tokens.is_fresh(time.time()):
+                return tokens.access_token
+            if tokens is not None and tokens.refresh_token:
+                try:
+                    return self._refresh(tokens.refresh_token).access_token
+                except McpTokenRejected as exc:
+                    if exc.error != "invalid_grant":
+                        raise  # a transient or client problem: the refresh token may still be good
+                    # The refresh token itself was refused: it is as good as none, so sign in again.
+                    self.store.clear()
+            return self._sign_in().access_token
 
     def handle_unauthorized(self, www_authenticate: str | None) -> None:
-        """The server answered 401: the stored token is no use, so sign in again, starting from the 401's metadata hint."""
-        self.store.clear()
-        self._resource = None
-        self._server = None
-        self.sign_in(www_authenticate=www_authenticate)
+        """The server answered 401: refresh the stored token if there is one, otherwise sign in again.
+
+        The stored refresh token is used first. A token with no `expires_in` looks fresh forever, so a 401 is the only
+        sign that it expired, and a full sign-in would then be needed for every expiry a refresh could cure. The stored
+        tokens are not cleared up front: if the sign-in fails, the refresh token must still be there.
+        """
+        with self._exclusive():
+            self._resource = None
+            self._server = None
+            tokens = self._load_tokens()
+            if tokens is not None and tokens.refresh_token:
+                try:
+                    self._refresh(tokens.refresh_token)
+                    return
+                except McpTokenRejected as exc:
+                    if exc.error != "invalid_grant":
+                        raise
+                    self.store.clear()
+            self._sign_in(www_authenticate=www_authenticate)
 
     def sign_in(self, *, www_authenticate: str | None = None) -> OAuthTokens:
         """The authorization code flow with PKCE, from discovery to stored tokens."""
+        with self._exclusive():
+            return self._sign_in(www_authenticate=www_authenticate)
+
+    def _sign_in(self, *, www_authenticate: str | None = None) -> OAuthTokens:
         resource = self._discover_resource(www_authenticate)
         server = self._discover_server(resource)
         if "S256" not in server.code_challenge_methods:

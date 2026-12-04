@@ -29,7 +29,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from strata_python.mcp_auth import OAuthClient
+from strata_python.mcp_auth import McpAuthError, OAuthClient
 
 MCP_PROTOCOL_VERSION = "2026-07-28"
 SUPPORTED_PROTOCOL_VERSIONS = ("2026-07-28", "2025-11-25", "2025-03-26")
@@ -344,7 +344,11 @@ class McpHttpClient:
         if self.protocol_version:
             hdrs["MCP-Protocol-Version"] = self.protocol_version
         if self.auth is not None:
-            hdrs["Authorization"] = f"Bearer {self.auth.access_token()}"
+            try:
+                hdrs["Authorization"] = f"Bearer {self.auth.access_token()}"
+            except McpAuthError as exc:
+                # Callers catch McpError for every failure of this client, so a failed sign-in must arrive as one too.
+                raise McpError(f"MCP sign-in failed: {exc}") from exc
         if extra:
             hdrs.update(extra)
         return hdrs
@@ -391,7 +395,10 @@ class McpHttpClient:
                         raise McpError(f"Invalid JSON from MCP server on {method!r}: {exc}") from exc
             except urllib.error.HTTPError as exc:
                 if exc.code == 401 and self.auth is not None and attempt == 1:
-                    self.auth.handle_unauthorized(exc.headers.get("WWW-Authenticate"))
+                    try:
+                        self.auth.handle_unauthorized(exc.headers.get("WWW-Authenticate"))
+                    except McpAuthError as auth_exc:
+                        raise McpError(f"MCP sign-in failed on {method!r}: {auth_exc}") from auth_exc
                     continue
                 body = exc.read().decode("utf-8", errors="replace")[:300]
                 raise McpError(f"MCP HTTP {exc.code} on {method!r}: {body}") from exc
