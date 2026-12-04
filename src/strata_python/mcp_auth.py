@@ -109,17 +109,74 @@ class TokenStore:
         return OAuthTokens.from_wire(cast(dict[str, Any], raw))
 
     def save(self, tokens: OAuthTokens) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        # A unique temporary name per save: two overlapping saves must not share one file, or the second replace fails.
-        # mkstemp creates it 600 from the start, so the secret is never readable by others, even for a moment. POSIX
-        # only: on Windows the mode is advisory and the file rests on the user profile's ACL.
-        fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=self.path.name + ".", suffix=".tmp")
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(tokens.to_wire(), fh)
-        os.replace(tmp, self.path)
+        _write_private_json(self.path, tokens.to_wire())
 
     def clear(self) -> None:
         self.path.unlink(missing_ok=True)
+
+    def load_registration(self) -> ClientRegistration | None:
+        """The client ID that dynamic registration issued, kept next to the tokens. Its secret is as sensitive."""
+        path = self._registration_path()
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        except json.JSONDecodeError as exc:
+            raise McpAuthError(f"Client registration file {path} is unreadable: {exc}") from exc
+        if not isinstance(raw, dict):
+            raise McpAuthError(f"Client registration file {path} is not a JSON object.")
+        wire = cast(dict[str, Any], raw)
+        client_id = wire.get("client_id")
+        if not isinstance(client_id, str) or not client_id:
+            raise McpAuthError(f"Client registration file {path} has no client_id.")
+        secret = wire.get("client_secret")
+        issuer = wire.get("issuer")
+        redirect_uri = wire.get("redirect_uri")
+        return ClientRegistration(
+            client_id=client_id,
+            client_secret=secret if isinstance(secret, str) else None,
+            issuer=issuer if isinstance(issuer, str) else None,
+            redirect_uri=redirect_uri if isinstance(redirect_uri, str) else None,
+        )
+
+    def save_registration(self, registration: ClientRegistration) -> None:
+        _write_private_json(
+            self._registration_path(),
+            {
+                "client_id": registration.client_id,
+                "client_secret": registration.client_secret,
+                "issuer": registration.issuer,
+                "redirect_uri": registration.redirect_uri,
+            },
+        )
+
+    def _registration_path(self) -> Path:
+        return self.path.with_name(self.path.name + ".client")
+
+
+def _write_private_json(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # A unique temporary name per save: two overlapping saves must not share one file, or the second replace fails.
+    # mkstemp creates it 600 from the start, so the secret is never readable by others, even for a moment. POSIX
+    # only: on Windows the mode is advisory and the file rests on the user profile's ACL.
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(data, fh)
+    os.replace(tmp, path)
+
+
+@dataclass(frozen=True)
+class ClientRegistration:
+    """The client ID this client has at an authorization server: configured by hand, or issued by dynamic registration.
+
+    A client ID means something only at the server that issued it, and only for the redirect URIs it was registered
+    with (RFC 7591), so a stored registration records both and is reused only when both still match.
+    """
+
+    client_id: str
+    client_secret: str | None
+    issuer: str | None = None
+    redirect_uri: str | None = None
 
 
 @dataclass(frozen=True)
@@ -138,6 +195,7 @@ class AuthorizationServer:
     iss_parameter_supported: bool
     # RFC 8414: when the metadata omits this, the default is client_secret_basic.
     token_endpoint_auth_methods: tuple[str, ...]
+    registration_endpoint: str | None = None
 
 
 RedirectHandler = Callable[[str], str]
@@ -332,8 +390,50 @@ def discover_authorization_server(issuer: str, *, timeout: float = 30.0) -> Auth
             code_challenge_methods=_strings(meta.get("code_challenge_methods_supported")),
             iss_parameter_supported=meta.get("authorization_response_iss_parameter_supported") is True,
             token_endpoint_auth_methods=_strings(meta.get("token_endpoint_auth_methods_supported")),
+            registration_endpoint=meta["registration_endpoint"]
+            if isinstance(meta.get("registration_endpoint"), str)
+            else None,
         )
     raise McpAuthError(f"No authorization server metadata found for issuer {issuer}.")
+
+
+def _register_client(endpoint: str, redirect_uri: str, client_name: str, timeout: float) -> ClientRegistration:
+    """RFC 7591 dynamic registration as a public client: PKCE instead of a secret, one redirect URI."""
+    _require_safe_url(endpoint, "Registration endpoint")
+    body = json.dumps(
+        {
+            "client_name": client_name,
+            "redirect_uris": [redirect_uri],
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+            "token_endpoint_auth_method": "none",
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(  # noqa: S310 - scheme checked above
+        endpoint,
+        data=body,
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    try:
+        with _OPENER.open(req, timeout=timeout) as resp:
+            raw: object = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except urllib.error.HTTPError as exc:
+        raise McpAuthError(f"Client registration at {endpoint} answered HTTP {exc.code}.") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise McpAuthError(f"Client registration at {endpoint} failed: {exc}") from exc
+    except json.JSONDecodeError as exc:
+        raise McpAuthError(f"Client registration at {endpoint} did not return JSON: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise McpAuthError(f"Client registration at {endpoint} did not return a JSON object.")
+    reply = cast(dict[str, Any], raw)
+    client_id = reply.get("client_id")
+    if not isinstance(client_id, str) or not client_id:
+        raise McpAuthError(f"Client registration at {endpoint} returned no client_id.")
+    # We asked for a public client (token_endpoint_auth_method none), so any secret the server returns is ignored.
+    # Real servers do send one anyway, with no method echoed, and the authorization server then advertises no secret
+    # method we can use; a token request with that secret would fail for every sign-in.
+    return ClientRegistration(client_id=client_id, client_secret=None)
 
 
 def pkce_pair() -> tuple[str, str]:
@@ -355,20 +455,27 @@ class OAuthClient:
         self,
         mcp_url: str,
         *,
-        client_id: str,
+        client_id: str | None = None,
         redirect_uri: str,
         redirect_handler: RedirectHandler,
         store: TokenStore,
         scope: str | None = None,
         timeout: float = 30.0,
         client_secret: str | None = None,
+        client_name: str = "strata-python",
     ) -> None:
         if not mcp_url.startswith(("http://", "https://")) or not redirect_uri:
             raise McpAuthError("OAuthClient needs an http(s) MCP URL and a redirect URI.")
+        if client_secret is not None and client_id is None:
+            raise McpAuthError(
+                "client_secret needs a client_id; a registered client gets its secret from registration."
+            )
         self.mcp_url = mcp_url
+        # None means dynamic registration (RFC 7591): the client ID is requested once and kept in the store.
         self.client_id = client_id
         # None is a public client (PKCE only). A secret is sent the way the server advertises it, see _client_auth.
         self.client_secret = client_secret
+        self.client_name = client_name
         self.redirect_uri = redirect_uri
         self.redirect_handler = redirect_handler
         self.store = store
@@ -388,6 +495,34 @@ class OAuthClient:
             lock_path = self.store.path.with_name(self.store.path.name + ".lock")
             with open(lock_path, "a+b") as fh, oslib.file_lock(fh):
                 yield
+
+    def _client(self, server: AuthorizationServer | None) -> ClientRegistration:
+        """The client ID to use: the configured one, else a stored registration for this issuer and redirect URI, else
+        a new registration. A stored registration for another issuer or redirect URI is not reused: its ID would be
+        sent where the server does not know it."""
+        if self.client_id is not None:
+            return ClientRegistration(self.client_id, self.client_secret)
+        stored = self.store.load_registration()
+        if (
+            stored is not None
+            and server is not None
+            and stored.issuer == server.issuer
+            and stored.redirect_uri == self.redirect_uri
+        ):
+            return stored
+        if server is None or server.registration_endpoint is None:
+            raise McpAuthError(
+                "No client_id is configured and the authorization server has no registration endpoint (RFC 7591)."
+            )
+        registered = _register_client(server.registration_endpoint, self.redirect_uri, self.client_name, self.timeout)
+        bound = ClientRegistration(
+            client_id=registered.client_id,
+            client_secret=registered.client_secret,
+            issuer=server.issuer,
+            redirect_uri=self.redirect_uri,
+        )
+        self.store.save_registration(bound)
+        return bound
 
     def _load_tokens(self) -> OAuthTokens | None:
         """The stored tokens, or None. A corrupt file is cleared: a damaged cache must not block the next sign-in."""
@@ -450,9 +585,10 @@ class OAuthClient:
             )
         verifier, challenge = pkce_pair()
         state = secrets.token_urlsafe(24)
+        client = self._client(server)
         params: dict[str, str] = {
             "response_type": "code",
-            "client_id": self.client_id,
+            "client_id": client.client_id,
             "redirect_uri": self.redirect_uri,
             "code_challenge": challenge,
             "code_challenge_method": "S256",
@@ -468,7 +604,7 @@ class OAuthClient:
             "grant_type": "authorization_code",
             "code": code,
             "redirect_uri": self.redirect_uri,
-            "client_id": self.client_id,
+            "client_id": client.client_id,
             "code_verifier": verifier,
             "resource": resource.resource,
         }
@@ -482,13 +618,14 @@ class OAuthClient:
     ) -> tuple[dict[str, str], tuple[str, str] | None]:
         """How this client authenticates at the token endpoint: nothing for a public client, else whichever secret
         method the server advertises (basic is the RFC 8414 default). Never both at once."""
-        if self.client_secret is None:
+        client = self._client(server)
+        if client.client_secret is None:
             return fields, None
         methods = server.token_endpoint_auth_methods
         if not methods or "client_secret_basic" in methods:
-            return fields, (self.client_id, self.client_secret)
+            return fields, (client.client_id, client.client_secret)
         if "client_secret_post" in methods:
-            return {**fields, "client_secret": self.client_secret}, None
+            return {**fields, "client_secret": client.client_secret}, None
         raise McpAuthError(
             f"Authorization server {server.issuer} advertises neither client_secret_basic nor client_secret_post."
         )
@@ -530,7 +667,7 @@ class OAuthClient:
         fields = {
             "grant_type": "refresh_token",
             "refresh_token": refresh_token,
-            "client_id": self.client_id,
+            "client_id": self._client(server).client_id,
             "resource": resource.resource,
         }
         fields, basic = self._client_auth(server, fields)
