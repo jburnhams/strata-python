@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-04
+
+**MCP input requests are cancelled by default, answered only by a responder (branch `claude/project-thread-8tgoxr`)**
+Jonathan: Keel's MCP client should follow the design's elicitation rule (agent-design `DEC-KEEL-ELICITATION` and `DEC-KEEL-RESPONDER-REISSUE`), and reusable MCP code belongs in this library, not in the app. Before this, a `tools/call` that returned an input-required result was handed to the app as an ordinary result, so an unattended run had no defined outcome for it.
+- `src/strata_python/mcp.py`: `input_requests_of`, `input_cancelled_result`, and `McpHttpClient.call_tool(on_input_required=...)`. The reissue sends `inputResponses` in the `tools/call` params, an assumption about the 2026-07-28 wire format that is not yet checked against a real server.
+- `tests/unit/test_mcp_input_required.py` **new**: real local HTTP server; cancel without reissue, answer with one reissue, a second request cancelled, both result shapes.
+- `CHANGELOG.md`, `DEVLOG.md`.
+
 ## 2026-12-03
 
 **`clients.models.role_models`: the models a role can be asked for (branch `claude/project-thread-t3xqoh`)**

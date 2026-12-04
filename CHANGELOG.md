@@ -4,6 +4,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.mcp.McpHttpClient.call_tool(..., on_input_required=...)`: a `tools/call` that the server answers with `resultType: 'input_required'` is no longer returned as if it were a result. Without a callback, or when it returns `None`, the request is cancelled and the call returns an error with `inputCancelled: true` whose text says the call may have done part of its work. A callback that returns answers reissues the call once with `inputResponses`; a second request for input is cancelled. Caller migration: none, since the parameter is optional, but an app that used to see the raw input-required result should check `inputCancelled`.
+- `strata_python.mcp.input_requests_of(result)` and `input_cancelled_result(requests)`: the parsed requests of an input-required result (keyed or list form) and the cancelled-result builder.
+
 ## 0.5.0 (2026-12-03)
 
 ### Added

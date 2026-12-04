@@ -205,6 +205,35 @@ def _is_task_result(res: dict[str, Any]) -> bool:
     return res.get("resultType") == "task" or isinstance(res.get("task"), dict)
 
 
+def input_requests_of(res: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """The requests of a 2026-07-28 input-required result (`resultType == 'input_required'`), else None.
+
+    A keyed (dict) `inputRequests` becomes a list with each key added as `key`, so callers see one shape.
+    """
+    if res.get("resultType") != "input_required":
+        return None
+    raw: Any = res.get("inputRequests")
+    if isinstance(raw, dict):
+        keyed = cast(dict[str, Any], raw)
+        return [{"key": str(k), **(_as_dict(v) or {})} for k, v in keyed.items()]
+    return [item for item in (_as_dict(x) for x in (_as_list(raw) or [])) if item is not None]
+
+
+def input_cancelled_result(requests: list[dict[str, Any]]) -> dict[str, Any]:
+    """The tool result for input nobody answered: an error saying the call may have done part of its work.
+
+    The request is cancelled, never shown to the model or waited on, so an unattended run cannot hang on it.
+    The call may have run partly before the server asked, so the result says not to treat it as finished.
+    `inputCancelled` lets the caller tell this case apart from an ordinary error.
+    """
+    keys = ", ".join(str(r.get("key", "?")) for r in requests) or "none"
+    text = (
+        f"The MCP server asked for input ({keys}), which no one answered, so the request was cancelled. "
+        "The call may have done part of its work; do not assume it finished."
+    )
+    return {**tool_err(text), "inputCancelled": True}
+
+
 def _read_sse_response(resp: Any, req_id: int) -> dict[str, Any]:
     """Incrementally read a text/event-stream response until the matching JSON-RPC id arrives."""
     event_data: list[str] = []
@@ -522,11 +551,17 @@ class McpHttpClient:
         task_ttl_ms: int = DEFAULT_TASK_TTL_MS,
         poll_until_done: bool = True,
         max_wait_s: float | None = None,
+        on_input_required: Callable[[list[dict[str, Any]]], dict[str, Any] | None] | None = None,
     ) -> dict[str, Any]:
         """Call a tool on the server, automatically using MCP Tasks when supported and requested.
 
         If `use_task` is `None` (default), task augmentation is enabled automatically when the server
         advertises task support and the tool's `execution.taskSupport` is `"optional"` or `"required"`.
+
+        When the server answers with input requests instead of a result, `on_input_required(requests)` may return
+        answers, which reissue the call once with `inputResponses`. Returning `None` (or no callback at all) cancels
+        the request: the result is an error marked `inputCancelled`, never a wait for a person. The caller decides
+        whether a tool may be reissued at all (only idempotent or read-only tools, since the server may have acted).
         """
         self.ensure_initialized()
         if use_task is None and self.supports_tasks and name not in self._tools_cache and not self._tools_listed:
@@ -543,6 +578,16 @@ class McpHttpClient:
             params["_meta"] = {TASKS_EXTENSION: {"ttl": int(task_ttl_ms)}}
 
         res = self._rpc("tools/call", params)
+        requests = input_requests_of(res)
+        if requests is not None:
+            answers = on_input_required(requests) if on_input_required is not None else None
+            if answers is None:
+                return input_cancelled_result(requests)
+            res = self._rpc("tools/call", {**params, "inputResponses": answers})
+            # One reissue only: a second request for input is cancelled, not answered again.
+            requests = input_requests_of(res)
+            if requests is not None:
+                return input_cancelled_result(requests)
         if _is_task_result(res):
             task = McpTask.from_wire(res)
             if not poll_until_done:
