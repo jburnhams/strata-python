@@ -524,6 +524,11 @@ class Queue:
             with reporting(ProgressReporter(lambda p: self.report(job, p))):
                 result = handler(job)
         except Exception as e:
+            # `check` raises JobCancelled when the worker stops. That is a shutdown, not a failure: the job runs again
+            # next start, with no attempt counted, as a handler that returned early would be released.
+            if isinstance(e, JobCancelled) and job.stop_event.is_set() and not job.cancel_requested:
+                self.release(job)
+                return job
             now = job.progress.done if job.progress is not None else 0.0
             self.fail(job, e, progressed=now > before)
             return job
