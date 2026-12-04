@@ -593,7 +593,9 @@ def test_dynamic_registration_is_used_when_no_client_id_is_configured(
     issued = auth_server.authorize_requests[-1]["client_id"]
     assert issued.startswith("dcr-")
     assert auth_server.token_requests[-1]["client_id"] == issued
-    assert mcp_auth.TokenStore(store_path).load_registration() == mcp_auth.ClientRegistration(issued, None)
+    assert mcp_auth.TokenStore(store_path).load_registration() == mcp_auth.ClientRegistration(
+        issued, None, issuer=auth_server.base, redirect_uri="http://127.0.0.1:9/callback"
+    )
 
 
 def test_registered_client_is_reused_from_the_store(auth_server: FakeAuthServer, tmp_path: Path) -> None:
@@ -605,6 +607,30 @@ def test_registered_client_is_reused_from_the_store(auth_server: FakeAuthServer,
     _dynamic(auth_server, store_path).handle_unauthorized(None)
     assert len(auth_server.registrations) == 1
     assert auth_server.token_requests[-1]["client_id"] == issued  # the later refresh used the stored client ID
+
+
+def test_registration_for_another_issuer_is_not_reused(auth_server: FakeAuthServer, tmp_path: Path) -> None:
+    # The ID below was issued by some other authorization server: sending it to this one would fail every sign-in.
+    store_path = tmp_path / "t.json"
+    mcp_auth.TokenStore(store_path).save_registration(
+        mcp_auth.ClientRegistration(
+            "from-elsewhere", None, issuer="http://other.example", redirect_uri="http://127.0.0.1:9/callback"
+        )
+    )
+    _dynamic(auth_server, store_path).sign_in()
+    assert len(auth_server.registrations) == 1
+    assert auth_server.authorize_requests[-1]["client_id"].startswith("dcr-")
+
+
+def test_registration_for_another_redirect_uri_is_not_reused(auth_server: FakeAuthServer, tmp_path: Path) -> None:
+    # The server holds the registered redirect URIs, so an ID registered for another one is refused at authorization.
+    store_path = tmp_path / "t.json"
+    mcp_auth.TokenStore(store_path).save_registration(
+        mcp_auth.ClientRegistration("old-callback", None, issuer=auth_server.base, redirect_uri="http://127.0.0.1:7/cb")
+    )
+    _dynamic(auth_server, store_path).sign_in()
+    assert len(auth_server.registrations) == 1
+    assert auth_server.authorize_requests[-1]["client_id"].startswith("dcr-")
 
 
 def test_no_client_id_and_no_registration_endpoint_is_an_error(tmp_path: Path) -> None:

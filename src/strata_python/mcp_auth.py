@@ -130,12 +130,24 @@ class TokenStore:
         if not isinstance(client_id, str) or not client_id:
             raise McpAuthError(f"Client registration file {path} has no client_id.")
         secret = wire.get("client_secret")
-        return ClientRegistration(client_id=client_id, client_secret=secret if isinstance(secret, str) else None)
+        issuer = wire.get("issuer")
+        redirect_uri = wire.get("redirect_uri")
+        return ClientRegistration(
+            client_id=client_id,
+            client_secret=secret if isinstance(secret, str) else None,
+            issuer=issuer if isinstance(issuer, str) else None,
+            redirect_uri=redirect_uri if isinstance(redirect_uri, str) else None,
+        )
 
     def save_registration(self, registration: ClientRegistration) -> None:
         _write_private_json(
             self._registration_path(),
-            {"client_id": registration.client_id, "client_secret": registration.client_secret},
+            {
+                "client_id": registration.client_id,
+                "client_secret": registration.client_secret,
+                "issuer": registration.issuer,
+                "redirect_uri": registration.redirect_uri,
+            },
         )
 
     def _registration_path(self) -> Path:
@@ -155,10 +167,16 @@ def _write_private_json(path: Path, data: dict[str, Any]) -> None:
 
 @dataclass(frozen=True)
 class ClientRegistration:
-    """The client ID this client has at an authorization server: configured by hand, or issued by dynamic registration."""
+    """The client ID this client has at an authorization server: configured by hand, or issued by dynamic registration.
+
+    A client ID means something only at the server that issued it, and only for the redirect URIs it was registered
+    with (RFC 7591), so a stored registration records both and is reused only when both still match.
+    """
 
     client_id: str
     client_secret: str | None
+    issuer: str | None = None
+    redirect_uri: str | None = None
 
 
 @dataclass(frozen=True)
@@ -479,19 +497,32 @@ class OAuthClient:
                 yield
 
     def _client(self, server: AuthorizationServer | None) -> ClientRegistration:
-        """The client ID to use: the configured one, else the one registration issued before, else a new registration."""
+        """The client ID to use: the configured one, else a stored registration for this issuer and redirect URI, else
+        a new registration. A stored registration for another issuer or redirect URI is not reused: its ID would be
+        sent where the server does not know it."""
         if self.client_id is not None:
             return ClientRegistration(self.client_id, self.client_secret)
         stored = self.store.load_registration()
-        if stored is not None:
+        if (
+            stored is not None
+            and server is not None
+            and stored.issuer == server.issuer
+            and stored.redirect_uri == self.redirect_uri
+        ):
             return stored
         if server is None or server.registration_endpoint is None:
             raise McpAuthError(
                 "No client_id is configured and the authorization server has no registration endpoint (RFC 7591)."
             )
         registered = _register_client(server.registration_endpoint, self.redirect_uri, self.client_name, self.timeout)
-        self.store.save_registration(registered)
-        return registered
+        bound = ClientRegistration(
+            client_id=registered.client_id,
+            client_secret=registered.client_secret,
+            issuer=server.issuer,
+            redirect_uri=self.redirect_uri,
+        )
+        self.store.save_registration(bound)
+        return bound
 
     def _load_tokens(self) -> OAuthTokens | None:
         """The stored tokens, or None. A corrupt file is cleared: a damaged cache must not block the next sign-in."""
