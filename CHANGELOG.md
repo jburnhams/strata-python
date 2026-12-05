@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 0.5.3 (2026-12-05)
+
 ### Added
 
 - `OAuthClient(..., client_metadata_url=...)` uses an https URL that serves the client's metadata document (the CIMD draft) as its client ID, where the server supports it. Dynamic registration is the fallback.
