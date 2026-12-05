@@ -2,7 +2,27 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-05
+
+**Fixes from CodeRabbit's review of the MCP OAuth client (PR 140).** Asked for: address the findings on the PR 3 head (`f08b184`) and keep CodeRabbit triggered on each push.
+
+- `src/strata_python/mcp_auth.py`: `OAuthTokens` gets an `issuer` field, saved with the tokens and set by every sign-in and refresh. `_refresh` takes the stored tokens and refuses to send the refresh token to a discovered server with another issuer; it signs in instead. Before, a 2025-03-26 fallback or a challenge naming another server could receive the refresh token. `handle_unauthorized` resolves the challenge's `resource_metadata` hint before it refreshes, and returns the access token it now holds. New `renew_access_token()` refreshes an expired token and never signs in. `_WWW_AUTH_SCOPE` matches the complete `scope` parameter in both token and quoted forms.
+- `src/strata_python/mcp.py`: `_build_headers(token=...)` sends a token given to it, so the 401 retry uses the token just obtained. `_post_once` handles a 401 from its headers and reads the body only for the error message, or for a 403 without the scope in the challenge; a body that cannot be read becomes part of the message (`_read_error_body`), not an exception. `_notify` renews an expiring token, because a notification has no 401 retry.
+- `tests/unit/test_mcp_auth.py`: scope parsing by exact name and token form; renew never signs in; a refresh token is not sent to an issuer that did not issue it; a token inside the skew window still reaches the retry.
+- `CHANGELOG.md`: a `### Fixed` section under Unreleased for the four app-visible changes.
+- Not covered by a new test: the body-read timeout. The 401 path no longer reads the body at all, and the 403 path wraps a failed read, but no test makes a read fail.
+
 ## 2026-12-04
+
+**Client ID metadata documents, scope from the challenge and step-up, and 2025-03-26 back-compat for the MCP OAuth client (PR 3).** Asked for: finish the auth work ("do all"): the remaining scenarios from PR 139's notes.
+
+- `src/strata_python/mcp_auth.py`: `client_metadata_url` makes the metadata URL the client ID where the server advertises `client_id_metadata_document_supported`; dynamic registration stays the fallback. `scope_from_challenge` reads the scope; `_scope_for` picks challenge, then caller, then `scopes_supported`. `handle_unauthorized(insufficient_scope=True)` signs in for the challenged scope without a refresh, since a refresh keeps the old scope. `peek_access_token` returns a stored token without signing in. `_NoResourceMetadata` marks a server with no resource metadata, which becomes its own authorization server; `discover_authorization_server(legacy_defaults=True)` fills in the fixed 2025-03-26 endpoints.
+- `src/strata_python/mcp.py`: the first request goes out bare when no fresh token is stored, so the 401's challenge (resource metadata and scope) drives the sign-in. A 403 with `insufficient_scope` steps up once, as a 401 does.
+- `tests/unit/test_mcp_auth.py`: scope precedence, step-up, metadata-URL client ID and its https rule, the 2025-03-26 origin and default endpoints. The fake's root metadata advertises client ID metadata support.
+- `tests/conformance/client_driver.py`: uses the suite's own metadata URL (`https://conformance-test.local/client-metadata.json`), which the suite checks in the authorization request. Scope scenarios call the first tool after `initialize`, because the 403 that drives step-up only comes from a tool call. The retry-limit scenario ends cleanly after its refusal.
+- `scripts/mcp-conformance`: adds eight auth scenarios. All pass in the script, bringing the auth total to 14.
+- Correction to the PR 2 part 2 entry: it said `auth/basic-cimd` and `auth/scope-from-www-authenticate` were not passing. Both pass now, and the 2025-03-26 back-compat scenarios pass too.
+- Not done: nothing in the pinned suite's auth scenarios for 2026-07-28 (the resource-mismatch and iss-* checks) or the extensions (client-credentials JWT, DPoP, enterprise, WIF). Those are the next PR, and the first is `auth/resource-mismatch` and `auth/iss-*`.
 
 **Dynamic client registration for the MCP OAuth client, and three more auth conformance scenarios (PR 2, part 2).** Asked for: continue PR 2 after the pre-registration scenario. Dynamic registration (RFC 7591) is the path the suite's `metadata-default` and `token-endpoint-auth-none` scenarios take.
 

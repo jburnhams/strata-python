@@ -6,8 +6,17 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `OAuthClient(..., client_metadata_url=...)` uses an https URL that serves the client's metadata document (the CIMD draft) as its client ID, where the server supports it. Dynamic registration is the fallback.
+- `OAuthClient` follows the scope a server asks for: the `scope` in a `WWW-Authenticate` challenge is requested first, then the caller's `scope`, then the resource's `scopes_supported`. A 403 `insufficient_scope` triggers one sign-in for the challenged scope. A server that publishes no resource metadata is treated as its own authorization server (2025-03-26), with the default endpoints when it publishes no metadata either.
 - `OAuthClient` without a `client_id` registers the client with the authorization server (RFC 7591, as a public client) when it first signs in, and keeps the issued client ID beside the tokens, so a later process reuses it. Pass a `client_id` to skip registration, as before.
-- `OAuthClient(..., client_secret=...)` signs in a pre-registered confidential client. The secret is sent as HTTP Basic or in the form body, whichever the authorization server advertises (`token_endpoint_auth_methods_supported`, Basic when it is absent). Without a secret the client stays public, as before. Client ID metadata documents are not supported yet.
+- `OAuthClient(..., client_secret=...)` signs in a pre-registered confidential client. The secret is sent as HTTP Basic or in the form body, whichever the authorization server advertises (`token_endpoint_auth_methods_supported`, Basic when it is absent). Without a secret the client stays public, as before. 
+
+### Fixed
+
+- `OAuthClient` sends a refresh token only to the authorization server that issued it. Tokens saved by an earlier version have no issuer on file and are refreshed as before. Apps need no change.
+- A 401 retry uses the token the sign-in just produced, even when it expires within the 30-second skew, so the retry is no longer sent without a token. Apps need no change.
+- The `scope` in a `WWW-Authenticate` challenge is read when it is a bare token (`scope=write`) as well as a quoted string, and a parameter whose name only ends in `scope` is no longer taken for it. Apps need no change.
+- A notification (`notifications/initialized`) renews an expired stored token before it is sent, so it is no longer rejected for a token that expired during `initialize`. Apps need no change.
 
 ## 0.5.2 (2026-12-04)
 

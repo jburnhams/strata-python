@@ -14,6 +14,7 @@ Design conventions (per `prompts/agent-design/`):
 
 from __future__ import annotations
 
+import http.client
 import inspect
 import json
 import time
@@ -60,6 +61,15 @@ def _as_dict(value: Any) -> dict[str, Any] | None:
 
 def _as_list(value: Any) -> list[Any] | None:
     return cast(list[Any], value) if isinstance(value, list) else None
+
+
+def _read_error_body(exc: urllib.error.HTTPError) -> str:
+    """The first 300 characters of an error response body. A body that cannot be read becomes part of the message,
+    not an exception: the caller is inside the McpError boundary and must stay there."""
+    try:
+        return exc.read().decode("utf-8", errors="replace")[:300]
+    except (OSError, http.client.HTTPException) as read_exc:
+        return f"(error body unreadable: {read_exc})"
 
 
 class McpError(RuntimeError):
@@ -337,7 +347,7 @@ class McpHttpClient:
         tasks_cap = self.server_capabilities.get("tasks")
         return isinstance(tasks_cap, dict)
 
-    def _build_headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
+    def _build_headers(self, extra: dict[str, str] | None = None, *, token: str | None = None) -> dict[str, str]:
         hdrs = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
@@ -347,12 +357,16 @@ class McpHttpClient:
             hdrs["Mcp-Session-Id"] = self.session_id
         if self.protocol_version:
             hdrs["MCP-Protocol-Version"] = self.protocol_version
-        if self.auth is not None:
+        if self.auth is not None and token is None:
+            # Only a token already in hand goes out. Otherwise the request is sent bare: the 401 that comes back carries
+            # the WWW-Authenticate challenge (resource metadata and scope), and the sign-in is made from that challenge.
             try:
-                hdrs["Authorization"] = f"Bearer {self.auth.access_token()}"
+                token = self.auth.peek_access_token()
             except McpAuthError as exc:
                 # Callers catch McpError for every failure of this client, so a failed sign-in must arrive as one too.
                 raise McpSignInError(f"MCP sign-in failed: {exc}") from exc
+        if token is not None:
+            hdrs["Authorization"] = f"Bearer {token}"
         if extra:
             hdrs.update(extra)
         return hdrs
@@ -361,10 +375,18 @@ class McpHttpClient:
         payload: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
         if params is not None:
             payload["params"] = params
+        # A notification has no 401 retry, so a token that is expired or about to be is renewed here instead of going
+        # out missing. That is the one request that cannot be recovered after the fact.
+        token: str | None = None
+        if self.auth is not None:
+            try:
+                token = self.auth.renew_access_token()
+            except McpAuthError as exc:
+                raise McpSignInError(f"MCP sign-in failed: {exc}") from exc
         req = urllib.request.Request(  # noqa: S310 - scheme validated in __init__
             self.url,
             data=json.dumps(payload).encode("utf-8"),
-            headers=self._build_headers(),
+            headers=self._build_headers(token=token),
             method="POST",
         )
         try:
@@ -377,11 +399,14 @@ class McpHttpClient:
 
     def _post_once(self, method: str, req_id: int, payload: dict[str, Any], extra: dict[str, str]) -> Any:
         """One POST. A 401 with an OAuth client signs in again and retries once; a second 401 is the server refusing us."""
+        # The token the sign-in just produced, if any: the retry sends it as is, since a token that is fresh but close to
+        # expiry would be refused by peek_access_token and the retry would go out with no token at all.
+        retry_token: str | None = None
         for attempt in (1, 2):
             req = urllib.request.Request(  # noqa: S310 - scheme validated in __init__
                 self.url,
                 data=json.dumps(payload).encode("utf-8"),
-                headers=self._build_headers(extra),
+                headers=self._build_headers(extra, token=retry_token),
                 method="POST",
             )
             try:
@@ -398,13 +423,27 @@ class McpHttpClient:
                     except json.JSONDecodeError as exc:
                         raise McpError(f"Invalid JSON from MCP server on {method!r}: {exc}") from exc
             except urllib.error.HTTPError as exc:
-                if exc.code == 401 and self.auth is not None and attempt == 1:
+                challenge = exc.headers.get("WWW-Authenticate")
+                # A 401 is recovered from its headers alone. The body is read only for the error message, or for a 403
+                # whose challenge does not name the scope: a slow or broken body must not stop the recovery.
+                if self.auth is not None and attempt == 1 and exc.code == 401:
                     try:
-                        self.auth.handle_unauthorized(exc.headers.get("WWW-Authenticate"))
+                        retry_token = self.auth.handle_unauthorized(challenge)
                     except McpAuthError as auth_exc:
                         raise McpSignInError(f"MCP sign-in failed on {method!r}: {auth_exc}") from auth_exc
                     continue
-                body = exc.read().decode("utf-8", errors="replace")[:300]
+                body = _read_error_body(exc)
+                # 403 insufficient_scope is a token with too little scope: a sign-in asks for the scope the challenge
+                # names (step-up, RFC 6750 section 3.1).
+                scope_refused = exc.code == 403 and (
+                    "insufficient_scope" in (challenge or "") or "insufficient_scope" in body
+                )
+                if self.auth is not None and attempt == 1 and scope_refused:
+                    try:
+                        retry_token = self.auth.handle_unauthorized(challenge, insufficient_scope=True)
+                    except McpAuthError as auth_exc:
+                        raise McpSignInError(f"MCP sign-in failed on {method!r}: {auth_exc}") from auth_exc
+                    continue
                 raise McpError(f"MCP HTTP {exc.code} on {method!r}: {body}") from exc
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
                 raise McpError(f"MCP transport error on {method!r}: {exc}") from exc
