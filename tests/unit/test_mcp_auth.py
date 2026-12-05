@@ -805,6 +805,7 @@ def test_tokens_keep_expiry_and_refresh_token_on_the_wire() -> None:
         "expires_at": 12.5,
         "refresh_token": "r",
         "scope": "s",
+        "issuer": None,
     }
 
 
@@ -1085,3 +1086,60 @@ def test_failed_sign_in_during_discovery_is_not_retried_as_a_protocol_fallback(
         client.initialize()
     assert "initialize" not in auth_server.mcp_calls
     assert len(auth_server.authorize_requests) == 0
+
+
+def test_scope_from_challenge_accepts_token_and_quoted_values_by_exact_name() -> None:
+    # RFC 6750 section 3: a bare token is a valid auth-param value, and parameter names do not match as substrings.
+    assert mcp_auth.scope_from_challenge('Bearer error="insufficient_scope", scope=write') == "write"
+    assert mcp_auth.scope_from_challenge('Bearer error="insufficient_scope",scope=write') == "write"
+    assert mcp_auth.scope_from_challenge('Bearer resource_scope="x"') is None
+    assert mcp_auth.scope_from_challenge('Bearer xscope="x", scope=y') == "y"
+    assert mcp_auth.scope_from_challenge('Bearer SCOPE="files:read"') == "files:read"
+    assert mcp_auth.scope_from_challenge("Bearer scope=") is None
+
+
+def test_renew_never_signs_in_and_refreshes_only_an_expired_token(auth_server: FakeAuthServer, tmp_path: Path) -> None:
+    store_path = tmp_path / "tokens.json"
+    oauth = _oauth(auth_server, store_path)
+    assert oauth.renew_access_token() is None  # nothing stored: no browser, no sign-in
+    assert auth_server.authorize_requests == []
+    first = oauth.sign_in()
+    assert oauth.renew_access_token() == first.access_token  # fresh: returned as stored
+    mcp_auth.TokenStore(store_path).save(
+        mcp_auth.OAuthTokens(first.access_token, "Bearer", time.time() - 1, first.refresh_token, None)
+    )
+    renewed = oauth.renew_access_token()
+    assert renewed is not None
+    assert renewed != first.access_token
+    assert auth_server.token_requests[-1]["grant_type"] == "refresh_token"
+    assert len(auth_server.authorize_requests) == 1
+
+
+def test_refresh_token_is_not_sent_to_an_authorization_server_that_did_not_issue_it(
+    auth_server: FakeAuthServer, tmp_path: Path
+) -> None:
+    # The stored tokens name another issuer, so the refresh token must not reach this one. The client signs in instead.
+    store_path = tmp_path / "tokens.json"
+    oauth = _oauth(auth_server, store_path)
+    first = oauth.sign_in()
+    mcp_auth.TokenStore(store_path).save(
+        mcp_auth.OAuthTokens(
+            first.access_token, "Bearer", time.time() - 1, first.refresh_token, None, issuer="https://elsewhere.example"
+        )
+    )
+    before = len(auth_server.authorize_requests)
+    token = _oauth(auth_server, store_path).access_token()
+    assert token in auth_server.access_tokens
+    assert all(req.get("refresh_token") != first.refresh_token for req in auth_server.token_requests[1:])
+    assert len(auth_server.authorize_requests) == before + 1  # a fresh sign-in, not a refresh
+
+
+def test_handle_unauthorized_returns_a_token_too_close_to_expiry_for_peek(
+    auth_server: FakeAuthServer, tmp_path: Path
+) -> None:
+    # A token that expires inside the skew window is refused by peek_access_token, yet the 401 retry must still get it.
+    auth_server.expires_in = 20
+    oauth = _oauth(auth_server, tmp_path / "tokens.json")
+    token = oauth.handle_unauthorized(None)
+    assert token in auth_server.access_tokens
+    assert oauth.peek_access_token() is None

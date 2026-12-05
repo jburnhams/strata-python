@@ -30,7 +30,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -40,7 +40,9 @@ from strata_python import oslib
 _EXPIRY_SKEW_S = 30.0
 _PKCE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
 _WWW_AUTH_RESOURCE_METADATA = re.compile(r'resource_metadata="([^"]+)"')
-_WWW_AUTH_SCOPE = re.compile(r'scope="([^"]*)"')
+# RFC 6750 section 3: auth-param values are either quoted strings or bare tokens (`scope=write`), and parameter names
+# are case-insensitive. The leading boundary keeps `xscope=` and `resource_scope=` from matching.
+_WWW_AUTH_SCOPE = re.compile(r'(?:^|[\s,])scope=(?:"([^"]*)"|([^\s,"]+))', re.IGNORECASE)
 
 
 class McpAuthError(RuntimeError):
@@ -74,6 +76,9 @@ class OAuthTokens:
     expires_at: float | None
     refresh_token: str | None
     scope: str | None
+    # The authorization server that issued these tokens. A refresh token is sent only to that server: None means the
+    # file predates this field, and is trusted as before.
+    issuer: str | None = None
 
     def is_fresh(self, now: float) -> bool:
         return self.expires_at is None or now < self.expires_at - _EXPIRY_SKEW_S
@@ -85,6 +90,7 @@ class OAuthTokens:
             "expires_at": self.expires_at,
             "refresh_token": self.refresh_token,
             "scope": self.scope,
+            "issuer": self.issuer,
         }
 
     @classmethod
@@ -96,6 +102,7 @@ class OAuthTokens:
             expires_at=float(expires) if isinstance(expires, (int, float)) else None,
             refresh_token=str(raw["refresh_token"]) if raw.get("refresh_token") else None,
             scope=str(raw["scope"]) if raw.get("scope") else None,
+            issuer=str(raw["issuer"]) if raw.get("issuer") else None,
         )
 
 
@@ -329,7 +336,10 @@ def scope_from_challenge(www_authenticate: str | None) -> str | None:
     if not www_authenticate:
         return None
     match = _WWW_AUTH_SCOPE.search(www_authenticate)
-    return match.group(1) if match and match.group(1) else None
+    if match is None:
+        return None
+    value = match.group(1) if match.group(1) is not None else match.group(2)
+    return value or None
 
 
 def discover_protected_resource(
@@ -596,7 +606,7 @@ class OAuthClient:
                 return tokens.access_token
             if tokens is not None and tokens.refresh_token:
                 try:
-                    return self._refresh(tokens.refresh_token).access_token
+                    return self._refresh(tokens).access_token
                 except McpTokenRejected as exc:
                     if exc.error != "invalid_grant":
                         raise  # a transient or client problem: the refresh token may still be good
@@ -604,8 +614,27 @@ class OAuthClient:
                     # tokens stay until a sign-in succeeds and overwrites them, so a failed sign-in loses nothing.
             return self._sign_in().access_token
 
-    def handle_unauthorized(self, www_authenticate: str | None, *, insufficient_scope: bool = False) -> None:
-        """The server answered 401: refresh the stored token if there is one, otherwise sign in again.
+    def renew_access_token(self) -> str | None:
+        """The stored token if fresh, else the stored token refreshed with its refresh token. Never signs in: with no
+        usable token it returns None, and the caller decides what to do. Used where a request cannot wait for a 401."""
+        with self._exclusive():
+            tokens = self._load_tokens()
+            if tokens is None:
+                return None
+            if tokens.is_fresh(time.time()):
+                return tokens.access_token
+            if tokens.refresh_token:
+                try:
+                    return self._refresh(tokens).access_token
+                except McpTokenRejected as exc:
+                    if exc.error != "invalid_grant":
+                        raise
+            return None
+
+    def handle_unauthorized(self, www_authenticate: str | None, *, insufficient_scope: bool = False) -> str:
+        """The server answered 401: refresh the stored token if there is one, otherwise sign in again. Returns the
+        access token now in hand, so the caller can retry with it: the new token may be too close to expiry for
+        `peek_access_token` to accept it, and the retry must not drop it.
 
         The stored refresh token is used first. A token with no `expires_in` looks fresh forever, so a 401 is the only
         sign that it expired, and a full sign-in would then be needed for every expiry a refresh could cure. The stored
@@ -614,17 +643,20 @@ class OAuthClient:
         with self._exclusive():
             self._resource = None
             self._server = None
+            if www_authenticate and not insufficient_scope:
+                # Resolve the challenge's resource_metadata hint before any refresh, so the refresh is sent to the
+                # authorization server the hint names, not one guessed from the resource URL.
+                self._discover_resource(www_authenticate)
             tokens = self._load_tokens()
             # A refresh keeps the scope the token already has, so it cannot answer insufficient_scope: sign in instead.
             if not insufficient_scope and tokens is not None and tokens.refresh_token:
                 try:
-                    self._refresh(tokens.refresh_token)
-                    return
+                    return self._refresh(tokens).access_token
                 except McpTokenRejected as exc:
                     if exc.error != "invalid_grant":
                         raise
                     # Refused refresh token: sign in below. The stored tokens are not cleared first (see access_token).
-            self._sign_in(www_authenticate=www_authenticate)
+            return self._sign_in(www_authenticate=www_authenticate).access_token
 
     def sign_in(self, *, www_authenticate: str | None = None) -> OAuthTokens:
         """The authorization code flow with PKCE, from discovery to stored tokens."""
@@ -666,6 +698,7 @@ class OAuthClient:
         }
         fields, basic = self._client_auth(server, fields)
         tokens = self._token_response(server.token_endpoint, fields, basic=basic)
+        tokens = replace(tokens, issuer=server.issuer)
         self.store.save(tokens)
         return tokens
 
@@ -739,17 +772,26 @@ class OAuthClient:
             raise McpAuthError("Authorization redirect carried no code.")
         return code
 
-    def _refresh(self, refresh_token: str) -> OAuthTokens:
+    def _refresh(self, stored: OAuthTokens) -> OAuthTokens:
         resource = self._discover_resource(None)
         server = self._discover_server(resource)
+        # The refresh token goes only to the server that issued it. Discovery can land somewhere else (a 2025-03-26
+        # resource server is its own authorization server, and a challenge may name a different one), and sending the
+        # refresh token there would hand it to a server that did not issue it. A mismatch means sign in again.
+        if stored.issuer is not None and stored.issuer != server.issuer:
+            raise McpTokenRejected(
+                f"Stored refresh token was issued by {stored.issuer}, not {server.issuer}: signing in again.",
+                "invalid_grant",
+            )
         fields = {
             "grant_type": "refresh_token",
-            "refresh_token": refresh_token,
+            "refresh_token": stored.refresh_token or "",
             "client_id": self._client(server).client_id,
             "resource": resource.resource,
         }
         fields, basic = self._client_auth(server, fields)
         tokens = self._token_response(server.token_endpoint, fields, basic=basic)
+        tokens = replace(tokens, issuer=server.issuer)
         self.store.save(tokens)
         return tokens
 

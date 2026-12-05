@@ -2,6 +2,16 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-05
+
+**Fixes from CodeRabbit's review of the MCP OAuth client (PR 140).** Asked for: address the findings on the PR 3 head (`f08b184`) and keep CodeRabbit triggered on each push.
+
+- `src/strata_python/mcp_auth.py`: `OAuthTokens` gets an `issuer` field, saved with the tokens and set by every sign-in and refresh. `_refresh` takes the stored tokens and refuses to send the refresh token to a discovered server with another issuer; it signs in instead. Before, a 2025-03-26 fallback or a challenge naming another server could receive the refresh token. `handle_unauthorized` resolves the challenge's `resource_metadata` hint before it refreshes, and returns the access token it now holds. New `renew_access_token()` refreshes an expired token and never signs in. `_WWW_AUTH_SCOPE` matches the complete `scope` parameter in both token and quoted forms.
+- `src/strata_python/mcp.py`: `_build_headers(token=...)` sends a token given to it, so the 401 retry uses the token just obtained. `_post_once` handles a 401 from its headers and reads the body only for the error message, or for a 403 without the scope in the challenge; a body that cannot be read becomes part of the message (`_read_error_body`), not an exception. `_notify` renews an expiring token, because a notification has no 401 retry.
+- `tests/unit/test_mcp_auth.py`: scope parsing by exact name and token form; renew never signs in; a refresh token is not sent to an issuer that did not issue it; a token inside the skew window still reaches the retry.
+- `CHANGELOG.md`: a `### Fixed` section under Unreleased for the four app-visible changes.
+- Not covered by a new test: the body-read timeout. The 401 path no longer reads the body at all, and the 403 path wraps a failed read, but no test makes a read fail.
+
 ## 2026-12-04
 
 **Client ID metadata documents, scope from the challenge and step-up, and 2025-03-26 back-compat for the MCP OAuth client (PR 3).** Asked for: finish the auth work ("do all"): the remaining scenarios from PR 139's notes.
