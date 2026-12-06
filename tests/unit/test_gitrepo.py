@@ -116,7 +116,8 @@ def test_the_callers_environment_is_kept_and_a_parents_git_state_is_not(monkeypa
     assert env["GIT_TERMINAL_PROMPT"] == "0"
 
 
-def test_token_goes_in_the_environment_for_https_only() -> None:
+def test_token_goes_in_the_environment_for_https_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GIT_CONFIG_COUNT", raising=False)  # a sandbox may set its own entries; those are kept
     https = gitrepo._env("s3cret", "https://example.invalid/r.git")
     assert "s3cret" not in https["GIT_CONFIG_VALUE_0"]
     assert https["GIT_CONFIG_KEY_0"] == "http.extraheader"
@@ -157,3 +158,37 @@ def test_a_missing_git_is_explained(remote: dict[str, str], tmp_path: Path, monk
     monkeypatch.setenv("PATH", str(tmp_path))
     with pytest.raises(gitrepo.CheckoutError, match="not installed"):
         gitrepo.checkout(remote["url"], remote["a"], "", tmp_path / "work")
+
+
+def test_caller_git_config_entries_are_kept_and_the_token_header_is_appended(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "http.proxy")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "http://proxy.invalid:3128")
+    env = gitrepo._env("s3cret", "https://example.invalid/r.git")
+    assert env["GIT_CONFIG_COUNT"] == "2"
+    assert env["GIT_CONFIG_KEY_0"] == "http.proxy"
+    assert env["GIT_CONFIG_KEY_1"] == "http.extraheader"
+
+
+def test_repository_location_variables_are_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_DIR"):
+        monkeypatch.setenv(name, "/elsewhere")
+    env = gitrepo._env(None, "file:///x")
+    assert not {"GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_DIR"} & set(env)
+
+
+def test_output_is_capped_while_it_is_read(remote: dict[str, str], tmp_path: Path) -> None:
+    co = gitrepo.checkout(remote["url"], remote["c"], "", tmp_path / "work")
+    out = co.git("log", "-p", max_bytes=10)
+    assert out.startswith("commit ")
+    assert "[output cut at 10 bytes]" in out
+
+
+def test_a_named_diff_driver_and_textconv_are_not_run(remote: dict[str, str], tmp_path: Path) -> None:
+    co = gitrepo.checkout(remote["url"], remote["c"], "", tmp_path / "work")
+    marker = tmp_path / "ran"
+    (co.path / ".gitattributes").write_text("*.txt diff=evil\n")
+    git(co.path, "config", "diff.evil.command", f"python3 -c \"open(r'{marker}','w').write('x')\"")
+    git(co.path, "config", "diff.evil.textconv", f"python3 -c \"open(r'{marker}','w').write('x')\"")
+    co.git("diff", remote["a"], remote["c"])
+    assert not marker.exists()

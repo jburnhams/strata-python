@@ -1,7 +1,7 @@
 """Check out an exact commit of a repository into a directory, so a program (or an agent) can read the files and run a
 build at the commit it was asked about, not at whatever a branch points to a minute later.
 
-    from strata_python.gitrepo import checkout
+    from strata_python.gitrepo import checkout_temp
 
     with checkout_temp("https://github.com/octo/app.git", head_sha, base_sha, token=token) as co:
         co.base_sha                                  # the merge-base of base and head: where the PR's diff starts
@@ -39,14 +39,20 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import threading
+import time
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
+
+from strata_python import oslib
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
 DEFAULT_TIMEOUT_S = 600.0
 MAX_OUTPUT_BYTES = 50_000_000
+PATCH_COMMANDS = frozenset({"diff", "show", "log"})  # commands that can run external diff drivers and textconv filters
 
 
 class CheckoutError(RuntimeError):
@@ -66,35 +72,84 @@ def _env(token: str | None, url: str, extra: Mapping[str, str] | None = None) ->
         "GIT_DIR",
         "GIT_WORK_TREE",
         "GIT_INDEX_FILE",
-        "GIT_CONFIG_COUNT",
-    ):  # a parent git's state must not leak in
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_NAMESPACE",
+        "GIT_PREFIX",
+    ):  # a parent git's repository location must not leak in: it would redirect init, config and fetch
         env.pop(name, None)
     if token and url.startswith("https://"):
         basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+        # Append after the caller's own GIT_CONFIG_* entries (a required proxy, say) rather than replacing them.
+        try:
+            n = max(int(env.get("GIT_CONFIG_COUNT", "0")), 0)
+        except ValueError:
+            n = 0
         env.update(
-            GIT_CONFIG_COUNT="1",
-            GIT_CONFIG_KEY_0="http.extraheader",
-            GIT_CONFIG_VALUE_0=f"Authorization: Basic {basic}",
+            {
+                "GIT_CONFIG_COUNT": str(n + 1),
+                f"GIT_CONFIG_KEY_{n}": "http.extraheader",
+                f"GIT_CONFIG_VALUE_{n}": f"Authorization: Basic {basic}",
+            }
         )
     env.update(extra or {})
     return env
 
 
-def _run(cwd: Path, args: list[str], env: Mapping[str, str], *, timeout: float) -> subprocess.CompletedProcess[bytes]:
+def _drain(stream: IO[bytes], cap: int, sink: bytearray, over: threading.Event) -> None:
+    """Read a pipe to its end, keeping at most `cap` + 1 bytes; going past the cap sets `over` (the caller stops git)."""
+    while chunk := stream.read(65536):
+        if len(sink) <= cap:
+            sink += chunk[: cap + 1 - len(sink)]
+        if len(sink) > cap:
+            over.set()
+
+
+def _run(
+    cwd: Path, args: list[str], env: Mapping[str, str], *, timeout: float, max_bytes: int = 1 << 20
+) -> subprocess.CompletedProcess[bytes]:
+    """Run git, holding at most `max_bytes` + 1 of its stdout in memory (and as much of stderr): a huge blob is not
+    read whole, git is stopped once the cap is passed. The timeout ends git and everything it started, and the wait
+    for the pipes is bounded too, since a helper that inherited a pipe can keep it open on Windows."""
     try:
-        done = subprocess.run(  # noqa: S603 - arguments the caller controls
+        proc = subprocess.Popen(  # noqa: S603 - arguments the caller controls
             ["git", "--no-pager", *args],  # noqa: S607 - `git` from PATH
             cwd=cwd,
             env=dict(env),
-            capture_output=True,
-            timeout=timeout,
-            check=False,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            **oslib.detached_kwargs(),
         )
-    except subprocess.TimeoutExpired:
-        raise CheckoutError(f"git {args[0]} did not finish in {timeout:.0f} s") from None
     except FileNotFoundError:
         raise CheckoutError("git is not installed or not on PATH") from None
-    return done
+    if proc.stdout is None or proc.stderr is None:  # pragma: no cover - both were requested above
+        raise CheckoutError("git started without its output pipes")
+    out, err = bytearray(), bytearray()
+    over = threading.Event()
+    readers = [
+        threading.Thread(target=_drain, args=(proc.stdout, max_bytes, out, over), daemon=True),
+        threading.Thread(target=_drain, args=(proc.stderr, 64 * 1024, err, threading.Event()), daemon=True),
+    ]
+    for t in readers:
+        t.start()
+    deadline = time.monotonic() + timeout
+    timed_out = False
+    while proc.poll() is None:
+        if over.is_set():
+            break
+        if time.monotonic() >= deadline:
+            timed_out = True
+            break
+        time.sleep(0.01)
+    if proc.poll() is None:
+        oslib.kill_group(proc)
+    for t in readers:
+        t.join(5.0)
+    if timed_out:
+        raise CheckoutError(f"git {args[0]} did not finish in {timeout:.0f} s")
+    return subprocess.CompletedProcess(args, proc.returncode, bytes(out), bytes(err))
 
 
 def _redact(text: str, secrets: tuple[str, ...]) -> str:
@@ -121,9 +176,15 @@ class Checkout:
         unless `check=False`, in which case stdout is returned whatever the status was."""
         # `core.fsmonitor`, external diff drivers and textconv programs come from a repository's own config or
         # attributes; the PR is untrusted, so refuse to run any of them.
-        safe = ["-c", "core.fsmonitor=false", "-c", "diff.external=", "-c", "core.hooksPath=" + os.devnull]
-        done = _run(self.path, [*safe, *args], _env(self.token, self.url), timeout=timeout)
-        if check and done.returncode != 0:
+        safe = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull]
+        cmd = list(args)
+        if cmd and cmd[0] in PATCH_COMMANDS:
+            # After the subcommand, not as `-c diff.external=`: that does not stop a driver a `.gitattributes` names, and an
+            # empty program makes `git diff` fail outright.
+            cmd[1:1] = ["--no-ext-diff", "--no-textconv"]
+        done = _run(self.path, [*safe, *cmd], _env(self.token, self.url), timeout=timeout, max_bytes=max_bytes)
+        cut = len(done.stdout) > max_bytes  # git was stopped at the cap, so its exit status says nothing
+        if check and done.returncode != 0 and not cut:
             raise CheckoutError(
                 _redact(
                     f"git {args[0]} failed ({done.returncode}): {done.stderr.decode(errors='replace').strip()}",
@@ -148,8 +209,12 @@ def remove_tree(path: Path) -> None:
     """
     for root, dirs, files in os.walk(path):
         for name in (*dirs, *files):
-            with contextlib.suppress(OSError, NotImplementedError):
-                os.chmod(Path(root) / name, stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC, follow_symlinks=False)
+            p = os.path.join(root, name)
+            if not os.path.islink(
+                p
+            ):  # `follow_symlinks=False` is not supported by `chmod` on Windows before Python 3.13
+                with contextlib.suppress(OSError):
+                    os.chmod(p, stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC)
     shutil.rmtree(path, ignore_errors=True)
 
 

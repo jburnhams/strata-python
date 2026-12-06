@@ -4,10 +4,13 @@ line comments.
 
     from strata_python.github import GitHub
 
+    from strata_python.github import GitHub, ReviewLineComment
+
     gh = GitHub()                                   # token from GITHUB_TOKEN (or GH_TOKEN), never put in a URL
     for pr in gh.pulls("octo/app", state="open"):
         if not pr.draft and pr.author_type != "Bot":
             comments = gh.review_comments("octo/app", pr.number)
+    pr = gh.pull("octo/app", 7)                     # the head SHA is read from the PR the review is posted on
     gh.post_review("octo/app", 7, commit_id=pr.head_sha, body="Two findings.", comments=[
         ReviewLineComment(path="src/a.py", line=12, body="`x` can be None here.")])
 
@@ -34,10 +37,12 @@ import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal, cast
+from urllib.parse import urlsplit
 
 from strata_python.http import Http, HttpError, Reply
 
 Json = dict[str, Any]
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 DEFAULT_API_URL = "https://api.github.com"
 PAGE_SIZE = 100
 ReviewEvent = Literal["COMMENT", "APPROVE", "REQUEST_CHANGES"]
@@ -97,7 +102,7 @@ class PullRequest:
 
     @property
     def is_fork(self) -> bool:
-        return bool(self.head_repo) and self.head_repo != self.repo
+        return bool(self.head_repo) and self.head_repo.lower() != self.repo.lower()  # GitHub names are case-insensitive
 
     @classmethod
     def from_json(cls, repo: str, data: Mapping[str, Any]) -> PullRequest:
@@ -284,6 +289,10 @@ class GitHub:
             token if token is not None else (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "")
         )
         self.api_url = api_url.rstrip("/")
+        parts = urlsplit(self.api_url)
+        if self.token and parts.scheme != "https" and parts.hostname not in LOOPBACK_HOSTS:
+            # A bearer token over plain http would cross the network readable; loopback is for tests and tunnels.
+            raise ValueError(f"refusing to send a GitHub token to {self.api_url}: use an https:// API URL")
         # A short gap between requests: GitHub's secondary limits punish bursts more than steady use.
         self.http = http or Http(user_agent, min_interval=0.1)
 

@@ -4,6 +4,10 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-06
 
+**CodeRabbit review of the GitHub client and checkout fixed**
+On the pull request: token handling (redirects, plain http), the git environment (caller config kept, repository-location variables cleared), output capped while read, timeouts that hold on Windows, diff drivers and textconv off, case-insensitive fork test, example imports.
+- `src/strata_python/http.py` (`_SafeRedirects`), `github.py`, `gitrepo.py` (`_run` reads with threads and a cap; `remove_tree` skips symlinks without `follow_symlinks`); tests in `test_http.py`, `test_github.py`, `test_gitrepo.py`.
+
 **`strata_python.github` and `strata_python.gitrepo`: the shared half of reviewing GitHub pull requests (strata-agent).** Asked for: extend strata-python and strata-agent with what the agent-design review pipeline needs for GitHub PRs, and check out the exact head SHA so a review can read other files and run a build.
 
 - `src/strata_python/github.py` **new**: typed `PullRequest`, `ChangedFile`, `ReviewComment`, `Review`, `IssueComment` and `ReviewLineComment`, and `GitHub` over `http.Http`. Lists are read with counted `per_page=100`/`page=N` loops rather than following `Link` headers, so a proxy that drops them cannot cut a list short; `max_items` bounds a runaway. The only write is `post_review`, which sends `commit_id` so comments anchor to the code read (agent-design `spec/review.md` §8). Merge, close and approve are left out on purpose.

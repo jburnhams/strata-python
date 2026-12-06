@@ -9,6 +9,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 - `strata_python.github.GitHub` reads pull requests from the GitHub REST API (`pulls`, `pull`, `files`, `review_comments`, `reviews`, `issue_comments`) as typed records that keep the raw JSON, and posts one review with line comments (`post_review`, `COMMENT` by default, bound to the head SHA that was read). The token comes from the argument, `GITHUB_TOKEN` or `GH_TOKEN` and is sent only as a bearer header.
 - `strata_python.gitrepo.checkout(url, head_sha, base_sha, dest)` and `checkout_temp(...)` fetch an exact commit by SHA into a fresh directory (blobless partial clone), verify `HEAD`, and return a `Checkout` whose `base_sha` is the merge-base and whose `git()` runs read commands with prompts and the pager off, repository-supplied hooks and diff drivers disabled, a timeout and an output cap. An https token goes in through `GIT_CONFIG_*`, never in a URL or an argument list. `gitrepo.remove_tree(path)` deletes such a directory, including the read-only pack files that stop a plain `rmtree` on Windows.
 
+### Changed
+- `strata_python.http.Http` no longer carries `Authorization`, `Cookie` or `Proxy-Authorization` to another host on a redirect, and refuses a redirect from https to http. `GitHub(token, api_url=...)` refuses a plain-http API URL that is not loopback when it has a token. `Checkout.git()` and `checkout()` keep the caller's own `GIT_CONFIG_*` entries (the token header is appended), clear `GIT_COMMON_DIR` and `GIT_OBJECT_DIRECTORY`, hold at most `max_bytes` of output in memory (git is stopped past it), bound the timeout on Windows too, and stop external diff drivers and textconv filters named in a repository's attributes.
+
+
 ## 0.5.4 (2026-12-06)
 
 ### Added

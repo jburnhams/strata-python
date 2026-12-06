@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from strata_python.github import GitHub, ReviewLineComment
+from strata_python.github import GitHub, PullRequest, ReviewLineComment
 from strata_python.http import Http, HttpError
 from strata_python.http_server import ScriptedServer
 
@@ -223,3 +223,15 @@ def test_clone_url_follows_the_api_host() -> None:
         == "https://ghe.example.invalid/o/a.git"
     )
     assert GitHub("t", api_url="http://127.0.0.1:9").clone_url("o/a") == "http://127.0.0.1:9/o/a.git"
+
+
+def test_a_token_is_not_sent_over_plain_http_to_a_remote_host() -> None:
+    with pytest.raises(ValueError, match="https"):
+        GitHub("t", api_url="http://ghe.example.invalid/api/v3")
+    GitHub("", api_url="http://ghe.example.invalid/api/v3")  # no token, nothing to leak
+    GitHub("t", api_url="http://127.0.0.1:9")  # loopback is for tests and tunnels
+
+
+def test_fork_detection_ignores_case() -> None:
+    same = PullRequest.from_json("OCTO/App", pr_json())
+    assert not same.is_fork
