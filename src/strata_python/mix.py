@@ -80,7 +80,7 @@ class Analysis:
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> Analysis:
         """Read the analysis the service sends; fields it adds later are ignored."""
-        if data.get("bpm") is None:
+        if "bpm" in data and data["bpm"] is None:
             raise MixError("no steady beat was found in this track, so it cannot be mixed")
         try:
             a = cls(
