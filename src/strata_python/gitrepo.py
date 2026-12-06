@@ -42,8 +42,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from strata_python.oslib import WIN
-
 SHA = re.compile(r"^[0-9a-f]{40}$")
 DEFAULT_TIMEOUT_S = 600.0
 MAX_OUTPUT_BYTES = 50_000_000
