@@ -557,3 +557,10 @@ def test_music_analysis_reads_into_a_mixable_track():
     assert pulseless.bpm is None
     with pytest.raises(MixError, match="no steady beat"):
         pulseless.to_analysis()
+
+
+def test_a_hand_made_music_analysis_converts_without_its_raw_json():
+    m = sm.MusicAnalysis(10.0, 120.0, [], [0.5], True, None, 0.0, -14.0, 0.0, [], 0.0, 10.0)
+    assert m.raw == {}
+    a = m.to_analysis()
+    assert (a.bpm, a.energy, a.key) == (120.0, 0.0, None)  # the energy it holds, not a default from re-reading JSON

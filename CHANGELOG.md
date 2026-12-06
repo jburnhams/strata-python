@@ -6,8 +6,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
-- `strata_python.mix` joins tracks into one seamless mix. `order_tracks(analyses)` orders them for mixing (close tempo with half and double time folded, a neighbouring Camelot key, a small energy step); `plan_mix(analyses, MixOptions())` plans every hand-over on bar lines (beatmatched where tracks can share a tempo within 6%, a plain crossfade where not, bass swap, loudness levelled to a target); `render(plan, paths, "mix.flac")` writes it with ffmpeg. `Analysis.from_json` reads what the strata-models `music-analysis` role returns. Standard library only.
-- `clients.models.music_analysis(path, app=...)` runs the strata-models `music-analysis` role; `MusicAnalysis.from_json(...).to_analysis()` gives the `mix.Analysis` to plan with.
+- `strata_python.mix` joins tracks into one seamless mix. `order_tracks(analyses)` orders them for mixing (close tempo with half and double time folded, a neighbouring Camelot key, a small energy step); `plan_mix(analyses, MixOptions())` plans every hand-over (on bar lines and beatmatched where the tracks can share a tempo within 6% and their bar grids keep step, with a bass swap; otherwise a plain crossfade where one track's sound ends and the next begins; loudness levelled to a target); `render(plan, paths, "mix.flac")` writes it with ffmpeg. `Analysis.from_json` reads what the strata-models `music-analysis` role returns. Standard library only.
+- `clients.models.music_analysis(path, app=...)` runs the strata-models `music-analysis` role; `MusicAnalysis.from_json(...).to_analysis()` gives the `mix.Analysis` to plan with (the shortcut returns the service's JSON: convert it with that, or `Analysis.from_json`, before planning).
 
 ## 0.5.3 (2026-12-05)
 

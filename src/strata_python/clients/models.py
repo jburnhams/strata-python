@@ -1487,7 +1487,14 @@ class MusicAnalysis:
 
     def to_analysis(self) -> Analysis:
         """The track as the mixer reads it; MixError when there is no tempo to mix on."""
-        return Analysis.from_json(self.raw)
+        # From the typed fields, not `raw`: a MusicAnalysis built by hand has no raw, and a field the service left out reads here as the
+        # same default `from_json` gave it (energy 0.0), so ordering does not change between the two.
+        return Analysis.from_json(
+            {
+                "duration": self.duration, "bpm": self.bpm, "downbeats": self.downbeats, "lufs": self.lufs,
+                "start_s": self.start_s, "end_s": self.end_s, "energy": self.energy, "key": self.key,
+            }
+        )  # fmt: skip
 
 
 @dataclass(frozen=True)

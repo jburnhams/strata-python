@@ -174,3 +174,34 @@ def test_render_is_as_long_as_planned_and_never_silent(tmp_path: Path, bass_swap
     assert max(seen) > plan.duration / 2
     with pytest.raises(MixError, match="no file"):
         render(plan, files[:1], tmp_path / "x.flac", options=o)
+
+
+def test_a_very_short_track_never_places_a_segment_before_the_mix_starts():
+    plan = plan_mix([track(90, seconds=60), track(90, seconds=1.2), track(90, seconds=60)])
+    assert all(s.at >= 0 for s in plan.segments)
+    assert all(s.fade_out <= s.length for s in plan.segments)
+
+
+def test_the_overlap_never_outruns_the_track_that_comes_in():
+    plan = plan_mix([track(120, seconds=60), track(120, seconds=6)])
+    first = plan.handovers[0]
+    if first.beatmatched:
+        assert first.seconds <= (6 - 0.3) + 1e-6  # only what the short track has left from its entry bar
+    assert plan.segments[-1].fade_in <= plan.segments[-1].length + 1e-6
+
+
+def test_bar_grids_that_drift_apart_crossfade_instead_of_claiming_a_match():
+    steady = track(120, seconds=90)
+    drifting = Analysis(
+        90, 120, tuple(0.5 + k * 2.1 for k in range(40)), -14.0, 0.3, 89.5, 0.5, "8A"
+    )  # 120 BPM said, 2.1 s bars heard
+    plan = plan_mix([steady, drifting])
+    assert [h.beatmatched for h in plan.handovers] == [False]
+
+
+def test_the_bass_follows_the_plain_fades_either_side_of_a_swap():
+    lows = [
+        p for p in filter_graph(plan_mix([track(90), track(120), track(120), track(90)])).split(";") if "lowpass" in p
+    ]
+    assert "afade=t=in:st=0.0000:d=8.0000" in lows[0]  # entered by a plain crossfade: the bass fades in with the rest
+    assert "afade=t=out:st=51.0000:d=8.0000" in lows[1]  # leaves by a plain crossfade: the bass fades out with the rest

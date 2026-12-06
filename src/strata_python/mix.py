@@ -303,7 +303,7 @@ def plan_mix(tracks: Sequence[Analysis], options: MixOptions | None = None) -> M
             segs.append(Segment(i, start, a.end_s, sp, _gain(a, o), at, fade_in, 0.0, bass_swap_in=_swap_in(overs, o)))
             break
         b = tracks[i + 1]
-        found = _matched(a, b, start, fade_in, sp, tempo_of[i], o) if match[i] else None
+        found = _matched(a, b, start, fade_in, sp, speed[i + 1], tempo_of[i], o) if match[i] else None
         if found is not None:
             out_at, overlap, kb = found
             segs.append(
@@ -325,9 +325,8 @@ def plan_mix(tracks: Sequence[Analysis], options: MixOptions | None = None) -> M
             start = b.downbeats[kb]
             continue
         # A plain crossfade: b's own sound begins as a's last is heard.
-        fade = min(
-            o.plain_fade_s, max(1.0, (a.end_s - start) / sp / 2), max(1.0, (b.end_s - b.start_s) / speed[i + 1] / 2)
-        )
+        # Never longer than half of what either track has left to play, or the next segment would start before the mix does.
+        fade = min(o.plain_fade_s, (a.end_s - start) / sp / 2, (b.end_s - b.start_s) / speed[i + 1] / 2)
         segs.append(Segment(i, start, a.end_s, sp, _gain(a, o), at, fade_in, fade, bass_swap_in=_swap_in(overs, o)))
         at += (a.end_s - start) / sp - fade
         overs.append(Handover(i, at, fade, False))
@@ -340,7 +339,7 @@ def _swap_in(overs: list[Handover], o: MixOptions) -> bool:
 
 
 def _matched(
-    a: Analysis, b: Analysis, start: float, fade_in: float, sp: float, tempo: float, o: MixOptions
+    a: Analysis, b: Analysis, start: float, fade_in: float, sp: float, sp_b: float, tempo: float, o: MixOptions
 ) -> tuple[float, float, int] | None:
     """Where `a` hands over to `b` on the bar lines: (the bar of `a` to leave on, the overlap in seconds of the mix, the bar of `b` to
     enter on), or None when the tracks have no room for it (the caller then crossfades plainly)."""
@@ -353,13 +352,34 @@ def _matched(
         earliest = _bar_at_or_after(start + fade_in * sp, a.downbeats)
     if earliest is None:
         return None
-    overlap = o.bars * bar
+    room = (b.end_s - b.downbeats[kb]) / sp_b  # what `b` has to play from its entry bar, in seconds of the mix
+    overlap = min(o.bars * bar, room)
     while overlap >= 2 * bar:
-        fits = [d for d in a.downbeats[earliest:] if d + overlap * sp <= a.end_s + 0.05]
+        fits = [
+            d
+            for d in a.downbeats[earliest:]
+            if d + overlap * sp <= a.end_s + 0.05 and _aligned(a, b, d, kb, overlap, sp, sp_b)
+        ]
         if fits:
             return fits[-1], overlap, kb
         overlap /= 2
     return None
+
+
+def _aligned(a: Analysis, b: Analysis, ka_at: float, kb: int, overlap: float, sp: float, sp_b: float) -> bool:
+    """Do the two bar grids keep step over the overlap at their constant speeds? Equal BPM does not say so: tracked grids drift. The
+    mean bar length each track has across the window, in mix seconds, must agree within 3%; a window with fewer than two bars on
+    either side has nothing to compare and passes."""
+
+    def mean_bar(downbeats: Sequence[float], first: float, seconds: float, speed: float) -> float | None:
+        inside = [d for d in downbeats if first - 0.05 <= d <= first + seconds * speed + 0.05]
+        if len(inside) < 2:
+            return None
+        return (inside[-1] - inside[0]) / (len(inside) - 1) / speed
+
+    ma = mean_bar(a.downbeats, ka_at, overlap, sp)
+    mb = mean_bar(b.downbeats, b.downbeats[kb], overlap, sp_b)
+    return ma is None or mb is None or abs(ma - mb) <= 0.03 * ma
 
 
 # ---- render ------------------------------------------------------------------------------------------------------------------------------------
@@ -403,9 +423,11 @@ def filter_graph(plan: MixPlan, options: MixOptions | None = None) -> str:
             if s.bass_swap_in:
                 lo.append(_fade("in", half_in, ramp))
             else:
-                lo.append(_fade("in", 0.0, 0.05))
+                lo.append(_fade("in", 0.0, fin))  # the plain entry fade the plan asked for, on the bass too
             if s.bass_swap_out:
                 lo.append(_fade("out", max(length - s.fade_out + half_out, 0.0), ramp))
+            elif fout > 0:
+                lo.append(_fade("out", max(length - fout, 0.0), fout))  # no swap out: the bass leaves as the rest does
             if fout > 0:
                 hi.append(_fade("out", max(length - fout, 0.0), fout))
             parts.append(",".join(lo) + f"[l{k}]")
