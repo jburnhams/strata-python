@@ -9,9 +9,9 @@ from strata_python import gitrepo
 
 GIT_ENV = {
     "GIT_AUTHOR_NAME": "t",
-    "GIT_AUTHOR_EMAIL": "t@example.invalid",
+    "GIT_AUTHOR_EMAIL": "tester",
     "GIT_COMMITTER_NAME": "t",
-    "GIT_COMMITTER_EMAIL": "t@example.invalid",
+    "GIT_COMMITTER_EMAIL": "tester",
     "GIT_CONFIG_GLOBAL": "/dev/null",
 }
 
