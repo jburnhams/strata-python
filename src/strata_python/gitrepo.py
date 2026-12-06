@@ -32,9 +32,11 @@ Rules:
 from __future__ import annotations
 
 import base64
+import contextlib
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 from collections.abc import Generator, Mapping
@@ -134,7 +136,21 @@ class Checkout:
         return out
 
     def remove(self) -> None:
-        shutil.rmtree(self.path, ignore_errors=True)
+        remove_tree(self.path)
+
+
+def remove_tree(path: Path) -> None:
+    """Delete a directory that holds a git checkout.
+
+    Git writes its pack files read-only, which Windows will not delete, so `rmtree(ignore_errors=True)` silently
+    left the checkout behind there. Permissions are loosened first, never through a symbolic link (a checkout is
+    untrusted content).
+    """
+    for root, dirs, files in os.walk(path):
+        for name in (*dirs, *files):
+            with contextlib.suppress(OSError, NotImplementedError):
+                os.chmod(Path(root) / name, stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC, follow_symlinks=False)
+    shutil.rmtree(path, ignore_errors=True)
 
 
 def checkout(
@@ -200,4 +216,4 @@ def checkout_temp(
     try:
         yield checkout(url, head_sha, base_sha, root / "repo", token=token, timeout=timeout)
     finally:
-        shutil.rmtree(root, ignore_errors=True)
+        remove_tree(root)

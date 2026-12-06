@@ -2,6 +2,8 @@
 
 import subprocess
 from pathlib import Path
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 import pytest
 
@@ -135,7 +137,7 @@ def test_remove_deletes_the_checkout(remote: dict[str, str], tmp_path: Path) -> 
 
 
 def test_histories_with_no_common_ancestor_are_refused(remote: dict[str, str], tmp_path: Path) -> None:
-    repo = Path(remote["url"].removeprefix("file://"))
+    repo = Path(url2pathname(urlparse(remote["url"]).path))
     git(repo, "checkout", "-q", "--orphan", "unrelated")
     (repo / "z.txt").write_text("z\n")
     git(repo, "add", "z.txt")
