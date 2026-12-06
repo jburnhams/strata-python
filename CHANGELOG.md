@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.mix` joins tracks into one seamless mix. `order_tracks(analyses)` orders them for mixing (close tempo with half and double time folded, a neighbouring Camelot key, a small energy step); `plan_mix(analyses, MixOptions())` plans every hand-over on bar lines (beatmatched where tracks can share a tempo within 6%, a plain crossfade where not, bass swap, loudness levelled to a target); `render(plan, paths, "mix.flac")` writes it with ffmpeg. `Analysis.from_json` reads what the strata-models `music-analysis` role returns. Standard library only.
+
 ## 0.5.3 (2026-12-05)
 
 ### Added
