@@ -123,8 +123,31 @@ def retry_after(headers: Mapping[str, str], attempt: int, *, max_wait: float, no
 Opener = Callable[[urllib.request.Request, float], Any]
 
 
+class _SafeRedirects(urllib.request.HTTPRedirectHandler):
+    """Follow redirects without leaking credentials: `Authorization`, `Cookie` and `Proxy-Authorization` are dropped when
+    the target is another host, and a redirect from https to http is refused (urllib copies every header to the new
+    request, so a redirect would otherwise carry a token to wherever the first server pointed)."""
+
+    def redirect_request(
+        self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Any, newurl: str
+    ) -> urllib.request.Request | None:
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is None:
+            return None
+        old, target = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(newurl)
+        if old.scheme == "https" and target.scheme != "https":
+            return None  # urllib then raises the redirect's own HTTPError, which `_once` reports as the reply
+        if (old.hostname, old.port or 0) != (target.hostname, target.port or 0) or old.scheme != target.scheme:
+            for name in ("Authorization", "Cookie", "Proxy-Authorization"):
+                new.remove_header(name)
+        return new
+
+
+_OPENER = urllib.request.build_opener(_SafeRedirects)
+
+
 def _urlopen(req: urllib.request.Request, timeout: float) -> Any:
-    return urllib.request.urlopen(req, timeout=timeout)  # noqa: S310 - the scheme is checked before this is called
+    return _OPENER.open(req, timeout=timeout)
 
 
 def _time_sleep(seconds: float) -> None:

@@ -331,3 +331,25 @@ def test_cache_keeps_answers_for_different_credentials_apart(http_server, tmp_pa
     assert a.get(http_server.url + "/me", cache_s=60).json() == {"user": "first"}
     assert b.get(http_server.url + "/me", cache_s=60).json() == {"user": "second"}
     assert a.get(http_server.url + "/me", cache_s=60).cached
+
+
+def test_a_redirect_to_another_host_does_not_carry_the_token(http_server):
+    from strata_python import http_server as hs
+
+    other = hs.start()
+    try:
+        other.route("GET", "/landed", {"ok": True})
+        http_server.route("GET", "/start", b"", status=302, headers={"Location": other.url + "/landed"})
+        r = client(min_interval=0).get(http_server.url + "/start", headers={"Authorization": "Bearer secret"})
+        assert r.status == 200
+        assert http_server.requests[0].headers["authorization"] == "Bearer secret"
+        assert "authorization" not in other.requests[0].headers  # another host: the token stays behind
+    finally:
+        hs.stop(other)
+
+
+def test_a_redirect_on_the_same_host_keeps_the_token(http_server):
+    http_server.route("GET", "/start", b"", status=302, headers={"Location": http_server.url + "/landed"})
+    http_server.route("GET", "/landed", {"ok": True})
+    client(min_interval=0).get(http_server.url + "/start", headers={"Authorization": "Bearer secret"})
+    assert http_server.requests[1].headers["authorization"] == "Bearer secret"
