@@ -81,6 +81,8 @@ def test_from_json_refuses_what_a_mix_cannot_use():
         Analysis.from_json({"duration": 10})
     with pytest.raises(MixError, match="no tempo"):
         Analysis.from_json({**ok, "bpm": 0})
+    with pytest.raises(MixError, match="no steady beat"):
+        Analysis.from_json({**ok, "bpm": None})
 
 
 def test_close_tempos_are_beatmatched_on_bar_lines():

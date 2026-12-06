@@ -555,5 +555,5 @@ def test_music_analysis_reads_into_a_mixable_track():
     assert (a.bpm, a.lufs, a.start_s, a.end_s) == (126.0, -9.4, 0.9, 212.0)
     pulseless = sm.MusicAnalysis.from_json({**RESULTS["music-analysis"], "bpm": None, "beats": [], "downbeats": []})
     assert pulseless.bpm is None
-    with pytest.raises(MixError, match="lacks"):
+    with pytest.raises(MixError, match="no steady beat"):
         pulseless.to_analysis()
