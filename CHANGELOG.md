@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 0.5.5 (2026-12-06)
+
 ### Added
 
 - `strata_python.github.GitHub` reads pull requests from the GitHub REST API (`pulls`, `pull`, `files`, `review_comments`, `reviews`, `issue_comments`) as typed records that keep the raw JSON, and posts one review with line comments (`post_review`, `COMMENT` by default, bound to the head SHA that was read). The token comes from the argument, `GITHUB_TOKEN` or `GH_TOKEN` and is sent only as a bearer header.
