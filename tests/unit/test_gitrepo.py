@@ -105,6 +105,15 @@ def test_git_output_is_cut_at_the_cap(remote: dict[str, str], tmp_path: Path) ->
     assert "[output cut at 10 bytes]" in out
 
 
+def test_the_callers_environment_is_kept_and_a_parents_git_state_is_not(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid:3128")
+    monkeypatch.setenv("GIT_DIR", "/elsewhere")
+    env = gitrepo._env(None, "https://example.invalid/r.git")
+    assert env["HTTPS_PROXY"] == "http://proxy.invalid:3128"
+    assert "GIT_DIR" not in env
+    assert env["GIT_TERMINAL_PROMPT"] == "0"
+
+
 def test_token_goes_in_the_environment_for_https_only() -> None:
     https = gitrepo._env("s3cret", "https://example.invalid/r.git")
     assert "s3cret" not in https["GIT_CONFIG_VALUE_0"]

@@ -22,8 +22,8 @@ Rules:
 - The token is passed to git through `GIT_CONFIG_*` environment variables as an `Authorization` header for https URLs
   only. It is never in the URL, in `.git/config` or in an argument list (so not in `ps`), and `CheckoutError` messages
   have it removed.
-- `Checkout.git()` is a read tool: it runs git in the checkout with a clean environment (no system or user config, no
-  prompts, no pager, no external diff drivers) and a timeout and output cap. It does not stop a caller running a write
+- `Checkout.git()` is a read tool: it runs git in the checkout with no prompts or pager, with `core.fsmonitor`, external
+  diff drivers and hooks switched off, and with a timeout and output cap. It does not stop a caller running a write
   command, so give it fixed arguments, and never pass it a model's text as a command.
 - The checkout is a worktree the caller owns: `remove()` (or leaving `checkout_temp`) deletes it. Nothing is cached
   across calls: two reviews of two SHAs never share files.
@@ -54,21 +54,21 @@ class CheckoutError(RuntimeError):
 
 
 def _env(token: str | None, url: str, extra: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The environment for a git run: the parent's PATH and home-less, config-less, prompt-less, plus the token header."""
-    env = {
-        "PATH": os.environ.get("PATH", os.defpath),
-        "HOME": os.environ.get("HOME", ""),
-        "LC_ALL": "C",
-        "GIT_TERMINAL_PROMPT": "0",
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_PAGER": "cat",
-        "GIT_OPTIONAL_LOCKS": "0",
-    }
-    if WIN:  # git on Windows needs these to find its own files
-        for key in ("SYSTEMROOT", "USERPROFILE", "TEMP", "TMP", "COMSPEC"):
-            if key in os.environ:
-                env[key] = os.environ[key]
+    """The environment for a git run: the caller's own (so its proxy, CA bundle, credential helper and ssh settings keep
+    working), with prompts, pager and optional locks off, and the token as a header for https URLs.
+
+    The user's git config is deliberately not disabled: the repository here is one this module just created, so no
+    repository-supplied config exists to distrust, and the config that is there is the caller's own and is what lets git
+    reach the host (a corporate proxy, an SSH key, a helper that holds the token)."""
+    env = dict(os.environ)
+    env.update(LC_ALL="C", GIT_TERMINAL_PROMPT="0", GIT_PAGER="cat", GIT_OPTIONAL_LOCKS="0")
+    for name in (
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_CONFIG_COUNT",
+    ):  # a parent git's state must not leak in
+        env.pop(name, None)
     if token and url.startswith("https://"):
         basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
         env.update(
