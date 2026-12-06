@@ -14,7 +14,7 @@ One shortcut per role the service runs (`ROLES`), each with its result shape:
     transcribe(-fast) Transcript      speak            Speech           denoise_audio    CleanAudio
     audio_quality    AudioQuality     generate_image   GeneratedImage   embed            Embeddings
     enhance_video    EnhancedVideo    shot_boundaries  Shots            speaker_embeddings SpeakerEmbeddings
-    face_tracks      FaceTracks       diarize          Diarization
+    face_tracks      FaceTracks       diarize          Diarization      music_analysis   MusicAnalysis
     ask (vision-language, text, write, judge-text, judge-vision, judge-audio)  Answer
     embed_text (text-embed)  TextEmbeddings
     chat / chat_submit (chat, /v1/chat/completions)  ChatAnswer
@@ -45,6 +45,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
 from strata_python import client
+from strata_python.mix import Analysis
 
 Json = dict[str, Any]
 Priority = Literal["high", "normal", "low"]
@@ -388,6 +389,7 @@ ROLES = (
     "separate-audio",
     "separate-speech",
     "audio-quality",
+    "music-analysis",
     "speaker-embedding",
     "image-generate",
     "image-embed",
@@ -670,6 +672,17 @@ def audio_quality(
     if metrics is not None:
         params["metrics"] = list(metrics)
     return run("audio-quality", params, app, priority=priority, model=model)
+
+
+def music_analysis(
+    path: str,
+    app: str,
+    priority: Priority = "normal",
+    model: str | None = None,
+) -> Json:
+    """What a DJ needs to know about a track (role `music-analysis`): `bpm`, `beats`, `downbeats`, `steady`, `key` (a
+    Camelot code or None), `lufs`, `energy`, `energy_curve`, `start_s` and `end_s`. `mix.Analysis.from_json` reads it."""
+    return run("music-analysis", {"path": os.path.abspath(path)}, app, priority=priority, model=model)
 
 
 def speaker_embeddings(
@@ -1442,6 +1455,39 @@ class AudioQuality:
             _floats_map(d.get("dnsmos")), _floats_map(d.get("squim")), _floats_map(d.get("intrusive")),
             _opt_float(d, "duration_s"), d,
         )  # fmt: skip
+
+
+@dataclass(frozen=True)
+class MusicAnalysis:
+    """Role `music-analysis`: one track. `bpm` is None for a track with no pulse (then `beats` and `downbeats` are empty), `key` a
+    Camelot code or None; `steady` says the beats are one straight grid (a drum machine) rather than tracked. Times are seconds in
+    the file; `energy_curve` is one 0-1 value a second. `to_analysis()` is what `mix.plan_mix` takes."""
+
+    duration: float
+    bpm: float | None
+    beats: list[float]
+    downbeats: list[float]
+    steady: bool
+    key: str | None
+    key_confidence: float
+    lufs: float
+    energy: float
+    energy_curve: list[float]
+    start_s: float
+    end_s: float
+    raw: Json = field(default_factory=lambda: {}, repr=False, compare=False)
+
+    @classmethod
+    def from_json(cls, d: Json) -> MusicAnalysis:
+        return cls(
+            float(d["duration"]), _opt_float(d, "bpm"), _floats(d.get("beats")), _floats(d.get("downbeats")), bool(d.get("steady")),
+            _opt_str(d, "key"), float(d.get("key_confidence") or 0.0), float(d["lufs"]), float(d.get("energy") or 0.0),
+            _floats(d.get("energy_curve")), float(d.get("start_s") or 0.0), float(d.get("end_s") or d["duration"]), d,
+        )  # fmt: skip
+
+    def to_analysis(self) -> Analysis:
+        """The track as the mixer reads it; MixError when there is no tempo to mix on."""
+        return Analysis.from_json(self.raw)
 
 
 @dataclass(frozen=True)

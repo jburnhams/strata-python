@@ -303,6 +303,10 @@ MODELS_RESULTS: dict[str, Json] = {
     "denoise-audio": {"path": "/out/c.wav", "duration_s": 4.0, "sample_rate": 48000, "seconds": 0.7, "engine": "dfn3", "model": "deepfilternet3", "lufs_in": -31.2, "lufs_out": -14.0, "removed_db": 6.5},
     "speaker-embedding": {"dim": 2, "embeddings": [[0.6, 0.8], None, [0.8, 0.6]], "seconds": [3.2, 0.3, 30.0]},
     "audio-quality": {"dnsmos": {"sig": 3.4, "bak": 3.9, "ovrl": 3.0}, "squim": {"stoi": 0.93, "pesq": 2.8, "si_sdr": 14.2}, "duration_s": 4.0},
+    "music-analysis": {
+        "duration": 214.3, "bpm": 126.0, "beats": [1.0, 1.476, 1.952], "downbeats": [1.0], "steady": True, "key": "8A", "key_confidence": 0.81,
+        "lufs": -9.4, "energy": 0.7, "energy_curve": [0.4, 0.7], "start_s": 0.9, "end_s": 212.0, "sample_rate": 22050,
+    },
     "video-enhance": {
         "path": "/out/v.mp4", "width": 1440, "height": 1080, "fps": 50.0, "frames": 400, "seconds": 61.0, "engine": "ffmpeg", "model": "video-lanczos",
         "crops": [{"id": "face", "label": "Gran", "box": [100, 50, 80, 80], "path": "/out/v-face.mp4", "stills": ["/out/v-face-3.png"]}],
