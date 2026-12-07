@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 0.5.9 (2026-12-07)
+
 ### Added
 
 - `recommend.Preset(temperature=...)` draws a single pick by softmax of the scores, for variety, with the chances recorded; 0 (the default) takes the best, as before.
