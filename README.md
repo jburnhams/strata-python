@@ -463,6 +463,15 @@ migrations = "migrations"        # the app's Alembic revisions, unchanged
 
 Delete: the git source for the old package, its `[tool.*]` table, any home-made "unset the URL" or "block the database" fixture, and any `create_all()` in tests.
 
+### 9. Choosing what to offer next (apps that pick for a person)
+
+Move an app onto `strata_python.recommend` in two steps, so nothing a person sees changes until the new choice has been looked at.
+
+1. **Record beside the current picker.** Add `recommend_tables(Base.metadata)` to the models with a revision. Where the app picks today, also call `decide` with the same candidates (the app's own filters as `rules`, its score as `desirability`, scaled to 0 to 1) and `record` it under its own surface name, then show what the app showed before. `observe` outcomes against that decision with the activity actually shown. Comparing `offered` with what was shown says how often the two agree.
+2. **Switch.** Show `offered` instead, under the surface's real name. Keep the old picker behind a setting until the logs are trusted.
+
+Give a `Preset` a new `version` whenever one of its numbers changes, make a decision's `id` name the request (a session and its step), and put only what was known before the choice in `features`.
+
 ### Done when
 
 - `grep -rn "def fake_urlopen\|def no_network\|def isolated_env\|pytest_collection_modifyitems\|class FakeRun\|uvicorn.run\|/api/health" src tests` finds nothing the app still needs.

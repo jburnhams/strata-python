@@ -4,6 +4,9 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-07
 
+**README: how an app moves onto `recommend`.** Asked for: carry the engine on to its first user. The two steps (record beside the current picker, then switch) keep a child-facing app unchanged until the choices have been compared. Also the first push to main since a GitHub Actions outage left #150's release run unstarted.
+- `README.md`: "Choosing what to offer next".
+
 **`strata_python.recommend`: the central recommender engine, first version.** Asked for: build the engine the recommender research designed, as a library here rather than an app; Flashtap is to be its first user. Simulation (Flashtap's `docs/choosers.md`) found the proposed learned willingness model no better than Flashtap's current picker, so this is the simplest rung: a fixed rule and a complete decision log, which every later model needs to be judged by.
 - `src/strata_python/recommend/` **new**: `model.py` (activity, preset, decision), `policy.py` (eligibility, the scoring rule, the uniform slice with exact propensities, slates valued by a choice model with a "none" option, the fixed-order fallback, replay), `store.py` (decisions, events, snapshots; forget a person).
 - `tests/unit/test_recommend.py`, `tests/unit/test_recommend_store.py` **new**: the rule and chances (checked against 4,000 draws), slates, fallback, replay, and the store on SQLite and Postgres.
