@@ -8,6 +8,7 @@ import warnings
 import pytest
 
 from strata_python.clients import models as sm
+from strata_python.mix import MixError
 from strata_python.testing import MODELS_RESULTS as RESULTS
 from strata_python.testing import FakeModels
 
@@ -144,12 +145,13 @@ def test_the_other_shortcuts_send_what_the_service_expects(service):
     sm.denoise_audio("talk.wav", app="strata-360", clip=(0, 5), lufs=None)
     sm.audio_quality("talk.wav", app="x", reference="clean.wav", metrics=["intrusive"])
     sm.audio_quality("talk.wav", app="x")
+    sm.music_analysis("track.mp3", app="strata-tunes")
     sm.enhance_video("tape.mkv", app="strata-tapes", size=[1440, 1080])
     sm.speaker_embeddings([("found.wav", (1, 2.5)), ("take.wav", None)], app="strata-voice")
     jobs = service.jobs
     assert [j["role"] for j in jobs] == [
         "vision-language", "text", "image-generate", "image-embed", "face-kind", "face-kind", "denoise-audio",
-        "audio-quality", "audio-quality", "video-enhance", "speaker-embedding",
+        "audio-quality", "audio-quality", "music-analysis", "video-enhance", "speaker-embedding",
     ]  # fmt: skip
     p = [j["params"] for j in jobs]
     assert p[0]["prompt"] == "What is here?"
@@ -164,8 +166,9 @@ def test_the_other_shortcuts_send_what_the_service_expects(service):
     assert (p[6]["clip"], p[6]["lufs"]) == ([0, 5], None)
     assert (p[7]["metrics"], p[7]["reference"].endswith("clean.wav")) == (["intrusive"], True)
     assert set(p[8]) == {"path"}
-    assert p[9]["size"] == [1440, 1080]
-    found, take = p[10]["items"]
+    assert p[9]["path"].endswith("track.mp3")
+    assert p[10]["size"] == [1440, 1080]
+    found, take = p[11]["items"]
     assert (found["clip"], found["path"].endswith("found.wav"), found["path"] != "found.wav", set(take)) == (
         [1.0, 2.5], True, True, {"path"},
     )  # fmt: skip
@@ -543,3 +546,21 @@ def test_a_role_lists_the_models_an_app_can_pick(service):
     assert sm.role_models("ocr") == []  # none callable: not the default made up
     with pytest.raises(sm.JobFailed, match="no role"):
         sm.role_models("nope")
+
+
+def test_music_analysis_reads_into_a_mixable_track():
+    m = sm.MusicAnalysis.from_json(RESULTS["music-analysis"])
+    assert (m.bpm, m.key, m.steady, m.downbeats) == (126.0, "8A", True, [1.0])
+    a = m.to_analysis()
+    assert (a.bpm, a.lufs, a.start_s, a.end_s) == (126.0, -9.4, 0.9, 212.0)
+    pulseless = sm.MusicAnalysis.from_json({**RESULTS["music-analysis"], "bpm": None, "beats": [], "downbeats": []})
+    assert pulseless.bpm is None
+    with pytest.raises(MixError, match="no steady beat"):
+        pulseless.to_analysis()
+
+
+def test_a_hand_made_music_analysis_converts_without_its_raw_json():
+    m = sm.MusicAnalysis(10.0, 120.0, [], [0.5], True, None, 0.0, -14.0, 0.0, [], 0.0, 10.0)
+    assert m.raw == {}
+    a = m.to_analysis()
+    assert (a.bpm, a.energy, a.key) == (120.0, 0.0, None)  # the energy it holds, not a default from re-reading JSON

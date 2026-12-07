@@ -524,6 +524,11 @@ class Queue:
             with reporting(ProgressReporter(lambda p: self.report(job, p))):
                 result = handler(job)
         except Exception as e:
+            # `check` raises JobCancelled when the worker stops. That is a shutdown, not a failure: the job runs again
+            # next start, with no attempt counted, as a handler that returned early would be released.
+            if isinstance(e, JobCancelled) and job.stop_event.is_set() and not job.cancel_requested:
+                self.release(job)
+                return job
             now = job.progress.done if job.progress is not None else 0.0
             self.fail(job, e, progressed=now > before)
             return job
@@ -642,6 +647,10 @@ class Worker:
                 continue
             with self._lock:
                 self._running[job.id] = job
+                # `claim` already wrote state="running". If `stop` ran between that write and this registration it
+                # saw no job to signal, so a job that starts during a stop is told now, or its handler runs to the end.
+                if self._stop.is_set():
+                    job.stop_event.set()
             try:
                 if slot is not None:
                     self._run_isolated(job, slot)

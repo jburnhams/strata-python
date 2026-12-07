@@ -14,6 +14,7 @@ Design conventions (per `prompts/agent-design/`):
 
 from __future__ import annotations
 
+import http.client
 import inspect
 import json
 import time
@@ -29,9 +30,21 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from strata_python.mcp_auth import McpAuthError, OAuthClient
+
 MCP_PROTOCOL_VERSION = "2026-07-28"
 SUPPORTED_PROTOCOL_VERSIONS = ("2026-07-28", "2025-11-25", "2025-03-26")
+# Proposed to a server that speaks neither 2026-07-28 nor anything better: the newest version before it (2025-11-25).
+LEGACY_PROTOCOL_VERSION = "2025-11-25"
 TASKS_EXTENSION = "io.modelcontextprotocol/tasks"
+# 2026-07-28 moves protocol version, client info and capabilities into each request's `_meta`, and the server's
+# identity into each result's `_meta`.
+META_PROTOCOL_VERSION = "io.modelcontextprotocol/protocolVersion"
+META_CLIENT_INFO = "io.modelcontextprotocol/clientInfo"
+META_CLIENT_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities"
+META_SERVER_INFO = "io.modelcontextprotocol/serverInfo"
+JSONRPC_METHOD_NOT_FOUND = -32601
+JSONRPC_UNSUPPORTED_PROTOCOL_VERSION = -32022
 TASK_TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled"})
 MAX_MCP_DESCRIPTION_CHARS = 4096
 DEFAULT_TASK_TTL_MS = 600_000
@@ -50,8 +63,30 @@ def _as_list(value: Any) -> list[Any] | None:
     return cast(list[Any], value) if isinstance(value, list) else None
 
 
+def _read_error_body(exc: urllib.error.HTTPError) -> str:
+    """The first 300 characters of an error response body. A body that cannot be read becomes part of the message,
+    not an exception: the caller is inside the McpError boundary and must stay there."""
+    try:
+        return exc.read().decode("utf-8", errors="replace")[:300]
+    except (OSError, http.client.HTTPException) as read_exc:
+        return f"(error body unreadable: {read_exc})"
+
+
 class McpError(RuntimeError):
     """Raised when an MCP transport or JSON-RPC protocol error occurs."""
+
+
+class McpSignInError(McpError):
+    """Signing in for the MCP client failed. Discovery must not treat it as "older server" and fall back."""
+
+
+class McpRpcError(McpError):
+    """A JSON-RPC error the server answered with, carrying its `code` and `data` so a caller can act on them."""
+
+    def __init__(self, message: str, *, code: int | None, data: Any = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.data = data
 
 
 @dataclass(frozen=True)
@@ -205,6 +240,35 @@ def _is_task_result(res: dict[str, Any]) -> bool:
     return res.get("resultType") == "task" or isinstance(res.get("task"), dict)
 
 
+def input_requests_of(res: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """The requests of a 2026-07-28 input-required result (`resultType == 'input_required'`), else None.
+
+    A keyed (dict) `inputRequests` becomes a list with each key added as `key`, so callers see one shape.
+    """
+    if res.get("resultType") != "input_required":
+        return None
+    raw: Any = res.get("inputRequests")
+    if isinstance(raw, dict):
+        keyed = cast(dict[str, Any], raw)
+        return [{"key": str(k), **(_as_dict(v) or {})} for k, v in keyed.items()]
+    return [item for item in (_as_dict(x) for x in (_as_list(raw) or [])) if item is not None]
+
+
+def input_cancelled_result(requests: list[dict[str, Any]]) -> dict[str, Any]:
+    """The tool result for input nobody answered: an error saying the call may have done part of its work.
+
+    The request is cancelled, never shown to the model or waited on, so an unattended run cannot hang on it.
+    The call may have run partly before the server asked, so the result says not to treat it as finished.
+    `inputCancelled` lets the caller tell this case apart from an ordinary error.
+    """
+    keys = ", ".join(str(r.get("key", "?")) for r in requests) or "none"
+    text = (
+        f"The MCP server asked for input ({keys}), which no one answered, so the request was cancelled. "
+        "The call may have done part of its work; do not assume it finished."
+    )
+    return {**tool_err(text), "inputCancelled": True}
+
+
 def _read_sse_response(resp: Any, req_id: int) -> dict[str, Any]:
     """Incrementally read a text/event-stream response until the matching JSON-RPC id arrives."""
     event_data: list[str] = []
@@ -252,12 +316,15 @@ class McpHttpClient:
         headers: dict[str, str] | None = None,
         client_name: str = "strata-python",
         client_version: str = "0.3",
+        auth: OAuthClient | None = None,
     ) -> None:
         if not url.startswith(("http://", "https://")):
             raise McpError(f"Unsupported MCP URL scheme (expected http:// or https://): {url!r}")
         self.url = url
         self.timeout = float(timeout)
         self.headers = dict(headers or {})
+        # OAuth sign-in (mcp_auth): the bearer is added per request, and a 401 triggers one re-sign-in and retry.
+        self.auth = auth
         self.client_name = client_name
         self.client_version = client_version
         self.session_id: str | None = None
@@ -265,6 +332,8 @@ class McpHttpClient:
         self.server_capabilities: dict[str, Any] = {}
         self.server_info: dict[str, Any] = {}
         self._initialized = False
+        # True once negotiated to 2026-07-28: no handshake, and every request carries its version in `_meta`.
+        self._stateless = False
         self._tools_listed = False
         self._next_id = 1
         self._tools_cache: dict[str, McpToolInfo] = {}
@@ -278,7 +347,7 @@ class McpHttpClient:
         tasks_cap = self.server_capabilities.get("tasks")
         return isinstance(tasks_cap, dict)
 
-    def _build_headers(self) -> dict[str, str]:
+    def _build_headers(self, extra: dict[str, str] | None = None, *, token: str | None = None) -> dict[str, str]:
         hdrs = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
@@ -288,16 +357,36 @@ class McpHttpClient:
             hdrs["Mcp-Session-Id"] = self.session_id
         if self.protocol_version:
             hdrs["MCP-Protocol-Version"] = self.protocol_version
+        if self.auth is not None and token is None:
+            # Only a token already in hand goes out. Otherwise the request is sent bare: the 401 that comes back carries
+            # the WWW-Authenticate challenge (resource metadata and scope), and the sign-in is made from that challenge.
+            try:
+                token = self.auth.peek_access_token()
+            except McpAuthError as exc:
+                # Callers catch McpError for every failure of this client, so a failed sign-in must arrive as one too.
+                raise McpSignInError(f"MCP sign-in failed: {exc}") from exc
+        if token is not None:
+            hdrs["Authorization"] = f"Bearer {token}"
+        if extra:
+            hdrs.update(extra)
         return hdrs
 
     def _notify(self, method: str, params: dict[str, Any] | None = None) -> None:
         payload: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
         if params is not None:
             payload["params"] = params
+        # A notification has no 401 retry, so a token that is expired or about to be is renewed here instead of going
+        # out missing. That is the one request that cannot be recovered after the fact.
+        token: str | None = None
+        if self.auth is not None:
+            try:
+                token = self.auth.renew_access_token()
+            except McpAuthError as exc:
+                raise McpSignInError(f"MCP sign-in failed: {exc}") from exc
         req = urllib.request.Request(  # noqa: S310 - scheme validated in __init__
             self.url,
             data=json.dumps(payload).encode("utf-8"),
-            headers=self._build_headers(),
+            headers=self._build_headers(token=token),
             method="POST",
         )
         try:
@@ -308,37 +397,78 @@ class McpHttpClient:
         except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError) as exc:
             raise McpError(f"MCP notification {method!r} failed: {exc}") from exc
 
+    def _post_once(self, method: str, req_id: int, payload: dict[str, Any], extra: dict[str, str]) -> Any:
+        """One POST. A 401 with an OAuth client signs in again and retries once; a second 401 is the server refusing us."""
+        # The token the sign-in just produced, if any: the retry sends it as is, since a token that is fresh but close to
+        # expiry would be refused by peek_access_token and the retry would go out with no token at all.
+        retry_token: str | None = None
+        for attempt in (1, 2):
+            req = urllib.request.Request(  # noqa: S310 - scheme validated in __init__
+                self.url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers=self._build_headers(extra, token=retry_token),
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310
+                    sid = resp.headers.get("Mcp-Session-Id")
+                    if sid:
+                        self.session_id = sid
+                    ctype = (resp.headers.get("Content-Type") or "").lower()
+                    if "text/event-stream" in ctype:
+                        return _read_sse_response(resp, req_id)
+                    raw = resp.read().decode("utf-8", errors="replace")
+                    try:
+                        return json.loads(raw)
+                    except json.JSONDecodeError as exc:
+                        raise McpError(f"Invalid JSON from MCP server on {method!r}: {exc}") from exc
+            except urllib.error.HTTPError as exc:
+                challenge = exc.headers.get("WWW-Authenticate")
+                # A 401 is recovered from its headers alone. The body is read only for the error message, or for a 403
+                # whose challenge does not name the scope: a slow or broken body must not stop the recovery.
+                if self.auth is not None and attempt == 1 and exc.code == 401:
+                    try:
+                        retry_token = self.auth.handle_unauthorized(challenge)
+                    except McpAuthError as auth_exc:
+                        raise McpSignInError(f"MCP sign-in failed on {method!r}: {auth_exc}") from auth_exc
+                    continue
+                body = _read_error_body(exc)
+                # 403 insufficient_scope is a token with too little scope: a sign-in asks for the scope the challenge
+                # names (step-up, RFC 6750 section 3.1).
+                scope_refused = exc.code == 403 and (
+                    "insufficient_scope" in (challenge or "") or "insufficient_scope" in body
+                )
+                if self.auth is not None and attempt == 1 and scope_refused:
+                    try:
+                        retry_token = self.auth.handle_unauthorized(challenge, insufficient_scope=True)
+                    except McpAuthError as auth_exc:
+                        raise McpSignInError(f"MCP sign-in failed on {method!r}: {auth_exc}") from auth_exc
+                    continue
+                raise McpError(f"MCP HTTP {exc.code} on {method!r}: {body}") from exc
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                raise McpError(f"MCP transport error on {method!r}: {exc}") from exc
+        raise McpError(f"MCP {method!r} still unauthorized after signing in again.")
+
     def _rpc(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         req_id = self._next_id
         self._next_id += 1
+        if self._stateless:
+            params = {
+                **(params or {}),
+                "_meta": {**self._request_meta(), **(_as_dict((params or {}).get("_meta")) or {})},
+            }
         payload: dict[str, Any] = {"jsonrpc": "2.0", "id": req_id, "method": method}
         if params is not None:
             payload["params"] = params
-        req = urllib.request.Request(  # noqa: S310 - scheme validated in __init__
-            self.url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers=self._build_headers(),
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # noqa: S310
-                sid = resp.headers.get("Mcp-Session-Id")
-                if sid:
-                    self.session_id = sid
-                ctype = (resp.headers.get("Content-Type") or "").lower()
-                if "text/event-stream" in ctype:
-                    envelope = _read_sse_response(resp, req_id)
-                else:
-                    raw = resp.read().decode("utf-8", errors="replace")
-                    try:
-                        envelope = json.loads(raw)
-                    except json.JSONDecodeError as exc:
-                        raise McpError(f"Invalid JSON from MCP server on {method!r}: {exc}") from exc
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")[:300]
-            raise McpError(f"MCP HTTP {exc.code} on {method!r}: {body}") from exc
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise McpError(f"MCP transport error on {method!r}: {exc}") from exc
+        # SEP-2243 (2026-07-28): routing headers mirror the body. `Mcp-Method` is on every request, and `Mcp-Name` on
+        # tools/call, whose body names the tool. Older protocols do not define them, so they are sent only when stateless.
+        extra: dict[str, str] = {}
+        if self._stateless:
+            extra["Mcp-Method"] = method
+            tool_name = (params or {}).get("name")
+            if method == "tools/call" and isinstance(tool_name, str):
+                extra["Mcp-Name"] = tool_name
+        envelope = self._post_once(method, req_id, payload, extra)
 
         env = _as_dict(envelope)
         if env is None:
@@ -347,18 +477,83 @@ class McpHttpClient:
             err = _as_dict(env["error"])
             msg = err.get("message") if err is not None else str(env["error"])
             code = err.get("code") if err is not None else None
-            raise McpError(f"MCP error ({code}) on {method!r}: {msg}")
+            data = err.get("data") if err is not None else None
+            raise McpRpcError(f"MCP error ({code}) on {method!r}: {msg}", code=code, data=data)
         result = _as_dict(env.get("result"))
         if result is None:
             raise McpError(f"MCP response on {method!r} missing object 'result'.")
         return result
 
+    def _request_meta(self) -> dict[str, Any]:
+        """The per-request `_meta` a 2026-07-28 client sends: its version, identity and capabilities."""
+        return {
+            META_PROTOCOL_VERSION: MCP_PROTOCOL_VERSION,
+            META_CLIENT_INFO: {"name": self.client_name, "version": self.client_version},
+            META_CLIENT_CAPABILITIES: {
+                "extensions": {TASKS_EXTENSION: {}},
+                "tasks": {"requests": {"tools": {"call": {}}}},
+            },
+        }
+
+    def _discover(self) -> tuple[list[str], dict[str, Any] | None]:
+        """Ask `server/discover` which versions the server speaks (2026-07-28 MUSTs it).
+
+        Returns the offered versions and the discover result when the server answered it, else `None`. A server
+        that does not know the method (-32601) or refuses 2026-07-28 (-32022, which lists what it does speak) is
+        not an error: the caller falls back to the `initialize` handshake. Any other failure falls back too, since
+        a server that refuses discover may still speak an older protocol.
+        """
+        self.protocol_version = MCP_PROTOCOL_VERSION
+        self._stateless = True
+        try:
+            res = self._rpc("server/discover", {})
+        except McpRpcError as exc:
+            self._stateless = False
+            self.protocol_version = None
+            if exc.code == JSONRPC_UNSUPPORTED_PROTOCOL_VERSION:
+                listed: Any = (_as_dict(exc.data) or {}).get("supported")
+                return _version_strings(listed), None
+            return [], None
+        except McpSignInError:
+            raise  # a failed sign-in is not a protocol answer: falling back would just sign in again
+        except McpError:
+            # Any other failure (an HTTP 400 that refuses the 2026 version header, a transport error) also falls back:
+            # a server that rejects discover may still speak an older protocol, and if it does not, the handshake fails.
+            self._stateless = False
+            self.protocol_version = None
+            return [], None
+        offered = _version_strings(res.get("supportedVersions"))
+        if MCP_PROTOCOL_VERSION not in offered:
+            # Discover answered, but with older versions only: fall back to the handshake without 2026 metadata or header.
+            self._stateless = False
+            self.protocol_version = None
+        return offered, res
+
     def initialize(self) -> dict[str, Any]:
-        """Negotiate MCP protocol version and capabilities, then send `notifications/initialized`."""
+        """Negotiate the protocol version, preferring 2026-07-28 and accepting an older server.
+
+        2026-07-28 has no handshake: `server/discover` says what the server speaks, and if that includes 2026-07-28
+        every request carries its version in `_meta`. Otherwise (an older server, or one without discover) the
+        client sends `initialize`, proposing the newest version it speaks that the server offered, else 2025-11-25,
+        and adopts the version the server answers with.
+        """
+        offered, discovered = self._discover()
+        if discovered is not None and MCP_PROTOCOL_VERSION in offered:
+            caps = _as_dict(discovered.get("capabilities"))
+            self.server_capabilities = dict(caps) if caps is not None else {}
+            meta = _as_dict(discovered.get("_meta")) or {}
+            info = _as_dict(meta.get(META_SERVER_INFO))
+            self.server_info = dict(info) if info is not None else {}
+            self._initialized = True
+            return discovered
+        proposal = next(
+            (v for v in SUPPORTED_PROTOCOL_VERSIONS if v in offered and v != MCP_PROTOCOL_VERSION),
+            LEGACY_PROTOCOL_VERSION,
+        )
         result = self._rpc(
             "initialize",
             {
-                "protocolVersion": MCP_PROTOCOL_VERSION,
+                "protocolVersion": proposal,
                 "capabilities": {
                     "extensions": {TASKS_EXTENSION: {}},
                     "tasks": {"requests": {"tools": {"call": {}}}},
@@ -367,7 +562,7 @@ class McpHttpClient:
             },
         )
         ver = result.get("protocolVersion")
-        self.protocol_version = str(ver) if isinstance(ver, str) and ver else MCP_PROTOCOL_VERSION
+        self.protocol_version = str(ver) if isinstance(ver, str) and ver else proposal
         caps = _as_dict(result.get("capabilities"))
         self.server_capabilities = dict(caps) if caps is not None else {}
         info = _as_dict(result.get("serverInfo"))
@@ -522,11 +717,17 @@ class McpHttpClient:
         task_ttl_ms: int = DEFAULT_TASK_TTL_MS,
         poll_until_done: bool = True,
         max_wait_s: float | None = None,
+        on_input_required: Callable[[list[dict[str, Any]]], dict[str, Any] | None] | None = None,
     ) -> dict[str, Any]:
         """Call a tool on the server, automatically using MCP Tasks when supported and requested.
 
         If `use_task` is `None` (default), task augmentation is enabled automatically when the server
         advertises task support and the tool's `execution.taskSupport` is `"optional"` or `"required"`.
+
+        When the server answers with input requests instead of a result, `on_input_required(requests)` may return
+        answers, which reissue the call once with `inputResponses`. Returning `None` (or no callback at all) cancels
+        the request: the result is an error marked `inputCancelled`, never a wait for a person. The caller decides
+        whether a tool may be reissued at all (only idempotent or read-only tools, since the server may have acted).
         """
         self.ensure_initialized()
         if use_task is None and self.supports_tasks and name not in self._tools_cache and not self._tools_listed:
@@ -543,6 +744,21 @@ class McpHttpClient:
             params["_meta"] = {TASKS_EXTENSION: {"ttl": int(task_ttl_ms)}}
 
         res = self._rpc("tools/call", params)
+        requests = input_requests_of(res)
+        if requests is not None:
+            answers = on_input_required(requests) if on_input_required is not None else None
+            if answers is None:
+                return input_cancelled_result(requests)
+            # The spec (2026-07-28 MRTR, client requirement 2) says the retry MUST echo the server's requestState
+            # exactly when the input-required result carries one, and MUST NOT include it otherwise.
+            retry_params: dict[str, Any] = {**params, "inputResponses": answers}
+            if "requestState" in res:
+                retry_params["requestState"] = res["requestState"]
+            res = self._rpc("tools/call", retry_params)
+            # One reissue only: a second request for input is cancelled, not answered again.
+            requests = input_requests_of(res)
+            if requests is not None:
+                return input_cancelled_result(requests)
         if _is_task_result(res):
             task = McpTask.from_wire(res)
             if not poll_until_done:
@@ -565,6 +781,13 @@ class _RegisteredTool:
     info: McpToolInfo
     handler: ToolHandler
     task_starter: TaskStarter | None = None
+
+
+def _version_strings(value: Any) -> list[str]:
+    """The protocol versions in a JSON list, ignoring anything that is not a string."""
+    if not isinstance(value, list):
+        return []
+    return [v for v in cast(list[Any], value) if isinstance(v, str)]
 
 
 def _format_result(result: dict[str, Any], *, protocol_version: str) -> dict[str, Any]:
@@ -812,6 +1035,23 @@ class McpServer:
 
             if method == "ping":
                 return JSONResponse(content=rpc_ok(req_id, _format_result({}, protocol_version=proto)))
+
+            if method == "server/discover":
+                # 2026-07-28's up-front version selection: the versions this server speaks, its capabilities and its
+                # identity in `_meta`. Any client can ask, whatever version it will speak afterwards.
+                return JSONResponse(
+                    content=rpc_ok(
+                        req_id,
+                        _format_result(
+                            {
+                                "supportedVersions": list(SUPPORTED_PROTOCOL_VERSIONS),
+                                "capabilities": self._capabilities(),
+                                "_meta": {META_SERVER_INFO: {"name": self.name, "version": self.version}},
+                            },
+                            protocol_version=MCP_PROTOCOL_VERSION,
+                        ),
+                    )
+                )
 
             if method == "tools/list":
                 return JSONResponse(

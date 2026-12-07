@@ -7,6 +7,71 @@ What each release adds or changes for an app that depends on strata-python, newe
 ### Added
 
 - `strata_python.arrange`: `arrange(kind, count, seed=0)` gives the points of a counting picture's dots in the unit square, for `kind` `line`, `array`, `circle` or `scattered` (`KINDS`). Deterministic from the seed, with a margin so a dot fits its picture. The points come in each kind's counting order: reading order for `line`, `array` and `scattered`, from the top clockwise for `circle`. A `scattered` layout that jams in every run raises `ValueError` rather than crowding. Counts 0 to 100.
+- `strata_python.recommend` is one decision engine for what to offer next. `decide(activities, preset=..., rules=...)` filters to the eligible set, scores with a fixed rule (acceptance times what doing it is worth, raised by the app's desirability), offers a single activity, a slate or a ranking, draws a small uniform slice from the shortlist and records every candidate and the exact chance of each offer; `adaptive=False` follows the app's fixed order with no profile. `recommend.store.DecisionLog` (the db extra) keeps the decisions, what happened after them and the nightly model snapshots; add `recommend_tables(Base.metadata)` to the app's models and a revision.
+
+## 0.5.6 (2026-12-07)
+
+### Added
+
+- `strata_python.groups` groups rows for breakdown tables: `aggregate(rows, by={...}, measures={...})` gives one dict per group (its key values, `count` and each measure summed, in first-seen order), and `Bands([1_000, 10_000])` names a number by its band (`bands.of(n)`, `bands.labels` in order, so a table can sort by size). Standard library only.
+
+## 0.5.5 (2026-12-06)
+
+### Added
+
+- `strata_python.github.GitHub` reads pull requests from the GitHub REST API (`pulls`, `pull`, `files`, `review_comments`, `reviews`, `issue_comments`) as typed records that keep the raw JSON, and posts one review with line comments (`post_review`, `COMMENT` by default, bound to the head SHA that was read). The token comes from the argument, `GITHUB_TOKEN` or `GH_TOKEN` and is sent only as a bearer header.
+- `strata_python.gitrepo.checkout(url, head_sha, base_sha, dest)` and `checkout_temp(...)` fetch an exact commit by SHA into a fresh directory (blobless partial clone), verify `HEAD`, and return a `Checkout` whose `base_sha` is the merge-base and whose `git()` runs read commands with prompts and the pager off, repository-supplied hooks and diff drivers disabled, a timeout and an output cap. An https token goes in through `GIT_CONFIG_*`, never in a URL or an argument list. `gitrepo.remove_tree(path)` deletes such a directory, including the read-only pack files that stop a plain `rmtree` on Windows.
+
+### Changed
+- `strata_python.http.Http` no longer carries `Authorization`, `Cookie` or `Proxy-Authorization` to another host on a redirect, and refuses a redirect from https to http. `GitHub(token, api_url=...)` refuses a plain-http API URL that is not loopback when it has a token. `Checkout.git()` and `checkout()` keep the caller's own `GIT_CONFIG_*` entries (the token header is appended), clear `GIT_COMMON_DIR` and `GIT_OBJECT_DIRECTORY`, hold at most `max_bytes` of output in memory (git is stopped past it), bound the timeout on Windows too, and stop external diff drivers and textconv filters named in a repository's attributes.
+
+
+## 0.5.4 (2026-12-06)
+
+### Added
+
+- `strata_python.mix` joins tracks into one seamless mix. `order_tracks(analyses)` orders them for mixing (close tempo with half and double time folded, a neighbouring Camelot key, a small energy step); `plan_mix(analyses, MixOptions())` plans every hand-over (on bar lines and beatmatched where the tracks can share a tempo within 6% and their bar grids keep step, with a bass swap; otherwise a plain crossfade where one track's sound ends and the next begins; loudness levelled to a target); `render(plan, paths, "mix.flac")` writes it with ffmpeg. `Analysis.from_json` reads what the strata-models `music-analysis` role returns. Standard library only.
+- `clients.models.music_analysis(path, app=...)` runs the strata-models `music-analysis` role; `MusicAnalysis.from_json(...).to_analysis()` gives the `mix.Analysis` to plan with (the shortcut returns the service's JSON: convert it with that, or `Analysis.from_json`, before planning).
+
+## 0.5.3 (2026-12-05)
+
+### Added
+
+- `OAuthClient(..., client_metadata_url=...)` uses an https URL that serves the client's metadata document (the CIMD draft) as its client ID, where the server supports it. Dynamic registration is the fallback.
+- `OAuthClient` follows the scope a server asks for: the `scope` in a `WWW-Authenticate` challenge is requested first, then the caller's `scope`, then the resource's `scopes_supported`. A 403 `insufficient_scope` triggers one sign-in for the challenged scope. A server that publishes no resource metadata is treated as its own authorization server (2025-03-26), with the default endpoints when it publishes no metadata either.
+- `OAuthClient` without a `client_id` registers the client with the authorization server (RFC 7591, as a public client) when it first signs in, and keeps the issued client ID beside the tokens, so a later process reuses it. Pass a `client_id` to skip registration, as before.
+- `OAuthClient(..., client_secret=...)` signs in a pre-registered confidential client. The secret is sent as HTTP Basic or in the form body, whichever the authorization server advertises (`token_endpoint_auth_methods_supported`, Basic when it is absent). Without a secret the client stays public, as before. 
+
+### Fixed
+
+- `OAuthClient` sends a refresh token only to the authorization server that issued it. Tokens saved by an earlier version have no issuer on file and are refreshed as before. Apps need no change.
+- A 401 retry uses the token the sign-in just produced, even when it expires within the 30-second skew, so the retry is no longer sent without a token. Apps need no change.
+- The `scope` in a `WWW-Authenticate` challenge is read when it is a bare token (`scope=write`) as well as a quoted string, and a parameter whose name only ends in `scope` is no longer taken for it. Apps need no change.
+- A notification (`notifications/initialized`) renews an expired stored token before it is sent, so it is no longer rejected for a token that expired during `initialize`. Apps need no change.
+
+## 0.5.2 (2026-12-04)
+
+### Added
+
+- `strata_python.mcp_auth` signs an MCP client in with OAuth 2.1 (the authorization code flow with PKCE S256 and RFC 8707 `resource`), for servers that need a sign-in. `OAuthClient(mcp_url, client_id=..., redirect_uri=..., redirect_handler=..., store=TokenStore(path))` discovers the protected resource (RFC 9728) and its authorization server (RFC 8414, OpenID fallback), refreshes an expired token, and checks `state` and `iss` on the redirect. The `redirect_handler` takes the authorization URL, sends the user through it and returns the URL the server redirected to. Tokens live in `TokenStore`, a JSON file written mode 600. Pass it as `McpHttpClient(url, auth=OAuthClient(...))`: the bearer goes on every request, and a 401 triggers one sign-in and retry. Apps that use no sign-in change nothing.
+
+## 0.5.1 (2026-12-04)
+
+### Fixed
+
+- `strata_python.tasks.queue.Worker.stop` no longer leaves a job running when it is stopped just as the job is claimed: a job that starts during a stop is stopped and released to `queued`. A handler that calls `check` during a shutdown is released too, without counting an attempt. Apps need no change.
+
+### Changed
+
+- `strata_python.mcp.McpHttpClient` sends the 2026-07-28 routing headers (SEP-2243) on stateless requests: `Mcp-Method` on every request and `Mcp-Name` on `tools/call`. A discover that lists only older versions no longer leaves 2026 metadata or the 2026 header on the fallback `initialize`. Apps need no change.
+- `strata_python.mcp.McpHttpClient` negotiates the protocol lenient-first: it asks `server/discover`, uses 2026-07-28 (no handshake, each request carries its version in `_meta`) when the server speaks it, and otherwise runs the `initialize` handshake proposing the newest version it shares with the server (2025-11-25 by default). A server that rejects discover, with -32601, -32022 or HTTP 400, falls back the same way. Apps need no change.
+
+### Added
+
+- `strata_python.mcp.McpServer` answers `server/discover` (2026-07-28's up-front version selection): its supported versions, capabilities and identity in `_meta`. Apps need no change.
+- `strata_python.mcp.McpRpcError` (a subclass of `McpError`) carries the JSON-RPC `code` and `data` of a server's error, so a caller can act on a specific refusal.
+- `strata_python.mcp.McpHttpClient.call_tool(..., on_input_required=...)`: a `tools/call` that the server answers with `resultType: 'input_required'` is no longer returned as if it were a result. Without a callback, or when it returns `None`, the request is cancelled and the call returns an error with `inputCancelled: true` whose text says the call may have done part of its work. A callback that returns answers reissues the call once with `inputResponses`; a second request for input is cancelled. Callers that handled raw input-required results should check `inputCancelled`; other callers need no change, since the parameter is optional. The retry echoes the server's `requestState` when it sends one, as the 2026-07-28 spec requires.
+- `strata_python.mcp.input_requests_of(result)` and `input_cancelled_result(requests)`: the parsed requests of an input-required result (keyed or list form) and the cancelled-result builder.
 
 ## 0.5.0 (2026-12-03)
 

@@ -1,0 +1,206 @@
+"""Choosing: eligibility first, then a fixed scoring rule, with a small uniform slice kept for measuring.
+
+The score is `accept x (fulfilment x (1 + desirability_weight x desirability) - cost_weight x cost)`: worthwhile
+engagement, raised by how much the app wants it, so something enjoyable and neutral still scores. Caution lives in the
+eligible set (`rules`), not in the weights.
+
+Every pick records its chance exactly: the rule is deterministic, and the slice draws uniformly from the shortlist, so
+a later model can be compared with what was done without guessing how likely it was. A slate is valued as a whole by a
+choice model with a "none" option (an item taken with chance `accept` when shown alone), not as the top items summed.
+"""
+
+from __future__ import annotations
+
+import itertools
+import json
+import math
+import random
+from collections.abc import Callable, Mapping, Sequence
+
+from strata_python.recommend.model import (
+    Activity,
+    Considered,
+    Decision,
+    Method,
+    Mode,
+    Offered,
+    Presentation,
+    Preset,
+)
+
+Rules = Mapping[str, Callable[[Activity], bool]]  # name -> whether the activity is allowed
+ENUMERATE_UP_TO = 2000  # slates tried one by one; more candidates than this builds the slate greedily
+EDGE = 1e-6
+
+
+def worth(a: Activity, preset: Preset) -> float:
+    """What doing it is worth, given it is taken up."""
+    wanted = preset.desirability_prior if a.desirability is None else a.desirability
+    return a.fulfilment * (1 + preset.desirability_weight * wanted) - preset.cost_weight * a.cost
+
+
+def utility(a: Activity, preset: Preset) -> float:
+    return a.accept * worth(a, preset)
+
+
+def _slate_value(slate: Sequence[Activity], preset: Preset) -> float:
+    pull = [p / (1 - p) for p in (min(a.accept, 1 - EDGE) for a in slate)]  # odds against "none"; a sure thing capped
+    return sum(w * worth(a, preset) for w, a in zip(pull, slate, strict=True)) / (1 + sum(pull))
+
+
+def _best_slate(ranked: Sequence[Activity], size: int, preset: Preset) -> list[Activity]:
+    if math.comb(len(ranked), size) <= ENUMERATE_UP_TO:
+        return list(max(itertools.combinations(ranked, size), key=lambda s: _slate_value(s, preset)))
+    chosen: list[Activity] = []
+    for _ in range(size):  # `ranked` order breaks ties, as max keeps the first
+        chosen.append(max((a for a in ranked if a not in chosen), key=lambda a: _slate_value([*chosen, a], preset)))
+    return chosen
+
+
+def decide(
+    activities: Sequence[Activity],
+    *,
+    preset: Preset,
+    id: str,
+    person: str,
+    surface: str,
+    at: float,
+    rules: Rules | None = None,
+    mode: Mode = "single",
+    size: int = 1,
+    presentation: Presentation = "assigned",
+    adaptive: bool = True,
+    snapshot: str | None = None,
+) -> Decision:
+    """What to offer. The same arguments give the same decision: the draws are seeded by the preset and `id`, so make
+    `id` name the request (a session and its step), and a retry decides alike.
+
+    `mode` is "single" (one activity), "slate" (`size` shown together to pick from, in a random order) or "rank" (all
+    the eligible, best first; `size` is ignored and no slice is drawn, so a list does not reshuffle under a reader).
+    `adaptive=False` takes the app's fixed order and uses no desirability or prediction at all: the fallback for when
+    personalisation is switched off, which still has to make a good session."""
+    if size < 1:
+        raise ValueError("size must be at least 1")
+    if len({a.id for a in activities}) != len(activities):
+        raise ValueError("activity ids must be unique")
+    set_aside = {
+        a.id: None if a.rest else next((name for name, allows in (rules or {}).items() if not allows(a)), None)
+        for a in activities
+    }
+    return _choose(
+        activities,
+        set_aside,
+        preset=preset,
+        id=id,
+        person=person,
+        surface=surface,
+        at=at,
+        mode=mode,
+        size=1 if mode == "single" else size,
+        presentation=presentation,
+        adaptive=adaptive,
+        snapshot=snapshot,
+    )
+
+
+def _choose(
+    activities: Sequence[Activity],
+    set_aside: Mapping[str, str | None],
+    *,
+    preset: Preset,
+    id: str,
+    person: str,
+    surface: str,
+    at: float,
+    mode: Mode,
+    size: int,
+    presentation: Presentation,
+    adaptive: bool,
+    snapshot: str | None,
+) -> Decision:
+    open_ = [a for a in activities if not a.rest and set_aside[a.id] is None]
+    scores = {a.id: utility(a, preset) for a in open_} if adaptive else {}
+    ranked = sorted(open_, key=lambda a: (-scores.get(a.id, 0.0), a.order, a.id))
+    rng = random.Random(f"{preset.version}\n{id}")  # noqa: S311 - reproducible on purpose, not secret
+    method: Method = "rule" if adaptive else "fixed-order"
+    n = len(ranked) if mode == "rank" else min(size, len(ranked))
+    chance = dict.fromkeys((a.id for a in ranked), 0.0)
+    if mode == "rank" or not adaptive:
+        picked = ranked[:n]
+        chance.update(dict.fromkeys((a.id for a in picked), 1.0))
+    elif n:
+        best = ranked[:1] if mode == "single" else _best_slate(ranked, n, preset)
+        short = ranked[: max(preset.shortlist, n)]
+        for a in best:
+            chance[a.id] += 1 - preset.slice_share
+        for a in short:
+            chance[a.id] += preset.slice_share * n / len(short)
+        if rng.random() < preset.slice_share:
+            method, picked = "uniform-slice", rng.sample(short, n)
+        else:
+            picked = list(best)
+        if mode == "slate":
+            rng.shuffle(picked)  # so a place on the screen says nothing about the score
+    else:
+        picked = []
+    return Decision(
+        id=id,
+        person=person,
+        surface=surface,
+        at=at,
+        mode=mode,
+        presentation=presentation,
+        method=method,
+        size=size,
+        preset=preset,
+        snapshot=snapshot,
+        candidates=tuple(
+            Considered(
+                id=a.id,
+                set_aside=set_aside[a.id],
+                score=scores.get(a.id),
+                accept=a.accept if adaptive else None,
+                fulfilment=a.fulfilment if adaptive else None,
+                desirability=a.desirability if adaptive else None,
+                cost=a.cost if adaptive else None,
+                order=a.order,
+                rest=a.rest,
+                # A copy all the way down, in the log's own shapes: the record keeps what was true when it was decided.
+                features=json.loads(json.dumps(dict(a.features))) if adaptive else {},
+            )
+            for a in activities
+        ),
+        offered=tuple(Offered(a.id, i, min(1.0, chance[a.id])) for i, a in enumerate(picked)),
+        rest=tuple(a.id for a in activities if a.rest),
+    )
+
+
+def replay(d: Decision) -> Decision:
+    """The decision made again from its own record. Equal to `d` unless the rule has changed since or the record has."""
+    activities = [
+        Activity(
+            id=c.id,
+            desirability=c.desirability,
+            accept=1.0 if c.accept is None else c.accept,
+            fulfilment=1.0 if c.fulfilment is None else c.fulfilment,
+            cost=0.0 if c.cost is None else c.cost,
+            order=c.order,
+            rest=c.rest,
+            features=c.features,
+        )
+        for c in d.candidates
+    ]
+    return _choose(
+        activities,
+        {c.id: c.set_aside for c in d.candidates},
+        preset=d.preset,
+        id=d.id,
+        person=d.person,
+        surface=d.surface,
+        at=d.at,
+        mode=d.mode,
+        size=d.size,
+        presentation=d.presentation,
+        adaptive=d.method != "fixed-order",
+        snapshot=d.snapshot,
+    )
