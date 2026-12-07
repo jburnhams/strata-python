@@ -18,7 +18,21 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import Column, Float, Index, Integer, MetaData, String, Table, Text, delete, insert, select
+from sqlalchemy import (
+    Column,
+    ColumnElement,
+    Float,
+    Index,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    Text,
+    delete,
+    insert,
+    select,
+    update,
+)
 from sqlalchemy.engine import Connection, Engine, Row
 from sqlalchemy.exc import IntegrityError
 
@@ -143,7 +157,8 @@ class DecisionLog:
         t = self.t.events
         try:
             with self.engine.begin() as c:
-                if not self._known(c, decision):
+                # Held until the event is in, so `forget` cannot delete the decision under it and leave the event.
+                if not self._hold(c, self.t.decisions.c.id == decision):
                     raise KeyError(f"no decision {decision}")
                 c.execute(
                     insert(t).values(
@@ -164,8 +179,11 @@ class DecisionLog:
             if _event(old) != row:
                 raise Conflict(f"event {key} is already recorded with different contents", key) from None
 
-    def _known(self, c: Connection, decision: str) -> bool:
-        return c.execute(select(self.t.decisions.c.id).where(self.t.decisions.c.id == decision)).first() is not None
+    def _hold(self, c: Connection, where: ColumnElement[bool]) -> int:
+        """Lock the matching decisions until this transaction ends, and say how many. An UPDATE that changes nothing:
+        a row lock on Postgres, and the write lock on SQLite, which has no SELECT FOR UPDATE."""
+        t = self.t.decisions
+        return c.execute(update(t).where(where).values(id=t.c.id)).rowcount
 
     def events(self, decision: str | None = None, since: float = 0.0) -> list[Event]:
         t = self.t.events
@@ -180,8 +198,12 @@ class DecisionLog:
         rebuild: they may hold what was learnt from them."""
         d, e = self.t.decisions, self.t.events
         with self.engine.begin() as c:
-            c.execute(delete(e).where(e.c.decision.in_(select(d.c.id).where(d.c.person == person))))
-            return c.execute(delete(d).where(d.c.person == person)).rowcount
+            self._hold(c, d.c.person == person)  # waits for events being written, which the next delete then sees
+            ids = list(c.execute(select(d.c.id).where(d.c.person == person)).scalars())
+            for i in range(0, len(ids), 500):
+                c.execute(delete(e).where(e.c.decision.in_(ids[i : i + 500])))
+                c.execute(delete(d).where(d.c.id.in_(ids[i : i + 500])))
+            return len(ids)
 
     def save_snapshot(self, version: str, data: Mapping[str, Any], *, at: float) -> None:
         """One night's models and plans, as one version. A version is written once (`IntegrityError` on a second)."""

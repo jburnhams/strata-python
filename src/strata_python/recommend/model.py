@@ -30,7 +30,7 @@ class Activity:
     order: float = 0.0  # its place in the fixed order used when adaptive choice is off; lower first
     rest: bool = False  # stopping or pausing: never filtered out or scored, always offered beside the pick
     # Request-time facts worth keeping with the decision (a later model is fitted on them). Never anything learnt
-    # only after the choice, and nothing the app would not want stored.
+    # only after the choice, and nothing the app would not want stored. JSON values only, as the log keeps them.
     features: Mapping[str, Any] = field(default_factory=dict[str, Any])
 
     def __post_init__(self) -> None:
@@ -40,6 +40,10 @@ class Activity:
             _unit("desirability", self.desirability)
         if not (math.isfinite(self.cost) and math.isfinite(self.order)):
             raise ValueError("cost and order must be finite")
+        try:  # here, where the app made it, not when the log fails to write it
+            json.dumps(dict(self.features), allow_nan=False, sort_keys=True)
+        except (TypeError, ValueError) as e:
+            raise ValueError(f"features must be JSON values: {e}") from None
 
 
 @dataclass(frozen=True)

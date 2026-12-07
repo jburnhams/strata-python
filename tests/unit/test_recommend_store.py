@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import os
+import threading
 from collections.abc import Iterator
 
 import pytest
-from sqlalchemy import MetaData
+from sqlalchemy import MetaData, event
 from sqlalchemy.exc import IntegrityError
 
 import strata_python.db as db
@@ -82,6 +83,44 @@ def test_forgetting_a_person_removes_their_decisions_and_events(log: DecisionLog
     assert log.forget("p1") == 1
     assert [d.id for d in log.decisions()] == ["t:0"]
     assert [e.decision for e in log.events()] == ["t:0"]
+
+
+@pytest.mark.parametrize("first", ["observe", "forget"])
+def test_forgetting_while_an_event_arrives_leaves_nothing_behind(log: DecisionLog, first: str) -> None:
+    log.record(made("s:0"))
+    held, release = threading.Event(), threading.Event()
+    problems: list[BaseException] = []
+
+    def pause(conn: object, cursor: object, statement: str, *rest: object) -> None:
+        # The first writer stops just after taking its lock, with the other one started behind it.
+        if threading.current_thread().name == first and statement.startswith("UPDATE"):
+            held.set()
+            assert release.wait(10)
+
+    def observe() -> None:
+        try:
+            log.observe("s:0", "seen", at=11.0)
+        except KeyError as e:
+            problems.append(e)
+
+    event.listen(log.engine, "after_cursor_execute", pause)
+    work = {"observe": observe, "forget": lambda: log.forget("p1")}
+    second = "forget" if first == "observe" else "observe"
+    a, b = (threading.Thread(target=work[n], name=n) for n in (first, second))
+    try:
+        a.start()
+        assert held.wait(10)
+        b.start()
+        b.join(0.5)
+        assert b.is_alive()  # it waits for the first
+    finally:
+        release.set()
+        a.join(20)
+        b.join(20)
+        event.remove(log.engine, "after_cursor_execute", pause)
+    assert log.events() == []
+    assert log.decisions() == []
+    assert len(problems) == (1 if first == "forget" else 0)  # an event for a forgotten decision is refused
 
 
 def test_the_latest_snapshot_is_read_and_a_version_is_written_once(log: DecisionLog) -> None:

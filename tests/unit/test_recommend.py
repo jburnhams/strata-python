@@ -142,6 +142,25 @@ def test_a_decision_is_made_again_from_its_record(mode: str, adaptive: bool) -> 
     assert json.loads(d.to_json())["snapshot"] == "2026-01-01"
 
 
+def test_the_record_keeps_the_features_as_they_were_when_it_decided() -> None:
+    recent = ["a"]
+    d = offer([Activity("x", features={"recent": recent, "pair": (1, 2)})])
+    recent.append("b")
+    assert d.candidates[0].features == {"recent": ["a"], "pair": [1, 2]}
+    assert replay(Decision.from_json(d.to_json())) == d
+
+
+@pytest.mark.parametrize("value", [object(), float("nan"), {1, 2}])
+def test_a_feature_the_log_could_not_keep_is_refused(value: Any) -> None:
+    with pytest.raises(ValueError, match="features must be JSON"):
+        Activity("x", features={"v": value})
+
+
+def test_in_a_slate_a_slim_chance_still_beats_none_at_all() -> None:
+    acts = [Activity("never", accept=0.0, desirability=1.0), Activity("possible", accept=1e-7, desirability=0.0)]
+    assert [o.activity for o in offer(acts, mode="slate", size=1).offered] == ["possible"]
+
+
 @pytest.mark.parametrize(
     "bad",
     [

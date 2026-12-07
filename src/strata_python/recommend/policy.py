@@ -12,6 +12,7 @@ choice model with a "none" option (an item taken with chance `accept` when shown
 from __future__ import annotations
 
 import itertools
+import json
 import math
 import random
 from collections.abc import Callable, Mapping, Sequence
@@ -43,7 +44,7 @@ def utility(a: Activity, preset: Preset) -> float:
 
 
 def _slate_value(slate: Sequence[Activity], preset: Preset) -> float:
-    pull = [p / (1 - p) for p in (min(max(a.accept, EDGE), 1 - EDGE) for a in slate)]  # odds against "none"
+    pull = [p / (1 - p) for p in (min(a.accept, 1 - EDGE) for a in slate)]  # odds against "none"; a sure thing capped
     return sum(w * worth(a, preset) for w, a in zip(pull, slate, strict=True)) / (1 + sum(pull))
 
 
@@ -164,7 +165,8 @@ def _choose(
                 cost=a.cost if adaptive else None,
                 order=a.order,
                 rest=a.rest,
-                features=dict(a.features) if adaptive else {},
+                # A copy all the way down, in the log's own shapes: the record keeps what was true when it was decided.
+                features=json.loads(json.dumps(dict(a.features))) if adaptive else {},
             )
             for a in activities
         ),
