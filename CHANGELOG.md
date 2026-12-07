@@ -6,6 +6,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `clients.models.ChatToolCall.thought_signature` keeps the signature Gemini 3 returns with a tool call. Send it back with the call when you replay it in the next turn's messages, or Gemini answers 400.
 - `strata_python.github.GitHub` reads pull requests from the GitHub REST API (`pulls`, `pull`, `files`, `review_comments`, `reviews`, `issue_comments`) as typed records that keep the raw JSON, and posts one review with line comments (`post_review`, `COMMENT` by default, bound to the head SHA that was read). The token comes from the argument, `GITHUB_TOKEN` or `GH_TOKEN` and is sent only as a bearer header.
 - `strata_python.gitrepo.checkout(url, head_sha, base_sha, dest)` and `checkout_temp(...)` fetch an exact commit by SHA into a fresh directory (blobless partial clone), verify `HEAD`, and return a `Checkout` whose `base_sha` is the merge-base and whose `git()` runs read commands with prompts and the pager off, repository-supplied hooks and diff drivers disabled, a timeout and an output cap. An https token goes in through `GIT_CONFIG_*`, never in a URL or an argument list. `gitrepo.remove_tree(path)` deletes such a directory, including the read-only pack files that stop a plain `rmtree` on Windows.
 

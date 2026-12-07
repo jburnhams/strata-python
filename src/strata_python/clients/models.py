@@ -1256,6 +1256,9 @@ class ChatToolCall:
     id: str
     name: str
     arguments: Json = field(default_factory=lambda: {})
+    # Gemini 3 returns an opaque signature with each call and refuses (400) the next turn unless the call is sent back with it,
+    # so a caller replaying the call in its history must keep this field (the strata-models service passes it through).
+    thought_signature: str | None = None
 
     @classmethod
     def from_json(cls, d: Json, *, index: int = 0) -> ChatToolCall:
@@ -1274,7 +1277,8 @@ class ChatToolCall:
             args = dict(cast("Json", raw_args))
         else:
             args = {}
-        return cls(str(d.get("id") or f"call_{index}"), name, args)
+        sig = d.get("thought_signature")
+        return cls(str(d.get("id") or f"call_{index}"), name, args, str(sig) if sig else None)
 
 
 @dataclass(frozen=True)

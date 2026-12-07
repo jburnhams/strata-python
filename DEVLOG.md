@@ -2,6 +2,11 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-07
+
+**`ChatToolCall` keeps Gemini's thought signature.** Found when a Gemini review failed its second turn (400, "missing a thought_signature"): the strata-models service returns the signature with each call, but the typed answer dropped it, so apps could not replay the call.
+- `src/strata_python/clients/models.py` (`ChatToolCall.thought_signature`, read in `from_json`); test in `tests/unit/test_clients_models.py`; `CHANGELOG.md`.
+
 ## 2026-12-06
 
 **CodeRabbit review of the GitHub client and checkout fixed**
