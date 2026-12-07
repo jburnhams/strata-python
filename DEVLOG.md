@@ -6,6 +6,18 @@ Why each change was made and which files it touched, newest day first. For what 
 
 **`ChatToolCall` keeps Gemini's thought signature.** Found when a Gemini review failed its second turn (400, "missing a thought_signature"): the strata-models service returns the signature with each call, but the typed answer dropped it, so apps could not replay the call.
 - `src/strata_python/clients/models.py` (`ChatToolCall.thought_signature`, read in `from_json`); test in `tests/unit/test_clients_models.py`; `CHANGELOG.md`.
+**`strata_python.recommend`: the central recommender engine, first version.** Asked for: build the engine the recommender research designed, as a library here rather than an app; Flashtap is to be its first user. Simulation (Flashtap's `docs/choosers.md`) found the proposed learned willingness model no better than Flashtap's current picker, so this is the simplest rung: a fixed rule and a complete decision log, which every later model needs to be judged by.
+- `src/strata_python/recommend/` **new**: `model.py` (activity, preset, decision), `policy.py` (eligibility, the scoring rule, the uniform slice with exact propensities, slates valued by a choice model with a "none" option, the fixed-order fallback, replay), `store.py` (decisions, events, snapshots; forget a person).
+- `tests/unit/test_recommend.py`, `tests/unit/test_recommend_store.py` **new**: the rule and chances (checked against 4,000 draws), slates, fallback, replay, and the store on SQLite and Postgres.
+- Review (CodeRabbit on #150): features must be JSON values and are copied all the way down into the record; a slate no longer lifts an acceptance of 0 to the cap's floor; `observe` and `forget` lock the decision rows, so an event arriving while a person is forgotten cannot be left behind (tested in both orders on SQLite and Postgres).
+- Left for later, on purpose: no learned models, exploration by sampling, off-policy estimates or planning beyond the next activity.
+- `CHANGELOG.md` (Added), `README.md`, `AGENTS.md` (layout).
+
+**`strata_python.groups`: grouping rows for the cloud-spend breakdowns (strata-models).** Asked for: grouping views over a custom period (by app, request size, model) on the Cloud APIs page, with the generic parts in strata-python and strata-react. Every app's breakdown would otherwise hand-write the same loop and the same size bands.
+- `src/strata_python/groups.py` **new**: `Bands` (edges to labels, the labels in order) and `aggregate` (keys, `count`, summed measures, first-seen order).
+- `tests/unit/test_groups.py` **new**: band edges and labels, own labels, several keys, no keys, empty input.
+- Review (CodeRabbit on #148): `aggregate` refuses `count` as a key or measure and a name used as both (a measure named `count` made the count wrong; a key named `count` lost its value); fractional band edges are labelled "under" the upper edge (`1.5 to under 2.5`) instead of "1.5 to 1.5".
+- `CHANGELOG.md` (Added), `README.md` (module table).
 
 ## 2026-12-06
 
@@ -118,6 +130,12 @@ Jonathan: Keel's MCP client should follow the design's elicitation rule (agent-d
 - `.github/workflows/ci.yml`: **new** `mcp-conformance` job (Node 22, the pinned suite).
 
 ## 2026-12-03
+
+**`arrange`: where the dots of a counting picture go (branch `claude/project-thread-9bqduy`)**
+The owner asked for the gaps between Flashtap and the proposed exercises in learning-research to be closed with shared components. The dot pictures for counting (the arrangement dimension in learning-research's early-number plan, P2) need the same positions every time a round repeats, so the layout is computed on the server from a seed, like the rest of a round, and the browser only draws the points. Only Flashtap uses it so far; it sits here because the rule is the same for any app that draws counted dots, and it is pure Python with no new dependency.
+- `src/strata_python/arrange.py` (**new**): `arrange`, `KINDS`, `MAX_COUNT`, `MARGIN`. Array columns are the square root rounded up, so a row is short only at the end; the circle starts at the top and goes clockwise; scattered uses a gap of `0.7 / (sqrt(n) + 1)`, and a run that jams is started again from the seed's next draws (50 runs at most) before it raises.
+- `tests/unit/test_arrange.py` (**new**): every kind for counts 0 to 20 stays inside the margin, rows and spacing as a child would see them, the same seed repeats and another differs, reading order, and a count-100 seed whose first run jams, and the refusals (every run jammed, a bad count, an unknown kind).
+- `CHANGELOG.md`, `README.md`.
 
 **`clients.models.role_models`: the models a role can be asked for (branch `claude/project-thread-t3xqoh`)**
 Jonathan: strata-voice's writer should offer a choice of model, and strata-models should list them (strata-models `GET /api/roles/{role}/models`, same day). Any app with a model picker needs the same call.
