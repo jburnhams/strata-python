@@ -11,6 +11,7 @@ Why each change was made and which files it touched, newest day first. For what 
 - Colour work names the matrix on both sides of every RGB step (`scale=in_color_matrix=bt709` ... `out_color_matrix=bt709`), because the default into YUV is 601 and a round trip through a grade would otherwise shift colours; the identity-look test checks it.
 - Left for later, on purpose: no estimator (strata-models), no 1D LUTs or other domains, no per-frame grading. The grade runs in 8-bit RGB (`gbrp`), which is enough for an H.264 8-bit output.
 - CI correction (PR #157): the first push failed on the runner's ffmpeg, whose output stream carried the matrix and range but not the primaries and curve, though the same flags tagged all four locally. The BT.709 tags are now also passed to x264 (`-x264-params colorprim=...:transfer=...:colormatrix=...:range=tv`), so they are in the H.264 stream whatever the build does with the codec-context flags.
+- Second CI correction (Windows leg): a drive letter's colon in the `.cube` path split the `lut3d` option. The path is now single-quoted for the filtergraph with the colon escaped for the option parser (the `subtitles='C\:/...'` form); a path with a single quote is refused when the `Look` is made.
 - `README.md`, `AGENTS.md`, `CHANGELOG.md`.
 
 **`recommend`: a temperature for single picks.** Replaying a first user's logged decisions through the fixed rule showed what a switch would change: its picker draws by softmax for variety, and the rule always took the best.

@@ -82,6 +82,10 @@ class Look:
             raise ValueError(f"a look's strength is 0 to 1, not {self.strength}")
         if self.interp not in ("nearest", "trilinear", "tetrahedral", "pyramid", "prism"):
             raise ValueError(f"unknown interpolation {self.interp!r}")
+        if "'" in self.path:
+            raise ValueError(
+                f"{self.path}: a look's path cannot hold a single quote (a filtergraph cannot carry it safely)"
+            )
         if self.kind == "lut3d" and os.path.splitext(self.path)[1].lower() == ".cube":
             read_cube_size(self.path)  # a clear error here rather than ffmpeg's
 
@@ -156,11 +160,11 @@ def fix_filters(grade: Grade | None) -> list[str]:
 
 
 def _escape(path: str) -> str:
-    """A path as a filter option value: forward slashes, and the characters a filtergraph reads escaped."""
+    """A path as a filter option value: forward slashes, in single quotes (which a filtergraph reads literally), with the
+    option parser's own colon escaped. Windows needs both: a drive letter's colon is an option separator."""
     p = os.path.abspath(path).replace("\\", "/")
-    for ch in ("\\", ":", "'", ",", ";", "[", "]", " "):
-        p = p.replace(ch, "\\" + ch)
-    return p
+    p = p.replace(":", "\\:")
+    return f"'{p}'"
 
 
 def look_graph(look: Look, source: str, extra_input: int | None, target: str) -> list[str]:

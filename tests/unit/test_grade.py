@@ -95,13 +95,18 @@ def test_look_checks_and_picks_its_filter(tmp_path):
     for kw in ({"strength": 1.5}, {"strength": -0.1}, {"interp": "cubic"}):
         with pytest.raises(ValueError, match=r"strength|interpolation"):
             grade.Look(str(cube), **kw)  # pyright: ignore[reportArgumentType]
+    with pytest.raises(ValueError, match="single quote"):
+        grade.Look(str(tmp_path / "it's.cube"))
     with pytest.raises(ValueError, match="a look is a"):
         grade.Look("look.txt")
     full = grade.look_graph(grade.Look(str(cube)), "vj", None, "v")
     assert len(full) == 1
     assert full[0].startswith("[vj]scale=in_color_matrix=bt709")
     assert full[0].endswith("[v]")
-    assert "a\\ b.cube" in full[0]  # the space is escaped
+    assert "file='" in full[0]  # quoted, so a space or a comma in the path is literal
+    assert grade._escape("C:\\x\\a b.cube").endswith(
+        "\\:/x/a b.cube'"
+    )  # a drive's colon is escaped for the option parser
     assert "interp=tetrahedral" in full[0]
     half = grade.look_graph(grade.Look(str(cube), strength=0.5), "vj", None, "v")
     assert half[0] == "[vj]split[vj_a][vj_b]"
