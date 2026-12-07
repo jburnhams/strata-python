@@ -4,6 +4,8 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-07
 
+**`ChatToolCall` keeps Gemini's thought signature.** Found when a Gemini review failed its second turn (400, "missing a thought_signature"): the strata-models service returns the signature with each call, but the typed answer dropped it, so apps could not replay the call.
+- `src/strata_python/clients/models.py` (`ChatToolCall.thought_signature`, read in `from_json`); test in `tests/unit/test_clients_models.py`; `CHANGELOG.md`.
 **`strata_python.recommend`: the central recommender engine, first version.** Asked for: build the engine the recommender research designed, as a library here rather than an app; Flashtap is to be its first user. Simulation (Flashtap's `docs/choosers.md`) found the proposed learned willingness model no better than Flashtap's current picker, so this is the simplest rung: a fixed rule and a complete decision log, which every later model needs to be judged by.
 - `src/strata_python/recommend/` **new**: `model.py` (activity, preset, decision), `policy.py` (eligibility, the scoring rule, the uniform slice with exact propensities, slates valued by a choice model with a "none" option, the fixed-order fallback, replay), `store.py` (decisions, events, snapshots; forget a person).
 - `tests/unit/test_recommend.py`, `tests/unit/test_recommend_store.py` **new**: the rule and chances (checked against 4,000 draws), slates, fallback, replay, and the store on SQLite and Postgres.

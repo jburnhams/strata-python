@@ -564,3 +564,10 @@ def test_a_hand_made_music_analysis_converts_without_its_raw_json():
     assert m.raw == {}
     a = m.to_analysis()
     assert (a.bpm, a.energy, a.key) == (120.0, 0.0, None)  # the energy it holds, not a default from re-reading JSON
+
+
+def test_chat_tool_call_keeps_the_gemini_thought_signature():
+    # Gemini 3 400s the next turn when a replayed call lacks the signature it returned, so the typed answer must carry it.
+    call = sm.ChatToolCall.from_json({"id": "c1", "name": "crop", "arguments": {}, "thought_signature": "sig=="})
+    assert call.thought_signature == "sig=="
+    assert sm.ChatToolCall.from_json({"id": "c2", "name": "crop"}).thought_signature is None
