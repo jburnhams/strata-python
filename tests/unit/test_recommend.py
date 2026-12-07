@@ -65,6 +65,24 @@ def test_the_uniform_slice_draws_from_the_shortlist_with_the_chances_it_records(
     assert {k: v / n for k, v in seen.items()} == pytest.approx(chances, abs=0.025)
 
 
+def test_a_temperature_varies_a_single_pick_and_records_the_chances_it_drew_with() -> None:
+    acts = [Activity(x, desirability=v) for x, v in (("a", 0.9), ("b", 0.8), ("c", 0.5))]
+    preset = Preset("v", temperature=0.1, slice_share=0.2, shortlist=2)
+    seen: Counter[str] = Counter()
+    chances: dict[str, float] = {}
+    n = 4000
+    for i in range(n):
+        d = offer(acts, id=f"s:{i}", preset=preset)
+        seen[d.offered[0].activity] += 1
+        chances[d.offered[0].activity] = d.offered[0].propensity
+        assert replay(Decision.from_json(d.to_json())) == d
+    # softmax of the scores 1.9, 1.8, 1.5 at 0.1 is 0.7214, 0.2654, 0.0132
+    assert chances == pytest.approx({"a": 0.6771, "b": 0.3123, "c": 0.0106}, abs=1e-3)
+    assert sum(chances.values()) == pytest.approx(1.0)
+    assert {k: v / n for k, v in seen.items()} == pytest.approx(chances, abs=0.025)
+    assert len(offer(acts, preset=preset, mode="rank").offered) == 3  # a ranking stays in score order
+
+
 def test_a_slate_is_valued_as_a_whole_with_a_none_option() -> None:
     # The two most worth doing are rarely taken; the best pair to show holds one that is likely to be.
     acts = [
@@ -170,9 +188,11 @@ def test_in_a_slate_a_slim_chance_still_beats_none_at_all() -> None:
         lambda: Activity("a", cost=float("inf")),
         lambda: Preset("v", slice_share=2),
         lambda: Preset("v", shortlist=0),
+        lambda: Preset("v", temperature=-1),
         lambda: Preset("v", desirability_weight=-1),
         lambda: offer([Activity("a"), Activity("a")]),
         lambda: offer([Activity("a")], size=0),
+        lambda: offer([Activity("a", desirability=1, cost=-1)], preset=Preset("v", 1e308, 1e308, temperature=0.1)),
     ],
 )
 def test_values_off_their_scale_are_refused(bad: Any) -> None:
