@@ -330,6 +330,9 @@ def render(
             "-c:v", "libx264", "-preset", output.preset, "-crf", str(output.crf),
             "-g", keyint, "-keyint_min", keyint, "-sc_threshold", "0", "-threads", str(_X264_THREADS),
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
+            # Written into the H.264 itself as well: some ffmpeg builds leave primaries and curve out of the stream's
+            # VUI when only the codec context says them (a CI runner's did, 2026-12-07).
+            "-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709:range=tv",
             "-c:a", "aac", "-b:a", output.audio_bitrate, "-ar", str(output.audio_rate),
             "-map_metadata", "-1", "-map_chapters", "-1",
             "-fflags", "+bitexact", "-flags:v", "+bitexact", "-flags:a", "+bitexact",
