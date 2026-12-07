@@ -41,9 +41,10 @@ from fractions import Fraction
 from typing import IO, Any
 
 from strata_python import derive, files, media, mediatime
+from strata_python import grade as colour  # not `grade`: `Cut.grade` is a field of that name
 
 #: The version of the recipe: raise it when the output changes for the same arguments.
-RECIPE = 1
+RECIPE = 2  # 2: SD sources converted to Rec.709 and the output tagged; optional per-cut grade and output look
 
 # x264's output depends on its thread count, so it is fixed: the same file on a 4-core laptop and a 32-core server.
 _X264_THREADS = 4
@@ -72,6 +73,8 @@ class Cut:
     gain_db: float = 0.0
     interlace: derive.Interlace | None = None
     audio_stems: tuple[AudioStem, ...] = ()
+    #: The cut's colour fix (a shot's levels, white balance, saturation); None leaves it as converted. See `grade`.
+    grade: colour.Grade | None = None
 
 
 @dataclass(frozen=True)
@@ -86,6 +89,8 @@ class Output:
     audio_bitrate: str = "192k"
     #: A keyframe every this many seconds, so the file seeks well in a browser.
     gop: Fraction = Fraction(2)
+    #: A creative LUT for the whole edit, after its cuts are joined; None for none. See `colour.Look`.
+    look: colour.Look | None = None
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -96,6 +101,7 @@ class Output:
             "audio_rate": self.audio_rate,
             "audio_bitrate": self.audio_bitrate,
             "gop": mediatime.text(self.gop),
+            "look": None if self.look is None else self.look.to_json(),
         }
 
 
@@ -229,6 +235,9 @@ def render(
             f"trim=end_frame={frames_out}",
             # Display shape first (square pixels), then fitted into the output's box, letterboxed if it differs.
             "scale=w=trunc(ih*dar/2)*2:h=ih,setsar=1",
+            # One colourspace for every cut: SD tape (601) to Rec.709, then the cut's own fix in it.
+            *colour.to_709(colour.source_colour(derive._video(info))),  # pyright: ignore[reportPrivateUsage]
+            *colour.fix_filters(c.grade),
             f"scale=w={width}:h={height}:force_original_aspect_ratio=decrease:force_divisible_by=2",
             f"pad=w={width}:h={height}:x=(ow-iw)/2:y=(oh-ih)/2,setsar=1",
             "format=yuv420p",
@@ -293,13 +302,24 @@ def render(
             "interlace": fi,
             "at": mediatime.text(at),
         }
+        if c.grade is not None and not c.grade.is_identity:
+            cut_desc["grade"] = c.grade.to_json()
         if c.audio_stems:
             cut_desc["audio_stems"] = [s.to_json() for s in c.audio_stems]
         described.append(cut_desc)
         at += Fraction(frames_out) / rate.fps
         sample = end_sample
         total_frames += frames_out
-    graph.append(f"{''.join(labels)}concat=n={len(cuts)}:v=1:a=1[v][a]")
+    look = output.look
+    joined = "vj" if look is not None else "v"
+    graph.append(f"{''.join(labels)}concat=n={len(cuts)}:v=1:a=1[{joined}][a]")
+    if look is not None:
+        clut = None
+        if look.kind == "haldclut":
+            clut = inp
+            inp += 1
+            args += ["-i", look.path]
+        graph += colour.look_graph(look, "vj", clut, "v")
 
     keyint = str(max(1, round(rate.fps * output.gop)))
     with files.atomic_path(out) as tmp:
@@ -309,6 +329,7 @@ def render(
             "-map", "[v]", "-map", "[a]",
             "-c:v", "libx264", "-preset", output.preset, "-crf", str(output.crf),
             "-g", keyint, "-keyint_min", keyint, "-sc_threshold", "0", "-threads", str(_X264_THREADS),
+            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
             "-c:a", "aac", "-b:a", output.audio_bitrate, "-ar", str(output.audio_rate),
             "-map_metadata", "-1", "-map_chapters", "-1",
             "-fflags", "+bitexact", "-flags:v", "+bitexact", "-flags:a", "+bitexact",

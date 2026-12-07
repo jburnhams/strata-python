@@ -4,6 +4,14 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-07
 
+**`grade`: colour for `render`, and the colourspace fixed.** Asked for (reels colour thread): neutralise each shot, then one look chosen for the whole output, with a preview to check it. This is the strata-python half of step 1: the fix and the look as ffmpeg filters, so reels can try a LUT on a real render.
+- `src/strata_python/grade.py` **new**: `Grade` (levels, white balance gains, saturation), `Look` (`.cube` or Hald PNG, with a strength), `source_colour`/`to_709`, `.cube` read and write.
+- `src/strata_python/render.py`: `Cut.grade`, `Output.look`, the 601 to 709 step per cut, output tagged BT.709, `RECIPE` 2, the look after `concat` (a Hald picture as one more input).
+- `tests/unit/test_grade.py` **new**: pure checks, and flat colour patches through the real ffmpeg (HD unchanged and tagged, SD converted, grey unchanged, a grade, an identity look changing nothing, a swap look and its half strength, a Hald picture, one look over two cuts). The Hald test caught a real fault: ffmpeg 6.1's `haldclut` swaps red and blue on planar GBR (`gbrp`), so that branch converts to packed `rgb24`; `lut3d` and the colour filters are fine on `gbrp` (checked).
+- Colour work names the matrix on both sides of every RGB step (`scale=in_color_matrix=bt709` ... `out_color_matrix=bt709`), because the default into YUV is 601 and a round trip through a grade would otherwise shift colours; the identity-look test checks it.
+- Left for later, on purpose: no estimator (strata-models), no 1D LUTs or other domains, no per-frame grading. The grade runs in 8-bit RGB (`gbrp`), which is enough for an H.264 8-bit output.
+- `README.md`, `AGENTS.md`, `CHANGELOG.md`.
+
 **`recommend`: a temperature for single picks.** Replaying a first user's logged decisions through the fixed rule showed what a switch would change: its picker draws by softmax for variety, and the rule always took the best.
 - `src/strata_python/recommend/model.py`, `policy.py`: `Preset.temperature`; exact propensities with the slice; `tests/unit/test_recommend.py`.
 - Review (CodeRabbit on #151): weights or costs large enough to make a score infinite are refused with that reason.
