@@ -1,0 +1,161 @@
+"""The decision engine's choosing: eligibility, the fixed rule, the uniform slice and its chances, slates, the fixed
+order, and a decision made again from its record."""
+
+from __future__ import annotations
+
+import json
+from collections import Counter
+from typing import Any
+
+import pytest
+
+from strata_python.recommend import Activity, Decision, Preset, decide, replay, utility, worth
+
+PLAIN = Preset("test@1", slice_share=0.0)
+
+
+def offer(activities: list[Activity], id: str = "s:0", preset: Preset = PLAIN, **kw: Any) -> Decision:
+    return decide(activities, preset=preset, id=id, person="p1", surface="play", at=10.0, **kw)
+
+
+def test_the_score_is_acceptance_times_what_it_is_worth_to_do() -> None:
+    a = Activity("a", desirability=0.7, accept=0.82)
+    assert utility(a, PLAIN) == pytest.approx(0.82 * 1.7)
+    assert worth(Activity("b", fulfilment=0.5, cost=0.2), PLAIN) == pytest.approx(0.5 * 1.5 - 0.2)  # the prior
+    assert utility(a, Preset("v", desirability_weight=0)) == pytest.approx(0.82)
+
+
+def test_the_best_eligible_activity_is_offered_and_the_rest_are_explained() -> None:
+    acts = [Activity("hard", desirability=1.0), Activity("mid", desirability=0.6), Activity("stop", rest=True)]
+    d = offer(acts, rules={"prerequisite": lambda a: a.id != "hard", "never": lambda a: a.id != "stop"})
+    assert [o.activity for o in d.offered] == ["mid"]
+    assert d.offered[0].propensity == 1.0
+    assert d.method == "rule"
+    assert d.rest == ("stop",)  # rest is not filtered, not scored, always beside the pick
+    by = {c.id: c for c in d.candidates}
+    assert by["hard"].set_aside == "prerequisite"
+    assert by["hard"].score is None
+    assert by["stop"].set_aside is None
+    assert by["stop"].score is None
+
+
+def test_nothing_eligible_leaves_only_rest() -> None:
+    d = offer([Activity("a"), Activity("stop", rest=True)], rules={"closed": lambda a: False})
+    assert d.offered == ()
+    assert d.rest == ("stop",)
+
+
+def test_ties_go_by_the_fixed_order_then_the_id() -> None:
+    d = offer([Activity("b"), Activity("a"), Activity("c", order=-1)], mode="rank")
+    assert [o.activity for o in d.offered] == ["c", "a", "b"]
+
+
+def test_the_uniform_slice_draws_from_the_shortlist_with_the_chances_it_records() -> None:
+    acts = [Activity(x, desirability=v) for x, v in (("a", 0.9), ("b", 0.8), ("c", 0.7), ("d", 0.1))]
+    preset = Preset("v", slice_share=0.3, shortlist=3)
+    seen: Counter[str] = Counter()
+    chances: dict[str, float] = {}
+    n = 4000
+    for i in range(n):
+        d = offer(acts, id=f"s:{i}", preset=preset)
+        seen[d.offered[0].activity] += 1
+        chances[d.offered[0].activity] = d.offered[0].propensity
+    assert chances == pytest.approx({"a": 0.8, "b": 0.1, "c": 0.1})
+    assert "d" not in seen  # outside the shortlist: never drawn
+    assert {k: v / n for k, v in seen.items()} == pytest.approx(chances, abs=0.025)
+
+
+def test_a_slate_is_valued_as_a_whole_with_a_none_option() -> None:
+    # The two most worth doing are rarely taken; the best pair to show holds one that is likely to be.
+    acts = [
+        Activity("worthy", desirability=1.0, accept=0.1),
+        Activity("worthier", desirability=1.0, accept=0.12),
+        Activity("liked", desirability=0.2, accept=0.9),
+    ]
+    d = offer(acts, mode="slate", size=2)
+    assert {o.activity for o in d.offered} == {"worthier", "liked"}
+    assert [o.position for o in d.offered] == [0, 1]
+    assert all(o.propensity == 1.0 for o in d.offered)
+    places = {tuple(o.activity for o in offer(acts, id=f"s:{i}", mode="slate", size=2).offered) for i in range(40)}
+    assert len(places) == 2  # the same pair, in either order
+
+
+def test_a_slate_sliced_gives_every_shortlisted_activity_its_chance_of_being_shown() -> None:
+    acts = [Activity(f"a{i}", desirability=i / 10, accept=0.5) for i in range(6)]
+    preset = Preset("v", slice_share=0.5, shortlist=4)
+    seen: Counter[str] = Counter()
+    n = 4000
+    chances: dict[str, float] = {}
+    for i in range(n):
+        for o in offer(acts, id=f"s:{i}", preset=preset, mode="slate", size=2).offered:
+            seen[o.activity] += 1
+            chances[o.activity] = o.propensity
+    assert chances == pytest.approx({"a5": 0.75, "a4": 0.75, "a3": 0.25, "a2": 0.25})
+    assert {k: v / n for k, v in seen.items()} == pytest.approx(chances, abs=0.03)
+
+
+def test_a_long_slate_from_many_is_built_greedily() -> None:
+    acts = [Activity(f"a{i:02}", desirability=i / 40, accept=0.5) for i in range(30)]
+    d = offer(acts, mode="slate", size=6)  # 593,775 combinations
+    assert {o.activity for o in d.offered} == {f"a{i}" for i in range(24, 30)}
+
+
+def test_more_places_than_activities_offers_what_there_is() -> None:
+    assert len(offer([Activity("a")], mode="slate", size=3).offered) == 1
+
+
+def test_a_single_pick_asks_for_one_whatever_size_says() -> None:
+    assert len(offer([Activity("a"), Activity("b")], size=2).offered) == 1
+
+
+def test_switched_off_it_follows_the_fixed_order_and_keeps_no_profile() -> None:
+    acts = [
+        Activity("second", desirability=1.0, order=2, features={"mechanic": "tap"}),
+        Activity("first", desirability=0.0, accept=0.1, order=1),
+    ]
+    d = offer(acts, adaptive=False, preset=Preset("v", slice_share=1.0))
+    assert d.method == "fixed-order"
+    assert [o.activity for o in d.offered] == ["first"]
+    assert d.offered[0].propensity == 1.0
+    assert all(c.score is None and c.accept is None and c.desirability is None for c in d.candidates)
+    assert all(c.features == {} for c in d.candidates)
+
+
+@pytest.mark.parametrize("mode", ["single", "slate", "rank"])
+@pytest.mark.parametrize("adaptive", [True, False])
+def test_a_decision_is_made_again_from_its_record(mode: str, adaptive: bool) -> None:
+    acts = [Activity(x, desirability=0.5, accept=0.5, order=i, features={"n": i}) for i, x in enumerate("abcde")]
+    acts.append(Activity("stop", rest=True))
+    d = offer(
+        acts,
+        preset=Preset("v", slice_share=0.5),
+        mode=mode,
+        size=2,
+        adaptive=adaptive,
+        rules={"not-e": lambda a: a.id != "e"},
+        snapshot="2026-01-01",
+        presentation="chosen",
+    )
+    back = Decision.from_json(d.to_json())
+    assert back == d
+    assert replay(back) == d
+    assert json.loads(d.to_json())["snapshot"] == "2026-01-01"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        lambda: Activity("a", accept=1.5),
+        lambda: Activity("a", fulfilment=-0.1),
+        lambda: Activity("a", desirability=float("nan")),
+        lambda: Activity("a", cost=float("inf")),
+        lambda: Preset("v", slice_share=2),
+        lambda: Preset("v", shortlist=0),
+        lambda: Preset("v", desirability_weight=-1),
+        lambda: offer([Activity("a"), Activity("a")]),
+        lambda: offer([Activity("a")], size=0),
+    ],
+)
+def test_values_off_their_scale_are_refused(bad: Any) -> None:
+    with pytest.raises(ValueError, match="must be"):
+        bad()

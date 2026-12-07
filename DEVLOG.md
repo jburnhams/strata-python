@@ -4,6 +4,12 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-07
 
+**`strata_python.recommend`: the central recommender engine, first version.** Asked for: build the engine the recommender research designed, as a library here rather than an app; Flashtap is to be its first user. Simulation (Flashtap's `docs/choosers.md`) found the proposed learned willingness model no better than Flashtap's current picker, so this is the simplest rung: a fixed rule and a complete decision log, which every later model needs to be judged by.
+- `src/strata_python/recommend/` **new**: `model.py` (activity, preset, decision), `policy.py` (eligibility, the scoring rule, the uniform slice with exact propensities, slates valued by a choice model with a "none" option, the fixed-order fallback, replay), `store.py` (decisions, events, snapshots; forget a person).
+- `tests/unit/test_recommend.py`, `tests/unit/test_recommend_store.py` **new**: the rule and chances (checked against 4,000 draws), slates, fallback, replay, and the store on SQLite and Postgres.
+- Left for later, on purpose: no learned models, exploration by sampling, off-policy estimates or planning beyond the next activity.
+- `CHANGELOG.md` (Added), `README.md`, `AGENTS.md` (layout).
+
 **`strata_python.groups`: grouping rows for the cloud-spend breakdowns (strata-models).** Asked for: grouping views over a custom period (by app, request size, model) on the Cloud APIs page, with the generic parts in strata-python and strata-react. Every app's breakdown would otherwise hand-write the same loop and the same size bands.
 - `src/strata_python/groups.py` **new**: `Bands` (edges to labels, the labels in order) and `aggregate` (keys, `count`, summed measures, first-seen order).
 - `tests/unit/test_groups.py` **new**: band edges and labels, own labels, several keys, no keys, empty input.
