@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.recommend` is one decision engine for what to offer next. `decide(activities, preset=..., rules=...)` filters to the eligible set, scores with a fixed rule (acceptance times what doing it is worth, raised by the app's desirability), offers a single activity, a slate or a ranking, draws a small uniform slice from the shortlist and records every candidate and the exact chance of each offer; `adaptive=False` follows the app's fixed order with no profile. `recommend.store.DecisionLog` (the db extra) keeps the decisions, what happened after them and the nightly model snapshots; add `recommend_tables(Base.metadata)` to the app's models and a revision.
+
 ## 0.5.6 (2026-12-07)
 
 ### Added
