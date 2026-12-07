@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.groups` groups rows for breakdown tables: `aggregate(rows, by={...}, measures={...})` gives one dict per group (its key values, `count` and each measure summed, in first-seen order), and `Bands([1_000, 10_000])` names a number by its band (`bands.of(n)`, `bands.labels` in order, so a table can sort by size). Standard library only.
+
 ## 0.5.5 (2026-12-06)
 
 ### Added
