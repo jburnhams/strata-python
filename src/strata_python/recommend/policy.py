@@ -128,6 +128,8 @@ def _choose(
 ) -> Decision:
     open_ = [a for a in activities if not a.rest and set_aside[a.id] is None]
     scores = {a.id: utility(a, preset) for a in open_} if adaptive else {}
+    if not all(map(math.isfinite, scores.values())):  # huge weights or costs; a softmax of infinities has no chances
+        raise ValueError("scores must be finite: check the weights and costs")
     ranked = sorted(open_, key=lambda a: (-scores.get(a.id, 0.0), a.order, a.id))
     rng = random.Random(f"{preset.version}\n{id}")  # noqa: S311 - reproducible on purpose, not secret
     method: Method = "rule" if adaptive else "fixed-order"

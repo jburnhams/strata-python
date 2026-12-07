@@ -192,6 +192,7 @@ def test_in_a_slate_a_slim_chance_still_beats_none_at_all() -> None:
         lambda: Preset("v", desirability_weight=-1),
         lambda: offer([Activity("a"), Activity("a")]),
         lambda: offer([Activity("a")], size=0),
+        lambda: offer([Activity("a", desirability=1, cost=-1)], preset=Preset("v", 1e308, 1e308, temperature=0.1)),
     ],
 )
 def test_values_off_their_scale_are_refused(bad: Any) -> None:

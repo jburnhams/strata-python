@@ -6,6 +6,7 @@ Why each change was made and which files it touched, newest day first. For what 
 
 **`recommend`: a temperature for single picks.** Replaying a first user's logged decisions through the fixed rule showed what a switch would change: its picker draws by softmax for variety, and the rule always took the best.
 - `src/strata_python/recommend/model.py`, `policy.py`: `Preset.temperature`; exact propensities with the slice; `tests/unit/test_recommend.py`.
+- Review (CodeRabbit on #151): weights or costs large enough to make a score infinite are refused with that reason.
 
 **README: how an app moves onto `recommend`.** Asked for: carry the engine on to its first user. The two steps (record beside the current picker, then switch) keep a child-facing app unchanged until the choices have been compared. Also the first push to main since a GitHub Actions outage left #150's release run unstarted.
 - `README.md`: "Choosing what to offer next".
@@ -134,6 +135,12 @@ Jonathan: Keel's MCP client should follow the design's elicitation rule (agent-d
 - `.github/workflows/ci.yml`: **new** `mcp-conformance` job (Node 22, the pinned suite).
 
 ## 2026-12-03
+
+**`arrange`: where the dots of a counting picture go (branch `claude/project-thread-9bqduy`)**
+The owner asked for the gaps between Flashtap and the proposed exercises in learning-research to be closed with shared components. The dot pictures for counting (the arrangement dimension in learning-research's early-number plan, P2) need the same positions every time a round repeats, so the layout is computed on the server from a seed, like the rest of a round, and the browser only draws the points. Only Flashtap uses it so far; it sits here because the rule is the same for any app that draws counted dots, and it is pure Python with no new dependency.
+- `src/strata_python/arrange.py` (**new**): `arrange`, `KINDS`, `MAX_COUNT`, `MARGIN`. Array columns are the square root rounded up, so a row is short only at the end; the circle starts at the top and goes clockwise; scattered uses a gap of `0.7 / (sqrt(n) + 1)`, and a run that jams is started again from the seed's next draws (50 runs at most) before it raises.
+- `tests/unit/test_arrange.py` (**new**): every kind for counts 0 to 20 stays inside the margin, rows and spacing as a child would see them, the same seed repeats and another differs, reading order, and a count-100 seed whose first run jams, and the refusals (every run jammed, a bad count, an unknown kind).
+- `CHANGELOG.md`, `README.md`.
 
 **`clients.models.role_models`: the models a role can be asked for (branch `claude/project-thread-t3xqoh`)**
 Jonathan: strata-voice's writer should offer a choice of model, and strata-models should list them (strata-models `GET /api/roles/{role}/models`, same day). Any app with a model picker needs the same call.
