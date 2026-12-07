@@ -8,6 +8,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 - `recommend.Preset(temperature=...)` draws a single pick by softmax of the scores, for variety, with the chances recorded; 0 (the default) takes the best, as before.
 
+## 0.5.8 (2026-12-07)
+
 ## 0.5.7 (2026-12-07)
 
 ### Added
