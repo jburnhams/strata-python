@@ -45,7 +45,7 @@ dev = [
     "pytest-timeout>=2,<3",
     "pytest-xdist>=3,<4",
     "ruff>=0.17,<0.18",
-    "ty>=0.0.99,<0.1",
+    "ty>=0.0.99,<1.2",
 ]
 # strata_python.db: SQLAlchemy models, Alembic migrations, the live-database guard and the SQLite/Postgres test
 # fixtures. psycopg's binary wheel is included so an app on the shared Postgres needs nothing else; an app that only
