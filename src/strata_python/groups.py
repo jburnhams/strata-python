@@ -33,7 +33,7 @@ class Bands:
         self.edges = list(edges)
         if labels is None:
             labels = [f"under {_num(self.edges[0])}"] if self.edges else ["all"]
-            labels += [f"{_num(a)} to {_num(b - 1)}" for a, b in zip(self.edges, self.edges[1:], strict=False)]
+            labels += [_span(a, b) for a, b in zip(self.edges, self.edges[1:], strict=False)]
             if self.edges:
                 labels.append(f"{_num(self.edges[-1])} and over")
         if len(labels) != len(self.edges) + 1:
@@ -46,8 +46,16 @@ class Bands:
 
 
 def _num(n: float) -> str:
-    """1000 -> "1 000": a thin space for the thousands, so the label reads the same in every app."""
+    """1000 -> "1 000": a space for the thousands, so the label reads the same in every app."""
     return f"{int(n):,}".replace(",", " ") if float(n).is_integer() else str(n)
+
+
+def _span(a: float, b: float) -> str:
+    """The label of the band from a up to b (b excluded). Whole-number edges name the last whole number in it ("1 000 to 9 999");
+    fractional edges cannot, so they say "under" the upper edge ("1.5 to under 2.5")."""
+    if float(a).is_integer() and float(b).is_integer():
+        return f"{_num(a)} to {_num(b - 1)}"
+    return f"{_num(a)} to under {_num(b)}"
 
 
 def aggregate(
@@ -58,6 +66,12 @@ def aggregate(
     """Group `rows` by the values of `by` (each key's function gives the group's value for a row) and sum each of `measures` per group.
     Each result holds the key values, `count` (rows) and every measure as a float. With no `by` there is one group of all the rows."""
     measures = measures or {}
+    # `count` is the result's own column, and a name in both mappings would be one column holding two things: refuse both before reading rows
+    if "count" in by or "count" in measures:
+        raise ValueError("'count' is the rows of each group: it cannot be a grouping key or a measure")
+    shared = sorted(set(by) & set(measures))
+    if shared:
+        raise ValueError(f"a name cannot be both a grouping key and a measure: {', '.join(shared)}")
     groups: dict[tuple[Hashable, ...], dict[str, Any]] = {}  # group key -> its result dict
     for row in rows:
         key = tuple(f(row) for f in by.values())

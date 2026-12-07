@@ -7,6 +7,7 @@ Why each change was made and which files it touched, newest day first. For what 
 **`strata_python.groups`: grouping rows for the cloud-spend breakdowns (strata-models).** Asked for: grouping views over a custom period (by app, request size, model) on the Cloud APIs page, with the generic parts in strata-python and strata-react. Every app's breakdown would otherwise hand-write the same loop and the same size bands.
 - `src/strata_python/groups.py` **new**: `Bands` (edges to labels, the labels in order) and `aggregate` (keys, `count`, summed measures, first-seen order).
 - `tests/unit/test_groups.py` **new**: band edges and labels, own labels, several keys, no keys, empty input.
+- Review (CodeRabbit on #148): `aggregate` refuses `count` as a key or measure and a name used as both (a measure named `count` made the count wrong; a key named `count` lost its value); fractional band edges are labelled "under" the upper edge (`1.5 to under 2.5`) instead of "1.5 to 1.5".
 - `CHANGELOG.md` (Added), `README.md` (module table).
 
 ## 2026-12-06

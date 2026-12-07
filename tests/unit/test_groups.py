@@ -57,6 +57,22 @@ def test_aggregate_groups_by_several_keys_and_bands():
     ]
 
 
+def test_fractional_edges_say_under_the_upper_edge():
+    b = groups.Bands([1.5, 2.5])
+    assert b.labels == ["under 1.5", "1.5 to under 2.5", "2.5 and over"]
+    assert b.of(2.0) == "1.5 to under 2.5"
+
+
+def test_aggregate_refuses_count_and_names_used_twice():
+    rows = [{"k": "a", "v": 1}]
+    with pytest.raises(ValueError, match="'count'"):
+        groups.aggregate(rows, by={"k": lambda r: r["k"]}, measures={"count": lambda r: 1})
+    with pytest.raises(ValueError, match="'count'"):
+        groups.aggregate(rows, by={"count": lambda r: r["k"]})
+    with pytest.raises(ValueError, match="k"):
+        groups.aggregate(rows, by={"k": lambda r: r["k"]}, measures={"k": lambda r: r["v"]})
+
+
 def test_aggregate_without_keys_is_one_group_and_empty_input_is_zero():
     assert groups.aggregate([{"x": 2}, {"x": 3}], by={}, measures={"x": lambda r: r["x"]}) == [{"count": 2, "x": 5.0}]
     assert groups.aggregate([], by={}, measures={"x": lambda r: r["x"]}) == [{"count": 0, "x": 0.0}]
