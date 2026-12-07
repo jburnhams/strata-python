@@ -57,12 +57,17 @@ class Preset:
     desirability_prior: float = 0.5  # for an activity with no value: unknown is not worthless
     slice_share: float = 0.05  # the share of decisions drawn uniformly from the shortlist, to measure the rule by
     shortlist: int = 4  # how many of the best the slice draws from
+    # A single pick is drawn by softmax of the scores at this temperature, for variety: 0 always takes the best. In
+    # score units, so small next to the gaps between scores. Slates and rankings are not affected.
+    temperature: float = 0.0
 
     def __post_init__(self) -> None:
         _unit("slice_share", self.slice_share)
         _unit("desirability_prior", self.desirability_prior)
         if self.shortlist < 1:
             raise ValueError("shortlist must be at least 1")
+        if not (math.isfinite(self.temperature) and self.temperature >= 0):
+            raise ValueError("temperature must be finite and not negative")
         if not all(math.isfinite(w) and w >= 0 for w in (self.desirability_weight, self.cost_weight)):
             raise ValueError("weights must be finite and not negative")
 

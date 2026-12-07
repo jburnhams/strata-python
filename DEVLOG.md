@@ -4,6 +4,9 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-07
 
+**`recommend`: a temperature for single picks.** Replaying a first user's logged decisions through the fixed rule showed what a switch would change: its picker draws by softmax for variety, and the rule always took the best.
+- `src/strata_python/recommend/model.py`, `policy.py`: `Preset.temperature`; exact propensities with the slice; `tests/unit/test_recommend.py`.
+
 **README: how an app moves onto `recommend`.** Asked for: carry the engine on to its first user. The two steps (record beside the current picker, then switch) keep a child-facing app unchanged until the choices have been compared. Also the first push to main since a GitHub Actions outage left #150's release run unstarted.
 - `README.md`: "Choosing what to offer next".
 

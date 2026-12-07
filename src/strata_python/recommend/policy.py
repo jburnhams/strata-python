@@ -4,7 +4,8 @@ The score is `accept x (fulfilment x (1 + desirability_weight x desirability) - 
 engagement, raised by how much the app wants it, so something enjoyable and neutral still scores. Caution lives in the
 eligible set (`rules`), not in the weights.
 
-Every pick records its chance exactly: the rule is deterministic, and the slice draws uniformly from the shortlist, so
+Every pick records its chance exactly: the rule takes the best (or, with a temperature, draws by softmax of the
+scores) and the slice draws uniformly from the shortlist, so
 a later model can be compared with what was done without guessing how likely it was. A slate is valued as a whole by a
 choice model with a "none" option (an item taken with chance `accept` when shown alone), not as the top items summed.
 """
@@ -46,6 +47,13 @@ def utility(a: Activity, preset: Preset) -> float:
 def _slate_value(slate: Sequence[Activity], preset: Preset) -> float:
     pull = [p / (1 - p) for p in (min(a.accept, 1 - EDGE) for a in slate)]  # odds against "none"; a sure thing capped
     return sum(w * worth(a, preset) for w, a in zip(pull, slate, strict=True)) / (1 + sum(pull))
+
+
+def _softmax(values: Sequence[float], temperature: float) -> list[float]:
+    top = max(values)
+    weights = [math.exp((v - top) / temperature) for v in values]
+    total = sum(weights)
+    return [w / total for w in weights]
 
 
 def _best_slate(ranked: Sequence[Activity], size: int, preset: Preset) -> list[Activity]:
@@ -131,14 +139,21 @@ def _choose(
     elif n:
         best = ranked[:1] if mode == "single" else _best_slate(ranked, n, preset)
         short = ranked[: max(preset.shortlist, n)]
-        for a in best:
-            chance[a.id] += 1 - preset.slice_share
+        # With a temperature, a single pick is a draw over every eligible activity; else the best, or the best slate.
+        drawn = (
+            _softmax([scores[a.id] for a in ranked], preset.temperature)
+            if mode == "single" and preset.temperature
+            else None
+        )
+        rule = zip(ranked, drawn, strict=True) if drawn else ((a, 1.0) for a in best)
+        for a, p in rule:
+            chance[a.id] += (1 - preset.slice_share) * p
         for a in short:
             chance[a.id] += preset.slice_share * n / len(short)
         if rng.random() < preset.slice_share:
             method, picked = "uniform-slice", rng.sample(short, n)
         else:
-            picked = list(best)
+            picked = rng.choices(ranked, weights=drawn) if drawn else list(best)
         if mode == "slate":
             rng.shuffle(picked)  # so a place on the screen says nothing about the score
     else:
