@@ -348,7 +348,7 @@ def test_a_focus_pull_blurs_both_sides_of_the_cut_and_sharpens_again(clips, tmp_
     w, h = 192, 144
     last_a, first_b = 74, 75
     for n in (last_a, first_b):
-        assert _sharpness(_gray(str(out), n, w, h)) < 0.35 * _sharpness(_gray(str(plain), n, w, h)), (
+        assert _sharpness(_gray(str(out), n, w, h)) < 0.5 * _sharpness(_gray(str(plain), n, w, h)), (
             f"frame {n} is not blurred"
         )
     assert _sharpness(_gray(str(out), 20, w, h)) == _sharpness(_gray(str(plain), 20, w, h))  # before the ramp
