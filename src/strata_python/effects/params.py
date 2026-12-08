@@ -15,6 +15,7 @@ silently (the same stance as grade.Grade)."""
 from __future__ import annotations
 
 import dataclasses
+import math
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Self
 
@@ -91,10 +92,12 @@ class Params:
                 if m["choices"] and v not in m["choices"]:
                     raise ValueError(f"{label} ({f.name}) must be one of {', '.join(m['choices'])}, not {v!r}")
             else:
-                if isinstance(v, bool) or not isinstance(v, int | float) or (kind == "int" and v != int(v)):
-                    raise ValueError(
-                        f"{label} ({f.name}) must be a {'whole ' if kind == 'int' else ''}number, not {v!r}"
-                    )
+                if isinstance(v, bool) or not isinstance(v, int | float) or not math.isfinite(v):
+                    raise ValueError(f"{label} ({f.name}) must be a finite number, not {v!r}")
+                if kind == "int" and v != int(v):
+                    raise ValueError(f"{label} ({f.name}) must be a whole number, not {v!r}")
+                if kind == "int" and not isinstance(v, int):
+                    object.__setattr__(self, f.name, int(v))  # 6.0 from JSON is 6: `range(6.0)` would fail later
                 if (m.get("min") is not None and v < m["min"]) or (m.get("max") is not None and v > m["max"]):
                     raise ValueError(f"{label} ({f.name}) must be between {m.get('min')} and {m.get('max')}, not {v}")
         for lo, hi in self.ordered:

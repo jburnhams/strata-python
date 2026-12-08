@@ -149,19 +149,31 @@ def rate_frames(duration: Fraction, rate: mediatime.Rate) -> range:
     return mediatime.Span(Fraction(0), duration).frames(rate)
 
 
-def _tag(s: Schedule) -> str:
-    return hashlib.sha256(json.dumps(s.to_json(), sort_keys=True).encode()).hexdigest()[:8]
+def _tag(s: Schedule, workdir: str, ext: str) -> str:
+    """A name for this use of the effect in the graph and on disk: the schedule's hash and a number that makes it
+    unique in the working folder. Two cuts with the same focus settings and length have the same schedule, and
+    `sendcmd` hands a command to the first filter of that name, so each use needs a name of its own."""
+    h = hashlib.sha256(json.dumps(s.to_json(), sort_keys=True).encode()).hexdigest()[:8]
+    n = 0
+    while os.path.exists(os.path.join(workdir, f"focus-{h}-{n}{ext}")):
+        n += 1
+    return f"{h}x{n}"
 
 
-def _commands(s: Schedule, command: str, value: Callable[[float], str]) -> str:
-    """sendcmd lines, one per frame where the value changes, at the frame's own time in the stream."""
+def _commands(s: Schedule, commands: list[str], value: Callable[[float], str]) -> str:
+    """sendcmd lines, one per frame where the value changes, at the frame's own time in the stream. Each of `commands`
+    (a filter, its option) is set to the value, and the last line puts every one back to the sharp value at the span's
+    end: a filter keeps its last setting, so an effect on part of a cut must not leave the rest of it blurred."""
     lines: list[str] = []
     last: str | None = None
     for k, sigma in enumerate(s.curves["sigma"]):
         v = value(sigma)
         if v != last:
-            lines.append(f"{float(s.origin + s.rate.time_of(k)):.6f} {command} {v};")
+            lines.append(f"{float(s.origin + s.rate.time_of(k)):.6f} " + ", ".join(f"{c} {v}" for c in commands) + ";")
             last = v
+    sharp = value(0.0)
+    if last != sharp:
+        lines.append(f"{float(s.origin + s.duration):.6f} " + ", ".join(f"{c} {sharp}" for c in commands) + ";")
     return "\n".join(lines) + "\n"
 
 
@@ -169,11 +181,14 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
     """Filters for `s`: `gblur` driven frame by frame from a command file written into `workdir`, and the lens zoom.
     Frames before the effect and after the refocus pass through unchanged."""
     p = FocusParams.from_json(s.params)
-    tag = _tag(s)
-    path = os.path.join(workdir, f"focus-{tag}.cmd")
+    tag = _tag(s, workdir, ".cmd")
+    path = os.path.join(workdir, f"focus-{tag.replace('x', '-')}.cmd")
+    name = f"gblur@fx{tag}"
     with open(path, "w") as f:
-        f.write(_commands(s, f"gblur@fx{tag} sigma", _sigma_text))
-    out = [f"sendcmd=f={_quote(path)}", f"gblur@fx{tag}=sigma=0"]
+        # `gblur=sigma=0` copies 0 into sigmaV when it is configured and a later `sigma` command does not change it,
+        # so both are driven: the blur is the same in both directions.
+        f.write(_commands(s, [f"{name} sigma", f"{name} sigmaV"], _sigma_text))
+    out = [f"sendcmd=f={_quote(path)}", f"{name}=sigma=0:sigmaV=0"]
     if p.zoom > 0:
         a, b = float(s.origin), float(s.origin + s.duration)
         t = f"(t-{a:.6f})"
@@ -182,7 +197,8 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
             x = f"clip(({t}-{start:.6f})/{(b - a) - start:.6f},0,1)"
             z = {"smooth": f"{x}*{x}*(3-2*{x})", "linear": x, "ease_in": f"{x}*{x}"}[p.ramp_curve]
         else:
-            z = f"exp(-{t}/{p.tau})*({1 - p.hunt}+{p.hunt}*cos(2*PI*{t}/{p.period}))"
+            # max(0, ...): where the breath swings past sharp the schedule's blur (and so its zoom) is 0, not negative
+            z = f"max(0,exp(-{t}/{p.tau})*({1 - p.hunt}+{p.hunt}*cos(2*PI*{t}/{p.period})))"
         grow = f"(1+{p.zoom}*if(between(t,{a:.6f},{b:.6f}),{z},0))"
         out += [
             f"scale=w='trunc(iw*{grow}/2)*2':h='trunc(ih*{grow}/2)*2':eval=frame",
@@ -197,10 +213,10 @@ def audio_filters(s: Schedule, workdir: str) -> list[str]:
     p = FocusParams.from_json(s.params)
     if not p.lowpass:
         return []
-    tag = _tag(s)
-    path = os.path.join(workdir, f"focus-{tag}.acmd")
+    tag = _tag(s, workdir, ".acmd")
+    path = os.path.join(workdir, f"focus-{tag.replace('x', '-')}.acmd")
     with open(path, "w") as f:
-        f.write(_commands(s, f"lowpass@fx{tag} frequency", lambda sg: _cutoff(p, sg)))
+        f.write(_commands(s, [f"lowpass@fx{tag} frequency"], lambda sg: _cutoff(p, sg)))
     return [f"asendcmd=f={_quote(path)}", f"lowpass@fx{tag}=f=20000"]
 
 
@@ -214,10 +230,13 @@ def _cutoff(p: FocusParams, sigma: float) -> str:
 
 
 def _quote(path: str) -> str:
-    """A path inside a filter option: single-quoted, with a drive letter's colon escaped for Windows."""
-    if "'" in path:
-        raise ValueError(f"a path with a single quote cannot go in a filter graph: {path}")
-    return "'" + path.replace("\\", "/").replace(":", "\\:") + "'"
+    """A path inside a filter option. Normally single-quoted, with a drive letter's colon escaped for Windows. A quote
+    cannot be inside quotes, so a path with one is written unquoted with each special character escaped for both
+    parsers (the graph's, then the option's: three backslashes), which ffmpeg reads back as the path."""
+    path = path.replace("\\", "/")
+    if "'" not in path:
+        return "'" + path.replace(":", "\\:") + "'"
+    return "".join("\\\\\\" + c if c in "':,;[]=" else c for c in path)
 
 
 def describe() -> dict[str, Any]:

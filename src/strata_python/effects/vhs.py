@@ -298,18 +298,19 @@ def _geq(lum: str, cb: str, cr: str, gate: str) -> str:
 
 
 def audio_wav(s: Schedule, path: str, sample_rate: int = 48000) -> bool:
-    """Write the sound of the events as a mono 16-bit WAV exactly `s.duration` long, starting at the schedule's origin,
-    and say whether there is anything to mix (False when the settings turn sound off or there are no events; no file)."""
+    """Write the sound of the events as a mono 16-bit WAV that runs from time 0 of whatever the effect is on to the end
+    of the effect (`s.origin + s.duration`), silent before the effect starts, so it mixes in with no delay of its own;
+    say whether there is anything to mix (False when the settings turn sound off or there are no events; no file)."""
     p = VhsParams.from_json(s.params)
     if not p.audio or not s.events:
         return False
-    n = round(s.duration * sample_rate)
+    n = round((s.origin + s.duration) * sample_rate)
     pcm = array.array("h", bytes(2 * n))
     gain = 10 ** (p.audio_gain_db / 20)
     for i, e in enumerate(s.events):
         rng = random.Random(s.seed * 104729 + i)  # noqa: S311 (the sound of static, not a secret)
-        i0 = round((e.start - s.origin) * sample_rate)
-        i1 = min(n, round((e.end - s.origin) * sample_rate))
+        i0 = round(e.start * sample_rate)
+        i1 = min(n, round(e.end * sample_rate))
         m = i1 - i0
         if m <= 0 or i0 < 0:
             continue

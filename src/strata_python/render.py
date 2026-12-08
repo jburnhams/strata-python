@@ -126,9 +126,9 @@ class Rendered:
     sha256: str
     bytes: int
     cuts: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
+    output: dict[str, Any] = field(default_factory=dict[str, Any])
     #: The schedules of the effects on the joined edit (`Output.effects`); each cut's are in its own `cuts` entry.
     effects: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
-    output: dict[str, Any] = field(default_factory=dict[str, Any])
 
     def manifest(self) -> dict[str, Any]:
         """What made the file, as JSON (spec S8's render manifest, less the app's own part: which edit and revision)."""
@@ -191,6 +191,8 @@ def render(
     progress: Callable[[float], None] | None = None,
     timeout: float | None = None,
 ) -> Rendered:
+    if not output.effects and not any(c.effects for c in cuts):
+        return _render(cuts, out, output, progress, timeout, "")
     # Effects keep command files and generated sound in a folder that must outlive the ffmpeg run.
     with tempfile.TemporaryDirectory(prefix="strata-fx-") as work:
         return _render(cuts, out, output, progress, timeout, work)

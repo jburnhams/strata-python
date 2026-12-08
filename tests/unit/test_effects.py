@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
@@ -177,9 +178,21 @@ def test_filters_are_plain_strings_and_leave_a_quiet_span_alone(tmp_path):
     cmds = (tmp_path / next(n for n in os.listdir(tmp_path) if n.endswith(".cmd"))).read_text()
     assert re.match(r"^\d+\.\d+ gblur@fx\w+ sigma \d", cmds)
     assert effects.audio_filters(f, str(tmp_path))[1].startswith("lowpass@fx")
-    (tmp_path / "it's").mkdir()
-    with pytest.raises(ValueError, match="single quote"):
-        focus.video_filters(f, 720, 576, str(tmp_path / "it's"))
+    # Two uses of the same effect get names of their own, or `sendcmd` would hand both's commands to the first filter.
+    again = effects.video_filters(f, 720, 576, str(tmp_path))
+    assert again[1] != chain[1] and again[0] != chain[0]  # noqa: PT018
+
+
+def test_integer_settings_take_whole_floats_and_every_number_is_finite():
+    assert vhs.VhsParams.from_json({"dropout_lines": 6.0}).dropout_lines == 6
+    assert isinstance(effects.Applied("vhs", {"dropout_lines": 6.0}).params["dropout_lines"], int)
+    s = vhs.schedule(
+        vhs.VhsParams(dropout_lines=6.0, rate=3, roll_weight=0, tear_weight=0, static_weight=0), 1, Fraction(8), R25
+    )
+    assert s.events  # a float count would have failed in `range`
+    for bad in (float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="finite number"):
+            vhs.VhsParams(roll_weight=bad)
 
 
 def test_an_output_records_its_effects():
@@ -238,6 +251,12 @@ def _gray(path: str, frame: int, w: int, h: int) -> bytes:
 def _sharpness(raw: bytes) -> float:
     """Mean absolute difference of horizontally neighbouring pixels: falls as a picture blurs."""
     a, b = raw[:-1], raw[1:]
+    return sum(abs(x - y) for x, y in zip(a, b, strict=True)) / len(a)
+
+
+def _sharpness_v(raw: bytes, w: int) -> float:
+    """The same down the picture: the vertical neighbours."""
+    a, b = raw[:-w], raw[w:]
     return sum(abs(x - y) for x, y in zip(a, b, strict=True)) / len(a)
 
 
@@ -301,6 +320,7 @@ def test_the_sound_starts_with_the_events_to_within_a_frame(clips, tmp_path):
         "vhs",
         {"rate": 1.2, "margin": 0.4, "roll_weight": 0, "dropout_weight": 0, "audio_gain_db": -6, **NO_WEAR},
         seed=2,
+        start=1,  # the effect starts a second into the cut: its sound must too (a stem from the cut's start is early)
     )
     made = render.render(
         [render.Cut(clips.a, Span.of(0, 6), effects=(fx,))],
@@ -324,7 +344,7 @@ def test_the_sound_starts_with_the_events_to_within_a_frame(clips, tmp_path):
         near = [i for i in range(max(0, int(lo * 100)), int((at + 0.2) * 100)) if level[i] > 0.02]
         assert near, f"no sound near the {e.kind} at {at}"
         assert abs(near[0] / 100 - at) <= 0.04 + 0.01, f"{e.kind} at {at}: sound began at {near[0] / 100}"
-    assert checked >= 2
+    assert checked >= 2 and min(float(e.start) for e in sched.events) >= 1.4  # noqa: PT018
     quiet = [
         level[i]
         for i in range(len(level))
@@ -379,3 +399,39 @@ def test_a_focus_pull_softens_the_sound_and_opens_it_again(clips, tmp_path):
     before = high(str(tmp_path / "f.mp4"), 0.5, 1.5) / high(str(tmp_path / "p.mp4"), 0.5, 1.5)
     at_cut = high(str(tmp_path / "f.mp4"), 3.8, 3.98) / high(str(tmp_path / "p.mp4"), 3.8, 3.98)
     assert before > 0.9 and at_cut < 0.5  # untouched before the ramp, dulled at the cut  # noqa: PT018
+
+
+@needs_ffmpeg
+def test_focus_on_part_of_a_cut_blurs_in_both_directions_and_leaves_the_rest_sharp(clips, tmp_path):
+    fx = effects.Applied("focus", {"side": "out", "ramp": 0.6, "zoom": 0}, start=1, end=2)
+    out, plain = tmp_path / "part.mp4", tmp_path / "plain.mp4"
+    render.render([render.Cut(clips.a, Span.of(0, 4), effects=(fx,))], out, output=_lossless())
+    render.render([render.Cut(clips.a, Span.of(0, 4))], plain, output=_lossless())
+    w, h = 192, 144
+    end = _gray(str(out), 49, w, h)
+    flat = _gray(str(plain), 49, w, h)
+    assert _sharpness(end) < 0.5 * _sharpness(flat)
+    assert _sharpness_v(end, w) < 0.5 * _sharpness_v(flat, w)  # sigmaV is driven too, not left at zero
+    for n in (10, 55, 75, 99):  # before the span, and after it: the blur is put back
+        assert _gray(str(out), n, w, h) == _gray(str(plain), n, w, h), f"frame {n} changed"
+
+
+@needs_ffmpeg
+def test_two_focus_pulls_with_the_same_settings_both_work(clips, tmp_path):
+    fx = (effects.Applied("focus", {"side": "out", "ramp": 0.6}),)
+    cuts = [render.Cut(clips.a, Span.of(0, 2), effects=fx), render.Cut(clips.a, Span.of(2, 4), effects=fx)]
+    out, plain = tmp_path / "two.mp4", tmp_path / "plain.mp4"
+    render.render(cuts, out, output=_lossless())
+    render.render([render.Cut(clips.a, Span.of(0, 2)), render.Cut(clips.a, Span.of(2, 4))], plain, output=_lossless())
+    for n in (49, 99):
+        assert _sharpness(_gray(str(out), n, 192, 144)) < 0.5 * _sharpness(_gray(str(plain), n, 192, 144))
+
+
+@needs_ffmpeg
+def test_a_work_folder_with_an_apostrophe_in_its_path_still_renders(clips, tmp_path, monkeypatch):
+    odd = tmp_path / "it's here"
+    odd.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(odd))
+    fx = (effects.Applied("focus", {"side": "out"}),)
+    made = render.render([render.Cut(clips.a, Span.of(0, 2), effects=fx)], tmp_path / "o.mp4", output=_lossless())
+    assert made.frames == 50 and made.cuts[0]["effects"][0]["effect"] == "focus"  # noqa: PT018
