@@ -241,7 +241,7 @@ def _sharpness(raw: bytes) -> float:
     return sum(abs(x - y) for x, y in zip(a, b, strict=True)) / len(a)
 
 
-def _samples(path: str) -> array.array[float]:
+def _samples(path: str) -> "array.array[float]":
     raw = subprocess.run(
         ["ffmpeg", "-v", "error", "-i", path, "-map", "0:a", "-ac", "1", "-ar", "48000", "-f", "f32le", "-"],
         capture_output=True,
