@@ -40,8 +40,9 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import IO, Any
 
-from strata_python import derive, files, media, mediatime
+from strata_python import derive, effects, files, media, mediatime
 from strata_python import grade as colour  # not `grade`: `Cut.grade` is a field of that name
+from strata_python.effects import Applied
 
 #: The version of the recipe: raise it when the output changes for the same arguments.
 RECIPE = 2  # 2: SD sources converted to Rec.709 and the output tagged; optional per-cut grade and output look
@@ -75,6 +76,8 @@ class Cut:
     audio_stems: tuple[AudioStem, ...] = ()
     #: The cut's colour fix (a shot's levels, white balance, saturation); None leaves it as converted. See `grade`.
     grade: colour.Grade | None = None
+    #: Effects on this cut, in the order applied, with times in the cut's own time (0 is its first frame); see `effects`.
+    effects: tuple[Applied, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -91,6 +94,8 @@ class Output:
     gop: Fraction = Fraction(2)
     #: A creative LUT for the whole edit, after its cuts are joined; None for none. See `colour.Look`.
     look: colour.Look | None = None
+    #: Effects on the joined edit, after the look, with times in the edit's own time; see `effects`.
+    effects: tuple[Applied, ...] = ()
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -102,6 +107,7 @@ class Output:
             "audio_bitrate": self.audio_bitrate,
             "gop": mediatime.text(self.gop),
             "look": None if self.look is None else self.look.to_json(),
+            "effects": [e.to_json() for e in self.effects],
         }
 
 
@@ -120,6 +126,8 @@ class Rendered:
     sha256: str
     bytes: int
     cuts: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
+    #: The schedules of the effects on the joined edit (`Output.effects`); each cut's are in its own `cuts` entry.
+    effects: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
     output: dict[str, Any] = field(default_factory=dict[str, Any])
 
     def manifest(self) -> dict[str, Any]:
@@ -130,6 +138,7 @@ class Rendered:
             "command": self.command,
             "output": self.output,
             "cuts": self.cuts,
+            "effects": self.effects,
             "file": {
                 "sha256": self.sha256,
                 "bytes": self.bytes,
@@ -181,6 +190,19 @@ def render(
     output: Output = Output(),
     progress: Callable[[float], None] | None = None,
     timeout: float | None = None,
+) -> Rendered:
+    # Effects keep command files and generated sound in a folder that must outlive the ffmpeg run.
+    with tempfile.TemporaryDirectory(prefix="strata-fx-") as work:
+        return _render(cuts, out, output, progress, timeout, work)
+
+
+def _render(
+    cuts: Sequence[Cut],
+    out: str | os.PathLike[str],
+    output: Output,
+    progress: Callable[[float], None] | None,
+    timeout: float | None,
+    work: str,
 ) -> Rendered:
     """Write `cuts`, one after another with no gap, to `out` (an MP4: H.264 at `output.crf`, AAC stereo), and say what was
     made and how. `progress(seconds)` as the output is written. ValueError for an empty edit or a cut with no frames."""
@@ -244,6 +266,9 @@ def render(
             f"pad=w={width}:h={height}:x=(ow-iw)/2:y=(oh-ih)/2,setsar=1",
             "format=yuv420p",
         ]
+        cut_fx = [effects.make_schedule(e, Fraction(frames_out) / rate.fps, rate) for e in c.effects]
+        for sched in cut_fx:
+            video += effects.video_filters(sched, width, height, work)
         graph.append(f"[{v_in}:v:0]{','.join(video)}[v{k}]")
         # The samples this cut owns in the edit, rounded once from the edit's start so no error adds up.
         end_sample = round((at + Fraction(frames_out) / rate.fps) * output.audio_rate)
@@ -295,6 +320,8 @@ def render(
             graph.append(f"[{v_in}:a:0]{','.join(audio)}[a{k}]")
         else:
             graph.append(f"anullsrc=r={output.audio_rate}:cl=stereo,atrim=end_sample={samples}[a{k}]")
+        if any(effects.has_sound(sc) for sc in cut_fx):
+            inp = _effect_sound(graph, args, inp, f"a{k}", cut_fx, samples, output.audio_rate, work, f"c{k}")
         labels.append(f"[v{k}][a{k}]")
         cut_desc: dict[str, Any] = {
             "path": c.path,
@@ -308,20 +335,34 @@ def render(
             cut_desc["grade"] = c.grade.to_json()
         if c.audio_stems:
             cut_desc["audio_stems"] = [s.to_json() for s in c.audio_stems]
+        if cut_fx:
+            cut_desc["effects"] = [sc.shifted(at).to_json() for sc in cut_fx]
         described.append(cut_desc)
         at += Fraction(frames_out) / rate.fps
         sample = end_sample
         total_frames += frames_out
     look = output.look
-    joined = "vj" if look is not None else "v"
-    graph.append(f"{''.join(labels)}concat=n={len(cuts)}:v=1:a=1[{joined}][a]")
+    out_fx = [effects.make_schedule(e, at, rate) for e in output.effects]
+    # Names the stream after the last step that touches it, so each optional step can be left out.
+    final_v = "vf" if out_fx else "v"
+    joined = "vj" if look is not None else final_v
+    final_a = "ac" if any(effects.has_sound(s_) for s_ in out_fx) else "a"
+    graph.append(f"{''.join(labels)}concat=n={len(cuts)}:v=1:a=1[{joined}][{final_a}]")
     if look is not None:
         clut = None
         if look.kind == "haldclut":
             clut = inp
             inp += 1
             args += ["-i", look.path]
-        graph += colour.look_graph(look, "vj", clut, "v")
+        graph += colour.look_graph(look, "vj", clut, final_v)
+    if out_fx:
+        chain = [f for sc in out_fx for f in effects.video_filters(sc, width, height, work)]
+        graph.append(f"[{final_v}]{','.join(chain) if chain else 'null'}[v]")
+        if final_a != "a":
+            total_samples = round(at * output.audio_rate)
+            inp = _effect_sound(
+                graph, args, inp, "a", out_fx, total_samples, output.audio_rate, work, "o", source=final_a
+            )
 
     keyint = str(max(1, round(rate.fps * output.gop)))
     # Taken before the encode: a LUT file changed while ffmpeg runs must not be what the manifest names.
@@ -360,8 +401,58 @@ def render(
         sha256=files.sha256_hex(out),
         bytes=os.path.getsize(out),
         cuts=described,
+        effects=[sc.to_json() for sc in out_fx],
         output=output_json,
     )
+
+
+def _effect_sound(
+    graph: list[str],
+    args: list[str],
+    inp: int,
+    label: str,
+    schedules: Sequence[effects.Schedule],
+    samples: int,
+    audio_rate: int,
+    work: str,
+    tag: str,
+    source: str | None = None,
+) -> int:
+    """Put the effects' sound on stream `label`: their processing filters on it, then each generated stem mixed in.
+    Without `source` the stream is the last step already in `graph` (a cut's own sound, ending `[label]`); with it
+    the stream is `source`. Returns the next input number."""
+    if source is None:
+        tail = f"[{label}]"
+        if not graph[-1].endswith(tail):
+            raise ValueError(f"expected the stream {label} to end the graph, not {graph[-1][-40:]}")
+        graph[-1] = graph[-1][: -len(tail)] + f"[{label}in{tag}]"
+        cur = f"{label}in{tag}"
+    else:
+        cur = source
+    steps = [f for sc in schedules for f in effects.audio_filters(sc, work)]
+    if steps:
+        graph.append(f"[{cur}]{','.join(steps)}[{label}pr{tag}]")
+        cur = f"{label}pr{tag}"
+    mix = [f"[{cur}]"]
+    for j, sc in enumerate(schedules):
+        wav_path = os.path.join(work, f"fx-{tag}-{j}.wav")
+        if not effects.audio_wav(sc, wav_path, audio_rate):
+            continue
+        n = inp
+        inp += 1
+        args += ["-i", wav_path]
+        graph.append(
+            f"[{n}:a:0]aresample={audio_rate},aformat=channel_layouts=stereo,apad,atrim=end_sample={samples}[{label}fx{tag}{j}]"
+        )
+        mix.append(f"[{label}fx{tag}{j}]")
+    if len(mix) == 1:
+        graph.append(f"[{cur}]anull[{label}]")
+    else:
+        graph.append(
+            f"{''.join(mix)}amix=inputs={len(mix)}:duration=first:normalize=0,"
+            f"alimiter=limit=0.98:attack=5:release=50:level=0:latency=1,atrim=end_sample={samples}[{label}]"
+        )
+    return inp
 
 
 # --- stream copy -----------------------------------------------------------------------------------------------------
