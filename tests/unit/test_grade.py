@@ -58,7 +58,10 @@ def test_source_colour_by_tag_then_by_size():
     assert grade.source_colour(stream(height=1080)) is None
     assert grade.source_colour(stream(height=576, color_space="bt709")) is None  # its own tag wins
     assert grade.source_colour(stream(height=1080, color_space="smpte170m")) == "bt601-6-525"
-    assert grade.source_colour(stream(height=576, color_space="bt2020nc")) is None
+    assert grade.source_colour(stream(height=576, color_space="bt2020nc")) == "bt2020"
+    assert grade.source_colour(stream(height=576, color_space="fcc")) is None
+    with pytest.raises(ValueError, match="HDR"):
+        grade.source_colour(stream(height=2160, color_space="bt2020nc", color_transfer="smpte2084"))
     assert grade.source_colour(stream(height=576, color_space="unknown")) == "bt601-6-625"
     assert grade.to_709(None) == []
     assert "iall=bt601-6-625" in grade.to_709("bt601-6-625")[0]
@@ -72,7 +75,7 @@ def test_cube_files_are_written_read_and_refused_when_wrong(tmp_path):
     short.write_text("LUT_3D_SIZE 3\n0 0 0\n")
     for text, why in (
         ("LUT_3D_SIZE 3\n0 0 0\n", "rows"), ("0 0 0\n", "LUT_3D_SIZE"), ("LUT_1D_SIZE 4\n", "1D"),
-        ("LUT_3D_SIZE 2\nDOMAIN_MAX 2 2 2\n", "domain"),
+        ("LUT_3D_SIZE 2\nDOMAIN_MAX 2 2 2\n", "domain"), ("LUT_3D_SIZE 2\nLUT_3D_INPUT_RANGE 0.1 0.9\n", "input range"),
     ):  # fmt: skip
         bad = tmp_path / "bad.cube"
         bad.write_text(text)
@@ -247,3 +250,41 @@ def test_one_look_covers_every_cut_of_an_edit(patches, tmp_path):
     assert made.frames == 14  # 7 frames start in each quarter second
     assert mediatime.text(made.duration) == "14/25"
     assert _yuv(out)[2] < 128  # red turned blue in the first cut
+
+
+@needs_ffmpeg
+def test_partial_strength_weights_the_graded_picture_by_the_strength(patches, tmp_path):
+    swap = tmp_path / "swap.cube"
+    grade.write_cube(swap, lambda r, g, b: (b, g, r), size=17)
+    cut = [render.Cut(patches["hd"], _span())]
+    plain = _render(cut, tmp_path / "p.mp4")
+    full = _render(cut, tmp_path / "f.mp4", look=grade.Look(str(swap)))
+    quarter = _render(cut, tmp_path / "q.mp4", look=grade.Look(str(swap), strength=0.25))
+    # a quarter of the way from the plain picture to the graded one, not three quarters
+    want = plain[1] + 0.25 * (full[1] - plain[1])
+    assert abs(quarter[1] - want) < 8
+    assert abs(quarter[1] - plain[1]) < abs(quarter[1] - full[1])
+
+
+@needs_ffmpeg
+def test_full_range_source_is_converted_to_tv_range_not_relabelled(patches, tmp_path):
+    full = _make(
+        tmp_path / "full.mkv", "-f", "lavfi", "-i", "color=c=0xFFFFFF:size=320x240:rate=25:duration=1",
+        "-vf", "scale=out_range=pc,format=yuv420p", "-color_range", "pc", "-c:v", "libx264", "-qp", "0",
+    )  # fmt: skip
+    assert _yuv(full)[0] > 250  # white at the top of the full range
+    got = _render([render.Cut(full, _span())], tmp_path / "o.mp4")
+    assert 232 <= got[0] <= 238  # TV-range white, not a full-range 255 labelled TV
+
+
+@needs_ffmpeg
+def test_a_source_with_an_odd_height_still_renders(tmp_path):
+    odd = _make(
+        tmp_path / "odd.mkv", "-f", "lavfi", "-i", "color=c=0xC03020:size=640x479:rate=25:duration=1",
+        "-c:v", "libx264rgb", "-qp", "0", "-colorspace", "smpte170m",
+    )  # fmt: skip
+    _render([render.Cut(odd, _span())], tmp_path / "o.mp4")
+    probe = media.probe(tmp_path / "o.mp4")
+    assert probe.video is not None
+    assert probe.video.height is not None
+    assert probe.video.height % 2 == 0

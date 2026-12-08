@@ -234,7 +234,9 @@ def render(
             f"fps={rate.fps.numerator}/{rate.fps.denominator}",
             f"trim=end_frame={frames_out}",
             # Display shape first (square pixels), then fitted into the output's box, letterboxed if it differs.
-            "scale=w=trunc(ih*dar/2)*2:h=ih,setsar=1",
+            # An even height (colorspace refuses odd sizes) and TV range (a full-range file is converted, never just relabelled;
+            # the format is named because a yuvj420p stream would otherwise stay full range whatever out_range says).
+            "scale=w=trunc(ih*dar/2)*2:h=trunc(ih/2)*2:out_range=tv,setsar=1,format=yuv420p",
             # One colourspace for every cut: SD tape (601) to Rec.709, then the cut's own fix in it.
             *colour.to_709(colour.source_colour(derive._video(info))),  # pyright: ignore[reportPrivateUsage]
             *colour.fix_filters(c.grade),
@@ -322,6 +324,8 @@ def render(
         graph += colour.look_graph(look, "vj", clut, "v")
 
     keyint = str(max(1, round(rate.fps * output.gop)))
+    # Taken before the encode: a LUT file changed while ffmpeg runs must not be what the manifest names.
+    output_json = output.to_json()
     with files.atomic_path(out) as tmp:
         command = [
             *args,
@@ -356,7 +360,7 @@ def render(
         sha256=files.sha256_hex(out),
         bytes=os.path.getsize(out),
         cuts=described,
-        output=output.to_json(),
+        output=output_json,
     )
 
 

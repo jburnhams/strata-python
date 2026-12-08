@@ -110,12 +110,18 @@ class Look:
 
 
 def source_colour(stream: media.Stream) -> str | None:
-    """The matrix family of a video stream for `to_709`: "bt601-6-625", "bt601-6-525", "smpte240m", or None when it is
-    already Rec.709 (or a family this module leaves alone, such as BT.2020). Its own tag wins; untagged standard
-    definition is 601 (625 lines from 540 up, else 525), untagged HD is 709."""
+    """The matrix family of a video stream for `to_709`: "bt601-6-625", "bt601-6-525", "smpte240m", "bt2020", or None when it is
+    already Rec.709 or a tag this module does not know. SDR BT.2020 is "bt2020"; HDR (PQ or HLG) is refused, since
+    tagging it 709 would be wrong and a tone map is not this module's job (ValueError). Its own tag wins; untagged
+    standard definition is 601 (625 lines from 501 up, else 525), untagged HD is 709."""
     tagged = str(stream.raw.get("color_space") or "").lower()
+    trc = str(stream.raw.get("color_transfer") or "").lower()
+    if trc in ("smpte2084", "arib-std-b67"):
+        raise ValueError(f"an HDR source ({trc}) is not supported: tone-map it to SDR first")
     if tagged in _STANDARD:
         return _STANDARD[tagged]
+    if tagged in ("bt2020nc", "bt2020c", "bt2020_ncl", "bt2020_cl"):
+        return "bt2020"
     if tagged and tagged != "unknown":
         return None
     h = stream.height or 0
@@ -195,7 +201,8 @@ def look_graph(look: Look, source: str, extra_input: int | None, target: str) ->
     if blended:
         # Strength: the ungraded picture below, the graded one on top at `strength`.
         lines.append(
-            f"[{source}_b][{graded}]blend=all_mode=normal:all_opacity={look.strength:.6f},format=yuv420p[{target}]"
+            # `blend`'s first input is the top layer and `all_opacity` is its weight, so the graded picture goes first.
+            f"[{graded}][{source}_b]blend=all_mode=normal:all_opacity={look.strength:.6f},format=yuv420p[{target}]"
         )
     return lines
 
@@ -223,7 +230,10 @@ def read_cube_size(path: str | os.PathLike[str]) -> int:
                 want = 0.0 if word == "DOMAIN_MIN" else 1.0
                 if any(v != want for v in values):
                     raise ValueError(f"{path}: a domain other than 0 to 1 is not supported")
-            elif word in ("TITLE", "LUT_3D_INPUT_RANGE", "LUT_IN_VIDEO_RANGE", "LUT_OUT_VIDEO_RANGE"):
+            elif word == "LUT_3D_INPUT_RANGE":
+                if [float(x) for x in line.split()[1:]] != [0.0, 1.0]:
+                    raise ValueError(f"{path}: an input range other than 0 to 1 is not supported")
+            elif word in ("TITLE", "LUT_IN_VIDEO_RANGE", "LUT_OUT_VIDEO_RANGE"):
                 continue
             else:
                 parts = line.split()
