@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 0.5.10 (2026-12-08)
+
 ### Added
 
 - `strata_python.grade`: colour for `render`. `Cut(grade=Grade(black=, white=, gain=(r, g, b), saturation=))` is a cut's fix (an app estimates one per shot) and `Output(look=Look(path, strength=))` is a creative LUT applied to the whole edit after the cuts are joined: a `.cube` (also `.3dl`, `.dat`, `.m3d`) through `lut3d` with tetrahedral interpolation, or a Hald CLUT picture (`.png`) through `haldclut`, blended in at `strength` (0 to 1). A `Look` checks its `.cube` when it is made. `grade.write_cube(path, fn)` writes a `.cube` from a function, for looks an app generates; `read_cube_size` validates one. The manifest records each cut's grade and the look with its file's SHA-256.
