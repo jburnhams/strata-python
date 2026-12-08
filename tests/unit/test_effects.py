@@ -9,6 +9,7 @@ CI installs ffmpeg and sets STRATA_TEST_FFMPEG=1, so a missing tool fails there;
 
 import array
 import itertools
+import math
 import os
 import re
 import shutil
@@ -21,7 +22,7 @@ from typing import Any
 import pytest
 
 from strata_python import effects, mediatime, render
-from strata_python.effects import focus, vhs
+from strata_python.effects import blend, focus, vhs
 from strata_python.mediatime import Span
 
 HAVE = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
@@ -30,7 +31,12 @@ needs_ffmpeg = pytest.mark.skipif(
     reason="ffmpeg is not installed (CI sets STRATA_TEST_FFMPEG=1 so it fails there instead)",
 )
 R25 = mediatime.Rate.parse(25)
-NO_WEAR: dict[str, Any] = {"chroma_shift": 0, "softness": 0, "noise": 0, "headswitch": 0}
+NO_WEAR: dict[str, Any] = {"chroma_shift": 0, "softness": 0, "noise": 0, "headswitch": 0, "tracking": 0}
+
+
+def only(*kinds: str) -> dict[str, float]:
+    """Weights that leave just these faults."""
+    return {f"{k}_weight": (1.0 if k in kinds else 0.0) for k in vhs.KINDS}
 
 
 # --- settings --------------------------------------------------------------------------------------------------------
@@ -40,7 +46,7 @@ def test_settings_are_checked_and_say_which_one_is_wrong():
     assert vhs.VhsParams.from_json({}) == vhs.VhsParams()
     assert vhs.VhsParams.from_json({"rate": 2}).rate == 2
     for bad, match in (
-        ({"rate": 99}, r"Events a second \(rate\) must be between 0 and 10"),
+        ({"rate": 99}, r"Faults a second \(rate\) must be between 0 and 10"),
         ({"roll_direction": "sideways"}, r"must be one of up, down, random"),
         ({"static_mono": 1}, r"must be true or false"),
         ({"roll_wraps": 1.5}, r"must be a whole number"),
@@ -77,7 +83,7 @@ def test_the_schema_is_what_a_form_is_drawn_from():
 
 def test_an_applied_effect_is_checked_and_round_trips():
     a = effects.Applied("vhs", {"rate": 2}, seed=4, start=1, end=Fraction(7, 2))
-    assert a.params["rate"] == 2 and a.params["roll_bar"] == 14.0  # every setting named, defaults filled in  # noqa: PT018
+    assert a.params["rate"] == 2 and a.params["roll_bar"] == 20.0  # every setting named, defaults filled in  # noqa: PT018
     assert effects.Applied.from_json(a.to_json()) == a
     for make, match in (
         (lambda: effects.Applied("vhs", {"rate": -1}), "must be between"),
@@ -99,36 +105,68 @@ def test_a_vhs_schedule_is_seeded_on_frames_inside_the_margins_and_in_order():
     one = vhs.schedule(p, 5, Fraction(8), R25)
     assert one == vhs.schedule(p, 5, Fraction(8), R25) and one != vhs.schedule(p, 6, Fraction(8), R25)  # noqa: PT018
     assert len(one.events) >= 3
-    previous_end = Fraction(0)
+    ends: dict[str, Fraction] = {}
     for e in one.events:
         assert e.start * 25 == int(e.start * 25) and e.end * 25 == int(e.end * 25)  # on frames  # noqa: PT018
-        assert e.end > e.start and e.start >= Fraction(1, 2) and e.end <= Fraction(8) - Fraction(1, 2)  # noqa: PT018
-        assert e.start >= previous_end  # in order, not overlapping
-        previous_end = e.end
+        assert e.end > e.start >= Fraction(1, 2) and e.end <= 8  # noqa: PT018
+        assert e.start >= ends.get(e.kind, 0)  # one kind never overlaps itself
+        ends[e.kind] = e.end
+    assert [e.start for e in one.events] == sorted(e.start for e in one.events)
+    assert one.curves["intensity"] == [0.5] * 200 and one.curves["cover"] == [0.0] * 200  # noqa: PT018
+
+
+def test_intensity_decides_how_much_happens_at_once():
+    calm, wild = (vhs.schedule(vhs.VhsParams(intensity=i), 4, Fraction(30), R25) for i in (0.1, 1.0))
+
+    def most(s: effects.Schedule) -> int:
+        return max(sum(e.start <= Fraction(k, 25) < e.end for e in s.events) for k in range(750))
+
+    assert len(wild.events) > 3 * len(calm.events) and most(wild) >= 5 > most(calm)  # noqa: PT018
+    assert {e.kind for e in wild.events} == set(vhs.KINDS)
+    soft = next(e for e in calm.events if e.kind == "jitter")
+    hard = next(e for e in wild.events if e.kind == "jitter")
+    assert hard.attrs["amount"] > 2 * soft.attrs["amount"]
+
+
+def test_a_transition_climbs_to_a_buried_picture_at_the_cut():
+    out = vhs.schedule(vhs.VhsParams(transition="out", ramp=1.0, peak=0.4, intensity=0.2), 1, Fraction(5), R25)
+    cover = out.curves["cover"]
+    assert cover[:88] == [0.0] * 88 and cover == sorted(cover) and cover[-11:] == [1.0] * 11  # noqa: PT018
+    assert out.events[-1].kind == "cut" and out.events[-1].start == 5  # noqa: PT018
+    at_cut = {e.kind for e in out.events if e.start <= Fraction(124, 25) < e.end}
+    assert at_cut >= set(vhs.KINDS) - {"stutter"}  # everything at once
+
+
+def test_a_transition_eases_away_from_the_cut_with_no_step():
+    out = vhs.schedule(vhs.VhsParams(transition="out", intensity=0.2), 1, Fraction(5), R25)
+    inn = vhs.schedule(vhs.VhsParams(transition="in", intensity=0.2, ease=2.4, peak=0.3), 1, Fraction(5), R25)
+    for name in ("intensity", "cover"):
+        assert out.curves[name][-1] == inn.curves[name][0] == 1.0  # no step at the cut
+        c = inn.curves[name]
+        assert c == sorted(c, reverse=True)
+        assert max(x - y for x, y in itertools.pairwise(c)) < 0.03  # and none after it
+    cover = inn.curves["cover"]
+    assert sum(0.15 < c < 0.85 for c in cover) > 25  # over a second of the picture coming through the noise
+    assert cover[75:] == [0.0] * 50
+    # the faults leave one by one, echoes and colour last
+    ends = {e.kind: e.end for e in inn.events if e.attrs.get("leaving")}
+    assert ends["roll"] < ends["static"] < ends["tear"] < ends["jitter"] < ends["ghost"] < ends["colour"]
+    assert ends["colour"] >= Fraction(26, 10)
+    linear = vhs.schedule(vhs.VhsParams(transition="in", ease_curve="linear", ease=1), 1, Fraction(5), R25)
+    assert linear.curves["cover"][-1] == 0.0 and linear.curves["cover"] != cover  # noqa: PT018
 
 
 def test_settings_decide_what_happens():
-    base = {"rate": 3.0, "margin": 0.2}
-    none = vhs.schedule(vhs.VhsParams(rate=0), 1, Fraction(8), R25)
-    assert none.events == ()
-    only_tears = vhs.schedule(
-        vhs.VhsParams(**base, roll_weight=0, static_weight=0, dropout_weight=0), 1, Fraction(8), R25
-    )
+    base: dict[str, Any] = {"rate": 3.0, "margin": 0.2}
+    assert vhs.schedule(vhs.VhsParams(rate=0), 1, Fraction(8), R25).events == ()
+    only_tears = vhs.schedule(vhs.VhsParams(**base, **only("tear")), 1, Fraction(8), R25)
     assert only_tears.events and {e.kind for e in only_tears.events} == {"tear"}  # noqa: PT018
-    mono = vhs.schedule(
-        vhs.VhsParams(**base, roll_weight=0, tear_weight=0, dropout_weight=0, static_mono=True), 1, Fraction(8), R25
-    )
-    assert all(e.attrs["mono"] for e in mono.events)
-    left = vhs.schedule(
-        vhs.VhsParams(**base, tear_weight=0, static_weight=0, dropout_weight=0, roll_direction="up"),
-        1,
-        Fraction(8),
-        R25,
-    )
-    assert {e.attrs["direction"] for e in left.events} == {-1}
-    assert not vhs.schedule(vhs.VhsParams(rate=3.0, margin=5.0), 1, Fraction(8), R25).events or all(
-        e.start >= 5 for e in vhs.schedule(vhs.VhsParams(rate=3.0, margin=5.0), 1, Fraction(8), R25).events
-    )
+    colour = vhs.schedule(vhs.VhsParams(**base, **only("static"), static_mono=False), 1, Fraction(8), R25)
+    assert colour.events and not any(e.attrs["mono"] for e in colour.events)  # noqa: PT018
+    up = vhs.schedule(vhs.VhsParams(**base, **only("roll"), roll_direction="up"), 1, Fraction(8), R25)
+    assert {e.attrs["direction"] for e in up.events} == {-1}
+    late = vhs.schedule(vhs.VhsParams(rate=3.0, margin=5.0), 1, Fraction(8), R25)
+    assert all(e.start >= 5 for e in late.events)
 
 
 def test_the_cue_sheet_is_the_events_in_time_order_as_json():
@@ -141,28 +179,106 @@ def test_the_cue_sheet_is_the_events_in_time_order_as_json():
 
 
 def test_a_focus_out_ramps_up_to_the_cut_and_in_breathes_down_from_it():
-    out = focus.schedule(focus.FocusParams(side="out", ramp=0.6, peak_sigma=20), 0, Fraction(3), R25)
+    out = focus.schedule(focus.FocusParams(side="out", lead=0, ramp=0.6, blend=0, peak_sigma=20), 0, Fraction(3), R25)
     sig = out.curves["sigma"]
-    assert len(sig) == 75 and sig[:44] == [0.0] * 44  # sharp until the ramp starts, 0.6 s (15 frames) before the end  # noqa: PT018
-    assert sig[44:] == sorted(sig[44:]) and sig[-1] > 15  # rising to the cut  # noqa: PT018
+    assert len(sig) == 75 and sig[:60] == [0.0] * 60  # sharp until the ramp starts, 0.6 s (15 frames) before the end  # noqa: PT018
+    assert sig[60:] == sorted(sig[60:]) and sig[-1] > 15  # rising to the cut  # noqa: PT018
     assert [e.kind for e in out.events] == ["defocus", "cut"] and out.events[-1].start == 3  # noqa: PT018
-    inn = focus.schedule(focus.FocusParams(side="in", peak_sigma=20, hunt=0.5), 0, Fraction(3), R25)
+    held = focus.schedule(
+        focus.FocusParams(side="out", lead=0, ramp=0.6, blend=1.0, peak_sigma=20), 0, Fraction(3), R25
+    )
+    assert held.curves["sigma"][-12:] == [20.0] * 12  # half the blend is spent at the peak, next to the cut
+    assert [e.kind for e in held.events] == ["defocus", "blend", "cut"]
+    assert held.events[1].end - held.events[1].start == Fraction(12, 25)
+    inn = focus.schedule(focus.FocusParams(side="in", peak_sigma=60), 0, Fraction(6), R25)
     sig = inn.curves["sigma"]
-    assert sig[0] == 20 and sig[-1] == 0.0  # starts at the cut's blur, sharp at the end  # noqa: PT018
-    assert min(sig[3:12]) < sig[0] / 3 and max(sig[8:20]) > min(sig[3:8])  # it swings: down through near-focus, back up  # noqa: PT018
-    kinds = [e.kind for e in inn.events]
-    assert kinds == ["cut", "breath", "refocus"]
+    assert sig[:13] == [60.0] * 13 and sig[-1] == 0.0  # holds the cut's blur, sharp at the end  # noqa: PT018
+    # slow and deep: through sharp, out the far side to a third of the peak again, then back through sharp
+    sharp = next(k for k in range(13, 150) if sig[k] < 6)
+    far = max(sig[sharp : sharp + 20])
+    assert 20 < sharp < 35 and far > 20 and min(sig[sharp + 20 : sharp + 45]) < 4  # noqa: PT018
+    assert [e.kind for e in inn.events] == ["cut", "blend", "breath", "refocus"]
     refocus = inn.events[-1].start
-    assert all(s == 0 for s in sig[int(refocus * 25) :])  # sharp from the refocus on, however it swung before
-    plain = focus.schedule(focus.FocusParams(side="in", hunt=0), 0, Fraction(3), R25).curves["sigma"]
+    assert 3 < refocus < 5 and all(s == 0 for s in sig[int(refocus * 25) :])  # noqa: PT018
+    plain = focus.schedule(focus.FocusParams(side="in", hunt=0), 0, Fraction(6), R25).curves["sigma"]
     assert plain == sorted(plain, reverse=True)  # no breath: a plain refocus
     short = focus.schedule(focus.FocusParams(side="in", tau=5), 0, Fraction(1), R25)
     assert short.events[-1].kind == "breath" and short.events[-1].end == 1  # span ends before the breath does  # noqa: PT018
 
 
+def test_a_focus_breathes_the_same_way_into_the_cut_as_out_of_it():
+    out = focus.schedule(focus.FocusParams(side="out"), 0, Fraction(6), R25)
+    inn = focus.schedule(focus.FocusParams(side="in"), 0, Fraction(6), R25)
+    back, on = out.curves["sigma"][::-1], inn.curves["sigma"]
+    # frame for frame the mirror, over the swings the fade-up does not touch
+    assert max(abs(x - y) for x, y in zip(back[:12] + back[11:60], on[:12] + on[12:61], strict=True)) < 0.01
+    sig = out.curves["sigma"]
+    assert sig[0] == 0.0 and max(sig[:100]) < max(sig[100:130]) < sig[-1] == 90.0  # swings grow  # noqa: PT018
+    assert [e.kind for e in out.events] == ["breath_out", "defocus", "blend", "cut"]
+    short = focus.schedule(focus.FocusParams(side="out"), 0, Fraction(1), R25).curves["sigma"]
+    assert short[0] == 0.0 and short[-1] == 90.0  # a short cut still starts sharp  # noqa: PT018
+
+
+@needs_ffmpeg
+def test_a_breathing_focus_out_leaves_the_frames_before_it_alone(clips, tmp_path):
+    fx = (effects.Applied("focus", {"side": "out", "lead": 2.0}),)
+    render.render([render.Cut(clips.a, Span.of(0, 4), effects=fx)], tmp_path / "f.mp4", output=_lossless())
+    render.render([render.Cut(clips.a, Span.of(0, 4))], tmp_path / "p.mp4", output=_lossless())
+    one, two = _frame_md5s(str(tmp_path / "p.mp4")), _frame_md5s(str(tmp_path / "f.mp4"))
+    assert one[:35] == two[:35] and one[60] != two[60] and one[99] != two[99]  # noqa: PT018
+
+
 def test_a_focus_span_that_is_shorter_than_its_ramp_still_ramps():
-    s = focus.schedule(focus.FocusParams(side="out", ramp=2.0), 0, Fraction(1), R25)
-    assert s.curves["sigma"][0] == 0.0 and s.curves["sigma"][-1] > 0 and s.curves["sigma"][-1] <= 22  # noqa: PT018
+    s = focus.schedule(focus.FocusParams(side="out", lead=0, ramp=2.0), 0, Fraction(1), R25)
+    assert s.curves["sigma"][0] == 0.0 and s.curves["sigma"][-1] == 90.0  # noqa: PT018
+
+
+# --- the blend's colour ----------------------------------------------------------------------------------------------
+
+
+def _chroma(rgb: tuple[int, int, int]) -> float:
+    lab = blend.oklab(*rgb)
+    return (lab[1] ** 2 + lab[2] ** 2) ** 0.5
+
+
+def test_a_colour_survives_the_round_trip_and_the_ends_of_a_mix_are_the_colours():
+    for rgb in ((0, 0, 0), (255, 255, 255), (200, 120, 40), (30, 60, 200), (128, 128, 128)):
+        assert max(abs(x - y) for x, y in zip(blend.srgb(blend.oklab(*rgb)), rgb, strict=True)) <= 1
+    a, b = blend.oklab(200, 120, 40), blend.oklab(30, 60, 200)
+    assert blend.mix(a, b, 0) == a and blend.mix(a, b, 1) == b  # noqa: PT018
+
+
+def test_unlike_colours_blend_without_passing_through_grey():
+    orange, blue = (210, 130, 50), (60, 110, 200)
+    a, b = blend.oklab(*orange), blend.oklab(*blue)
+    middle = blend.srgb(blend.mix(a, b, 0.5, blend.turn([a], [b])))
+    straight = tuple((x + y) // 2 for x, y in zip(orange, blue, strict=True))
+    assert _chroma((straight[0], straight[1], straight[2])) < 0.04  # what a plain crossfade does: nearly grey
+    assert _chroma(middle) > 0.7 * min(_chroma(orange), _chroma(blue))
+    assert abs(blend.mix(a, b, 0.5)[0] - (a[0] + b[0]) / 2) < 1e-9  # lightness goes straight across
+
+
+def test_a_grey_takes_the_other_sides_hue_and_opposite_hues_do_not_tear():
+    grey, red = blend.oklab(128, 128, 128), blend.oklab(200, 40, 40)
+    half = blend.mix(grey, red, 0.5)
+    assert abs(half[1] / half[2] - red[1] / red[2]) < 0.01  # red's hue all the way, no detour
+    # hues swept past the point opposite the picture's turn: neighbouring pixels stay neighbours
+    start = blend.oklab(200, 60, 60)
+    mids = [blend.mix(start, (0.6, 0.1 * math.cos(h / 100), 0.1 * math.sin(h / 100)), 0.5, 0.0) for h in range(629)]
+    assert max(math.dist(p, q) for p, q in itertools.pairwise(mids)) < 0.01
+
+
+def test_a_crossfade_starts_at_one_shot_and_ends_at_the_other():
+    red, green = bytes((200, 40, 40)) * 4, bytes((40, 160, 60)) * 4
+    made = blend.crossfade([red] * 6, [green] * 6)
+    assert len(made) == 12 * 12
+    first, last = made[:3], made[-3:]
+    assert max(abs(x - y) for x, y in zip(first, red, strict=False)) <= 6
+    assert max(abs(x - y) for x, y in zip(last, green, strict=False)) <= 6
+    steps = [blend.oklab(*made[i : i + 3])[0] for i in range(0, len(made), 12)]
+    assert max(abs(x - y) for x, y in itertools.pairwise(steps)) < 0.05
+    with pytest.raises(ValueError, match="same number of frames"):
+        blend.crossfade([red], [green, green])
 
 
 def test_filters_are_plain_strings_and_leave_a_quiet_span_alone(tmp_path):
@@ -174,21 +290,49 @@ def test_filters_are_plain_strings_and_leave_a_quiet_span_alone(tmp_path):
     assert not effects.has_sound(bare)
     f = effects.make_schedule(effects.Applied("focus"), Fraction(2), R25)
     chain = effects.video_filters(f, 720, 576, str(tmp_path))
-    assert chain[0].startswith("sendcmd=f='") and chain[1].startswith("gblur@fx")  # noqa: PT018
-    cmds = (tmp_path / next(n for n in os.listdir(tmp_path) if n.endswith(".cmd"))).read_text()
+    assert chain[0].startswith("perspective=") and chain[1].startswith("sendcmd=f='")  # noqa: PT018
+    assert chain[2].startswith("gblur@fx")
+    cmds = (
+        tmp_path / next(n for n in os.listdir(tmp_path) if n.startswith("focus-") and n.endswith(".cmd"))
+    ).read_text()
     assert re.match(r"^\d+\.\d+ gblur@fx\w+ sigma \d", cmds)
     assert effects.audio_filters(f, str(tmp_path))[1].startswith("lowpass@fx")
     # Two uses of the same effect get names of their own, or `sendcmd` would hand both's commands to the first filter.
     again = effects.video_filters(f, 720, 576, str(tmp_path))
-    assert again[1] != chain[1] and again[0] != chain[0]  # noqa: PT018
+    assert again[2] != chain[2] and again[1] != chain[1]  # noqa: PT018
+
+
+def test_settings_saved_by_the_last_version_still_load():
+    old = {"cluster": 0.2, "static_level_max": 120, "tear_shift_max": 400, "headswitch_shift": 80, "roll_bar": 14}
+    assert effects.Applied("vhs", old).params["static_level_max"] == 120
+
+
+def test_a_plain_cut_is_at_peak_blur_and_a_buried_transition_has_sound_with_no_faults():
+    s = focus.schedule(focus.FocusParams(side="out", lead=0, blend=0, ramp=0.04), 0, Fraction(1), R25)
+    assert s.curves["sigma"][-1] == 90.0
+    none = effects.make_schedule(effects.Applied("vhs", {"transition": "in", **only()}), Fraction(3), R25)
+    assert [e.kind for e in none.events] == ["cut"] and effects.has_sound(none)  # noqa: PT018
+    inn = effects.make_schedule(effects.Applied("vhs", {"transition": "in"}), Fraction(5), R25)
+    assert inn.events[0].kind == "cut" or inn.events[0].start == 0
+    assert [e.start for e in inn.events] == sorted(e.start for e in inn.events)
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("origin", [Fraction(0), Fraction(1), Fraction(51, 50)])
+def test_an_effect_that_starts_inside_a_cut_starts_where_it_says(clips, tmp_path, origin):
+    params = {"rate": 0, "tracking": 40, "chroma_shift": 0, "softness": 0, "noise": 0, "headswitch": 0}
+    fx = (effects.Applied("vhs", params, start=origin),)
+    render.render([render.Cut(clips.a, Span.of(0, 2), effects=fx)], tmp_path / "f.mp4", output=_lossless())
+    render.render([render.Cut(clips.a, Span.of(0, 2))], tmp_path / "p.mp4", output=_lossless())
+    one, two = _frame_md5s(str(tmp_path / "p.mp4")), _frame_md5s(str(tmp_path / "f.mp4"))
+    first = math.ceil(origin * 25)
+    assert len(two) == 50 and [n for n in range(50) if one[n] != two[n]] == list(range(first, 50))  # noqa: PT018
 
 
 def test_integer_settings_take_whole_floats_and_every_number_is_finite():
     assert vhs.VhsParams.from_json({"dropout_lines": 6.0}).dropout_lines == 6
     assert isinstance(effects.Applied("vhs", {"dropout_lines": 6.0}).params["dropout_lines"], int)
-    s = vhs.schedule(
-        vhs.VhsParams(dropout_lines=6.0, rate=3, roll_weight=0, tear_weight=0, static_weight=0), 1, Fraction(8), R25
-    )
+    s = vhs.schedule(vhs.VhsParams(dropout_lines=6.0, rate=3, **only("dropout")), 1, Fraction(8), R25)
     assert s.events  # a float count would have failed in `range`
     for bad in (float("nan"), float("inf")):
         with pytest.raises(ValueError, match="finite number"):
@@ -272,26 +416,91 @@ def _samples(path: str) -> "array.array[float]":
 
 
 @needs_ffmpeg
-def test_frames_outside_events_are_untouched_and_every_event_frame_changes(clips, tmp_path):
-    params = {"rate": 1.5, "margin": 0.3, "audio": False, **NO_WEAR}
+@pytest.mark.parametrize("kind", [*vhs.KINDS, "all"])
+def test_frames_outside_events_are_untouched_and_event_frames_change(clips, tmp_path, kind):
+    weights = {} if kind == "all" else only(kind)
+    params = {"rate": 0.6, "margin": 0.4, "audio": False, "intensity": 0.7, **NO_WEAR, **weights}
     fx = effects.Applied("vhs", params, seed=3)
-    cut = Span.of(0, 6)
-    plain = render.render([render.Cut(clips.a, cut)], tmp_path / "plain.mp4", output=_lossless())
-    made = render.render([render.Cut(clips.a, cut, effects=(fx,))], tmp_path / "fx.mp4", output=_lossless())
+    cut = [render.Cut(clips.b, Span.of(0, 6))]
+    plain = render.render(cut, tmp_path / "plain.mp4", output=_lossless())
+    made = render.render([render.Cut(clips.b, Span.of(0, 6), effects=(fx,))], tmp_path / "fx.mp4", output=_lossless())
     sched = effects.Schedule.from_json(made.cuts[0]["effects"][0])
-    assert {e.kind for e in sched.events} >= {"tear"} and len(sched.events) >= 4  # a schedule worth checking  # noqa: PT018
+    assert sched.events and (kind == "all" or {e.kind for e in sched.events} == {kind})  # noqa: PT018
     one, two = _frame_md5s(str(tmp_path / "plain.mp4")), _frame_md5s(str(tmp_path / "fx.mp4"))
     assert len(one) == len(two) == 150 == plain.frames
-    inside: set[int] = set()
-    for e in sched.events:
-        first, last = int(e.start * 25), int(e.end * 25)
-        inside |= set(range(first, last))
-        # A roll's first frame has no offset yet; its blanking bar is the only difference there, so allow it to be small
-        # but every other frame of every event must differ.
-        for n in range(first + (1 if e.kind == "roll" else 0), last):
-            assert one[n] != two[n], f"{e.kind} frame {n} did not change"
+    inside = {n for e in sched.events for n in range(int(e.start * 25), int(e.end * 25))}
     outside = [n for n in range(150) if n not in inside]
-    assert outside and all(one[n] == two[n] for n in outside), "a frame outside the events changed"  # noqa: PT018
+    assert outside and all(one[n] == two[n] for n in outside), [n for n in outside if one[n] != two[n]]  # noqa: PT018
+    changed = sum(one[n] != two[n] for n in inside)
+    # a roll passes through its starting place, a stutter holds the frame it starts on, a hum crosses zero
+    assert changed >= 0.8 * len(inside), f"{changed} of {len(inside)} {kind} frames changed"
+
+
+@needs_ffmpeg
+def test_the_per_frame_commands_land_on_their_own_frames(clips, tmp_path):
+    # every fault that moves lines or paints sits between the start of the chain and the colour filters, holding frames back
+    params = {"rate": 2.0, "intensity": 0.9, "audio": False, **NO_WEAR, **only("roll", "colour", "tear", "static")}
+    fx = effects.Applied("vhs", params, seed=8)
+    cut = [render.Cut(clips.b, Span.of(0, 4), effects=(fx,))]
+    for run in ("one", "two", "three"):
+        render.render(cut, tmp_path / f"{run}.mp4", output=_lossless())
+    assert _frame_md5s(str(tmp_path / "one.mp4")) == _frame_md5s(str(tmp_path / "two.mp4"))
+    assert _frame_md5s(str(tmp_path / "one.mp4")) == _frame_md5s(str(tmp_path / "three.mp4"))
+    s = effects.make_schedule(fx, Fraction(4), R25)
+    chain = effects.video_filters(s, 192, 144, str(tmp_path))
+    for k, step in enumerate(chain):
+        if step.startswith("sendcmd=") and ".colour." in step:
+            assert chain[k + 1].startswith("hue@")  # nothing between the commands and what they drive
+
+
+@needs_ffmpeg
+def test_dropouts_move_from_frame_to_frame(clips, tmp_path):
+    fx = effects.Applied("vhs", {"rate": 0.8, "audio": False, "dropout_min": 0.4, **NO_WEAR, **only("dropout")}, seed=2)
+    made = render.render([render.Cut(clips.b, Span.of(0, 6), effects=(fx,))], tmp_path / "fx.mp4", output=_lossless())
+    render.render([render.Cut(clips.b, Span.of(0, 6))], tmp_path / "plain.mp4", output=_lossless())
+    e = effects.Schedule.from_json(made.cuts[0]["effects"][0]).events[0]
+
+    def marked(n: int) -> set[int]:
+        a, b = _gray(str(tmp_path / "fx.mp4"), n, 192, 144), _gray(str(tmp_path / "plain.mp4"), n, 192, 144)
+        return {i for i, (x, y) in enumerate(zip(a, b, strict=True)) if abs(x - y) > 60}
+
+    first = int(e.start * 25)
+    one, two = marked(first), marked(first + 1)
+    assert one and two and len(one & two) < 0.3 * len(one)  # noqa: PT018
+
+
+@needs_ffmpeg
+def test_tracking_noise_stays_along_the_bottom(clips, tmp_path):
+    fx = effects.Applied("vhs", {**NO_WEAR, "rate": 0, "tracking": 40})
+    render.render([render.Cut(clips.b, Span.of(0, 1), effects=(fx,))], tmp_path / "fx.mp4", output=_lossless())
+    render.render([render.Cut(clips.b, Span.of(0, 1))], tmp_path / "plain.mp4", output=_lossless())
+    a, b = _gray(str(tmp_path / "fx.mp4"), 5, 192, 144), _gray(str(tmp_path / "plain.mp4"), 5, 192, 144)
+    top = 192 * (144 - 44)
+    assert a[:top] == b[:top] and a[top:] != b[top:]  # noqa: PT018
+
+
+@needs_ffmpeg
+def test_nothing_of_either_shot_shows_through_a_destroyed_transition(clips, tmp_path):
+    def pull(side: str) -> tuple[effects.Applied, ...]:
+        return (effects.Applied("vhs", {"transition": side, "intensity": 0.2, "peak": 0.4}, seed=5),)
+
+    def made(name: str, first: str, second: str) -> str:
+        path = str(tmp_path / f"{name}.mp4")
+        cuts = [
+            render.Cut(first, Span.of(0, 3), effects=pull("out")),
+            render.Cut(second, Span.of(0, 3), effects=pull("in")),
+        ]
+        render.render(cuts, path, output=_lossless())
+        return path
+
+    ab, ba = made("ab", clips.a, clips.b), made("ba", clips.b, clips.a)
+
+    def apart(n: int) -> float:
+        x, y = _gray(ab, n, 192, 144), _gray(ba, n, 192, 144)
+        return sum(abs(p - q) for p, q in zip(x, y, strict=True)) / len(x)
+
+    # the same damage over swapped footage: at the cut the footage makes no difference, away from it all the difference
+    assert max(apart(n) for n in (72, 74, 75, 77)) < 4 and apart(10) > 40  # noqa: PT018
 
 
 @needs_ffmpeg
@@ -318,7 +527,7 @@ def test_the_same_effects_give_the_same_bytes_and_the_manifest_says_what_they_di
 def test_the_sound_starts_with_the_events_to_within_a_frame(clips, tmp_path):
     fx = effects.Applied(
         "vhs",
-        {"rate": 1.2, "margin": 0.4, "roll_weight": 0, "dropout_weight": 0, "audio_gain_db": -6, **NO_WEAR},
+        {"rate": 1.2, "margin": 0.4, "intensity": 0.3, "audio_gain_db": -6, **NO_WEAR, **only("static", "tear")},
         seed=2,
         start=1,  # the effect starts a second into the cut: its sound must too (a stem from the cut's start is early)
     )
@@ -357,14 +566,16 @@ def test_the_sound_starts_with_the_events_to_within_a_frame(clips, tmp_path):
 def test_a_focus_pull_blurs_both_sides_of_the_cut_and_sharpens_again(clips, tmp_path):
     cuts = [
         render.Cut(
-            clips.a, Span.of(0, 3), effects=(effects.Applied("focus", {"side": "out", "ramp": 0.8, "zoom": 0.03}),)
+            clips.a,
+            Span.of(0, 3),
+            effects=(effects.Applied("focus", {"side": "out", "lead": 0, "ramp": 0.8, "zoom": 0.03}),),
         ),
-        render.Cut(clips.b, Span.of(0, 3), effects=(effects.Applied("focus", {"side": "in"}),)),
+        render.Cut(clips.b, Span.of(0, 6), effects=(effects.Applied("focus", {"side": "in"}),)),
     ]
     out = tmp_path / "pull.mp4"
     render.render(cuts, out, output=_lossless())
     plain = tmp_path / "plain.mp4"
-    render.render([render.Cut(clips.a, Span.of(0, 3)), render.Cut(clips.b, Span.of(0, 3))], plain, output=_lossless())
+    render.render([render.Cut(clips.a, Span.of(0, 3)), render.Cut(clips.b, Span.of(0, 6))], plain, output=_lossless())
     w, h = 192, 144
     last_a, first_b = 74, 75
     for n in (last_a, first_b):
@@ -373,10 +584,18 @@ def test_a_focus_pull_blurs_both_sides_of_the_cut_and_sharpens_again(clips, tmp_
         )
     assert _sharpness(_gray(str(out), 20, w, h)) == _sharpness(_gray(str(plain), 20, w, h))  # before the ramp
     assert _gray(str(out), 20, w, h) == _gray(str(plain), 20, w, h)  # exactly the same picture
-    late = 75 + 70
+    late = 75 + 130
     assert _gray(str(out), late, w, h) == _gray(str(plain), late, w, h)  # and after the refocus
-    ramp = [_sharpness(_gray(str(out), n, w, h)) for n in (50, 62, 70, 74)]
+    ramp = [_sharpness(_gray(str(out), n, w, h)) for n in (30, 45, 55, 62)]
     assert ramp == sorted(ramp, reverse=True)  # blurring as the cut nears
+    # the blend: no frame jumps to the next picture, where a plain cut does
+
+    def step(path: str, n: int) -> float:
+        a, b = _gray(path, n - 1, w, h), _gray(path, n, w, h)
+        return sum(abs(x - y) for x, y in zip(a, b, strict=True)) / len(a)
+
+    steps = [step(str(out), n) for n in range(60, 92)]
+    assert max(steps) < 0.25 * step(str(plain), 75), steps
 
 
 @needs_ffmpeg
@@ -384,7 +603,7 @@ def test_a_focus_pull_softens_the_sound_and_opens_it_again(clips, tmp_path):
     src = str(tmp_path / "n.mp4")
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=192x144:rate=25:duration=4", "-f", "lavfi",
                     "-i", "anoisesrc=d=4:r=48000:a=0.3:c=white", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-t", "4", src], check=True)  # fmt: skip
-    fx = effects.Applied("focus", {"side": "out", "ramp": 1.0, "lowpass_hz": 300})
+    fx = effects.Applied("focus", {"side": "out", "lead": 0, "ramp": 1.0, "lowpass_hz": 300})
     render.render(
         [render.Cut(src, Span.of(0, 4), effects=(fx,))], tmp_path / "f.mp4", output=render.Output(preset="ultrafast")
     )
@@ -403,7 +622,7 @@ def test_a_focus_pull_softens_the_sound_and_opens_it_again(clips, tmp_path):
 
 @needs_ffmpeg
 def test_focus_on_part_of_a_cut_blurs_in_both_directions_and_leaves_the_rest_sharp(clips, tmp_path):
-    fx = effects.Applied("focus", {"side": "out", "ramp": 0.6, "zoom": 0}, start=1, end=2)
+    fx = effects.Applied("focus", {"side": "out", "lead": 0, "ramp": 0.6, "zoom": 0}, start=1, end=2)
     out, plain = tmp_path / "part.mp4", tmp_path / "plain.mp4"
     render.render([render.Cut(clips.a, Span.of(0, 4), effects=(fx,))], out, output=_lossless())
     render.render([render.Cut(clips.a, Span.of(0, 4))], plain, output=_lossless())
@@ -418,7 +637,7 @@ def test_focus_on_part_of_a_cut_blurs_in_both_directions_and_leaves_the_rest_sha
 
 @needs_ffmpeg
 def test_two_focus_pulls_with_the_same_settings_both_work(clips, tmp_path):
-    fx = (effects.Applied("focus", {"side": "out", "ramp": 0.6}),)
+    fx = (effects.Applied("focus", {"side": "out", "lead": 0, "ramp": 0.6}),)
     cuts = [render.Cut(clips.a, Span.of(0, 2), effects=fx), render.Cut(clips.a, Span.of(2, 4), effects=fx)]
     out, plain = tmp_path / "two.mp4", tmp_path / "plain.mp4"
     render.render(cuts, out, output=_lossless())

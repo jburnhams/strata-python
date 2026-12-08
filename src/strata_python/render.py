@@ -31,6 +31,8 @@ characters a cut that stays under Windows' 32 767 until about a hundred cuts."""
 
 from __future__ import annotations
 
+import array
+import math
 import os
 import re
 import subprocess
@@ -42,10 +44,11 @@ from typing import IO, Any
 
 from strata_python import derive, effects, files, media, mediatime
 from strata_python import grade as colour  # not `grade`: `Cut.grade` is a field of that name
-from strata_python.effects import Applied
+from strata_python.effects import Applied, blend
 
 #: The version of the recipe: raise it when the output changes for the same arguments.
-RECIPE = 2  # 2: SD sources converted to Rec.709 and the output tagged; optional per-cut grade and output look
+RECIPE = 3  # 3: focus pulls are deeper and blend across the cut; vhs dropouts, tears and tracking noise redrawn.
+# 2: SD sources converted to Rec.709 and the output tagged; optional per-cut grade and output look
 
 # x264's output depends on its thread count, so it is fixed: the same file on a 4-core laptop and a 32-core server.
 _X264_THREADS = 4
@@ -230,6 +233,7 @@ def _render(
     sample = 0
     total_frames = 0
     inp = 0
+    chains: list[_Chain] = []
     for k, c in enumerate(cuts):
         info = infos[c.path]
         own = _rate_of(info)
@@ -271,7 +275,8 @@ def _render(
         cut_fx = [effects.make_schedule(e, Fraction(frames_out) / rate.fps, rate) for e in c.effects]
         for sched in cut_fx:
             video += effects.video_filters(sched, width, height, work)
-        graph.append(f"[{v_in}:v:0]{','.join(video)}[v{k}]")
+        chains.append(_Chain(c.path, seek, ",".join(video), frames_out, cut_fx, len(graph), v_in))
+        graph.append("")  # the cut's picture, written once its neighbours are known
         # The samples this cut owns in the edit, rounded once from the edit's start so no error adds up.
         end_sample = round((at + Fraction(frames_out) / rate.fps) * output.audio_rate)
         samples = end_sample - sample
@@ -323,7 +328,11 @@ def _render(
         else:
             graph.append(f"anullsrc=r={output.audio_rate}:cl=stereo,atrim=end_sample={samples}[a{k}]")
         if any(effects.has_sound(sc) for sc in cut_fx):
-            inp = _effect_sound(graph, args, inp, f"a{k}", cut_fx, samples, output.audio_rate, work, f"c{k}")
+            follows = any(effects.follows_level(sc) for sc in cut_fx)
+            level = _level_offset(c, info, seek, Fraction(frames_out) / rate.fps, timeout) if follows else 0.0
+            inp = _effect_sound(
+                graph, args, inp, f"a{k}", cut_fx, samples, output.audio_rate, work, f"c{k}", None, level
+            )
         labels.append(f"[v{k}][a{k}]")
         cut_desc: dict[str, Any] = {
             "path": c.path,
@@ -343,6 +352,7 @@ def _render(
         at += Fraction(frames_out) / rate.fps
         sample = end_sample
         total_frames += frames_out
+    inp = _pictures(graph, args, inp, chains, rate, width, height, work, timeout)
     look = output.look
     out_fx = [effects.make_schedule(e, at, rate) for e in output.effects]
     # Names the stream after the last step that touches it, so each optional step can be left out.
@@ -408,6 +418,127 @@ def _render(
     )
 
 
+@dataclass(frozen=True)
+class _Chain:
+    """One cut's picture before it is written into the graph: enough to run it again on its own."""
+
+    path: str
+    seek: Fraction
+    filters: str
+    frames: int
+    effects: list[effects.Schedule]
+    #: Where in the graph its line goes, and its input number.
+    line: int
+    input: int
+
+
+def _blend_frames(c: _Chain, side: str, rate: mediatime.Rate) -> int:
+    """How many frames of `c` next to the cut belong to a focus blend on that side (0 for none)."""
+    for s in c.effects:
+        if s.effect != "focus" or s.params["side"] != side:
+            continue
+        at_end = s.origin + s.duration == Fraction(c.frames) / rate.fps
+        if (side == "out" and at_end) or (side == "in" and not s.origin):
+            frames = next((round((e.end - e.start) * rate.fps) for e in s.events if e.kind == "blend"), 0)
+            if frames:
+                return frames
+    return 0
+
+
+def _pictures(
+    graph: list[str],
+    args: list[str],
+    inp: int,
+    chains: Sequence[_Chain],
+    rate: mediatime.Rate,
+    width: int,
+    height: int,
+    work: str,
+    timeout: float | None,
+) -> int:
+    """Write each cut's picture into its line of the graph. Where one cut ends in a focus blend and the next starts with
+    one, the frames either side of the cut are made first (both blurred, mixed in `effects.blend`, an eighth of the size,
+    since nothing finer is left in them) and take the place of the cut's own. Returns the next input number."""
+    heads: dict[int, tuple[str, int]] = {}  # cut -> (the made frames, how many)
+    tails: dict[int, tuple[str, int]] = {}
+    for k in range(len(chains) - 1):
+        a, b = chains[k], chains[k + 1]
+        h = min(_blend_frames(a, "out", rate), _blend_frames(b, "in", rate))
+        if not h:
+            continue
+        # mixed small, but never smaller than the blur allows: a light blur still has detail to keep
+        sigma = min(float(s.params["peak_sigma"]) for c in (a, b) for s in c.effects if s.effect == "focus")
+        shrink = max(2, min(8, int(sigma / 4)))
+        small = (max(2, width // shrink), max(2, height // shrink))
+        size = small[0] * small[1] * 3
+        sides: list[list[bytes]] = []
+        for c, first in ((a, a.frames - h), (b, 0)):
+            raw = media.ffmpeg(
+                ["-ss", _seconds(c.seek), "-i", c.path, "-map", "0:v:0", "-vf",
+                 f"{c.filters},trim=start_frame={first}:end_frame={first + h},"
+                 f"scale=w={small[0]}:h={small[1]}:flags=area:in_color_matrix=bt709,format=rgb24",
+                 "-fps_mode", "passthrough", "-f", "rawvideo", "-"],
+                timeout=timeout,
+            )  # fmt: skip
+            got = [raw[i : i + size] for i in range(0, len(raw) - size + 1, size)]
+            if not got:
+                raise media.MediaError(f"no frames of {c.path} to blend")
+            sides.append((got + [got[-1]] * h)[:h])  # a file that ends early holds its last frame
+        path = os.path.join(work, f"blend-{k}.rgb")
+        with open(path, "wb") as f:
+            f.write(blend.crossfade(sides[0], sides[1]))
+        args += ["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{small[0]}x{small[1]}", "-r", str(rate), "-i", path]
+        up = f"scale=w={width}:h={height}:flags=bicubic:out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1"
+        graph.append(f"[{inp}:v]split[bx{k}][by{k}]")
+        graph.append(f"[bx{k}]trim=end_frame={h},setpts=PTS-STARTPTS,{up}[tail{k}]")
+        graph.append(f"[by{k}]trim=start_frame={h},setpts=PTS-STARTPTS,{up}[head{k + 1}]")
+        tails[k], heads[k + 1] = (f"[tail{k}]", h), (f"[head{k + 1}]", h)
+        inp += 1
+    fps = f"{rate.fps.numerator}/{rate.fps.denominator}"
+    for k, c in enumerate(chains):
+        head, h0 = heads.get(k, ("", 0))
+        tail, h1 = tails.get(k, ("", 0))
+        source = f"[{c.input}:v:0]{c.filters}"
+        if not head and not tail:
+            graph[c.line] = f"{source}[v{k}]"
+            continue
+        parts = [p for p in (head, f"[own{k}]", tail) if p]
+        graph[c.line] = (
+            f"{source},trim=start_frame={h0}:end_frame={c.frames - h1},setpts=PTS-STARTPTS[own{k}];"
+            f"{''.join(parts)}concat=n={len(parts)}:v=1:a=0,setpts=N/({fps})/TB,setsar=1[v{k}]"
+        )
+    return inp
+
+
+#: The loudness (RMS, dB below full scale) an effect's sound level is written for.
+_USUAL_DB = -28.0
+
+
+def _power(path: str, seek: Fraction, length: Fraction, timeout: float | None) -> float:
+    """The mean square (full scale 1) of a stretch of a file's sound."""
+    raw = media.ffmpeg(
+        ["-ss", _seconds(seek), "-t", _seconds(length), "-i", path, "-map", "0:a:0", "-ac", "1", "-ar", "8000",
+         "-f", "s16le", "-"],
+        timeout=timeout,
+    )  # fmt: skip
+    samples = array.array("h")
+    samples.frombytes(raw[: len(raw) // 2 * 2])
+    return sum(x * x for x in samples) / max(1, len(samples)) / 32768**2
+
+
+def _level_offset(c: Cut, info: media.Probe, seek: Fraction, length: Fraction, timeout: float | None) -> float:
+    """How much louder than usual the sound a cut plays is, in dB, within limits; 0 for silence. That sound is its stems
+    (muted ones left out, each with its gain) when it has them, else the file's own; the cut's gain either way."""
+    if c.audio_stems:
+        power = sum(_power(s.path, seek, length, timeout) * 10 ** (s.gain_db / 10) for s in c.audio_stems if not s.mute)
+    else:
+        power = _power(c.path, seek, length, timeout) if info.audio is not None else 0.0
+    power *= 10 ** (c.gain_db / 10)
+    if power < 1e-6:
+        return 0.0
+    return round(max(-15.0, min(12.0, 10 * math.log10(power) - _USUAL_DB)), 2)
+
+
 def _effect_sound(
     graph: list[str],
     args: list[str],
@@ -419,6 +550,7 @@ def _effect_sound(
     work: str,
     tag: str,
     source: str | None = None,
+    level_db: float = 0.0,
 ) -> int:
     """Put the effects' sound on stream `label`: their processing filters on it, then each generated stem mixed in.
     Without `source` the stream is the last step already in `graph` (a cut's own sound, ending `[label]`); with it
@@ -438,7 +570,7 @@ def _effect_sound(
     mix = [f"[{cur}]"]
     for j, sc in enumerate(schedules):
         wav_path = os.path.join(work, f"fx-{tag}-{j}.wav")
-        if not effects.audio_wav(sc, wav_path, audio_rate):
+        if not effects.audio_wav(sc, wav_path, audio_rate, level_db if effects.follows_level(sc) else 0.0):
             continue
         n = inp
         inp += 1

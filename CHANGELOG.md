@@ -4,6 +4,12 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Changed
+
+- `effects` `focus` is far stronger and, between two cuts, no longer a visible cut. The blur at the cut is 90 px (was 22), the breath is slow and deep and swings through sharp to the other side of focus, and the shot before breathes the same way backwards into the cut (`lead`, 3 s; `lead=0` for the old single defocus over `ramp`). Where a `side="out"` cut is followed by a `side="in"` cut, `render` crossfades their blurred pictures across the cut (`blend`, 1 s, half each side; 0 for a plain cut), mixing colour perceptually (OKLab lightness, chroma and hue) so it does not pass through grey. The edit's length is unchanged. New event kinds `breath_out` and `blend`.
+- `effects` `vhs` is rebuilt (schedule version 2). One `intensity` setting; faults overlap; new kinds `ghost`, `colour`, `luma`, `jitter`, `stutter`, `crease`, each with a weight; `transition="out"`/`"in"` destroys the picture into a cut and eases it back after (`ramp`, `peak`, `ease`, `ease_curve`, `curves["cover"]`); dropouts move every frame, tears are ragged, there is `tracking` noise along the bottom; the sound follows the footage's loudness (`audio_follow`) and warbles it. Stored settings still load (every old name and bound is kept), but keep the values they were saved with; `static_level_min`/`max` are now a percentage of cover (over 100 is full), a line is never shifted more than 127 px, and several defaults differ. `effects.audio_wav` takes `level_db`; new `effects.follows_level`.
+- `render.RECIPE` is 3: renders with effects differ for the same arguments; renders without effects are unchanged.
+
 ## 0.5.11 (2026-12-08)
 
 ### Added
