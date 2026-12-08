@@ -34,7 +34,8 @@ from strata_python.effects.params import Field, Params, param
 from strata_python.effects.schedule import Event, Schedule
 
 __all__ = [
-    "Applied", "Event", "Field", "Params", "Schedule", "audio_filters", "audio_wav", "has_sound", "make_schedule", "names", "param",
+    "Applied", "Event", "Field", "Params", "Schedule", "audio_filters", "audio_wav", "follows_level", "has_sound", "make_schedule",
+    "names", "param",
     "schema", "video_filters",
 ]  # fmt: skip
 
@@ -112,22 +113,27 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
     """ffmpeg filters for a yuv420p picture of `width` x `height` whose timestamps are the schedule's time. Any command
     files go into `workdir`, which must outlive the ffmpeg run."""
     if s.effect == vhs.NAME:
-        return vhs.video_filters(s, width, height)
+        return vhs.video_filters(s, width, height, workdir)
     return focus.video_filters(s, width, height, workdir)
 
 
-def audio_wav(s: Schedule, path: str, sample_rate: int = 48000) -> bool:
+def audio_wav(s: Schedule, path: str, sample_rate: int = 48000, level_db: float = 0.0) -> bool:
     """Write the effect's generated sound as a WAV of the schedule's length; False (and no file) when it has none."""
-    return vhs.audio_wav(s, path, sample_rate) if s.effect == vhs.NAME else False
+    return vhs.audio_wav(s, path, sample_rate, level_db) if s.effect == vhs.NAME else False
 
 
 def audio_filters(s: Schedule, workdir: str) -> list[str]:
-    """Filters that process the cut's own sound (none for effects that only generate it)."""
-    return focus.audio_filters(s, workdir) if s.effect == focus.NAME else []
+    """Filters that process the cut's own sound."""
+    return focus.audio_filters(s, workdir) if s.effect == focus.NAME else vhs.audio_filters(s, workdir)
+
+
+def follows_level(s: Schedule) -> bool:
+    """Whether the generated sound is to be set by how loud the footage under it is."""
+    return s.effect == vhs.NAME and bool(s.params["audio"] and s.params["audio_follow"])
 
 
 def has_sound(s: Schedule) -> bool:
     """Whether `s` adds sound: a generated stem or a filter on the cut's own."""
     if s.effect == vhs.NAME:
-        return bool(vhs.VhsParams.from_json(s.params).audio and s.events)
+        return bool(vhs.VhsParams.from_json(s.params).audio and any(e.kind != "cut" for e in s.events))
     return bool(focus.FocusParams.from_json(s.params).lowpass)
