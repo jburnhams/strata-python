@@ -73,6 +73,15 @@ class VhsParams(Params):
         help="Mean bursts per second at middle intensity; 0 for none",
         group="When",
     )
+    cluster: float = param(
+        0.2,
+        "Bursts",
+        min=0,
+        max=0.95,
+        step=0.05,
+        help="Chance a burst follows the last at once, as glitches do",
+        group="When",
+    )
     margin: float = param(
         0.3,
         "Quiet at the ends",
@@ -165,16 +174,16 @@ class VhsParams(Params):
     tear_max: float = param(0.6, "Tear longest", min=0.04, max=5, step=0.02, unit="s", group="Tear")
     tear_height_min: float = param(20.0, "Tear band least", min=1, max=400, step=1, unit="lines", group="Tear")
     tear_height_max: float = param(90.0, "Tear band most", min=1, max=400, step=1, unit="lines", group="Tear")
-    tear_shift_min: float = param(20.0, "Tear shift least", min=0, max=127, step=1, unit="px", group="Tear")
-    tear_shift_max: float = param(80.0, "Tear shift most", min=0, max=127, step=1, unit="px", group="Tear")
+    tear_shift_min: float = param(20.0, "Tear shift least", min=0, max=400, step=1, unit="px", group="Tear")
+    tear_shift_max: float = param(80.0, "Tear shift most", min=0, max=400, step=1, unit="px", group="Tear")
     tear_wobble: float = param(
         0.4, "Tear raggedness", min=0, max=1, step=0.05, help="How much the shift varies line to line", group="Tear"
     )
     # --- static
     static_min: float = param(0.12, "Static shortest", min=0.04, max=5, step=0.02, unit="s", group="Static")
     static_max: float = param(0.4, "Static longest", min=0.04, max=5, step=0.02, unit="s", group="Static")
-    static_level_min: float = param(30.0, "Static least", min=1, max=100, step=1, unit="%", group="Static")
-    static_level_max: float = param(65.0, "Static most", min=1, max=100, step=1, unit="%", group="Static")
+    static_level_min: float = param(30.0, "Static least", min=1, max=120, step=1, unit="%", group="Static")
+    static_level_max: float = param(65.0, "Static most", min=1, max=120, step=1, unit="%", group="Static")
     static_mono: bool = param(True, "Static in black and white", group="Static")
     # --- dropout
     dropout_min: float = param(0.08, "Dropout shortest", min=0.04, max=5, step=0.02, unit="s", group="Dropout")
@@ -285,7 +294,7 @@ def schedule(params: VhsParams, seed: int, duration: Fraction, rate: mediatime.R
         end = min(within[1], max(start + rate.frame_s, rate.snap(start + mediatime.rational(round(length, 4)))))
         if kind == "stutter":
             end = min(end, duration - 3 * rate.frame_s)  # there must be a frame after the stuck ones
-        if end - start < rate.frame_s:
+        if end - start < rate.frame_s or (strength < 1 and p.transition == "none" and start >= end_limit):
             return
         busy[kind] = end
         events.append(_event(p, kind, start, end, strength, rng, seed * 7919 + len(events)))
@@ -300,7 +309,7 @@ def schedule(params: VhsParams, seed: int, duration: Fraction, rate: mediatime.R
             offset = mediatime.rational(round(rng.random() * 0.15, 4)) if i else Fraction(0)
             lo, hi = _length(p, kind)
             add(kind, min(t + offset, end_limit), lo + rng.random() * (hi - lo), e, (low, high))
-        t += max(rate.frame_s, _gap(rng, speed))
+        t += rate.frame_s if rng.random() < p.cluster else max(rate.frame_s, _gap(rng, speed))
     if worst:
         at = high if p.transition == "out" else Fraction(0)
         for kind, weight in zip(KINDS, weights, strict=True):
@@ -314,10 +323,10 @@ def schedule(params: VhsParams, seed: int, duration: Fraction, rate: mediatime.R
             add(kind, at, p.peak + p.ease * _LEAVES[kind], 1.0, (at, at + worst))
             if len(events) > before:
                 events[-1].attrs["leaving"] = True  # its amounts run down to nothing as it goes
-    events.sort(key=lambda e: (e.start, e.end, e.kind))
     if p.transition != "none":
         edge = duration if p.transition == "out" else Fraction(0)
         events.append(Event("cut", edge, edge, 1.0, {}))
+    events.sort(key=lambda e: (e.start, e.end, e.kind))
     return Schedule(
         NAME, VERSION, seed, rate, duration, p.to_json(), tuple(events),
         {"intensity": [round(e, 4) for e in env], "cover": [round(c, 4) for c in cover]},
@@ -418,6 +427,7 @@ class _Frame:
     brightness: float = 0.0
     lag: int = 0
     bars: float = 0.0
+    colour_noise: bool = False
 
 
 def _remaining(attrs: dict[str, Any], u: float) -> float:
@@ -430,7 +440,7 @@ def _frame(s: Schedule, p: VhsParams, k: int, width: int, height: int, wear: boo
     t = float(s.rate.time_of(k))
     f = _Frame([0.0] * height, [0.0] * height, [])
     rng = random.Random(s.seed * 1000003 + k)  # noqa: S311
-    now = s.origin + s.rate.time_of(k)
+    now = s.rate.time_of((len(mediatime.Span(Fraction(0), s.origin).frames(s.rate)) if s.origin else 0) + k)
     for e in s.events:
         if not e.start <= now < e.end:
             continue
@@ -453,6 +463,7 @@ def _frame(s: Schedule, p: VhsParams, k: int, width: int, height: int, wear: boo
                     x = mine.random()
                     f.marks.append((y, x, x + mine.uniform(0.01, 0.12), mine.randint(150, 240), 0.8))
         elif e.kind == "static":
+            f.colour_noise = f.colour_noise or not a["mono"]
             for y in range(height):
                 if y % 2 == 0:
                     level = g * a["level"] * mine.uniform(0.6, 1.3)
@@ -514,7 +525,7 @@ def _frame(s: Schedule, p: VhsParams, k: int, width: int, height: int, wear: boo
                 f.lag += round(g * a["lag"] * (0.6 + 0.4 * wave_) / 2)
         elif e.kind == "luma":
             f.brightness += g * a["depth"] * math.sin(t * a["speed"] + mine.uniform(-0.6, 0.6))
-    cover = s.curves["cover"][k]
+    cover = s.curves["cover"][min(k, len(s.curves["cover"]) - 1)]
     if cover > 0:
         f.bars = cover
         level = shake = 0.0
@@ -570,9 +581,8 @@ def _paint(s: Schedule, f: _Frame, k: int, lw: int, lh: int, height: int) -> tup
     # chroma: neutral, unless colour noise was asked for or the picture is buried, where rows take a cast
     cw, ch = lw // 2, lh // 2
     planes = [bytearray((128,)) * (cw * ch), bytearray((128,)) * (cw * ch)]
-    colourful = any(e.kind == "static" and not e.attrs["mono"] for e in s.events)
     for plane in planes:
-        if colourful:
+        if f.colour_noise:
             plane[:] = rng.randbytes(cw * ch).translate(bytes(88 + v * 80 // 255 for v in range(256)))
         elif f.bars:
             for row in range(0, ch):
@@ -637,11 +647,11 @@ def _union(spans: list[tuple[Fraction, Fraction]]) -> str:
     return "+".join(f"between(t,{_f(a)},{_f(b - _TINY)})" for a, b in merged) or "0"
 
 
-def _tag(s: Schedule, workdir: str) -> str:
+def _tag(s: Schedule, workdir: str, ext: str) -> str:
     """A name for this use of the effect: filter labels and files must differ even for two identical schedules."""
     h = hashlib.sha256(json.dumps(s.to_json(), sort_keys=True).encode()).hexdigest()[:8]
     n = 0
-    while os.path.exists(os.path.join(workdir, f"vhs-{h}-{n}.map.y4m")):
+    while os.path.exists(os.path.join(workdir, f"vhs-{h}-{n}{ext}")):
         n += 1
     return f"{h}x{n}"
 
@@ -674,79 +684,97 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
     if not (moved or painted or coloured or any(spans.values()) or p.chroma_shift or p.softness or p.noise):
         return []
 
-    tag = _tag(s, workdir)
+    tag = _tag(s, workdir, ".colour.cmd")
     base = os.path.join(workdir, f"vhs-{tag.replace('x', '-')}")
     lw, lh = max(4, width // 4) // 2 * 2, max(4, height // 2) // 2 * 2
-    first = s.rate.frame_at(s.origin)
-    frames = len(mediatime.Span(Fraction(0), s.duration).frames(s.rate))
-    shift_map = _Y4m(f"{base}.map.y4m", 2, height, s.rate)
-    layer = _Y4m(f"{base}.layer.y4m", lw, lh, s.rate)
-    mask = _Y4m(f"{base}.mask.y4m", lw, lh, s.rate)
+    first = len(mediatime.Span(Fraction(0), s.origin).frames(s.rate)) if s.origin else 0
+    # the frames inside the span, and no more: a side input longer than the picture would lengthen it
+    frames = len(mediatime.Span(Fraction(0), s.origin + s.duration).frames(s.rate)) - first
+    # only what a filter will read is written: a long edit's wear alone must not fill the disk
+    shift_map = _Y4m(f"{base}.map.y4m", 2, height, s.rate) if moved else None
+    layer = _Y4m(f"{base}.layer.y4m", lw, lh, s.rate) if painted else None
+    mask = _Y4m(f"{base}.mask.y4m", lw, lh, s.rate) if painted else None
     blank_map = bytes((128,)) * (2 * height + 2 * (height // 2))
     blank = bytes(lw * lh) + bytes((128,)) * (lw * lh // 2)
     clear = bytes(lw * lh * 3 // 2)
-    commands: list[str] = []
-    last = ""
-    for _ in range(first):  # the files run from time 0 of whatever the effect is on
-        shift_map.write(blank_map)
-        layer.write(blank)
-        mask.write(clear)
+    colours: list[str] = []
+    rolls: list[str] = []
+    last_colour = last_roll = ""
+    if first:  # one neutral frame, which ffmpeg repeats up to where the effect starts
+        if shift_map:
+            shift_map.write(blank_map)
+        if layer and mask:
+            layer.write(blank)
+            mask.write(clear)
     for k in range(frames):
         f = _frame(s, p, k, width, height, wear)
-        shift_map.write(_maps(f, height))
-        picture, alpha = _paint(s, f, k, lw, lh, height) if (f.marks or any(f.cover)) else (blank, clear)
-        layer.write(picture)
-        mask.write(alpha)
+        if shift_map:
+            shift_map.write(_maps(f, height))
+        if layer and mask:
+            picture, alpha = _paint(s, f, k, lw, lh, height) if (f.marks or any(f.cover)) else (blank, clear)
+            layer.write(picture)
+            mask.write(alpha)
         hue, sat, bright = f"{f.hue:.2f}", f"{f.saturation:.3f}", f"{max(-10.0, min(10.0, f.brightness)):.3f}"
-        line = (
+        at = f"{float(s.origin + s.rate.time_of(k)):.6f}"
+        colour = (
             f"hue@h{tag} h {hue}, hue@h{tag} s {sat}, hue@h{tag} b {bright}, "
-            f"chromashift@c{tag} cbh {f.lag}, chromashift@c{tag} crh {f.lag}, crop@r{tag} y {f.roll}"
+            f"chromashift@c{tag} cbh {f.lag}, chromashift@c{tag} crh {f.lag}"
         )
-        if line != last:
-            commands.append(f"{float(s.origin + s.rate.time_of(k)):.6f} {line};")
-            last = line
-    commands.append(
-        f"{float(s.origin + s.duration):.6f} hue@h{tag} h 0, hue@h{tag} s 1, hue@h{tag} b 0, "
-        f"chromashift@c{tag} cbh 0, chromashift@c{tag} crh 0, crop@r{tag} y 0;"
+        if colour != last_colour:
+            colours.append(f"{at} {colour};")
+            last_colour = colour
+        roll = f"crop@r{tag} y {f.roll}"
+        if roll != last_roll:
+            rolls.append(f"{at} {roll};")
+            last_roll = roll
+    end = f"{float(s.origin + s.duration):.6f}"
+    colours.append(
+        f"{end} hue@h{tag} h 0, hue@h{tag} s 1, hue@h{tag} b 0, chromashift@c{tag} cbh 0, chromashift@c{tag} crh 0;"
     )
+    rolls.append(f"{end} crop@r{tag} y 0;")
     for out in (shift_map, layer, mask):
-        out.close()
+        if out:
+            out.close()
     still = _Y4m(f"{base}.still.y4m", 2, height, s.rate)  # no vertical displacement, ever
     still.write(blank_map)
     still.close()
-    with open(f"{base}.cmd", "w") as handle:
-        handle.write("\n".join(commands) + "\n")
+    for name, lines in (("colour", colours), ("roll", rolls)):
+        with open(f"{base}.{name}.cmd", "w") as handle:
+            handle.write("\n".join(lines) + "\n")
+
+    def commanded(name: str) -> str:
+        # Right before the filters it drives, never further up the chain: a filter that takes several inputs holds frames
+        # back, and a command sent past it would land on another frame (and not the same one on every run).
+        return f"sendcmd=f={_quote(f'{base}.{name}.cmd')}"
 
     chain: list[str] = []
-    n = 0
+    lead = f"tpad=start={first - 1}:start_mode=clone," if first > 1 else ""
 
     def label(name: str) -> str:
         return f"[{name}{tag}]"
 
     def branch(main: str, others: list[str], join: str) -> None:
         """End the chain so far, make the side inputs, and join them to it with the filter `join`."""
-        nonlocal n
         sides = "".join(label(f"{main}{i}_") for i in range(len(others)))
         made = ";".join(f"{other},{_TAGS}{label(f'{main}{i}_')}" for i, other in enumerate(others))
         chain.append(f"{_TAGS}{label(f'{main}in')};{made};{label(f'{main}in')}{sides}{join}")
-        n += 1
 
     if spans["stutter"]:
         # the frames inside a stutter are dropped and `fps` fills the gap with the one before
         stuck = "+".join(f"between(t,{_f(a + s.rate.frame_s)},{_f(b - _TINY)})" for a, b in spans["stutter"])
         chain.append(f"select='not({stuck})'")
         chain.append(f"fps={s.rate.fps.numerator}/{s.rate.fps.denominator}")
-    chain.append(f"sendcmd=f={_quote(base + '.cmd')}")
-    if moved:
+    if shift_map:
         stretch = f"scale=w={width}:h={height}:flags=neighbor"
         branch(
             "d",
-            [f"movie={_quote(shift_map.path)},{stretch}", f"movie={_quote(still.path)},{stretch}"],
+            [f"movie={_quote(shift_map.path)},{lead}{stretch}", f"movie={_quote(still.path)},{stretch}"],
             f"displace=edge=smear:enable='{_union(moved)}'",
         )
     if spans["roll"]:
         chain.append(
-            f"split{label('r1')}{label('r2')};{label('r1')}{label('r2')}vstack,crop@r{tag}=w={width}:h={height}:x=0:y=0"
+            f"split{label('r1')}{label('r2')};{label('r1')}{label('r2')}vstack,{commanded('roll')},"
+            f"crop@r{tag}=w={width}:h={height}:x=0:y=0"
         )
     for i, e in enumerate(s.events):
         if e.kind != "ghost":
@@ -757,36 +785,32 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
         else:
             echo = f"crop=w=iw-{off}:h=ih:x=0:y=0,pad=w=iw+{off}:h=ih:x={off}:y=0,fillborders=left={off}:mode=smear"
         one, two, late = label(f"g{i}a"), label(f"g{i}b"), label(f"g{i}c")
-        # one echo for the whole fault; a leaving one weakens in steps of a few frames
-        steps = 8 if e.attrs.get("leaving") else 1
-        level = e.attrs["level"]
-        opacity = f"c0_opacity={1 / (1 + 0.8 * level):.4f}"
-        name = f"blend@g{i}{tag}"
-        if steps > 1:
-            lines = [
-                f"{float(e.start + (e.end - e.start) * j / steps):.6f} {name} c0_opacity "
-                f"{1 / (1 + 0.8 * level * _remaining(e.attrs, j / steps)):.4f};"
-                for j in range(steps)
-            ]
-            path = f"{base}.g{i}.cmd"
-            with open(path, "w") as handle:
-                handle.write("\n".join(lines) + "\n")
-            chain.append(f"sendcmd=f={_quote(path)}")
-        chain.append(
-            f"split{one}{two};{two}{echo}{late};{one}{late}{name}=c0_mode=normal:{opacity}"
-            f":c1_opacity=1:c2_opacity=1:enable='{_union([(e.start, e.end)])}'"
-        )
+        # one echo for the whole fault; a leaving one weakens in steps, each a blend of its own for its stretch
+        steps = 4 if e.attrs.get("leaving") else 1
+        frames_in = s.rate.frame_at(e.end - e.start)
+        for j in range(steps):
+            lo = e.start + s.rate.time_of(frames_in * j // steps)
+            hi = e.start + s.rate.time_of(frames_in * (j + 1) // steps)
+            if hi <= lo:
+                continue
+            keep = 1 / (1 + 0.8 * e.attrs["level"] * _remaining(e.attrs, j / steps))
+            one, two, late = label(f"g{i}.{j}a"), label(f"g{i}.{j}b"), label(f"g{i}.{j}c")
+            chain.append(
+                f"split{one}{two};{two}{echo}{late};{one}{late}blend=c0_mode=normal:c0_opacity={keep:.4f}"
+                f":c1_opacity=1:c2_opacity=1:enable='{_union([(lo, hi)])}'"
+            )
     if coloured:
         gate = _union(coloured)
+        chain.append(commanded("colour"))
         chain.append(f"hue@h{tag}=h=0:s=1:b=0:enable='{gate}'")
         chain.append(f"chromashift@c{tag}=cbh=0:crh=0:enable='{gate}'")
-    if painted:
+    if layer and mask:
         stretch = f"scale=w={width}:h={height}:flags=bilinear"
         branch(
             "m",
             [
-                f"movie={_quote(layer.path)},{stretch}",
-                f"movie={_quote(mask.path)},scale=w={width}:h={height}:flags=neighbor",
+                f"movie={_quote(layer.path)},{lead}{stretch}",
+                f"movie={_quote(mask.path)},{lead}scale=w={width}:h={height}:flags=neighbor",
             ],
             f"maskedmerge=enable='{_union(painted)}'",
         )
@@ -804,13 +828,18 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
 # --- sound -----------------------------------------------------------------------------------------------------------
 
 
+def has_sound(s: Schedule) -> bool:
+    """A transition with every fault switched off still buries the picture, and its sound with it."""
+    return bool(s.params["audio"]) and (any(e.kind != "cut" for e in s.events) or any(s.curves["cover"]))
+
+
 def audio_wav(s: Schedule, path: str, sample_rate: int = 48000, level_db: float = 0.0) -> bool:
     """Write the sound of the events as a mono 16-bit WAV that runs from time 0 of whatever the effect is on to the end
     of the effect (`s.origin + s.duration`), silent before the effect starts, so it mixes in with no delay of its own;
     say whether there is anything to mix (False when the settings turn sound off or there are no events; no file).
     `level_db` is added to the settings' level (how loud the footage is, when it is followed)."""
     p = VhsParams.from_json(s.params)
-    if not p.audio or not any(e.kind != "cut" for e in s.events):
+    if not has_sound(s):
         return False
     n = round((s.origin + s.duration) * sample_rate)
     mixed = array.array("f", bytes(4 * n))
@@ -878,7 +907,7 @@ def audio_filters(s: Schedule, workdir: str) -> list[str]:
         out.append(f"vibrato=f=7:d={p.warble:.3f}:enable='{_union(shaken)}'")
     cover = s.curves["cover"]
     if any(cover):
-        tag = _tag(s, workdir)
+        tag = _tag(s, workdir, ".acmd")
         path = os.path.join(workdir, f"vhs-{tag.replace('x', '-')}.acmd")
         lines: list[str] = []
         last = ""

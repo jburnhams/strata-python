@@ -135,5 +135,5 @@ def follows_level(s: Schedule) -> bool:
 def has_sound(s: Schedule) -> bool:
     """Whether `s` adds sound: a generated stem or a filter on the cut's own."""
     if s.effect == vhs.NAME:
-        return bool(vhs.VhsParams.from_json(s.params).audio and any(e.kind != "cut" for e in s.events))
+        return vhs.has_sound(s)
     return bool(focus.FocusParams.from_json(s.params).lowpass)

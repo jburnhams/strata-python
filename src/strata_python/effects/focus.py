@@ -137,6 +137,12 @@ def _hold(p: FocusParams, duration: Fraction, rate: mediatime.Rate) -> Fraction:
     return rate.time_of(frames)
 
 
+def _reach(p: FocusParams, duration: Fraction, rate: mediatime.Rate) -> Fraction:
+    """How long before the end the way out is at its peak: the hold, or with none the last frame itself."""
+    hold = _hold(p, duration, rate)
+    return max(hold, rate.frame_s) if p.side == "out" else hold
+
+
 def _envelope(p: FocusParams, u: float) -> float:
     """How much of the breath is left `u` seconds into it: exponential, so each swing is smaller than the last."""
     return math.exp(-u / p.tau)
@@ -186,7 +192,8 @@ def schedule(params: FocusParams, seed: int, duration: Fraction, rate: mediatime
     d = float(duration)
     n = len(rate_frames(duration, rate))
     hold = _hold(params, duration, rate)
-    shape = [_shape(params, float(rate.time_of(k)), d, float(hold)) for k in range(n)]
+    reach = _reach(params, duration, rate)
+    shape = [_shape(params, float(rate.time_of(k)), d, float(reach)) for k in range(n)]
     sigma = [round(s, 3) for s, _ in shape]
     scale = [round(1 + params.zoom * z, 5) for _, z in shape]
     events: list[Event] = []
@@ -281,10 +288,11 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
 
 def _zoom(s: Schedule, p: FocusParams) -> str:
     """`perspective` taking an ever smaller window of the middle: the same shape as `_shape`'s zoom, written for
-    ffmpeg. It is enabled only for the span, and counts its frames (`on`) from the first one it is enabled for."""
+    ffmpeg. It is enabled only for the span."""
     a, d = float(s.origin), float(s.duration)
-    hold = float(_hold(p, s.duration, s.rate))
-    t = f"(on/{float(s.rate.fps):.6f})"
+    hold = float(_reach(p, s.duration, s.rate))
+    # `on` is the number of this frame among all the filter has been given (enabled or not), counted from 1
+    t = f"((on-1)/{float(s.rate.fps):.6f}-{a:.6f})"
     if p.side == "out" and p.lead > 0:
         peak = d - hold
         start = min(p.lead, peak)
@@ -300,7 +308,7 @@ def _zoom(s: Schedule, p: FocusParams) -> str:
     else:
         u = f"max(0,{t}-{hold:.6f})"
         swing = f"({1 - p.hunt:.6f}+{p.hunt:.6f}*(1+cos(2*PI*{u}/{p.period}))/2)"
-        z = f"if(lt({u},{_length(p):.6f}),exp(-{u}/{p.tau})*{swing},0)"
+        z = f"if(lte({t},{hold:.6f}),1,if(lt({u},{_length(p):.6f}),exp(-{u}/{p.tau})*{swing},0))"
     edge = f"(1-1/(1+{p.zoom}*{z}))/2"  # the share of each side left out
     near, far = f"{edge}", f"(1-{edge})"
     gate = f"between(t,{a:.6f},{a + d - 0.000001:.6f})"

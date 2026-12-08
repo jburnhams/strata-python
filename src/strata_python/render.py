@@ -328,8 +328,8 @@ def _render(
         else:
             graph.append(f"anullsrc=r={output.audio_rate}:cl=stereo,atrim=end_sample={samples}[a{k}]")
         if any(effects.has_sound(sc) for sc in cut_fx):
-            follows = any(effects.follows_level(sc) for sc in cut_fx) and info.audio is not None
-            level = _level_offset(c.path, seek, Fraction(frames_out) / rate.fps, timeout) if follows else 0.0
+            follows = any(effects.follows_level(sc) for sc in cut_fx)
+            level = _level_offset(c, info, seek, Fraction(frames_out) / rate.fps, timeout) if follows else 0.0
             inp = _effect_sound(
                 graph, args, inp, f"a{k}", cut_fx, samples, output.audio_rate, work, f"c{k}", None, level
             )
@@ -439,7 +439,9 @@ def _blend_frames(c: _Chain, side: str, rate: mediatime.Rate) -> int:
             continue
         at_end = s.origin + s.duration == Fraction(c.frames) / rate.fps
         if (side == "out" and at_end) or (side == "in" and not s.origin):
-            return next((round((e.end - e.start) * rate.fps) for e in s.events if e.kind == "blend"), 0)
+            frames = next((round((e.end - e.start) * rate.fps) for e in s.events if e.kind == "blend"), 0)
+            if frames:
+                return frames
     return 0
 
 
@@ -459,12 +461,15 @@ def _pictures(
     since nothing finer is left in them) and take the place of the cut's own. Returns the next input number."""
     heads: dict[int, tuple[str, int]] = {}  # cut -> (the made frames, how many)
     tails: dict[int, tuple[str, int]] = {}
-    small = (max(2, width // 8), max(2, height // 8))
     for k in range(len(chains) - 1):
         a, b = chains[k], chains[k + 1]
         h = min(_blend_frames(a, "out", rate), _blend_frames(b, "in", rate))
         if not h:
             continue
+        # mixed small, but never smaller than the blur allows: a light blur still has detail to keep
+        sigma = min(float(s.params["peak_sigma"]) for c in (a, b) for s in c.effects if s.effect == "focus")
+        shrink = max(2, min(8, int(sigma / 4)))
+        small = (max(2, width // shrink), max(2, height // shrink))
         size = small[0] * small[1] * 3
         sides: list[list[bytes]] = []
         for c, first in ((a, a.frames - h), (b, 0)):
@@ -509,8 +514,8 @@ def _pictures(
 _USUAL_DB = -28.0
 
 
-def _level_offset(path: str, seek: Fraction, length: Fraction, timeout: float | None) -> float:
-    """How much louder than usual a cut's sound is, in dB, within limits; 0 for silence."""
+def _power(path: str, seek: Fraction, length: Fraction, timeout: float | None) -> float:
+    """The mean square (full scale 1) of a stretch of a file's sound."""
     raw = media.ffmpeg(
         ["-ss", _seconds(seek), "-t", _seconds(length), "-i", path, "-map", "0:a:0", "-ac", "1", "-ar", "8000",
          "-f", "s16le", "-"],
@@ -518,7 +523,17 @@ def _level_offset(path: str, seek: Fraction, length: Fraction, timeout: float | 
     )  # fmt: skip
     samples = array.array("h")
     samples.frombytes(raw[: len(raw) // 2 * 2])
-    power = sum(x * x for x in samples) / max(1, len(samples)) / 32768**2
+    return sum(x * x for x in samples) / max(1, len(samples)) / 32768**2
+
+
+def _level_offset(c: Cut, info: media.Probe, seek: Fraction, length: Fraction, timeout: float | None) -> float:
+    """How much louder than usual the sound a cut plays is, in dB, within limits; 0 for silence. That sound is its stems
+    (muted ones left out, each with its gain) when it has them, else the file's own; the cut's gain either way."""
+    if c.audio_stems:
+        power = sum(_power(s.path, seek, length, timeout) * 10 ** (s.gain_db / 10) for s in c.audio_stems if not s.mute)
+    else:
+        power = _power(c.path, seek, length, timeout) if info.audio is not None else 0.0
+    power *= 10 ** (c.gain_db / 10)
     if power < 1e-6:
         return 0.0
     return round(max(-15.0, min(12.0, 10 * math.log10(power) - _USUAL_DB)), 2)

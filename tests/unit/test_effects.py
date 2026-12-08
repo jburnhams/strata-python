@@ -302,6 +302,33 @@ def test_filters_are_plain_strings_and_leave_a_quiet_span_alone(tmp_path):
     assert again[2] != chain[2] and again[1] != chain[1]  # noqa: PT018
 
 
+def test_settings_saved_by_the_last_version_still_load():
+    old = {"cluster": 0.2, "static_level_max": 120, "tear_shift_max": 400, "headswitch_shift": 80, "roll_bar": 14}
+    assert effects.Applied("vhs", old).params["static_level_max"] == 120
+
+
+def test_a_plain_cut_is_at_peak_blur_and_a_buried_transition_has_sound_with_no_faults():
+    s = focus.schedule(focus.FocusParams(side="out", lead=0, blend=0, ramp=0.04), 0, Fraction(1), R25)
+    assert s.curves["sigma"][-1] == 90.0
+    none = effects.make_schedule(effects.Applied("vhs", {"transition": "in", **only()}), Fraction(3), R25)
+    assert [e.kind for e in none.events] == ["cut"] and effects.has_sound(none)  # noqa: PT018
+    inn = effects.make_schedule(effects.Applied("vhs", {"transition": "in"}), Fraction(5), R25)
+    assert inn.events[0].kind == "cut" or inn.events[0].start == 0
+    assert [e.start for e in inn.events] == sorted(e.start for e in inn.events)
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("origin", [Fraction(0), Fraction(1), Fraction(51, 50)])
+def test_an_effect_that_starts_inside_a_cut_starts_where_it_says(clips, tmp_path, origin):
+    params = {"rate": 0, "tracking": 40, "chroma_shift": 0, "softness": 0, "noise": 0, "headswitch": 0}
+    fx = (effects.Applied("vhs", params, start=origin),)
+    render.render([render.Cut(clips.a, Span.of(0, 2), effects=fx)], tmp_path / "f.mp4", output=_lossless())
+    render.render([render.Cut(clips.a, Span.of(0, 2))], tmp_path / "p.mp4", output=_lossless())
+    one, two = _frame_md5s(str(tmp_path / "p.mp4")), _frame_md5s(str(tmp_path / "f.mp4"))
+    first = math.ceil(origin * 25)
+    assert len(two) == 50 and [n for n in range(50) if one[n] != two[n]] == list(range(first, 50))  # noqa: PT018
+
+
 def test_integer_settings_take_whole_floats_and_every_number_is_finite():
     assert vhs.VhsParams.from_json({"dropout_lines": 6.0}).dropout_lines == 6
     assert isinstance(effects.Applied("vhs", {"dropout_lines": 6.0}).params["dropout_lines"], int)
@@ -407,6 +434,23 @@ def test_frames_outside_events_are_untouched_and_event_frames_change(clips, tmp_
     changed = sum(one[n] != two[n] for n in inside)
     # a roll passes through its starting place, a stutter holds the frame it starts on, a hum crosses zero
     assert changed >= 0.8 * len(inside), f"{changed} of {len(inside)} {kind} frames changed"
+
+
+@needs_ffmpeg
+def test_the_per_frame_commands_land_on_their_own_frames(clips, tmp_path):
+    # every fault that moves lines or paints sits between the start of the chain and the colour filters, holding frames back
+    params = {"rate": 2.0, "intensity": 0.9, "audio": False, **NO_WEAR, **only("roll", "colour", "tear", "static")}
+    fx = effects.Applied("vhs", params, seed=8)
+    cut = [render.Cut(clips.b, Span.of(0, 4), effects=(fx,))]
+    for run in ("one", "two", "three"):
+        render.render(cut, tmp_path / f"{run}.mp4", output=_lossless())
+    assert _frame_md5s(str(tmp_path / "one.mp4")) == _frame_md5s(str(tmp_path / "two.mp4"))
+    assert _frame_md5s(str(tmp_path / "one.mp4")) == _frame_md5s(str(tmp_path / "three.mp4"))
+    s = effects.make_schedule(fx, Fraction(4), R25)
+    chain = effects.video_filters(s, 192, 144, str(tmp_path))
+    for k, step in enumerate(chain):
+        if step.startswith("sendcmd=") and ".colour." in step:
+            assert chain[k + 1].startswith("hue@")  # nothing between the commands and what they drive
 
 
 @needs_ffmpeg
