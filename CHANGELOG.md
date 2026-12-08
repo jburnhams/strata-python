@@ -4,6 +4,14 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.grade`: colour for `render`. `Cut(grade=Grade(black=, white=, gain=(r, g, b), saturation=))` is a cut's fix (an app estimates one per shot) and `Output(look=Look(path, strength=))` is a creative LUT applied to the whole edit after the cuts are joined: a `.cube` (also `.3dl`, `.dat`, `.m3d`) through `lut3d` with tetrahedral interpolation, or a Hald CLUT picture (`.png`) through `haldclut`, blended in at `strength` (0 to 1). A `Look` checks its `.cube` when it is made. `grade.write_cube(path, fn)` writes a `.cube` from a function, for looks an app generates; `read_cube_size` validates one. The manifest records each cut's grade and the look with its file's SHA-256.
+
+### Changed
+
+- `render` converts standard-definition sources to Rec.709 and tags the output BT.709 (primaries, curve, matrix, TV range). It read a PAL or NTSC tape's 601 colour as 709 before and left the file untagged, so reds and greens were a little off and a LUT written for Rec.709 landed wrongly. A source's own colourspace tag wins; untagged material under 720 lines is read as 601 (625-line from 501 lines up, else 525-line). Untagged HD sources and neutral greys are unchanged (a source tagged 601 or BT.2020 is converted at any size; HDR sources are refused with `ValueError`; full-range sources are converted to TV range), but an SD file's saturated colours move, so `render.RECIPE` is now 2: an app that keys its renders on it re-renders, as it should.
+
 ## 0.5.9 (2026-12-07)
 
 ### Added
