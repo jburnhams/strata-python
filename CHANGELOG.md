@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 0.5.11 (2026-12-08)
+
 ### Added
 
 - `strata_python.effects`: configurable picture and sound effects for `render`, with their timings as data. `Cut(effects=(Applied("vhs", {"rate": 1.2}, seed=7, start=1, end=4),))` puts effects on a cut (times in the cut's own time); `Output(effects=...)` on the joined edit (the edit's time); they apply in the order given and nothing excludes anything. Two effects: `vhs` (rolls, tears, static, dropouts, tape wear and a generated glitch sound stem mixed into the cut) and `focus` (`side="out"`: defocus into the end of a cut; `side="in"`: a breath into focus from the start of the next; a low-pass on the cut's sound follows the blur). `make_schedule(applied, total, rate)` returns the `Schedule` (events with exact times, per-frame curves, `cues()` for sound design, `to_json`) without rendering; `schema(name)` lists each setting with label, kind, bounds, unit, choices and group for a form; `Applied` and `Params` validate and refuse out-of-range values. The render manifest records every schedule (`cuts[].effects`, `effects`) and `Output.to_json()` its effects. A render without effects is unchanged, so `RECIPE` stays 2.
