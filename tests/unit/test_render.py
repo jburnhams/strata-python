@@ -131,6 +131,31 @@ def test_output_height_is_never_above_the_source_and_the_rate_can_be_changed(sou
     assert made.probe.video.height == 576
 
 
+def test_a_gap_is_black_and_silent_for_its_length_between_two_cuts(sources, tmp_path):
+    cuts = [
+        render.Cut(sources["a"], Span.of("0", "10/25"), interlace="progressive"),
+        render.Gap(Fraction(5, 25)),
+        render.Cut(sources["a"], Span.of("1", "35/25"), interlace="progressive"),
+    ]
+    made = render.render(cuts, tmp_path / "reel.mp4", output=render.Output(crf=0, preset="ultrafast"))
+    assert made.frames == 25
+    assert made.duration == Fraction(1)
+    assert made.cuts[1] == {"gap": True, "length": "1/5", "at": "2/5"}
+    assert made.cuts[2]["at"] == "3/5"
+    # The picture's brightness is 16 + 2 x the frame's own number: frames 10..14 are the black gap (16 is black in TV range).
+    assert _frame_numbers(str(tmp_path / "reel.mp4")) == [*range(10), *([0] * 5), *range(25, 35)]
+    assert abs(_samples(str(tmp_path / "reel.mp4")) - 48000) <= 1024
+
+
+def test_a_gap_cannot_start_an_edit_or_be_empty(sources, tmp_path):
+    with pytest.raises(ValueError, match="begin with a cut"):
+        render.render([render.Gap(Fraction(1)), render.Cut(sources["a"], Span.of("0", "1"))], tmp_path / "x.mp4")
+    with pytest.raises(ValueError, match="longer than nothing"):
+        render.Gap(Fraction(0))
+    with pytest.raises(ValueError, match="shorter than a frame"):
+        render.render([render.Cut(sources["a"], Span.of("0", "1")), render.Gap(Fraction(1, 100))], tmp_path / "x.mp4")
+
+
 def test_an_empty_edit_or_a_cut_with_no_frame_is_refused(sources, tmp_path):
     with pytest.raises(ValueError, match="no cuts"):
         render.render([], tmp_path / "x.mp4")

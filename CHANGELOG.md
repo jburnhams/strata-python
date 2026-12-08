@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `render.Gap(length)`: black picture and silence for `length` seconds between cuts, for an edit with nothing placed there (a timeline's gap). `render([Cut(...), Gap(Fraction(2)), Cut(...)], out)`; the first item must be a `Cut` (it gives the size), a gap is rounded to the output's frames, and the manifest's `cuts` lists it as `{"gap": true, "length", "at"}`. An edit without gaps is unchanged, so `RECIPE` stays 2.
+
 ## 0.5.11 (2026-12-08)
 
 ### Added

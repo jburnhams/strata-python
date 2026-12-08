@@ -81,6 +81,19 @@ class Cut:
 
 
 @dataclass(frozen=True)
+class Gap:
+    """Black picture and silence for `length` seconds (rounded to the output's frames), where an edit has nothing placed:
+    a timeline's gap between two shots. It takes the output's size and rate; the first item of an edit must be a `Cut`
+    (it says the size), and a gap carries no grade or effects of its own (an output effect still covers it)."""
+
+    length: Fraction
+
+    def __post_init__(self) -> None:
+        if self.length <= 0:
+            raise ValueError(f"a gap must be longer than nothing, not {self.length} s")
+
+
+@dataclass(frozen=True)
 class Output:
     """What the file is. `height` and `rate` None take the first cut's file's (never above it)."""
 
@@ -184,14 +197,14 @@ def ffmpeg_version() -> str:
 
 
 def render(
-    cuts: Sequence[Cut],
+    cuts: Sequence[Cut | Gap],
     out: str | os.PathLike[str],
     *,
     output: Output = Output(),
     progress: Callable[[float], None] | None = None,
     timeout: float | None = None,
 ) -> Rendered:
-    if not output.effects and not any(c.effects for c in cuts):
+    if not output.effects and not any(isinstance(c, Cut) and c.effects for c in cuts):
         return _render(cuts, out, output, progress, timeout, "")
     # Effects keep command files and generated sound in a folder that must outlive the ffmpeg run.
     with tempfile.TemporaryDirectory(prefix="strata-fx-") as work:
@@ -199,7 +212,7 @@ def render(
 
 
 def _render(
-    cuts: Sequence[Cut],
+    cuts: Sequence[Cut | Gap],
     out: str | os.PathLike[str],
     output: Output,
     progress: Callable[[float], None] | None,
@@ -210,7 +223,9 @@ def _render(
     made and how. `progress(seconds)` as the output is written. ValueError for an empty edit or a cut with no frames."""
     if not cuts:
         raise ValueError("an edit with no cuts renders nothing")
-    infos = {c.path: media.probe(c.path) for c in cuts}
+    if not isinstance(cuts[0], Cut):
+        raise ValueError("an edit must begin with a cut: a gap takes its size from the footage")
+    infos = {c.path: media.probe(c.path) for c in cuts if isinstance(c, Cut)}
     first = infos[cuts[0].path]
     rate = output.rate or _rate_of(first)
     v0 = derive._video(first)  # pyright: ignore[reportPrivateUsage]
@@ -231,6 +246,24 @@ def _render(
     total_frames = 0
     inp = 0
     for k, c in enumerate(cuts):
+        if isinstance(c, Gap):
+            frames_out = round(c.length * rate.fps)
+            if frames_out < 1:
+                raise ValueError(f"a gap of {c.length} s is shorter than a frame")
+            end_sample = round((at + Fraction(frames_out) / rate.fps) * output.audio_rate)
+            graph.append(
+                f"color=c=black:s={width}x{height}:r={rate.fps.numerator}/{rate.fps.denominator},"
+                f"trim=end_frame={frames_out},setsar=1,format=yuv420p[v{k}]"
+            )
+            graph.append(f"anullsrc=r={output.audio_rate}:cl=stereo,atrim=end_sample={end_sample - sample}[a{k}]")
+            labels.append(f"[v{k}][a{k}]")
+            described.append(
+                {"gap": True, "length": mediatime.text(Fraction(frames_out) / rate.fps), "at": mediatime.text(at)}
+            )
+            at += Fraction(frames_out) / rate.fps
+            sample = end_sample
+            total_frames += frames_out
+            continue
         info = infos[c.path]
         own = _rate_of(info)
         kept = c.span.frames(own)
