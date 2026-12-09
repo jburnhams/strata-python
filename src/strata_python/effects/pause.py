@@ -218,7 +218,7 @@ def schedule(params: PauseParams, seed: int, duration: Fraction, rate: mediatime
     count = len(mediatime.Span(Fraction(0), duration).frames(rate))
     events.append(Event("hold", Fraction(0), Fraction(0), 1.0, {"frame": min(p.hold_offset, count - 1)}))
     if p.judder > 0:
-        half = Fraction(1) / mediatime.rational(round(p.judder * 2, 4))
+        half = Fraction(1) / mediatime.rational(max(round(p.judder * 2, 4), 0.0001))  # a tiny rate is not zero
         k = 0
         while (k * 2 + 1) * half < duration:
             lo, hi = _snap_span(rate, (2 * k + 1) * half, (2 * k + 2) * half)
@@ -230,11 +230,13 @@ def schedule(params: PauseParams, seed: int, duration: Fraction, rate: mediatime
         start = rate.snap(mediatime.rational(round(p.sign_delay, 4)))
         if start < duration:
             if p.sign_blink > 0:
-                period = Fraction(1) / mediatime.rational(round(p.sign_blink, 4))
+                period = Fraction(1) / mediatime.rational(max(round(p.sign_blink, 4), 0.0001))
                 on = period * mediatime.rational(round(p.sign_duty, 4))
                 t = start
                 while t < duration:
                     lo, hi = _snap_span(rate, t, t + on)
+                    if lo >= duration:  # snapping moved the start to or past the end
+                        break
                     events.append(Event("sign", lo, min(hi, duration), 1.0, {"text": _sign_text(p)}))
                     t += period
             else:
@@ -393,7 +395,9 @@ def audio_wav(s: Schedule, path: str, sample_rate: int = 48000, level_db: float 
                 with wave.open(tmp, "rb") as w:
                     data = array.array("h", w.readframes(w.getnframes()))
                 for i, v in enumerate(data[:n]):
-                    mixed[i] += v / 32767 * (1 / max(gain / 32767, 1e-9)) * (10 ** (p.hiss_db / 20))
+                    mixed[i] += v / max(
+                        gain, 1e-9
+                    )  # the embedded stem is already at `hiss_db`: cancel the final gain so it is applied once
     pcm = array.array("h", (max(-32767, min(32767, round(v * gain))) for v in mixed))
     with wave.open(path, "wb") as w:
         w.setnchannels(1)

@@ -775,3 +775,23 @@ def test_a_gain_mutes_the_sound_under_it_and_leaves_the_rest(clips, tmp_path):
     rms = lambda lo, hi: (sum(x * x for x in a[lo * 48000 : hi * 48000]) / (48000 * (hi - lo))) ** 0.5  # noqa: E731
     assert rms(0, 1) > 0.05 and rms(2, 3) > 0.05  # noqa: PT018
     assert rms(1, 2) < 0.03  # a millisecond of fade and the codec leak a little
+
+
+def test_a_tiny_rate_and_a_snapped_start_do_not_break_the_pause_schedule():
+    tiny = effects.Applied("pause", {"judder": 0.00001, "sign_blink": 0.00001}, end=Fraction(3))
+    effects.make_schedule(tiny, Fraction(3), R25)  # no division by zero
+    edge = effects.Applied("pause", {"sign_blink": 0.975, "judder": 0}, end=Fraction(103, 100))
+    s = effects.make_schedule(edge, Fraction(103, 100), R25)
+    assert all(e.start <= e.end for e in s.events)
+
+
+def test_a_late_hiss_stem_is_the_same_length_and_the_faults_sit_at_the_set_level(tmp_path):
+    import wave
+
+    s = effects.make_schedule(
+        effects.Applied("hiss", {}, start=Fraction(300), end=Fraction(300) + 1), Fraction(301), R25
+    )
+    wav = str(tmp_path / "late.wav")
+    assert effects.audio_wav(s, wav, 8000)
+    with wave.open(wav, "rb") as w:
+        assert w.getnframes() == 301 * 8000

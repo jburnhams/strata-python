@@ -103,17 +103,21 @@ def audio_wav(s: Schedule, path: str, sample_rate: int = 48000, level_db: float 
     p = HissParams.from_json(s.params)
     n = round((s.origin + s.duration) * sample_rate)
     first = round(s.origin * sample_rate)
-    mixed = array.array("f", bytes(4 * n))
-    hiss_into(mixed, first, n, p.amount, p.bright, s.seed, sample_rate)
+    # Only the stretch is made in memory; the silence before it (a late item would otherwise cost a gigabyte) is written in chunks.
+    mixed = array.array("f", bytes(4 * (n - first)))
+    hiss_into(mixed, 0, n - first, p.amount, p.bright, s.seed, sample_rate)
     ramp = max(1, round(p.fade * sample_rate))
     gain = 10 ** ((p.level_db + level_db) / 20) * 32767
-    for i in range(first, n):
-        edge = min(1.0, (i - first) / ramp, (n - 1 - i) / ramp)
-        mixed[i] *= edge
+    last = n - first - 1
+    for i in range(n - first):
+        mixed[i] *= min(1.0, i / ramp, (last - i) / ramp)
     pcm = array.array("h", (max(-32767, min(32767, round(v * gain))) for v in mixed))
     with wave.open(path, "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
         w.setframerate(sample_rate)
+        silence = bytes(2 * 65536)
+        for done in range(0, first, 65536):
+            w.writeframes(silence[: 2 * min(65536, first - done)])
         w.writeframes(pcm.tobytes())
     return True
