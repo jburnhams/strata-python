@@ -42,7 +42,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import IO, Any
 
-from strata_python import derive, effects, files, media, mediatime
+from strata_python import derive, effects, files, hwenc, media, mediatime
 from strata_python import grade as colour  # not `grade`: `Cut.grade` is a field of that name
 from strata_python.effects import Applied, blend
 
@@ -84,6 +84,19 @@ class Cut:
 
 
 @dataclass(frozen=True)
+class Gap:
+    """Black picture and silence for `length` seconds (rounded to the output's frames), where an edit has nothing placed:
+    a timeline's gap between two shots. It takes the output's size and rate; the first item of an edit must be a `Cut`
+    (it says the size), and a gap carries no grade or effects of its own (an output effect still covers it)."""
+
+    length: Fraction
+
+    def __post_init__(self) -> None:
+        if self.length <= 0:
+            raise ValueError(f"a gap must be longer than nothing, not {self.length} s")
+
+
+@dataclass(frozen=True)
 class Output:
     """What the file is. `height` and `rate` None take the first cut's file's (never above it)."""
 
@@ -99,8 +112,14 @@ class Output:
     look: colour.Look | None = None
     #: Effects on the joined edit, after the look, with times in the edit's own time; see `effects`.
     effects: tuple[Applied, ...] = ()
+    #: `"software"` (x264: the same bytes on every machine) or `"auto"` (the platform's hardware H.264 encoder when it has one and it
+    #: works here, else software; see `hwenc`). Hardware is quicker but not bit-exact and takes `bitrate`, not `crf`.
+    encoder: str = "software"
+    #: The bitrate a hardware encoder is asked for (x264 uses `crf`).
+    bitrate: str = "6M"
 
     def to_json(self) -> dict[str, Any]:
+        extra = {} if self.encoder == "software" else {"encoder": self.encoder, "bitrate": self.bitrate}
         return {
             "height": self.height,
             "rate": None if self.rate is None else str(self.rate),
@@ -111,6 +130,7 @@ class Output:
             "gop": mediatime.text(self.gop),
             "look": None if self.look is None else self.look.to_json(),
             "effects": [e.to_json() for e in self.effects],
+            **extra,  # only when asked for, so a software output's JSON (and an app's key over it) is what it was
         }
 
 
@@ -187,14 +207,14 @@ def ffmpeg_version() -> str:
 
 
 def render(
-    cuts: Sequence[Cut],
+    cuts: Sequence[Cut | Gap],
     out: str | os.PathLike[str],
     *,
     output: Output = Output(),
     progress: Callable[[float], None] | None = None,
     timeout: float | None = None,
 ) -> Rendered:
-    if not output.effects and not any(c.effects for c in cuts):
+    if not output.effects and not any(isinstance(c, Cut) and c.effects for c in cuts):
         return _render(cuts, out, output, progress, timeout, "")
     # Effects keep command files and generated sound in a folder that must outlive the ffmpeg run.
     with tempfile.TemporaryDirectory(prefix="strata-fx-") as work:
@@ -202,7 +222,7 @@ def render(
 
 
 def _render(
-    cuts: Sequence[Cut],
+    cuts: Sequence[Cut | Gap],
     out: str | os.PathLike[str],
     output: Output,
     progress: Callable[[float], None] | None,
@@ -213,7 +233,9 @@ def _render(
     made and how. `progress(seconds)` as the output is written. ValueError for an empty edit or a cut with no frames."""
     if not cuts:
         raise ValueError("an edit with no cuts renders nothing")
-    infos = {c.path: media.probe(c.path) for c in cuts}
+    if not isinstance(cuts[0], Cut):
+        raise ValueError("an edit must begin with a cut: a gap takes its size from the footage")
+    infos = {c.path: media.probe(c.path) for c in cuts if isinstance(c, Cut)}
     first = infos[cuts[0].path]
     rate = output.rate or _rate_of(first)
     v0 = derive._video(first)  # pyright: ignore[reportPrivateUsage]
@@ -233,8 +255,27 @@ def _render(
     sample = 0
     total_frames = 0
     inp = 0
-    chains: list[_Chain] = []
+    chains: list[_Chain | None] = []  # one per item, in step with the labels: None for a gap
     for k, c in enumerate(cuts):
+        if isinstance(c, Gap):
+            frames_out = math.floor(c.length * rate.fps + Fraction(1, 2))  # half a frame rounds up, not to even
+            if frames_out < 1:
+                raise ValueError(f"a gap of {c.length} s is shorter than a frame")
+            end_sample = round((at + Fraction(frames_out) / rate.fps) * output.audio_rate)
+            graph.append(
+                f"color=c=black:s={width}x{height}:r={rate.fps.numerator}/{rate.fps.denominator},"
+                f"trim=end_frame={frames_out},setsar=1,format=yuv420p[v{k}]"
+            )
+            graph.append(f"anullsrc=r={output.audio_rate}:cl=stereo,atrim=end_sample={end_sample - sample}[a{k}]")
+            labels.append(f"[v{k}][a{k}]")
+            described.append(
+                {"gap": True, "length": mediatime.text(Fraction(frames_out) / rate.fps), "at": mediatime.text(at)}
+            )
+            at += Fraction(frames_out) / rate.fps
+            sample = end_sample
+            total_frames += frames_out
+            chains.append(None)
+            continue
         info = infos[c.path]
         own = _rate_of(info)
         kept = c.span.frames(own)
@@ -377,19 +418,24 @@ def _render(
             )
 
     keyint = str(max(1, round(rate.fps * output.gop)))
+    video_args, used = hwenc.video_args(output.encoder, preset=output.preset, crf=output.crf, bitrate=output.bitrate)
     # Taken before the encode: a LUT file changed while ffmpeg runs must not be what the manifest names.
     output_json = output.to_json()
+    if output.encoder != "software":
+        output_json["encoder_used"] = (
+            used  # what `auto` chose on this machine, so the manifest says how the bytes were made
+        )
     with files.atomic_path(out) as tmp:
         command = [
             *args,
             "-filter_complex", ";".join(graph),
             "-map", "[v]", "-map", "[a]",
-            "-c:v", "libx264", "-preset", output.preset, "-crf", str(output.crf),
+            *video_args,
             "-g", keyint, "-keyint_min", keyint, "-sc_threshold", "0", "-threads", str(_X264_THREADS),
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
             # Written into the H.264 itself as well: some ffmpeg builds leave primaries and curve out of the stream's
             # VUI when only the codec context says them (a CI runner's did, 2026-12-07).
-            "-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709:range=tv",
+            *(["-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709:range=tv"] if used == "libx264" else []),
             "-c:a", "aac", "-b:a", output.audio_bitrate, "-ar", str(output.audio_rate),
             "-map_metadata", "-1", "-map_chapters", "-1",
             "-fflags", "+bitexact", "-flags:v", "+bitexact", "-flags:a", "+bitexact",
@@ -449,7 +495,7 @@ def _pictures(
     graph: list[str],
     args: list[str],
     inp: int,
-    chains: Sequence[_Chain],
+    chains: Sequence[_Chain | None],
     rate: mediatime.Rate,
     width: int,
     height: int,
@@ -463,6 +509,8 @@ def _pictures(
     tails: dict[int, tuple[str, int]] = {}
     for k in range(len(chains) - 1):
         a, b = chains[k], chains[k + 1]
+        if a is None or b is None:  # a gap between two cuts is no neighbour to blend with
+            continue
         h = min(_blend_frames(a, "out", rate), _blend_frames(b, "in", rate))
         if not h:
             continue
@@ -496,6 +544,8 @@ def _pictures(
         inp += 1
     fps = f"{rate.fps.numerator}/{rate.fps.denominator}"
     for k, c in enumerate(chains):
+        if c is None:
+            continue
         head, h0 = heads.get(k, ("", 0))
         tail, h1 = tails.get(k, ("", 0))
         source = f"[{c.input}:v:0]{c.filters}"

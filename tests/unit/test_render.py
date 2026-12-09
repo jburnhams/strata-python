@@ -6,6 +6,7 @@ CI installs ffmpeg and sets STRATA_TEST_FFMPEG=1, so a missing tool fails there;
 import json
 import os
 import shutil
+import struct
 import subprocess
 from fractions import Fraction
 
@@ -62,13 +63,16 @@ def _frame_numbers(path: str) -> list[int]:
     return [round((float(line.split("=")[1]) - 16) / 2) for line in out.splitlines() if "YAVG" in line]
 
 
-def _samples(path: str) -> int:
-    out = subprocess.run(
+def _pcm(path: str) -> bytes:
+    return subprocess.run(
         ["ffmpeg", "-v", "error", "-i", path, "-map", "0:a:0", "-f", "s16le", "-ac", "1", "-"],
         check=True,
         capture_output=True,
     ).stdout
-    return len(out) // 2
+
+
+def _samples(path: str) -> int:
+    return len(_pcm(path)) // 2
 
 
 def test_each_cut_keeps_exactly_its_frames_in_order(sources, tmp_path):
@@ -129,6 +133,72 @@ def test_output_height_is_never_above_the_source_and_the_rate_can_be_changed(sou
     assert made.frames == 50
     assert made.probe.video is not None
     assert made.probe.video.height == 576
+
+
+def test_a_gap_is_black_and_silent_for_its_length_between_two_cuts(sources, tmp_path):
+    cuts = [
+        render.Cut(sources["a"], Span.of("0", "10/25"), interlace="progressive"),
+        render.Gap(Fraction(5, 25)),
+        render.Cut(sources["a"], Span.of("1", "35/25"), interlace="progressive"),
+    ]
+    made = render.render(cuts, tmp_path / "reel.mp4", output=render.Output(crf=0, preset="ultrafast"))
+    assert made.frames == 25
+    assert made.duration == Fraction(1)
+    assert made.cuts[1] == {"gap": True, "length": "1/5", "at": "2/5"}
+    assert made.cuts[2]["at"] == "3/5"
+    # The picture's brightness is 16 + 2 x the frame's own number: frames 10..14 are the black gap (16 is black in TV range).
+    assert _frame_numbers(str(tmp_path / "reel.mp4")) == [*range(10), *([0] * 5), *range(25, 35)]
+    assert abs(_samples(str(tmp_path / "reel.mp4")) - 48000) <= 1024
+    # The gap is 0.4 s to 0.6 s; its middle is silent (the edges are left out for the AAC encoder's ringing).
+    pcm = _pcm(str(tmp_path / "reel.mp4"))
+    middle = struct.unpack(
+        f"<{(int(0.55 * 48000) - int(0.45 * 48000))}h", pcm[2 * int(0.45 * 48000) : 2 * int(0.55 * 48000)]
+    )
+    assert max(abs(v) for v in middle) < 200
+    # ...and the cut either side of it is not: the check could not tell a tone from silence otherwise.
+    before = struct.unpack("<4800h", pcm[2 * 4800 : 2 * 9600])
+    assert max(abs(v) for v in before) > 1000
+
+
+def test_a_focus_pull_either_side_of_a_gap_is_two_pulls_not_one_blend(sources, tmp_path):
+    out = render.Applied("focus", {"side": "out"})
+    into = render.Applied("focus", {"side": "in"})
+    cuts = [
+        render.Cut(sources["a"], Span.of("0", "1"), interlace="progressive", effects=(out,)),
+        render.Gap(Fraction(2, 5)),
+        render.Cut(sources["a"], Span.of("1", "2"), interlace="progressive", effects=(into,)),
+    ]
+    made = render.render(cuts, tmp_path / "reel.mp4", output=render.Output(preset="ultrafast"))
+    assert made.duration == Fraction(12, 5)
+    assert [bool(c.get("gap")) for c in made.cuts] == [False, True, False]
+
+
+def test_encoder_auto_falls_back_to_x264_where_there_is_no_hardware_and_says_what_it_used(sources, tmp_path):
+    cuts = [render.Cut(sources["a"], Span.of("0", "1"), interlace="progressive")]
+    soft = render.render(cuts, tmp_path / "soft.mp4", output=render.Output(preset="ultrafast"))
+    assert "encoder" not in soft.output  # a software output's JSON is what it was
+    auto = render.render(cuts, tmp_path / "auto.mp4", output=render.Output(preset="ultrafast", encoder="auto"))
+    assert auto.output["encoder"] == "auto"
+    assert auto.output["encoder_used"] in ("libx264", "h264_nvenc", "h264_videotoolbox")
+    assert auto.frames == soft.frames == 25
+    with pytest.raises(ValueError, match="'software' or 'auto'"):
+        render.render(cuts, tmp_path / "x.mp4", output=render.Output(encoder="gpu"))
+
+
+def test_a_gap_cannot_start_an_edit_or_be_empty(sources, tmp_path):
+    with pytest.raises(ValueError, match="begin with a cut"):
+        render.render([render.Gap(Fraction(1)), render.Cut(sources["a"], Span.of("0", "1"))], tmp_path / "x.mp4")
+    with pytest.raises(ValueError, match="longer than nothing"):
+        render.Gap(Fraction(0))
+    # half a frame rounds up, never to even: 12.5 frames is 13
+    made = render.render(
+        [render.Cut(sources["a"], Span.of("0", "1"), interlace="progressive"), render.Gap(Fraction(1, 2))],
+        tmp_path / "half.mp4",
+        output=render.Output(preset="ultrafast"),
+    )
+    assert made.duration == Fraction(38, 25)
+    with pytest.raises(ValueError, match="shorter than a frame"):
+        render.render([render.Cut(sources["a"], Span.of("0", "1")), render.Gap(Fraction(1, 100))], tmp_path / "x.mp4")
 
 
 def test_an_empty_edit_or_a_cut_with_no_frame_is_refused(sources, tmp_path):
