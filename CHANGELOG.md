@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Fixed
+
+- `effects` `vhs`: a render with sound events no longer differs between identical runs on some ffmpeg builds. ffmpeg's `vibrato` gives different samples on identical runs (seen on the Windows ffmpeg 9.1 build, in every form, even with no depth), so the footage's own sound is no longer pitch-warbled; `warble` now wobbles the pitch of the sounds the effect makes (rolls, jitter, hum).
+
 ## 0.5.14 (2026-12-09)
 
 ### Fixed
