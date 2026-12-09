@@ -236,3 +236,23 @@ def test_a_run_that_stops_inside_an_if_stops() -> None:
     r = ex.run(pit, [("if", "blocked", [], ["forward", "forward"]), "forward"])
     assert r.outcome == "fell"
     assert r.end == (1, 0)
+
+
+def test_check_polygon() -> None:
+    tri = [(0, 0), (3, 0), (0, 3)]
+    assert ex.check_polygon(tri, tri).correct
+    assert ex.check_polygon([(3, 0), (0, 3), (0, 0)], tri).correct  # another start corner
+    assert ex.check_polygon([(0, 0), (0, 3), (3, 0)], tri).correct  # the other way round
+    shifted = [(1, 1), (4, 1), (1, 4)]
+    moved = ex.check_polygon(shifted, tri)
+    assert (moved.correct, moved.reason) == (False, "shifted")
+    assert ex.check_polygon(shifted, tri, anywhere=True).correct
+    assert ex.check_polygon([(1, 4), (4, 1), (1, 1)], tri, anywhere=True).correct
+    assert ex.check_polygon([(0, 0), (3, 0)], tri).reason == "too_few"
+    assert ex.check_polygon([(0, 0), (3, 0), (0, 0)], tri).reason == "too_few"
+    four = ex.check_polygon([(0, 0), (3, 0), (3, 3), (0, 3)], tri)
+    assert four.reason == "wrong_count"
+    assert four.score == pytest.approx(1.0)
+    wrong = ex.check_polygon([(0, 0), (3, 0), (1, 3)], tri)
+    assert (wrong.correct, wrong.reason) == (False, None)
+    assert wrong.score == pytest.approx(2 / 3)

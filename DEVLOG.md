@@ -4,6 +4,8 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-09
 
+**`exercises.check_polygon`: the dot grid's check (strata-react `DotGrid`, #510).** Asked for with the remaining Flashtap scenes: a shape copied by its corners needed a server check. Files: `src/strata_python/exercises.py`, `tests/unit/test_exercises.py`, `CHANGELOG.md`.
+
 **`captures.store`: capture-only speech and ink (#162).** Asked for (Flashtap, "yes and yes" to building capture-only speech and ink): a shared store so a child's recording or handwriting is kept, a grown-up rates it, and a model's verdict can be added later (strata-models, deferred), with retention rules because both are personal data.
 - Design decisions: bytes in files under `root` with a row to index them, never in a table or git; a tombstone row after `delete` so the outbox's retry cannot restore a deleted capture; ratings and verdicts are separate tables and never merge, so the app chooses which counts; the same table pattern as `recommend.store` (`capture_tables(metadata)` into the app's own models and migrations).
 - `src/strata_python/captures/__init__.py`, `src/strata_python/captures/store.py` **new**; `tests/unit/test_captures_store.py` **new** (real SQLite and real files); `AGENTS.md` layout line.

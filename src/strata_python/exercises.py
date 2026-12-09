@@ -56,6 +56,7 @@ __all__ = [
     "check_hotspot",
     "check_labels",
     "check_order",
+    "check_polygon",
     "check_prediction",
     "check_run",
     "check_symmetry",
@@ -517,6 +518,44 @@ def check_extreme(chosen: int, values: Sequence[float], want: Literal["highest",
 
 
 # ---------------------------------------------------------------- Experiment scenes
+
+
+Point = tuple[int, int]
+
+
+def _cycle_key(points: Sequence[Point]) -> tuple[Point, ...]:
+    """A polygon's corners in a form that is the same for any start corner (rotate to the smallest first)."""
+    pts = list(points)
+    i = pts.index(min(pts))
+    return tuple(pts[i:] + pts[:i])
+
+
+def _moved(points: Sequence[Point]) -> tuple[Point, ...]:
+    """The corners moved so the lowest, leftmost one is at the origin, to compare a shape wherever it was drawn."""
+    ox, oy = min(points)
+    return tuple((x - ox, y - oy) for x, y in points)
+
+
+def check_polygon(made: Sequence[Point], target: Sequence[Point], *, anywhere: bool = False) -> Verdict:
+    """A shape copied by its corners on a dot grid (strata-react `DotGrid`) against the target's corners. It is right
+    whichever corner it starts at and whichever way round it goes; with `anywhere` it may also be drawn in another place
+    on the grid, else the same shape in another place is `shifted`. Reasons: `too_few` (under three corners or a corner
+    used twice), `wrong_count`, `shifted`; the score is the share of the target's corners that were made."""
+    if len(made) < 3 or len(set(made)) != len(made):
+        return Verdict(False, 0.0, "too_few")
+    want = set(target)
+    score = _share(len(want & set(made)), len(want))
+
+    def same(a: Sequence[Point], b: Sequence[Point]) -> bool:
+        return len(a) == len(b) and (_cycle_key(a) == _cycle_key(b) or _cycle_key(a[::-1]) == _cycle_key(b))
+
+    if same(made, target):
+        return _RIGHT
+    if len(made) != len(target):
+        return Verdict(False, score, "wrong_count")
+    if same(_moved(made), _moved(target)):
+        return Verdict(True, 1.0) if anywhere else Verdict(False, score, "shifted")
+    return Verdict(False, score)
 
 
 def floats(density: float, fluid: float = 1.0) -> bool:
