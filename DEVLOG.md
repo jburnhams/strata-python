@@ -4,6 +4,8 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-09
 
+**`test_gitrepo`: the timeout test no longer races.** `test_a_git_that_runs_too_long_is_stopped` ran `git log` with a zero timeout, so it only raised if git was still running at the first poll; on a fast runner git exited first and it failed intermittently. It now runs a git alias that sleeps and asserts it was stopped quickly. Files: `tests/unit/test_gitrepo.py`.
+
 **`exercises.check_polygon`: the dot grid's check (strata-react `DotGrid`, #510).** Asked for with the remaining Flashtap scenes: a shape copied by its corners needed a server check. Files: `src/strata_python/exercises.py`, `tests/unit/test_exercises.py`, `CHANGELOG.md`.
 
 **`captures.store`: capture-only speech and ink (#162).** Asked for (Flashtap, "yes and yes" to building capture-only speech and ink): a shared store so a child's recording or handwriting is kept, a grown-up rates it, and a model's verdict can be added later (strata-models, deferred), with retention rules because both are personal data.
