@@ -15,6 +15,8 @@ def _md5(path: str, kind: str) -> str:
 
 VARIANTS: dict[str, list[tuple[str, str]]] = {
     "as is": [],
+    "as is again": [],
+    "no vibrato again": [("vibrato", "anull,#")],
     "no alimiter": [("alimiter=limit=0.98:attack=5:release=50:level=0:latency=1,", "")],
     "amerge+pan for amix": [("amix=inputs=2:duration=first:normalize=0", "amerge=inputs=2,pan=stereo|c0=c0+c2|c1=c1+c3")],
     "no stem (no amix)": [("[a0prc0][a0fxc00]amix=inputs=2:duration=first:normalize=0,", "[a0fxc00]anullsink;[a0prc0]")],
@@ -52,12 +54,18 @@ def test_diagnose(tmp_path):
         for name, sw in VARIANTS.items():
             swaps["now"] = sw
             v, au = [], []
+            errors = 0
             for i in range(12):
                 p = str(tmp_path / "o.mp4")
-                render.render([render.Cut(clip, Span.of(0, 6), effects=(fx,))], p, output=render.Output(preset="ultrafast"))
+                try:
+                    render.render([render.Cut(clip, Span.of(0, 6), effects=(fx,))], p, output=render.Output(preset="ultrafast"))
+                except media.MediaError as e:
+                    errors += 1
+                    last = str(e)[-160:].replace("\n", " ")
+                    continue
                 v.append(_md5(p, "v"))
                 au.append(_md5(p, "a"))
-            lines.append(f"{name:22s} video {len(set(v))} distinct, audio {len(set(au))} distinct of 12")
+            lines.append(f"{name:22s} video {len(set(v))} distinct, audio {len(set(au))} distinct of {len(v)} ok; {errors} errors" + (f" ({last})" if errors else ""))
     finally:
         media.ffmpeg = real  # type: ignore[assignment]
     raise AssertionError("\n" + "\n".join(lines))
