@@ -256,3 +256,18 @@ def test_check_polygon() -> None:
     wrong = ex.check_polygon([(0, 0), (3, 0), (1, 3)], tri)
     assert (wrong.correct, wrong.reason) == (False, None)
     assert wrong.score == pytest.approx(2 / 3)
+
+
+def test_an_empty_repeat_is_bounded() -> None:
+    r = ex.run(WORLD, [("repeat", 10**9, []), ("repeat", 3, ["forward"])])
+    assert r.reached_goal
+
+
+def test_beat_origin_is_the_earliest_tap_even_if_unsorted() -> None:
+    assert ex.check_beat([1000.0, 500.0, 0.0], 120, 3, 50).correct
+
+
+def test_extreme_rejects_an_index_outside_the_values() -> None:
+    for bad in (-1, 3):
+        with pytest.raises(ValueError, match="chosen"):
+            ex.check_extreme(bad, [1.0, 2.0, 3.0], "highest")

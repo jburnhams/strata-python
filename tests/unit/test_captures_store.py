@@ -66,7 +66,7 @@ def test_a_capture_is_kept_once_and_a_retry_gets_the_first(store: CaptureStore) 
 
 
 def test_what_is_kept_is_checked(store: CaptureStore) -> None:
-    for bad in ["../x", "", "a b", "-a"]:
+    for bad in ["../x", "", "a b", "-a", "C:evil", "a:b", "a.wav:stream"]:
         with pytest.raises(ValueError, match="id"):
             put(store, bad)
     with pytest.raises(ValueError, match="at most"):
@@ -76,7 +76,7 @@ def test_what_is_kept_is_checked(store: CaptureStore) -> None:
     with pytest.raises(ValueError, match="WAV"):
         check_data("speech", b"RIFF\x00\x00\x00\x00AVI ")
     check_data("ink", INK)
-    for bad_ink in [b"not json", b"[]", b"[[]]", b"[[[1,2]]]", b'[[["a",2,3]]]', b'{"a":1}']:
+    for bad_ink in [b"not json", b"[]", b"[[]]", b"[[[1,2]]]", b'[[["a",2,3]]]', b"[[[true,2,3]]]", b'{"a":1}']:
         with pytest.raises(ValueError, match="ink"):
             check_data("ink", bad_ink)
     with pytest.raises(ValueError, match="unknown"):
@@ -144,3 +144,25 @@ def test_retention_by_learner_and_by_age(store: CaptureStore) -> None:
     assert {c.id for c in store.held()} == {"b", "c", "d"}
     assert store.delete_learner("l1") == 2
     assert {c.id for c in store.held()} == {"d"}
+
+
+def test_a_failed_insert_leaves_no_file(store: CaptureStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    def boom(*_a: object) -> None:
+        raise OSError("disk")
+
+    monkeypatch.setattr(os, "replace", boom)
+    with pytest.raises(OSError, match="disk"):
+        put(store)
+    monkeypatch.undo()
+    assert not list((store.root).glob("*"))
+
+
+def test_delete_removes_the_file_after_the_tombstone(store: CaptureStore) -> None:
+    put(store)
+    path = store.path_of("c1")
+    assert path is not None
+    assert store.delete("c1")
+    assert not path.exists()
+    assert store.path_of("c1") is None

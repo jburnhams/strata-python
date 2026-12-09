@@ -5,7 +5,7 @@
     CAPTURES = capture_tables(Base.metadata)
 
     store = CaptureStore(engine, CAPTURES, data_dir / "captures")
-    store.put("c1", learner="l1", task="say-hello", kind="speech", data=wav, ext="wav", keep_days=30)
+    store.put("c1", learner="l1", task="say-hello", kind="speech", data=wav, keep_days=30)
     store.rate("c1", rater="grown-up", score=2, note="clear")
     store.add_verdict("c1", source="strata-models:transcribe", verdict={"text": "hello", "wer": 0.0})
 
@@ -29,7 +29,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import threading
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -38,14 +40,14 @@ from typing import Any, Literal, cast
 
 from sqlalchemy import Column, Float, Index, Integer, MetaData, String, Table, Text, insert, select, update
 from sqlalchemy.engine import Engine, Row
+from sqlalchemy.exc import IntegrityError
 
-from strata_python.files import write_bytes_atomic
 from strata_python.tasks import Conflict
 
 Kind = Literal["speech", "ink"]
 KINDS: tuple[Kind, ...] = ("speech", "ink")
 DAY = 86400.0
-SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}")
+SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}")
 EXT = {"speech": "wav", "ink": "json"}
 
 
@@ -154,7 +156,7 @@ def _strokes(value: object) -> bool:
         for point in cast("list[object]", stroke):
             if not isinstance(point, list) or len(cast("list[object]", point)) != 3:
                 return False
-            if not all(isinstance(v, int | float) for v in cast("list[object]", point)):
+            if not all((isinstance(v, int | float) and not isinstance(v, bool)) for v in cast("list[object]", point)):
                 return False
     return True
 
@@ -184,7 +186,7 @@ class CaptureStore:
         the stored row, nothing written. Same id, other bytes or other owner: `Conflict`. Bad bytes, a bad id or too
         many bytes: `ValueError`."""
         if not SAFE_ID.fullmatch(id):
-            raise ValueError("a capture id is letters, digits and - _ . : only, and starts with a letter or digit")
+            raise ValueError("a capture id is letters, digits and - _ . only, and starts with a letter or digit")
         if len(data) > self.max_bytes:
             raise ValueError(f"a capture may be at most {self.max_bytes} bytes")
         check_data(kind, data)
@@ -198,20 +200,33 @@ class CaptureStore:
                     raise Conflict(f"capture {id} already holds something else", id)
                 return _capture(old), True
             self.root.mkdir(parents=True, exist_ok=True)
-            write_bytes_atomic(self._file(id, kind), data)
-            c.execute(
-                insert(self.t.captures).values(
-                    id=id,
-                    learner=learner,
-                    task=task,
-                    kind=kind,
-                    sha256=digest,
-                    size=len(data),
-                    at=at,
-                    expires=expires,
-                    deleted=None,
-                )
-            )
+            # File first under a temp name, row second, rename last: a failed insert (or a concurrent put of the
+            # same id losing the race) never leaves or clobbers a file the row does not own.
+            tmp = self.root / f".{id}.{os.getpid()}.{threading.get_ident()}.tmp"
+            final = self._file(id, kind)
+            try:
+                tmp.write_bytes(data)
+                try:
+                    c.execute(
+                        insert(self.t.captures).values(
+                            id=id,
+                            learner=learner,
+                            task=task,
+                            kind=kind,
+                            sha256=digest,
+                            size=len(data),
+                            at=at,
+                            expires=expires,
+                            deleted=None,
+                        )
+                    )
+                except IntegrityError:
+                    tmp.unlink(missing_ok=True)
+                    raise Conflict(f"capture {id} was stored by another request at the same time", id) from None
+                os.replace(tmp, final)
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
         return Capture(id, learner, task, kind, len(data), at, expires, None), False
 
     def get(self, id: str) -> Capture | None:
@@ -277,12 +292,14 @@ class CaptureStore:
         cap = self.get(id)
         if cap is None or cap.deleted is not None:
             return False
-        self._file(id, cap.kind).unlink(missing_ok=True)
         at = time.time() if now is None else now
+        # Tombstone first, file second: a crash between leaves an orphan file nothing reads, never a live row
+        # pointing at a missing file.
         with self.engine.begin() as c:
             c.execute(update(self.t.captures).where(self.t.captures.c.id == id).values(deleted=at))
             c.execute(self.t.ratings.delete().where(self.t.ratings.c.capture == id))
             c.execute(self.t.verdicts.delete().where(self.t.verdicts.c.capture == id))
+        self._file(id, cap.kind).unlink(missing_ok=True)
         return True
 
     def delete_learner(self, learner: str, *, now: float | None = None) -> int:

@@ -4,6 +4,12 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-09
 
+**Review fixes on PR 164**
+
+- `src/strata_python/captures/store.py`: SAFE_ID without `:`, put via temp file then row then rename, delete tombstone first, bool-free strokes, docstring example.
+- `src/strata_python/exercises.py`: empty-repeat bound, `check_beat` origin, `check_extreme` bounds.
+- `tests/unit/test_captures_store.py`, `tests/unit/test_exercises.py`: a test for each.
+
 **`test_gitrepo`: the timeout test no longer races.** `test_a_git_that_runs_too_long_is_stopped` ran `git log` with a zero timeout, so it only raised if git was still running at the first poll; on a fast runner git exited first and it failed intermittently. It now runs a git alias that sleeps and asserts it was stopped quickly. Files: `tests/unit/test_gitrepo.py`.
 
 **`exercises.check_polygon`: the dot grid's check (strata-react `DotGrid`, #510).** Asked for with the remaining Flashtap scenes: a shape copied by its corners needed a server check. Files: `src/strata_python/exercises.py`, `tests/unit/test_exercises.py`, `CHANGELOG.md`.

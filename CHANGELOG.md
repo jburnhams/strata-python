@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Fixed
+
+- `captures` review fixes: ids no longer allow `:` (Windows drive and stream paths); `put` writes a temp file, inserts the row, then renames, so a failed or racing put never leaves or overwrites a file (a lost race is a `Conflict`); `delete` tombstones before unlinking; ink strokes reject booleans. `exercises`: an empty `repeat` no longer spins on a huge count, `check_beat` takes the earliest tap as origin even when unsorted, `check_extreme` raises `ValueError` for an index out of range.
+
 ### Added
 
 - `strata_python.exercises`: server-side answer checks for the new strata-react exercise components, standard library only and deterministic. Each returns a `Verdict(correct, score, reason)` where `reason` is a fixed near-miss word (`"reversed"`, `"off_by_one"`, `"late"`, `"mirrored"`, ...). `check_hotspot` and `check_labels` (with `Rect`, `Circle`, `Polygon`, `in_region`) judge `Hotspots`; `check_order` and `check_cycle` (a ring is right whichever card is at the top, unless `anchor=True`) judge sequences and `CycleWheel`; `check_counts` judges a built chart; `run(World, program)` steps a GridWorld program (`forward`, `left`, `right`, `("repeat", n, [...])`, `("if", "blocked"|"on_goal", [...], [...])`) and `check_run` and `check_prediction` judge the build and predict rounds; `check_beat` judges taps against a pulse (`rushing`, `dragging`, `early`, `late`); `check_copy`, `check_symmetry` and `mirror` judge a stamped grid; `check_polygon` judges a shape copied by its corners on a dot grid (any start corner and either direction; `anywhere=True` accepts it drawn in another place, else `shifted`; also `too_few`, `wrong_count`); `check_extreme` judges which sound is highest or lowest; `floats`, `attracted`, `shadow` and `plant_outcome` are the Experiment scenes' rules.

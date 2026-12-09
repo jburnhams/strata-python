@@ -367,6 +367,8 @@ def _go(st: _State, steps: Sequence[object], max_steps: int) -> bool:
             if type(n) is not int or n < 0:
                 raise ValueError(f"bad repeat {step!r}")
             inner = _steps_of(tup, body)
+            if not inner:
+                continue  # nothing to run, so a huge count must not spin
             for _ in range(n):
                 if not _go(st, inner, max_steps):
                     return False
@@ -439,8 +441,9 @@ def check_beat(
     if not onsets_ms:
         return Verdict(False, 0.0, "too_few")
     period = 60000.0 / bpm
-    origin = onsets_ms[0] if start_ms is None else start_ms
-    taps = sorted(onsets_ms)[:beats]
+    ordered = sorted(onsets_ms)
+    origin = ordered[0] if start_ms is None else start_ms
+    taps = ordered[:beats]
     errors = [t - (origin + i * period) for i, t in enumerate(taps)]
     good = sum(1 for e in errors if abs(e) <= tolerance_ms)
     score = _share(good, beats)
@@ -507,6 +510,8 @@ def check_copy(made: Grid, target: Grid) -> Verdict:
 
 def check_extreme(chosen: int, values: Sequence[float], want: Literal["highest", "lowest"]) -> Verdict:
     """Which of several sounds is highest (frequency) or lowest, or loudest or quietest (level): `chosen` is an index."""
+    if not 0 <= chosen < len(values):
+        raise ValueError(f"chosen {chosen} is not one of the {len(values)} values")
     best = max(values) if want == "highest" else min(values)
     return (
         _RIGHT
