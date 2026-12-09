@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 0.5.16 (2026-12-09)
+
 ### Added
 
 - A render's sound effects now act in the order given: each effect's processing (a `gain`, a `pause`'s mute) applies to the sound so far, the footage and the stems of the effects before it, and then its own stem is mixed in. Before, all processing ran on the footage and all stems were mixed after, so a mute could not silence a hiss. Nothing changes for effects that only process or only generate.
