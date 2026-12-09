@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 0.7.0 (2026-12-09)
+
 ### Added
 
 - `effects` `focus`: fits itself to how different the two shots are. `render` measures the end of the cut before and the start of the cut after (their mean colour, how their light is laid out and how their colours are, `effects.blend.difference`, 0 to 1) and sets `difference` on both halves of a focus pair, which scales the blur, the breathing before the cut, the blend and the breath: shots that are alike get a short, shallow pull (never below `min_depth` 0.3 and `min_length` 0.35, with the blend at least 0.5 s), unlike shots the full pull. Both halves get the same number, so the blur at the cut matches. `adapt` (default on) turns it off; `difference` can be set by hand; the measured value is in the schedule's `params` and so in the manifest.
