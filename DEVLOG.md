@@ -10,7 +10,26 @@ Why each change was made and which files it touched, newest day first. For what 
 - `tests/unit/test_effects.py`: schedule, settings and the word check, the sign inside its corner, sound, a hold over a gap that stays one frame to the end with the frames before it the input's own, the flips and the blinking sign.
 - Known limits: the band's strength does not grow over the hold (no per-frame curve yet); the sign's colour goes through ffmpeg's RGB to YUV default matrix. Not yet run on real tape.
 
+**Review fixes on PR 164**
+
+- `src/strata_python/captures/store.py`: SAFE_ID without `:`, put via temp file then row then rename, delete tombstone first, bool-free strokes, docstring example.
+- `src/strata_python/exercises.py`: empty-repeat bound, `check_beat` origin, `check_extreme` bounds.
+- `tests/unit/test_captures_store.py`, `tests/unit/test_exercises.py`: a test for each.
+
+**`test_gitrepo`: the timeout test no longer races.** `test_a_git_that_runs_too_long_is_stopped` ran `git log` with a zero timeout, so it only raised if git was still running at the first poll; on a fast runner git exited first and it failed intermittently. It now runs a git alias that sleeps and asserts it was stopped quickly. Files: `tests/unit/test_gitrepo.py`.
+
+**`exercises.check_polygon`: the dot grid's check (strata-react `DotGrid`, #510).** Asked for with the remaining Flashtap scenes: a shape copied by its corners needed a server check. Files: `src/strata_python/exercises.py`, `tests/unit/test_exercises.py`, `CHANGELOG.md`.
+
+**`captures.store`: capture-only speech and ink (#162).** Asked for (Flashtap, "yes and yes" to building capture-only speech and ink): a shared store so a child's recording or handwriting is kept, a grown-up rates it, and a model's verdict can be added later (strata-models, deferred), with retention rules because both are personal data.
+- Design decisions: bytes in files under `root` with a row to index them, never in a table or git; a tombstone row after `delete` so the outbox's retry cannot restore a deleted capture; ratings and verdicts are separate tables and never merge, so the app chooses which counts; the same table pattern as `recommend.store` (`capture_tables(metadata)` into the app's own models and migrations).
+- `src/strata_python/captures/__init__.py`, `src/strata_python/captures/store.py` **new**; `tests/unit/test_captures_store.py` **new** (real SQLite and real files); `AGENTS.md` layout line.
+
 ## 2026-12-08
+
+**`exercises`: answer checks for the new strata-react exercise components (#161).** Asked for (Flashtap creative-exercises round): common code goes in strata-python and judging that needs a model goes through strata-models, so every deterministic check the new components need lives here once, for every app. The round's proposal is in the Flashtap project files (`creative-exercises-proposal-2026-12-08.md`); the components are strata-react #496 to #503.
+- Design decision: one `Verdict` type with a fixed near-miss word instead of a sentence, so an app counts reasons the way Flashtap reads distractors; GridWorld is judged by running the program here (predict, fix and build rounds share it), and scene rules are pure functions the component draws from, so a picture cannot disagree with its mark.
+- `src/strata_python/exercises.py` **new**; `tests/unit/test_exercises.py` **new** (every branch, every reason; the module is at full line coverage).
+- Done next: the captures store (#162), below.
 
 **`hwenc` and `Output.encoder`: a hardware encoder where there is one.** Asked for (reels timeline preview; Jonathan: do the same as strata-360, which picks VideoToolbox on macOS and NVENC on Windows and falls back to software). Written fresh here, not copied.
 - `src/strata_python/hwenc.py` **new**: `hardware_h264()` (the platform's encoder only if ffmpeg lists it and a one-frame test encode succeeds, since a build lists NVENC with no card), `video_args(encoder, preset, crf, bitrate)`; `STRATA_ENCODER=software` forces software.
