@@ -18,6 +18,12 @@ What each release adds or changes for an app that depends on strata-python, newe
 - `VhsParams`, `FocusParams` and every `Params` subclass are keyword-only: `VhsParams(0.5, 2)` is a `TypeError`. Construct with keywords (`VhsParams(rate=2)`), or change settings with `params.with_(intensity=0.9)`. (Stored JSON, `from_json` and `Applied` are unchanged.)
 - A `vhs` `Schedule` saved by version 2 (before `curves["presence"]`) is refused with a version error when rendered or its sound made: make it again with `effects.make_schedule`.
 
+## 0.5.15 (2026-12-09)
+
+### Fixed
+
+- `effects` `vhs`: a render with sound events no longer differs between identical runs on some ffmpeg builds. ffmpeg's `vibrato` gives different samples on identical runs (seen on the Windows ffmpeg 9.1 build, in every form, even with no depth), so the footage's own sound is no longer pitch-warbled; `warble` now wobbles the pitch of the sounds the effect makes (rolls, jitter, hum).
+
 ## 0.5.14 (2026-12-09)
 
 ### Fixed
