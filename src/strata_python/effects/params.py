@@ -1,6 +1,6 @@
 """Parameters an effect declares once, so a form, a validator and a JSON file all come from the same place.
 
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, kw_only=True)
     class Blur(Params):
         sigma: float = param(2.0, "Blur", min=0, max=40, unit="px", help="Gaussian sigma")
 
@@ -70,7 +70,7 @@ def param(
     return field(default=default, metadata=meta)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Params:
     """Base of an effect's settings: checked when made, with a schema and a JSON round trip."""
 
@@ -103,6 +103,10 @@ class Params:
         for lo, hi in self.ordered:
             if getattr(self, lo) > getattr(self, hi):
                 raise ValueError(f"{lo} ({getattr(self, lo)}) must not be more than {hi} ({getattr(self, hi)})")
+
+    def with_(self, **changes: Any) -> Self:
+        """These settings with `changes` made (checked like any others): `VhsParams(rate=2).with_(intensity=0.9)`."""
+        return dataclasses.replace(self, **changes)
 
     @classmethod
     def schema(cls) -> list[Field]:

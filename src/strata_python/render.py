@@ -47,7 +47,8 @@ from strata_python import grade as colour  # not `grade`: `Cut.grade` is a field
 from strata_python.effects import Applied, blend
 
 #: The version of the recipe: raise it when the output changes for the same arguments.
-RECIPE = 3  # 3: focus pulls are deeper and blend across the cut; vhs dropouts, tears and tracking noise redrawn.
+RECIPE = 4  # 4: vhs has interlacing, scan lines and lower resolution, and heaviness over time.
+# 3: focus pulls are deeper and blend across the cut; vhs dropouts, tears and tracking noise redrawn.
 # 2: SD sources converted to Rec.709 and the output tagged; optional per-cut grade and output look
 
 # x264's output depends on its thread count, so it is fixed: the same file on a 4-core laptop and a 32-core server.
@@ -620,12 +621,14 @@ def _effect_sound(
         cur = f"{label}in{tag}"
     else:
         cur = source
-    steps = [f for sc in schedules for f in effects.audio_filters(sc, work)]
-    if steps:
-        graph.append(f"[{cur}]{','.join(steps)}[{label}pr{tag}]")
-        cur = f"{label}pr{tag}"
-    mix = [f"[{cur}]"]
+    # In the order given, as every effect is: each one's processing acts on the sound so far (the footage and the stems of the
+    # effects before it), then its own generated stem is mixed in. So a mute after a hiss silences the hiss, and one before it does not.
+    mixed = False
     for j, sc in enumerate(schedules):
+        steps = effects.audio_filters(sc, work)
+        if steps:
+            graph.append(f"[{cur}]{','.join(steps)}[{label}pr{tag}{j}]")
+            cur = f"{label}pr{tag}{j}"
         wav_path = os.path.join(work, f"fx-{tag}-{j}.wav")
         if not effects.audio_wav(sc, wav_path, audio_rate, level_db if effects.follows_level(sc) else 0.0):
             continue
@@ -635,14 +638,15 @@ def _effect_sound(
         graph.append(
             f"[{n}:a:0]aresample={audio_rate},aformat=channel_layouts=stereo,apad,atrim=end_sample={samples}[{label}fx{tag}{j}]"
         )
-        mix.append(f"[{label}fx{tag}{j}]")
-    if len(mix) == 1:
-        graph.append(f"[{cur}]anull[{label}]")
-    else:
+        graph.append(f"[{cur}][{label}fx{tag}{j}]amix=inputs=2:duration=first:normalize=0[{label}mx{tag}{j}]")
+        cur = f"{label}mx{tag}{j}"
+        mixed = True
+    if mixed:
         graph.append(
-            f"{''.join(mix)}amix=inputs={len(mix)}:duration=first:normalize=0,"
-            f"alimiter=limit=0.98:attack=5:release=50:level=0:latency=1,atrim=end_sample={samples}[{label}]"
+            f"[{cur}]alimiter=limit=0.98:attack=5:release=50:level=0:latency=1,atrim=end_sample={samples}[{label}]"
         )
+    else:
+        graph.append(f"[{cur}]anull[{label}]")
     return inp
 
 
