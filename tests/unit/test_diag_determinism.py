@@ -1,59 +1,44 @@
-"""TEMPORARY diagnostic: which stream of a render differs between identical runs, and under which settings (always fails
-so the report shows in the CI log)."""
+"""TEMPORARY diagnostic 2: which audio step differs between identical runs on Windows (always fails to show the report)."""
 
+import hashlib
 import os
 import subprocess
-from typing import Any
+from fractions import Fraction
 
-from strata_python import effects, media, render
-from strata_python.mediatime import Span
-
-from test_effects import NO_WEAR, only  # noqa: F401
+from strata_python import effects, mediatime, render
 
 
-def _md5(path: str, kind: str) -> str:
-    cmd = ["ffmpeg", "-v", "error", "-i", path, "-map", f"0:{kind}", "-c", "copy", "-f", "md5", "-"]
-    return subprocess.run(cmd, capture_output=True, text=True, check=True).stdout.strip()
+def _pcm(cmd: list[str]) -> str:
+    out = subprocess.run(cmd, capture_output=True, check=True).stdout
+    return f"{hashlib.md5(out).hexdigest()[:6]}/{len(out)}"  # noqa: S324
 
 
 def test_diagnose(tmp_path):
-    clip = str(tmp_path / "a.mp4")
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=192x144:rate=25:duration=6",
-                    "-c:v", "libx264", "-crf", "0", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-an", "-t", "6", clip], check=True)  # fmt: skip
-    real = media.ffmpeg
-    patch: dict[str, Any] = {"front": [], "threads": None}
-
-    def wrapped(args, **kw):
-        args = list(args)
-        if patch["threads"] is not None and "-threads" in args:
-            args[args.index("-threads") + 1] = str(patch["threads"])
-        return real([*patch["front"], *args], **kw)
-
-    media.ffmpeg = wrapped  # type: ignore[assignment]
-    vhs = effects.Applied("vhs", {"rate": 1.0}, seed=9, start=1, end=5)
-    focus = effects.Applied("focus", {"side": "out"}, start=4, end=6)
-    lines = [f"ffmpeg {render.ffmpeg_version()} os={os.name} cpus={os.cpu_count()}"]
-    configs: dict[str, tuple[tuple[Any, ...], tuple[Any, ...], list[str], int | None]] = {
-        "vhs+focus": ((vhs,), (focus,), [], None),
-        "vhs only": ((vhs,), (), [], None),
-        "focus only": ((), (focus,), [], None),
-        "vhs+focus, filter threads 1": ((vhs,), (focus,), ["-filter_threads", "1", "-filter_complex_threads", "1"], None),
-        "vhs+focus, x264 threads 1": ((vhs,), (focus,), [], 1),
-        "vhs events, no wear": ((effects.Applied("vhs", {"rate": 1.0, **NO_WEAR}, seed=9, start=1, end=5),), (), [], None),
-        "vhs wear only": ((effects.Applied("vhs", {"rate": 0}, seed=9, start=1, end=5),), (), [], None),
-        "vhs noise only": ((effects.Applied("vhs", {"rate": 0, **NO_WEAR, "noise": 6}, seed=9, start=1, end=5),), (), [], None),
+    s = effects.make_schedule(effects.Applied("vhs", {"rate": 1.0}, seed=9, start=1, end=5), Fraction(6), mediatime.Rate.parse(25))
+    wav = str(tmp_path / "fx.wav")
+    effects.audio_wav(s, wav, 48000)
+    n = 6 * 48000
+    base = f"sine=frequency=440:sample_rate=48000:duration=6,aformat=channel_layouts=stereo,apad,atrim=end_sample={n}[a];"
+    stem = f"[1:a]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=end_sample={n}[b];"
+    lim = "alimiter=limit=0.98:attack=5:release=50:level=0:latency=1"
+    graphs = {
+        "amix first": f"{base}{stem}[a][b]amix=inputs=2:duration=first:normalize=0,atrim=end_sample={n}",
+        "amix longest": f"{base}{stem}[a][b]amix=inputs=2:duration=longest:normalize=0,atrim=end_sample={n}",
+        "amix first + alimiter": f"{base}{stem}[a][b]amix=inputs=2:duration=first:normalize=0,{lim},atrim=end_sample={n}",
+        "vibrato then amix": f"{base.replace('[a];', ',vibrato=f=7:d=0.4:enable=\\'between(t,1,3)\\'[a];')}{stem}[a][b]amix=inputs=2:duration=first:normalize=0,atrim=end_sample={n}",
+        "amerge+pan": f"{base}{stem}[a][b]amerge=inputs=2,pan=stereo|c0=c0+c2|c1=c1+c3,atrim=end_sample={n}",
+        "alimiter alone": f"{base}[a]{lim},atrim=end_sample={n}[o]".replace("[a]" + lim, "[a]" + lim),
+        "vibrato alone": f"{base.replace('[a];', ',vibrato=f=7:d=0.4:enable=\\'between(t,1,3)\\'[o];')}".rstrip(";"),
     }
-    try:
-        for name, (cut_fx, out_fx, front, threads) in configs.items():
-            patch["front"], patch["threads"] = front, threads
-            vid: list[str] = []
-            aud: list[str] = []
-            for i in range(3):
-                path = str(tmp_path / f"{name.replace(' ', '_').replace(',', '').replace('+', '_')}{i}.mp4")
-                render.render([render.Cut(clip, Span.of(0, 6), effects=cut_fx)], path, output=render.Output(preset="ultrafast", effects=out_fx))
-                vid.append(_md5(path, "v")[:8])
-                aud.append(_md5(path, "a")[:8])
-            lines.append(f"{name:34s} video {len(set(vid))} distinct {vid}  audio {len(set(aud))} distinct {aud}")
-    finally:
-        media.ffmpeg = real  # type: ignore[assignment]
+    lines = [f"ffmpeg {render.ffmpeg_version()} os={os.name} cpus={os.cpu_count()}"]
+    for name, g in graphs.items():
+        if "[o]" in g:
+            cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-t", "6", "-i", "anullsrc=r=48000", "-i", wav, "-filter_complex", g, "-map", "[o]", "-f", "s16le", "-"]
+        else:
+            cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-t", "6", "-i", "anullsrc=r=48000", "-i", wav, "-filter_complex", g, "-f", "s16le", "-"]
+        try:
+            runs = [_pcm(cmd) for _ in range(6)]
+        except subprocess.CalledProcessError as e:
+            runs = [f"error {e.stderr!r}"]
+        lines.append(f"{name:24s} {len(set(runs))} distinct {runs}")
     raise AssertionError("\n" + "\n".join(lines))
