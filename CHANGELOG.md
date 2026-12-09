@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `render.Cut(look=Look(...))`: a look for one cut alone (an app's look for that source in that project), a 3D `.cube`, laid on after the cut's `grade` and before the cuts are joined, so each cut can have its own look and `Output.look` still grades the whole edit after it. A strength below 1 is baked into the table. A Hald CLUT is refused on a cut (`ValueError`; keep it on `Output.look`). The manifest's cut entry carries the look (with the file's hash). `grade.cut_look_filters` and `grade.blended_cube` are the pieces.
+
 ### Fixed
 
 - `effects` `vhs`: a render with sound events no longer differs between identical runs on some ffmpeg builds. ffmpeg's `vibrato` gives different samples on identical runs (seen on the Windows ffmpeg 9.1 build, in every form, even with no depth), so the footage's own sound is no longer pitch-warbled; `warble` now wobbles the pitch of the sounds the effect makes (rolls, jitter, hum).

@@ -173,6 +173,46 @@ def _escape(path: str) -> str:
     return f"'{p}'"
 
 
+def blended_cube(look: Look, out: str | os.PathLike[str]) -> str:
+    """Write `look`'s `.cube` mixed with the identity at its strength to `out` and return the path. A cut's chain is a plain
+    list of filters (it is run again on its own to make the frames either side of a blend), so it cannot split and `blend`
+    as `look_graph` does; a strength is the table itself moved toward "no change", which `lut3d` then reads, the same
+    picture up to rounding."""
+    size = read_cube_size(look.path)
+    rows: list[tuple[float, float, float]] = []
+    with open(look.path, encoding="utf-8", errors="replace") as f:
+        for raw in f:
+            parts = raw.split("#", 1)[0].split()
+            if len(parts) == 3 and parts[0].upper() not in ("DOMAIN_MIN", "DOMAIN_MAX", "LUT_3D_INPUT_RANGE"):
+                try:
+                    rows.append((float(parts[0]), float(parts[1]), float(parts[2])))
+                except ValueError:
+                    continue  # TITLE "a b c" and the like
+    last = size - 1
+    k = look.strength
+
+    def mixed(r: float, g: float, b: float) -> Sequence[float]:
+        i = round(r * last) + size * (round(g * last) + size * round(b * last))
+        want = rows[i]
+        return (r + (want[0] - r) * k, g + (want[1] - g) * k, b + (want[2] - b) * k)
+
+    write_cube(out, mixed, size=size)
+    return os.fspath(out)
+
+
+def cut_look_filters(look: Look | None, work: str, tag: str) -> list[str]:
+    """The filters that lay `look` on one cut's picture (already Rec.709), for a chain in a cut. Only a 3D `.cube` here: a Hald
+    CLUT needs a second input and is for `Output.look`. A strength below 1 writes a mixed table into `work` as `tag`."""
+    if look is None or look.strength == 0.0:
+        return []
+    if look.kind != "lut3d":
+        raise ValueError(f"{look.path}: a cut's look is a 3D LUT file ({', '.join(sorted(_LUT3D))}), not a Hald CLUT")
+    path = look.path
+    if look.strength < 1.0:
+        path = blended_cube(look, os.path.join(work, f"look-{tag}.cube"))
+    return _rgb([f"lut3d=file={_escape(path)}:interp={look.interp}"])
+
+
 def look_graph(look: Look, source: str, extra_input: int | None, target: str) -> list[str]:
     """The graph lines that apply `look` to the stream labelled `source`, giving `target`. A Hald CLUT is input
     number `extra_input`. At strength 0 it only passes the picture on."""

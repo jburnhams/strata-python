@@ -550,3 +550,26 @@ def test_audio_stems_mix_gain_mute_and_manifest(sources, tmp_path):
 
     # Without latency=1, attack=5 ms adds 240 samples of delay; with latency=1 they align within a few samples
     assert abs(_first_loud_sample(str(out_imp2)) - _first_loud_sample(str(out_imp1))) <= 48
+
+
+def test_a_cut_look_changes_only_its_own_cut_and_the_manifest_says_so(sources, tmp_path):
+    from strata_python import grade
+
+    cube = tmp_path / "dark.cube"
+    grade.write_cube(cube, lambda r, g, b: (r * 0.5, g * 0.5, b * 0.5), size=5)
+    cuts = [
+        render.Cut(sources["a"], Span.of("2", "60/25"), interlace="progressive", look=grade.Look(str(cube))),
+        render.Cut(sources["a"], Span.of("2", "60/25"), interlace="progressive"),
+    ]
+    made = render.render(cuts, tmp_path / "r.mp4", output=render.Output(crf=0, preset="ultrafast"))
+
+    def mean(frame: int) -> float:
+        raw = subprocess.run(
+            ["ffmpeg", "-v", "error", "-i", str(tmp_path / "r.mp4"), "-vf", f"select=eq(n\\,{frame}),format=gray",
+             "-frames:v", "1", "-f", "rawvideo", "-"], capture_output=True, check=True,
+        ).stdout  # fmt: skip
+        return sum(raw) / len(raw)
+
+    assert mean(0) < mean(10) * 0.75  # the first cut is darkened, the second (the same frames) is not
+    assert "look" in made.cuts[0]
+    assert "look" not in made.cuts[1]

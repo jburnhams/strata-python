@@ -79,6 +79,9 @@ class Cut:
     audio_stems: tuple[AudioStem, ...] = ()
     #: The cut's colour fix (a shot's levels, white balance, saturation); None leaves it as converted. See `grade`.
     grade: colour.Grade | None = None
+    #: A look for this cut alone (a project's look on this source), a 3D `.cube`, laid on after `grade` and before the cuts are
+    #: joined; `Output.look` is still the whole edit's, after it. A strength below 1 is baked into the table. See `grade.Look`.
+    look: colour.Look | None = None
     #: Effects on this cut, in the order applied, with times in the cut's own time (0 is its first frame); see `effects`.
     effects: tuple[Applied, ...] = ()
 
@@ -309,6 +312,7 @@ def _render(
             # One colourspace for every cut: SD tape (601) to Rec.709, then the cut's own fix in it.
             *colour.to_709(colour.source_colour(derive._video(info))),  # pyright: ignore[reportPrivateUsage]
             *colour.fix_filters(c.grade),
+            *colour.cut_look_filters(c.look, work, f"{len(chains)}"),
             f"scale=w={width}:h={height}:force_original_aspect_ratio=decrease:force_divisible_by=2",
             f"pad=w={width}:h={height}:x=(ow-iw)/2:y=(oh-ih)/2,setsar=1",
             "format=yuv420p",
@@ -385,6 +389,8 @@ def _render(
         }
         if c.grade is not None and not c.grade.is_identity:
             cut_desc["grade"] = c.grade.to_json()
+        if c.look is not None and c.look.strength > 0.0:
+            cut_desc["look"] = c.look.to_json()
         if c.audio_stems:
             cut_desc["audio_stems"] = [s.to_json() for s in c.audio_stems]
         if cut_fx:

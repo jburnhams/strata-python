@@ -20,7 +20,7 @@ Common code for the strata Python web server apps (FastAPI + CLI), the Python co
 | `strata_python.render` | An edit rendered to one file: `render([Cut(path, Span, gain_db=), ...], out, output=Output(height=, rate=, crf=))` joins stretches of source files with no gap in one ffmpeg run, frame exact (each cut keeps the frames whose start lies in it), sound padded and trimmed to the sample so it never drifts, deinterlaced and fitted to the first file's shape, deterministic (same bytes for the same cuts, files and ffmpeg build); `Rendered.manifest()` is the JSON an app stores beside the file (ffmpeg and x264 versions, the command, each cut's frames and edit time, the file's SHA-256), and `RECIPE` versions it |
 | `strata_python.mediatime` | Exact time for media: `rational` seconds (Fraction), `Rate` (`frame_at`, `time_of`, `snap`), half-open `Span`, and `TimeMap` from an edit's output time to its sources and back, with exact JSON |
 | `strata_python.recommend` | One decision engine for what to offer next. `decide(activities, preset=..., rules=...)`: eligibility rules first, then a fixed score (acceptance times what doing it is worth, raised by the app's desirability), as a single pick, a slate (valued as a whole, with a "none" option) or a ranking; a `temperature` for variety in single picks; a small uniform slice from the shortlist with the exact chance of every offer; rest options always beside the pick; `adaptive=False` for the app's fixed order with no profile; `replay`. With the `[db]` extra `recommend.store`: `recommend_tables`, `DecisionLog` (record before showing, a retry gets the first decision; `observe` what happened; `forget` a person) and the nightly model snapshots |
-| `strata_python.grade` | Colour for `render`: `Cut(grade=Grade(black=, white=, gain=(r, g, b), saturation=))` is a shot's fix and `Output(look=Look("warm.cube", strength=0.7))` a creative LUT for the whole edit (`.cube` through `lut3d`, a Hald CLUT `.png` through `haldclut`, blended in at its strength); `source_colour` and `to_709` convert SD tape (601) to Rec.709 once, `read_cube_size` and `write_cube` read and write `.cube` files |
+| `strata_python.grade` | Colour for `render`: `Cut(grade=Grade(black=, white=, gain=(r, g, b), saturation=))` is a shot's fix and `Output(look=Look("warm.cube", strength=0.7))` a creative LUT for the whole edit (`Cut(look=...)` the same for one cut, a 3D `.cube` only) (`.cube` through `lut3d`, a Hald CLUT `.png` through `haldclut`, blended in at its strength); `source_colour` and `to_709` convert SD tape (601) to Rec.709 once, `read_cube_size` and `write_cube` read and write `.cube` files |
 | `strata_python.effects` | Configurable, seeded effects for `render`: `Cut(effects=(Applied("vhs", {"rate": 1.2}, seed=7),))` for a cut, `Output(effects=...)` for the joined edit. `vhs` (one `intensity` over overlapping faults: rolls, tears, snow, dropouts, ghosts, colour and level faults, jitter, stuck frames, creases, tape wear and the sound; `transition="out"`/`"in"` buries the picture at a cut and eases it back) and `focus` (breathing into a deep blur and out of it again; `side="out"` on the tail of one cut, `"in"` on the head of the next, which `render` crossfades in perceptual colour to hide the cut, when both have `blend` above 0 and reach it). Each effect first makes a `Schedule` of **events** (kind, exact start and end, intensity) and per-frame **curves**; the picture filters, the generated sound and the `cues()` sheet all read it, so sound can follow the picture, an editor can draw the events before a render, and `make_schedule` gives them without rendering. Settings are declared once with labels, bounds and units (`schema(name)` is what a form is drawn from; a value out of bounds is refused); the manifest records every schedule |
 | `strata_python.mix` | Joining tracks into one seamless mix: `order_tracks` (tempo, Camelot key, energy), `plan_mix` (beatmatched hand-overs on bar lines with a bass swap where the tempos and bar grids agree, otherwise a plain crossfade at the sound boundaries; levelled loudness) and `render` with ffmpeg; `Analysis` is what strata-models' `music-analysis` role returns (`clients.models.music_analysis` gives that JSON; convert it with `MusicAnalysis.from_json(...).to_analysis()` or `Analysis.from_json` before planning) |
 | `strata_python.github` | A typed client for the GitHub REST API an app that reviews pull requests needs: `pulls`, `pull`, `files`, `review_comments`, `reviews`, `issue_comments`, and `post_review` (the one write: a `COMMENT` review on a head SHA with line comments). Token from `GITHUB_TOKEN`/`GH_TOKEN`, sent only as a bearer header. Built on `http.Http`. |
@@ -226,7 +226,11 @@ from strata_python.speech import ClipStore, add_clip_routes, build
 
 store = ClipStore(os.path.join(SETTINGS.home(), "voice"))  # keep it out of git if it holds recordings
 built = build(
-    store, lines(), app="myapp", voice="bf_emma", params={"language": "en-gb", "seed": 0},
+    store,
+    lines(),
+    app="myapp",
+    voice="bf_emma",
+    params={"language": "en-gb", "seed": 0},
     per_line=lambda line: None if needs_a_person(line) else {},  # None: not made, listed in built.skipped
     now=sm.role_settings("speak"),  # remakes a clip when the role's model or settings change
 )
@@ -445,7 +449,9 @@ migrations = "migrations"        # the app's Alembic revisions, unchanged
 
   lock_row(db, Learner, a.learner_id)  # serialise one learner's writes (FOR UPDATE on Postgres, the write lock on SQLite)
   row, duplicate = insert_once(
-      db, Attempt, a.event_id,
+      db,
+      Attempt,
+      a.event_id,
       make=lambda: judge(db, a),  # runs only for an id not seen yet
       same=lambda old: (old.choice, utc(old.at)) == (a.choice, a.at),  # what the client sent
   )

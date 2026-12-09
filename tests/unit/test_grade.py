@@ -288,3 +288,22 @@ def test_a_source_with_an_odd_height_still_renders(tmp_path):
     assert probe.video is not None
     assert probe.video.height is not None
     assert probe.video.height % 2 == 0
+
+
+def test_a_cut_look_is_a_lut_filter_and_a_strength_is_baked_into_the_table(tmp_path):
+    cube = tmp_path / "inv.cube"
+    grade.write_cube(cube, lambda r, g, b: (1 - r, 1 - g, 1 - b), size=5)
+    assert grade.cut_look_filters(None, str(tmp_path), "0") == []
+    assert grade.cut_look_filters(grade.Look(str(cube), 0.0), str(tmp_path), "0") == []
+    full = grade.cut_look_filters(grade.Look(str(cube)), str(tmp_path), "0")
+    assert any(f.startswith("lut3d=file=") and "inv.cube" in f for f in full)
+    half = grade.cut_look_filters(grade.Look(str(cube), 0.5), str(tmp_path), "3")
+    assert any("look-3.cube" in f for f in half)
+    mixed = tmp_path / "look-3.cube"
+    assert grade.read_cube_size(mixed) == 5
+    rows = [ln.split() for ln in mixed.read_text().splitlines() if len(ln.split()) == 3 and ln[0].isdigit()]
+    assert {tuple(r) for r in rows} == {("0.500000",) * 3}  # halfway between a colour and its inverse is mid grey
+    hald = tmp_path / "h.png"
+    hald.write_bytes(b"")
+    with pytest.raises(ValueError, match="not a Hald CLUT"):
+        grade.cut_look_filters(grade.Look(str(hald)), str(tmp_path), "0")
