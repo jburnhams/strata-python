@@ -324,7 +324,7 @@ def _render(
             # Display shape first (square pixels), then fitted into the output's box, letterboxed if it differs.
             # An even height (colorspace refuses odd sizes) and TV range (a full-range file is converted, never just relabelled;
             # the format is named because a yuvj420p stream would otherwise stay full range whatever out_range says).
-            "scale=w=trunc(ih*dar/2)*2:h=trunc(ih/2)*2:out_range=tv,setsar=1,format=yuv420p",
+            f"scale=w={src_w}:h={src_h}:out_range=tv,setsar=1,format=yuv420p",
             # One colourspace for every cut: SD tape (601) to Rec.709, then the cut's own fix in it.
             *colour.to_709(colour.source_colour(derive._video(info))),  # pyright: ignore[reportPrivateUsage]
             *colour.fix_filters(c.grade),

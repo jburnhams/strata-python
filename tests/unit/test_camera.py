@@ -114,7 +114,7 @@ def test_the_window_stays_inside_the_frame_and_the_output_shape():
             "shake": 1,
         }
     )
-    for src_w, src_h in ((3840, 2160), (720, 576), (1080, 1920)):
+    for src_w, src_h in ((3840, 2160), (720, 576), (1080, 1920), (100, 1920)):
         for x, y, w, h in camera.windows(s, src_w, src_h, 1280, 720):
             assert x >= 0 and y >= 0 and x + w <= src_w + 1e-6 and y + h <= src_h + 1e-6  # noqa: PT018
             assert abs(w / h - 1280 / 720) < 1e-6
@@ -125,6 +125,10 @@ def test_the_summary_is_a_ratio_of_the_source_the_smallest_window_and_the_upscal
     big = camera.summary(s, 3840, 2160, 1280, 720)
     assert abs(big["used_min"] - 0.5) < 0.01 and mediatime.rational(big["used_at"]) >= 3  # noqa: PT018
     assert big["needed_scale"] < 1 and big["needed_source_height"] == 1440  # a 4K source is more than enough  # noqa: PT018
+    wide = camera.summary(sched({"waypoints": [{"t": 0, "zoom": 1}]}), 3840, 1080, 1280, 720)
+    assert (
+        wide["needed_source_height"] == 720
+    )  # from the window's own shape (1920 x 1080 into 720), not the width share
     small = camera.summary(s, 720, 576, 1280, 720)
     assert small["needed_scale"] > 3  # the same move over a tape is enlarged more than three times
     # The ratio is the window's, not the file's: a 4:3 tape into 16:9 is limited by its height (a 16:9 window of its
@@ -498,6 +502,7 @@ def test_a_motion_track_is_checked_and_sampled_between_frames_and_looped():
         ({"rate": 0}, "rate"),
         ({"dx": [0.0]}, "between 2 and"),
         ({"dy": [0.0, 0.0]}, "dy has 2 values but dx has 3"),
+        ({"dy": []}, "dy has 0 values but dx has 3"),
         ({"dx": [0.0, 0.0, 0.9]}, "dx must be numbers between"),
         ({"roll": [0, 0, 99]}, "roll must be numbers between"),
         ({"zoom": [0, 0]}, "zoom has 2 values"),

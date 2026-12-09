@@ -50,7 +50,7 @@ LOOPS = ("mirror", "wrap", "hold")
 MAX_ZOOM = 8.0
 _ZOOMPAN_MAX = 10.0  # zoompan's own limit on the zoom it takes
 _MAX_TRACK = 30000  # frames: twenty minutes at 25 a second
-_MAX_EXPRESSION = 24000  # characters of one expression: a command line holds 32 K on Windows, and three are used
+_MAX_EXPRESSION = 20000  # characters of the x, y and zoom expressions together, and 4000 more for a tilt: a command line holds 32 K on Windows
 
 
 @dataclass(frozen=True)
@@ -92,7 +92,7 @@ class MotionTrack:
             raise ValueError(f"a motion track needs between 2 and {_MAX_TRACK} frames, not {n}")
         for name, limit in (("dx", 0.5), ("dy", 0.5), ("zoom", 0.5), ("roll", 10.0)):
             vals: tuple[Any, ...] = getattr(self, name)
-            if vals and len(vals) != n:
+            if (vals or name == "dy") and len(vals) != n:
                 raise ValueError(f"the motion track's {name} has {len(vals)} values but dx has {n}")
             if any(
                 isinstance(v, bool) or not isinstance(v, int | float) or not math.isfinite(v) or abs(v) > limit
@@ -534,6 +534,7 @@ def windows(s: Schedule, src_w: int, src_h: int, out_w: int, out_h: int) -> list
     out: list[tuple[float, float, float, float]] = []
     for cx, cy, z in zip(s.curves["cx"], s.curves["cy"], s.curves["zoom"], strict=True):
         w = max(bw / z, max(src_w, src_h * aspect) / _ZOOMPAN_MAX)  # zoompan's own limit, on the padded frame
+        w = min(w, float(src_w))  # the floor can exceed a very narrow source
         h = w / aspect
         if h > src_h:
             h, w = float(src_h), src_h * aspect
@@ -568,7 +569,7 @@ def summary(s: Schedule, src_w: int, src_h: int, out_w: int, out_h: int) -> dict
         "used_at": mediatime.text(s.rate.time_of(k) + s.origin),
         "window_min_px": {"w": round(w, 2), "h": round(h, 2)},
         "needed_scale": round(max(out_w / w, out_h / h), 4),
-        "needed_source_height": math.ceil(out_h / share[k]),
+        "needed_source_height": math.ceil(src_h * max(out_w / w, out_h / h)),
         "path": path,
     }
 
@@ -665,7 +666,7 @@ def video_filters(s: Schedule, src_w: int, src_h: int, out_w: int, out_h: int) -
     for _ in range(12):
         parts = {"x": _knots(xs, tol), "y": _knots(ys, tol), "z": _knots(zoom_of, 1e-4)}
         exprs = {k: _tree([(i + lead, v) for i, v in kn]) for k, kn in parts.items()}
-        if all(len(e) <= _MAX_EXPRESSION for e in exprs.values()):
+        if sum(len(e) for e in exprs.values()) <= _MAX_EXPRESSION:
             break
         tol *= 2
     else:
@@ -684,8 +685,13 @@ def video_filters(s: Schedule, src_w: int, src_h: int, out_w: int, out_h: int) -
     if any(abs(r) > 1e-4 for r in rolls):
         # A tilt about the middle of the output, in radians (ffmpeg turns clockwise for a positive angle). The picture was
         # given room for it in the schedule's zoom, so no corner shows.
-        knots = _knots([math.radians(r) for r in rolls], 1e-4)
-        angle = _tree([(i + lead, v) for i, v in knots], "n")
+        rtol, angle = 1e-4, "0"
+        for _ in range(12):
+            knots = _knots([math.radians(r) for r in rolls], rtol)
+            angle = _tree([(i + lead, v) for i, v in knots], "n")
+            if len(angle) <= _MAX_EXPRESSION // 5:
+                break
+            rtol *= 2
         out.append(
             f"rotate=a='if(lt(n,{first}),{math.radians(rolls[0]):.6f},if(gt(n,{last}),{math.radians(rolls[-1]):.6f},{angle}))':ow=iw:oh=ih:c=black"
         )
