@@ -84,6 +84,9 @@ class Cut:
     grade: colour.Grade | None = None
     #: Effects on this cut, in the order applied, with times in the cut's own time (0 is its first frame); see `effects`.
     effects: tuple[Applied, ...] = ()
+    #: A look for this cut alone (a project's look on this source), a 3D `.cube`, laid on after `grade` and before the cuts are
+    #: joined; `Output.look` is still the whole edit's, after it. A strength below 1 is baked into the table. See `grade.Look`.
+    look: colour.Look | None = None
 
 
 @dataclass(frozen=True)
@@ -217,9 +220,10 @@ def render(
     progress: Callable[[float], None] | None = None,
     timeout: float | None = None,
 ) -> Rendered:
-    if not output.effects and not any(isinstance(c, Cut) and c.effects for c in cuts):
+    # A cut's look below full strength is a table written for this render, which also needs the folder.
+    if not output.effects and not any(isinstance(c, Cut) and (c.effects or c.look is not None) for c in cuts):
         return _render(cuts, out, output, progress, timeout, "")
-    # Effects keep command files and generated sound in a folder that must outlive the ffmpeg run.
+    # Effects keep command files and generated sound (and a partial look's table) in a folder that must outlive the ffmpeg run.
     with tempfile.TemporaryDirectory(prefix="strata-fx-") as work:
         return _render(cuts, out, output, progress, timeout, work)
 
@@ -259,7 +263,7 @@ def _render(
     total_frames = 0
     inp = 0
     chains: list[_Chain | None] = []  # one per item, in step with the labels: None for a gap
-    fitted = _fit_transitions(cuts, infos, fields, rate, width, height, timeout)
+    fitted = _fit_transitions(cuts, infos, fields, rate, width, height, work, timeout)
     for k, c in enumerate(cuts):
         if isinstance(c, Gap):
             frames_out = math.floor(c.length * rate.fps + Fraction(1, 2))  # half a frame rounds up, not to even
@@ -300,7 +304,7 @@ def _render(
             fi = fields[c.path]
         length = Fraction(len(kept), 1) / own.fps
         frames_out = round(length * rate.fps)
-        video = _picture(c, info, fi, len(kept), own, frames_out, rate, width, height)
+        video = _picture(c, info, fi, len(kept), own, frames_out, rate, width, height, work, f"{len(chains)}")
         cut_fx = [effects.make_schedule(e, Fraction(frames_out) / rate.fps, rate) for e in fitted[k]]
         for sched in cut_fx:
             video += effects.video_filters(sched, width, height, work)
@@ -373,6 +377,8 @@ def _render(
         }
         if c.grade is not None and not c.grade.is_identity:
             cut_desc["grade"] = c.grade.to_json()
+        if c.look is not None and c.look.strength > 0.0:
+            cut_desc["look"] = c.look.to_json()
         if c.audio_stems:
             cut_desc["audio_stems"] = [s.to_json() for s in c.audio_stems]
         if cut_fx:
@@ -462,6 +468,8 @@ def _picture(
     rate: mediatime.Rate,
     width: int,
     height: int,
+    work: str,
+    tag: str,
 ) -> list[str]:
     """A cut's picture as the output has it, before its effects: deinterlaced, on the output's frames, in the output's
     shape and colourspace, with the cut's own colour fix."""
@@ -478,6 +486,7 @@ def _picture(
         # One colourspace for every cut: SD tape (601) to Rec.709, then the cut's own fix in it.
         *colour.to_709(colour.source_colour(derive._video(info))),  # pyright: ignore[reportPrivateUsage]
         *colour.fix_filters(c.grade),
+        *colour.cut_look_filters(c.look, work, tag),
         f"scale=w={width}:h={height}:force_original_aspect_ratio=decrease:force_divisible_by=2",
         f"pad=w={width}:h={height}:x=(ow-iw)/2:y=(oh-ih)/2,setsar=1",
         "format=yuv420p",
@@ -496,6 +505,7 @@ def _fit_transitions(
     rate: mediatime.Rate,
     width: int,
     height: int,
+    work: str,
     timeout: float | None,
 ) -> list[tuple[effects.Applied, ...]]:
     """Each cut's effects, where a focus pair that fits itself to its shots has its `difference` measured and set on both
@@ -518,7 +528,7 @@ def _fit_transitions(
         arriving = next((e for e in out[k + 1] if _wants_fit(e, "in") and e.start <= half), None)
         if leaving is None or arriving is None:
             continue
-        measured = _measure(a, b, infos, fields, rate, width, height, timeout)
+        measured = _measure(a, b, infos, fields, rate, width, height, work, f"fit{k}", timeout)
         out[k] = tuple(_with_difference(e, measured) if e is leaving else e for e in out[k])
         out[k + 1] = tuple(_with_difference(e, measured) if e is arriving else e for e in out[k + 1])
     return out
@@ -541,6 +551,8 @@ def _measure(
     rate: mediatime.Rate,
     width: int,
     height: int,
+    work: str,
+    tag: str,
     timeout: float | None,
 ) -> float:
     """How different the end of `a` and the start of `b` look, 0 to 1 (`effects.blend.difference`): the last and first
@@ -560,7 +572,7 @@ def _measure(
             fi = fields[c.path]
         frames_out = round(Fraction(len(kept)) / own.fps * rate.fps)
         first = max(0, frames_out - _LOOK_FRAMES) if last else 0
-        chain = _picture(c, info, fi, len(kept), own, frames_out, rate, width, height)
+        chain = _picture(c, info, fi, len(kept), own, frames_out, rate, width, height, work, f"{tag}{int(last)}")
         raw = media.ffmpeg(
             ["-ss", _seconds(seek), "-i", c.path, "-map", "0:v:0", "-vf",
              f"{','.join(chain)},trim=start_frame={first}:end_frame={first + _LOOK_FRAMES},"
