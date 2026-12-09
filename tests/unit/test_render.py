@@ -573,3 +573,30 @@ def test_a_cut_look_changes_only_its_own_cut_and_the_manifest_says_so(sources, t
     assert mean(0) < mean(10) * 0.75  # the first cut is darkened, the second (the same frames) is not
     assert "look" in made.cuts[0]
     assert "look" not in made.cuts[1]
+
+
+def test_a_cut_look_at_half_strength_lands_between_and_leaves_no_file_behind(sources, tmp_path, monkeypatch):
+    from strata_python import grade
+
+    cube = tmp_path / "dark.cube"
+    grade.write_cube(cube, lambda r, g, b: (r * 0.5, g * 0.5, b * 0.5), size=5)
+    work = tmp_path / "cwd"
+    work.mkdir()
+    monkeypatch.chdir(work)  # the old bug wrote the mixed table here when nothing else needed a work folder
+
+    def first_frame_mean(look):
+        out = tmp_path / "h.mp4"
+        render.render(
+            [render.Cut(sources["a"], Span.of("2", "60/25"), interlace="progressive", look=look)],
+            out,
+            output=render.Output(crf=0, preset="ultrafast"),
+        )
+        raw = subprocess.run(
+            ["ffmpeg", "-v", "error", "-i", str(out), "-vf", "select=eq(n\\,0),format=gray", "-frames:v", "1",
+             "-f", "rawvideo", "-"], capture_output=True, check=True,
+        ).stdout  # fmt: skip
+        return sum(raw) / len(raw)
+
+    plain, half, full = (first_frame_mean(look) for look in (None, grade.Look(str(cube), 0.5), grade.Look(str(cube))))
+    assert full < half < plain
+    assert list(work.iterdir()) == []

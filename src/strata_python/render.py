@@ -217,9 +217,10 @@ def render(
     progress: Callable[[float], None] | None = None,
     timeout: float | None = None,
 ) -> Rendered:
-    if not output.effects and not any(isinstance(c, Cut) and c.effects for c in cuts):
+    # A cut's look below full strength is a table written for this render, which also needs the folder.
+    if not output.effects and not any(isinstance(c, Cut) and (c.effects or c.look is not None) for c in cuts):
         return _render(cuts, out, output, progress, timeout, "")
-    # Effects keep command files and generated sound in a folder that must outlive the ffmpeg run.
+    # Effects keep command files and generated sound (and a partial look's table) in a folder that must outlive the ffmpeg run.
     with tempfile.TemporaryDirectory(prefix="strata-fx-") as work:
         return _render(cuts, out, output, progress, timeout, work)
 

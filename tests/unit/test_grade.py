@@ -307,3 +307,11 @@ def test_a_cut_look_is_a_lut_filter_and_a_strength_is_baked_into_the_table(tmp_p
     hald.write_bytes(b"")
     with pytest.raises(ValueError, match="not a Hald CLUT"):
         grade.cut_look_filters(grade.Look(str(hald)), str(tmp_path), "0")
+
+
+def test_a_partial_cut_look_needs_a_cube(tmp_path):
+    dat = tmp_path / "l.3dl"
+    dat.write_text("3DMESH\n")
+    assert grade.cut_look_filters(grade.Look(str(dat)), str(tmp_path), "0")  # full strength: ffmpeg reads it
+    with pytest.raises(ValueError, match=r"needs a \.cube"):
+        grade.cut_look_filters(grade.Look(str(dat), 0.5), str(tmp_path), "0")

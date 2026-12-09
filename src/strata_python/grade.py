@@ -209,6 +209,10 @@ def cut_look_filters(look: Look | None, work: str, tag: str) -> list[str]:
         raise ValueError(f"{look.path}: a cut's look is a 3D LUT file ({', '.join(sorted(_LUT3D))}), not a Hald CLUT")
     path = look.path
     if look.strength < 1.0:
+        if os.path.splitext(path)[1].lower() != ".cube":
+            raise ValueError(
+                f"{path}: a cut's look below full strength needs a .cube file (the table is mixed with no change)"
+            )
         path = blended_cube(look, os.path.join(work, f"look-{tag}.cube"))
     return _rgb([f"lut3d=file={_escape(path)}:interp={look.interp}"])
 
