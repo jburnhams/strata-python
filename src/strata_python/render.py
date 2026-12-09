@@ -32,6 +32,7 @@ characters a cut that stays under Windows' 32 767 until about a hundred cuts."""
 from __future__ import annotations
 
 import array
+import dataclasses
 import math
 import os
 import re
@@ -47,7 +48,8 @@ from strata_python import grade as colour  # not `grade`: `Cut.grade` is a field
 from strata_python.effects import Applied, blend
 
 #: The version of the recipe: raise it when the output changes for the same arguments.
-RECIPE = 4  # 4: vhs has interlacing, scan lines and lower resolution, and heaviness over time.
+RECIPE = 5  # 5: a focus pair is fitted to the difference of its shots.
+# 4: vhs has interlacing, scan lines and lower resolution, and heaviness over time.
 # 3: focus pulls are deeper and blend across the cut; vhs dropouts, tears and tracking noise redrawn.
 # 2: SD sources converted to Rec.709 and the output tagged; optional per-cut grade and output look
 
@@ -261,6 +263,7 @@ def _render(
     total_frames = 0
     inp = 0
     chains: list[_Chain | None] = []  # one per item, in step with the labels: None for a gap
+    fitted = _fit_transitions(cuts, infos, fields, rate, width, height, work, timeout)
     for k, c in enumerate(cuts):
         if isinstance(c, Gap):
             frames_out = math.floor(c.length * rate.fps + Fraction(1, 2))  # half a frame rounds up, not to even
@@ -301,25 +304,8 @@ def _render(
             fi = fields[c.path]
         length = Fraction(len(kept), 1) / own.fps
         frames_out = round(length * rate.fps)
-        video = [
-            *derive._deinterlace(fi),  # pyright: ignore[reportPrivateUsage]
-            f"trim=end_frame={len(kept)}",
-            f"setpts=N/({own.fps.numerator}/{own.fps.denominator})/TB",
-            f"fps={rate.fps.numerator}/{rate.fps.denominator}",
-            f"trim=end_frame={frames_out}",
-            # Display shape first (square pixels), then fitted into the output's box, letterboxed if it differs.
-            # An even height (colorspace refuses odd sizes) and TV range (a full-range file is converted, never just relabelled;
-            # the format is named because a yuvj420p stream would otherwise stay full range whatever out_range says).
-            "scale=w=trunc(ih*dar/2)*2:h=trunc(ih/2)*2:out_range=tv,setsar=1,format=yuv420p",
-            # One colourspace for every cut: SD tape (601) to Rec.709, then the cut's own fix in it.
-            *colour.to_709(colour.source_colour(derive._video(info))),  # pyright: ignore[reportPrivateUsage]
-            *colour.fix_filters(c.grade),
-            *colour.cut_look_filters(c.look, work, f"{len(chains)}"),
-            f"scale=w={width}:h={height}:force_original_aspect_ratio=decrease:force_divisible_by=2",
-            f"pad=w={width}:h={height}:x=(ow-iw)/2:y=(oh-ih)/2,setsar=1",
-            "format=yuv420p",
-        ]
-        cut_fx = [effects.make_schedule(e, Fraction(frames_out) / rate.fps, rate) for e in c.effects]
+        video = _picture(c, info, fi, len(kept), own, frames_out, rate, width, height, work, f"{len(chains)}")
+        cut_fx = [effects.make_schedule(e, Fraction(frames_out) / rate.fps, rate) for e in fitted[k]]
         for sched in cut_fx:
             video += effects.video_filters(sched, width, height, work)
         chains.append(_Chain(c.path, seek, ",".join(video), frames_out, cut_fx, len(graph), v_in))
@@ -470,6 +456,136 @@ def _render(
         effects=[sc.to_json() for sc in out_fx],
         output=output_json,
     )
+
+
+def _picture(
+    c: Cut,
+    info: media.Probe,
+    fi: derive.Interlace,
+    kept: int,
+    own: mediatime.Rate,
+    frames_out: int,
+    rate: mediatime.Rate,
+    width: int,
+    height: int,
+    work: str,
+    tag: str,
+) -> list[str]:
+    """A cut's picture as the output has it, before its effects: deinterlaced, on the output's frames, in the output's
+    shape and colourspace, with the cut's own colour fix."""
+    return [
+        *derive._deinterlace(fi),  # pyright: ignore[reportPrivateUsage]
+        f"trim=end_frame={kept}",
+        f"setpts=N/({own.fps.numerator}/{own.fps.denominator})/TB",
+        f"fps={rate.fps.numerator}/{rate.fps.denominator}",
+        f"trim=end_frame={frames_out}",
+        # Display shape first (square pixels), then fitted into the output's box, letterboxed if it differs.
+        # An even height (colorspace refuses odd sizes) and TV range (a full-range file is converted, never just relabelled;
+        # the format is named because a yuvj420p stream would otherwise stay full range whatever out_range says).
+        "scale=w=trunc(ih*dar/2)*2:h=trunc(ih/2)*2:out_range=tv,setsar=1,format=yuv420p",
+        # One colourspace for every cut: SD tape (601) to Rec.709, then the cut's own fix in it.
+        *colour.to_709(colour.source_colour(derive._video(info))),  # pyright: ignore[reportPrivateUsage]
+        *colour.fix_filters(c.grade),
+        *colour.cut_look_filters(c.look, work, tag),
+        f"scale=w={width}:h={height}:force_original_aspect_ratio=decrease:force_divisible_by=2",
+        f"pad=w={width}:h={height}:x=(ow-iw)/2:y=(oh-ih)/2,setsar=1",
+        "format=yuv420p",
+    ]
+
+
+#: Frames at each side of a cut that are looked at to tell how different the two shots are, and the size they are shrunk to.
+_LOOK_FRAMES = 6
+_LOOK_SIZE = (48, 36)
+
+
+def _fit_transitions(
+    cuts: Sequence[Cut | Gap],
+    infos: dict[str, media.Probe],
+    fields: dict[str, derive.Interlace],
+    rate: mediatime.Rate,
+    width: int,
+    height: int,
+    work: str,
+    timeout: float | None,
+) -> list[tuple[effects.Applied, ...]]:
+    """Each cut's effects, where a focus pair that fits itself to its shots has its `difference` measured and set on both
+    halves (the same number, so the blur at the cut is the same on both sides). A pair is a focus filter leaving at the
+    end of a cut and one arriving at the start of the next, with no gap, both with `adapt` on and `blend` above 0 and no
+    difference set; anything else is left as it is."""
+    out: list[tuple[effects.Applied, ...]] = [() if isinstance(c, Gap) else c.effects for c in cuts]
+    half = rate.frame_s / 2
+    for k in range(len(cuts) - 1):
+        a, b = cuts[k], cuts[k + 1]
+        if not isinstance(a, Cut) or not isinstance(b, Cut):
+            continue
+        a_len = (
+            Fraction(round(len(a.span.frames(_rate_of(infos[a.path]))) * rate.fps / _rate_of(infos[a.path]).fps))
+            / rate.fps
+        )
+        leaving = next(
+            (e for e in out[k] if _wants_fit(e, "out") and (e.end is None or abs(e.end - a_len) <= half)), None
+        )
+        arriving = next((e for e in out[k + 1] if _wants_fit(e, "in") and e.start <= half), None)
+        if leaving is None or arriving is None:
+            continue
+        measured = _measure(a, b, infos, fields, rate, width, height, work, f"fit{k}", timeout)
+        out[k] = tuple(_with_difference(e, measured) if e is leaving else e for e in out[k])
+        out[k + 1] = tuple(_with_difference(e, measured) if e is arriving else e for e in out[k + 1])
+    return out
+
+
+def _wants_fit(e: effects.Applied, side: str) -> bool:
+    p = e.params
+    return e.effect == "focus" and p["side"] == side and bool(p["adapt"]) and p["difference"] < 0 and p["blend"] > 0
+
+
+def _with_difference(e: effects.Applied, value: float) -> effects.Applied:
+    return dataclasses.replace(e, params={**e.params, "difference": round(value, 3)})
+
+
+def _measure(
+    a: Cut,
+    b: Cut,
+    infos: dict[str, media.Probe],
+    fields: dict[str, derive.Interlace],
+    rate: mediatime.Rate,
+    width: int,
+    height: int,
+    work: str,
+    tag: str,
+    timeout: float | None,
+) -> float:
+    """How different the end of `a` and the start of `b` look, 0 to 1 (`effects.blend.difference`): the last and first
+    moments of each, as they will be in the output, shrunk."""
+    sides: list[list[bytes]] = []
+    w, h = _LOOK_SIZE
+    for c, last in ((a, True), (b, False)):
+        info = infos[c.path]
+        own = _rate_of(info)
+        kept = c.span.frames(own)
+        seek = max(Fraction(0), own.time_of(kept.start) - own.frame_s / 2)
+        if c.interlace is not None:
+            fi = c.interlace
+        else:
+            if c.path not in fields:
+                fields[c.path] = derive.interlacing(c.path, info=info)
+            fi = fields[c.path]
+        frames_out = round(Fraction(len(kept)) / own.fps * rate.fps)
+        first = max(0, frames_out - _LOOK_FRAMES) if last else 0
+        chain = _picture(c, info, fi, len(kept), own, frames_out, rate, width, height, work, f"{tag}{int(last)}")
+        raw = media.ffmpeg(
+            ["-ss", _seconds(seek), "-i", c.path, "-map", "0:v:0", "-vf",
+             f"{','.join(chain)},trim=start_frame={first}:end_frame={first + _LOOK_FRAMES},"
+             f"scale=w={w}:h={h}:flags=area:in_color_matrix=bt709,format=rgb24",
+             "-fps_mode", "passthrough", "-f", "rawvideo", "-"],
+            timeout=timeout,
+        )  # fmt: skip
+        size = w * h * 3
+        got = [raw[i : i + size] for i in range(0, len(raw) - size + 1, size)]
+        if not got:
+            raise media.MediaError(f"no frames of {c.path} to compare")
+        sides.append(got)
+    return blend.difference(sides[0], sides[1], w, h)
 
 
 @dataclass(frozen=True)

@@ -22,6 +22,7 @@ Why it is built as it is (spike of 2026-12-08, then a run on real tape the same 
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import math
@@ -113,8 +114,59 @@ class FocusParams(Params):
     zoom: float = param(
         0.12, "Lens breathing", min=0, max=0.4, step=0.01, help="Share the picture grows at peak blur", group="Breath"
     )
+    adapt: bool = param(
+        True,
+        "Fit the shots",
+        help="Blur only as deep and as long as the two shots' difference needs; unmeasured, the full pull",
+        group="Fit",
+    )
+    difference: float = param(
+        -1.0,
+        "Difference of the shots",
+        min=-1,
+        max=1,
+        step=0.05,
+        help="0 (alike) to 1 (nothing in common); `render` measures it at a cut and sets it on both halves; -1 unmeasured",
+        group="Fit",
+    )
+    min_depth: float = param(
+        0.3, "Least depth", min=0, max=1, step=0.05, help="Share of the blur kept for shots that are alike", group="Fit"
+    )
+    min_length: float = param(
+        0.35,
+        "Least length",
+        min=0,
+        max=1,
+        step=0.05,
+        help="Share of the lead, blend and breath kept when alike",
+        group="Fit",
+    )
     lowpass: bool = param(True, "Soften the sound", help="A low-pass on the audio that follows the blur", group="Sound")
     lowpass_hz: float = param(700.0, "Sound at peak blur", min=100, max=15000, step=50, unit="Hz", group="Sound")
+
+
+def _effective(p: FocusParams) -> FocusParams:
+    """The settings the shots' difference asks for: blur, lead, blend and breath scaled down together for shots that are alike
+    (never below `min_depth` and `min_length`), so what is left is enough to hide the colours meeting; both halves of a pair
+    have the same difference, so the blur at the cut is the same on both sides."""
+    if not p.adapt or p.difference < 0:
+        return p
+    depth = p.min_depth + (1 - p.min_depth) * p.difference
+    length = p.min_length + (1 - p.min_length) * p.difference
+    return dataclasses.replace(
+        p,
+        peak_sigma=max(1.0, p.peak_sigma * depth),
+        lead=p.lead * length,
+        ramp=max(0.04, p.ramp * length),
+        tau=max(0.05, p.tau * length),
+        blend=min(p.blend, max(0.5, p.blend * length)) if p.blend else 0.0,
+        zoom=p.zoom * depth,
+    )
+
+
+def _of(s: Schedule) -> FocusParams:
+    """A schedule's settings, with the difference applied."""
+    return _effective(FocusParams.from_json(s.params))
 
 
 def _ramp(p: FocusParams, x: float) -> float:
@@ -190,6 +242,7 @@ def schedule(params: FocusParams, seed: int, duration: Fraction, rate: mediatime
     """The blur at every frame of `[0, duration)` and the events that describe it. `seed` is unused (a focus pull has no
     randomness) and kept so every effect has the same call."""
     d = float(duration)
+    raw, params = params, _effective(params)
     n = len(rate_frames(duration, rate))
     hold = _hold(params, duration, rate)
     reach = _reach(params, duration, rate)
@@ -231,9 +284,7 @@ def schedule(params: FocusParams, seed: int, duration: Fraction, rate: mediatime
         )
         if gone is not None:
             events.append(Event("refocus", end, end, 1.0, {}))
-    return Schedule(
-        NAME, VERSION, seed, rate, duration, params.to_json(), tuple(events), {"sigma": sigma, "scale": scale}
-    )
+    return Schedule(NAME, VERSION, seed, rate, duration, raw.to_json(), tuple(events), {"sigma": sigma, "scale": scale})
 
 
 def rate_frames(duration: Fraction, rate: mediatime.Rate) -> range:
@@ -272,7 +323,7 @@ def _commands(s: Schedule, commands: list[str], value: Callable[[float], str]) -
 def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[str]:
     """Filters for `s`: the lens zoom, then `gblur` driven frame by frame from a command file written into `workdir`.
     Frames before the effect and after the refocus pass through unchanged."""
-    p = FocusParams.from_json(s.params)
+    p = _of(s)
     tag = _tag(s, workdir, ".cmd")
     path = os.path.join(workdir, f"focus-{tag.replace('x', '-')}.cmd")
     name = f"gblur@fx{tag}"
@@ -320,7 +371,7 @@ def _zoom(s: Schedule, p: FocusParams) -> str:
 
 def audio_filters(s: Schedule, workdir: str) -> list[str]:
     """A low-pass on the cut's own sound that closes as the picture softens, from the same curve."""
-    p = FocusParams.from_json(s.params)
+    p = _of(s)
     if not p.lowpass:
         return []
     tag = _tag(s, workdir, ".acmd")

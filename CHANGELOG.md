@@ -4,6 +4,14 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `effects` `focus`: fits itself to how different the two shots are. `render` measures the end of the cut before and the start of the cut after (their mean colour, how their light is laid out and how their colours are, `effects.blend.difference`, 0 to 1) and sets `difference` on both halves of a focus pair, which scales the blur, the breathing before the cut, the blend and the breath: shots that are alike get a short, shallow pull (never below `min_depth` 0.3 and `min_length` 0.35, with the blend at least 0.5 s), unlike shots the full pull. Both halves get the same number, so the blur at the cut matches. `adapt` (default on) turns it off; `difference` can be set by hand; the measured value is in the schedule's `params` and so in the manifest.
+
+### Changed
+
+- A focus pair rendered by `render` is now fitted to its shots by default, so it differs from 0.5.14's fixed full pull unless `adapt` is false. `render.RECIPE` is 5.
+
 ## 0.6.1 (2026-12-09)
 
 ### Added
@@ -25,7 +33,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 ### Changed
 
 - `effects` `pause`: its tape takes the new screen look in proportion to its `intensity` (none at 0, so frames still stay the input's), without interlacing or field jitter.
-- A `vhs` effect with default (or older stored) settings now has the picture settings on (`detail` 0.6, `chroma_smear` 3, `scanlines` 0.22, `interlace` 0.6, `field_jitter` 1). Setting them to 1, 0, 0, 0, 0 gives the 0.5.13 picture for a fixed, non-transition `intensity` of 0.5; the softness (`gblur`) now follows the heaviness (sigma `softness * (0.5 + heaviness)`), so at other intensities it differs from 0.5.13's constant `softness`. `render.RECIPE` is 4.
+- A `vhs` effect with default (or older stored) settings now has the picture settings on (`detail` 0.6, `chroma_smear` 3, `scanlines` 0.22, `interlace` 0.6, `field_jitter` 1). Setting them to 1, 0, 0, 0, 0 gives the 0.5.13 picture for a fixed, non-transition `intensity` of 0.5; the softness (`gblur`) now follows the heaviness (sigma `softness * (0.5 + heaviness)`), so at other intensities it differs from 0.5.13's constant `softness`. `render.RECIPE` is 5.
 
 ### Breaking
 
