@@ -42,7 +42,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import IO, Any
 
-from strata_python import derive, effects, files, media, mediatime
+from strata_python import derive, effects, files, hwenc, media, mediatime
 from strata_python import grade as colour  # not `grade`: `Cut.grade` is a field of that name
 from strata_python.effects import Applied, blend
 
@@ -112,8 +112,14 @@ class Output:
     look: colour.Look | None = None
     #: Effects on the joined edit, after the look, with times in the edit's own time; see `effects`.
     effects: tuple[Applied, ...] = ()
+    #: `"software"` (x264: the same bytes on every machine) or `"auto"` (the platform's hardware H.264 encoder when it has one and it
+    #: works here, else software; see `hwenc`). Hardware is quicker but not bit-exact and takes `bitrate`, not `crf`.
+    encoder: str = "software"
+    #: The bitrate a hardware encoder is asked for (x264 uses `crf`).
+    bitrate: str = "6M"
 
     def to_json(self) -> dict[str, Any]:
+        extra = {} if self.encoder == "software" else {"encoder": self.encoder, "bitrate": self.bitrate}
         return {
             "height": self.height,
             "rate": None if self.rate is None else str(self.rate),
@@ -124,6 +130,7 @@ class Output:
             "gop": mediatime.text(self.gop),
             "look": None if self.look is None else self.look.to_json(),
             "effects": [e.to_json() for e in self.effects],
+            **extra,  # only when asked for, so a software output's JSON (and an app's key over it) is what it was
         }
 
 
@@ -411,19 +418,24 @@ def _render(
             )
 
     keyint = str(max(1, round(rate.fps * output.gop)))
+    video_args, used = hwenc.video_args(output.encoder, preset=output.preset, crf=output.crf, bitrate=output.bitrate)
     # Taken before the encode: a LUT file changed while ffmpeg runs must not be what the manifest names.
     output_json = output.to_json()
+    if output.encoder != "software":
+        output_json["encoder_used"] = (
+            used  # what `auto` chose on this machine, so the manifest says how the bytes were made
+        )
     with files.atomic_path(out) as tmp:
         command = [
             *args,
             "-filter_complex", ";".join(graph),
             "-map", "[v]", "-map", "[a]",
-            "-c:v", "libx264", "-preset", output.preset, "-crf", str(output.crf),
+            *video_args,
             "-g", keyint, "-keyint_min", keyint, "-sc_threshold", "0", "-threads", str(_X264_THREADS),
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
             # Written into the H.264 itself as well: some ffmpeg builds leave primaries and curve out of the stream's
             # VUI when only the codec context says them (a CI runner's did, 2026-12-07).
-            "-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709:range=tv",
+            *(["-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709:range=tv"] if used == "libx264" else []),
             "-c:a", "aac", "-b:a", output.audio_bitrate, "-ar", str(output.audio_rate),
             "-map_metadata", "-1", "-map_chapters", "-1",
             "-fflags", "+bitexact", "-flags:v", "+bitexact", "-flags:a", "+bitexact",

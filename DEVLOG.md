@@ -4,6 +4,11 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-08
 
+**`hwenc` and `Output.encoder`: a hardware encoder where there is one.** Asked for (reels timeline preview; Jonathan: do the same as strata-360, which picks VideoToolbox on macOS and NVENC on Windows and falls back to software). Written fresh here, not copied.
+- `src/strata_python/hwenc.py` **new**: `hardware_h264()` (the platform's encoder only if ffmpeg lists it and a one-frame test encode succeeds, since a build lists NVENC with no card), `video_args(encoder, preset, crf, bitrate)`; `STRATA_ENCODER=software` forces software.
+- `src/strata_python/render.py`: `Output.encoder` (`software` default, so renders stay bit-exact) and `Output.bitrate`; `to_json` adds them only when asked, so an app's key over it does not move; the x264 VUI parameter only for x264; the manifest records `encoder_used`. Decode acceleration is not touched: the render's filters and frame-exact seeks stay on the CPU path.
+- `tests/unit/test_hwenc.py` **new** (platform choice, a listed encoder that does not work, the environment switch, the options; the card is stood in for, the real probes run), `tests/unit/test_render.py` (auto on this machine, the JSON unchanged for software).
+
 **`render.Gap`: a stretch of black and silence between cuts.** Asked for (reels timeline render): a project timeline can leave gaps between shots, and render joined cuts with none, so the file's time would not be the timeline's (and filters placed on the timeline would land late).
 - `src/strata_python/render.py`: `Gap(length)`; `render` takes `Cut | Gap`, a gap is a `color` source and `anullsrc` for its frames and samples (rounded once from the edit's start like a cut's), listed in the manifest; the first item must be a cut because it gives the output's size and rate.
 - `tests/unit/test_render.py`: a gap between two cuts is black, silent and exactly as long, and the cuts after it are on time; a leading, empty or sub-frame gap is refused.

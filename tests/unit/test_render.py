@@ -160,6 +160,18 @@ def test_a_focus_pull_either_side_of_a_gap_is_two_pulls_not_one_blend(sources, t
     assert [bool(c.get("gap")) for c in made.cuts] == [False, True, False]
 
 
+def test_encoder_auto_falls_back_to_x264_where_there_is_no_hardware_and_says_what_it_used(sources, tmp_path):
+    cuts = [render.Cut(sources["a"], Span.of("0", "1"), interlace="progressive")]
+    soft = render.render(cuts, tmp_path / "soft.mp4", output=render.Output(preset="ultrafast"))
+    assert "encoder" not in soft.output  # a software output's JSON is what it was
+    auto = render.render(cuts, tmp_path / "auto.mp4", output=render.Output(preset="ultrafast", encoder="auto"))
+    assert auto.output["encoder"] == "auto"
+    assert auto.output["encoder_used"] in ("libx264", "h264_nvenc", "h264_videotoolbox")
+    assert auto.frames == soft.frames == 25
+    with pytest.raises(ValueError, match="'software' or 'auto'"):
+        render.render(cuts, tmp_path / "x.mp4", output=render.Output(encoder="gpu"))
+
+
 def test_a_gap_cannot_start_an_edit_or_be_empty(sources, tmp_path):
     with pytest.raises(ValueError, match="begin with a cut"):
         render.render([render.Gap(Fraction(1)), render.Cut(sources["a"], Span.of("0", "1"))], tmp_path / "x.mp4")
