@@ -17,7 +17,7 @@ VARIANTS: dict[str, list[tuple[str, str]]] = {
     "as is": [],
     "no alimiter": [("alimiter=limit=0.98:attack=5:release=50:level=0:latency=1,", "")],
     "amerge+pan for amix": [("amix=inputs=2:duration=first:normalize=0", "amerge=inputs=2,pan=stereo|c0=c0+c2|c1=c1+c3")],
-    "no stem (no amix)": [("[a0prc0][a0fxc00]amix=inputs=2:duration=first:normalize=0,", "[a0prc0]")],
+    "no stem (no amix)": [("[a0prc0][a0fxc00]amix=inputs=2:duration=first:normalize=0,", "[a0fxc00]anullsink;[a0prc0]")],
     "no concat": [("[v0][a0]concat=n=1:v=1:a=1[v][a]", "[v0]null[v];[a0]anull[a]")],
     "no vibrato": [("vibrato", "anull,#")],
 }
