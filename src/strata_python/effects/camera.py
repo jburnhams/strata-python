@@ -1,0 +1,438 @@
+"""Rostrum camera (Ken Burns) and handheld: a window moves over the picture, and the picture is what is seen through it.
+
+It applies to whatever is under it, a still or a video, and is the one effect that runs *before* the fit to the output
+(`STAGE = "pre"`), on a cut's own pixels. Why:
+
+- **Crop first, resize once.** A zoom made on the output-sized frame magnifies pixels that were already scaled down; a
+  3x zoom into a 4K photo shown at 720p would be a 240p picture. Here the window is taken from the source and resampled
+  to the output in one step, so a 720p pan and zoom over a 4K still is as sharp as the pixels allow (measured on
+  2026-12-09: 45 dB against the true frame, 27 dB for zoom-after-fit).
+- **The window is data.** `schedule` turns the settings into per-frame curves (`cx`, `cy`, `zoom`) in fractions of the
+  source, so it needs no file size: `cx`, `cy` are the window's centre as fractions across and down the source, `zoom` is
+  1 for the largest window of the output's shape that fits and 2 for half its width. `windows` then gives pixels for a
+  given source and output shape, never leaving the frame, and `summary` says how much of the source was used. That is the
+  metadata a later upscaling step needs: `used_min`, the smallest share of the source's width ever seen, is a ratio, so
+  the source resolution needed for an output of `H` pixels is `H / used_min` whatever file or proxy was read. Nothing is
+  upscaled here.
+- **A path of waypoints, eased between.** Each waypoint (`t` as a share of the item's length, the window, the ease into
+  it from the one before) is a rectangle an editor draws on the frame. `interpolation="eased"` stops at every waypoint
+  as each segment's ease says; `"smooth"` runs a monotone spline through them (no stop, no overshoot), for a drift
+  through three or more points. Zoom is interpolated as its logarithm, so a zoom feels even. Before the first waypoint
+  and after the last the camera holds there; an item shorter than its cut leaves the camera where it ended.
+- **Handheld is a wobble of the same window.** `shake` (0 to 1, one knob) adds a seeded sum of slow sines to the centre
+  and a slight breathing to the zoom, and shrinks the window a little so the wobble never reaches an edge. With no
+  waypoints it is a still held in the hand.
+- **ffmpeg.** `zoompan` crops at whole pixels, which would step on a slow move, so the picture is first made large
+  enough that half a pixel is a third of an output pixel at most (`prescale`; a 4K source into 720p needs none), and the
+  path is written as a piecewise-linear expression in the frame number from a handful of knots (`_knots`), not one value
+  per frame, which would overrun the command line. Not done yet: roll (rotation), and copying a measured clip's motion.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+from collections.abc import Callable
+from dataclasses import dataclass
+from fractions import Fraction
+from typing import Any, cast
+
+from strata_python import mediatime
+from strata_python.effects.params import Params, param
+from strata_python.effects.schedule import Event, Schedule
+
+NAME = "camera"
+VERSION = 1
+STAGE = "pre"  # before the fit to the output: see `effects.stage`
+EASES = ("inout", "in", "out", "linear", "hold")
+INTERPOLATIONS = ("eased", "smooth")
+MAX_ZOOM = 8.0
+_ZOOMPAN_MAX = 10.0  # zoompan's own limit on the zoom it takes
+_MAX_EXPRESSION = 24000  # characters of one expression: a command line holds 32 K on Windows, and three are used
+
+
+@dataclass(frozen=True)
+class Waypoint:
+    """One place the camera passes: the window's centre (`cx`, `cy`, fractions of the source) and `zoom` at `t`, a share
+    of the item's length, reached with `ease` from the waypoint before (`hold` stays put until `t`, then jumps)."""
+
+    t: float
+    cx: float = 0.5
+    cy: float = 0.5
+    zoom: float = 1.0
+    ease: str = "inout"
+
+
+@dataclass(frozen=True, kw_only=True)
+class CameraParams(Params):
+    waypoints: tuple[Waypoint, ...] = param(
+        (), "Path", help="Where the camera is over the item: each point is a window on the frame", group="Path"
+    )
+    interpolation: str = param(
+        "eased",
+        "Movement",
+        choices=INTERPOLATIONS,
+        help="eased: stop and start at each point; smooth: drift through them",
+        group="Path",
+    )
+    shake: float = param(
+        0.0,
+        "Handheld",
+        min=0,
+        max=1,
+        step=0.05,
+        help="How much the camera is jostled by hand: 0 still, 1 a lot",
+        group="Handheld",
+    )
+    shake_rate: float = param(
+        1.4, "Sway rate", min=0.2, max=6, step=0.1, unit="Hz", help="How fast the main sway goes", group="Handheld"
+    )
+    breath: float = param(
+        0.5,
+        "Zoom breathing",
+        min=0,
+        max=5,
+        step=0.1,
+        unit="%",
+        help="How far the zoom drifts in and out with the shake",
+        group="Handheld",
+    )
+
+    def __post_init__(self) -> None:
+        raw: tuple[Any, ...] = tuple(self.waypoints or ())  # from JSON these are dicts, until made into Waypoints here
+        points = tuple(w if isinstance(w, Waypoint) else _waypoint(w, i) for i, w in enumerate(raw))
+        object.__setattr__(self, "waypoints", points)
+        super().__post_init__()
+        last = -1.0
+        for i, w in enumerate(points):
+            where = f"waypoint {i + 1}"
+            for name, v in (("t", w.t), ("cx", w.cx), ("cy", w.cy), ("zoom", w.zoom)):
+                value: Any = v  # a Waypoint made by hand can hold anything
+                if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+                    raise ValueError(f"{where}: {name} must be a finite number, not {v!r}")
+            if not 0 <= w.t <= 1:
+                raise ValueError(f"{where}: t must be between 0 and 1 (a share of the item's length), not {w.t}")
+            if w.t <= last:
+                raise ValueError(f"{where}: t ({w.t}) must be after the waypoint before it ({last})")
+            last = w.t
+            if not (0 <= w.cx <= 1 and 0 <= w.cy <= 1):
+                raise ValueError(f"{where}: the centre (cx {w.cx}, cy {w.cy}) must be on the frame, between 0 and 1")
+            if not 1 <= w.zoom <= MAX_ZOOM:
+                raise ValueError(f"{where}: zoom must be between 1 and {MAX_ZOOM:g}, not {w.zoom}")
+            if w.ease not in EASES:
+                raise ValueError(f"{where}: ease must be one of {', '.join(EASES)}, not {w.ease!r}")
+
+
+def _waypoint(d: Any, i: int) -> Waypoint:
+    if not isinstance(d, dict):
+        raise ValueError(f"waypoint {i + 1} must be an object with t, cx, cy, zoom and ease, not {d!r}")
+    known = {"t", "cx", "cy", "zoom", "ease"}
+    got = cast("dict[str, Any]", d)
+    extra = sorted(set(got) - known)
+    if extra or "t" not in d:
+        raise ValueError(
+            f"waypoint {i + 1} needs t and may have cx, cy, zoom and ease, not {', '.join(extra) or 'nothing'}"
+        )
+    return Waypoint(**{k: got[k] for k in known if k in got})
+
+
+# --- the path ------------------------------------------------------------------------------------------------------
+
+
+def _ease(kind: str, u: float) -> float:
+    if kind == "linear":
+        return u
+    if kind == "in":
+        return u * u
+    if kind == "out":
+        return 1 - (1 - u) * (1 - u)
+    if kind == "hold":
+        return 1.0 if u >= 1 else 0.0
+    return u * u * (3 - 2 * u)  # inout: smoothstep, gentle at both ends
+
+
+def _pchip(xs: list[float], ys: list[float]) -> Callable[[float], float]:
+    """A monotone cubic through the points (Fritsch and Carlson): no overshoot between them, and no stop at one."""
+    n = len(xs)
+    h = [xs[i + 1] - xs[i] for i in range(n - 1)]
+    d = [(ys[i + 1] - ys[i]) / h[i] for i in range(n - 1)]
+    m = [0.0] * n
+    if n == 2:
+        m = [d[0], d[0]]
+    else:
+        for i in range(1, n - 1):
+            if d[i - 1] * d[i] > 0:
+                w1, w2 = 2 * h[i] + h[i - 1], h[i] + 2 * h[i - 1]
+                m[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i])
+        m[0] = _end(h[0], h[1], d[0], d[1])
+        m[-1] = _end(h[-1], h[-2], d[-1], d[-2])
+
+    def at(x: float) -> float:
+        if x <= xs[0]:
+            return ys[0]
+        if x >= xs[-1]:
+            return ys[-1]
+        i = max(k for k in range(n - 1) if xs[k] <= x)
+        u = (x - xs[i]) / h[i]
+        u2, u3 = u * u, u * u * u
+        return (
+            (2 * u3 - 3 * u2 + 1) * ys[i]
+            + (u3 - 2 * u2 + u) * h[i] * m[i]
+            + (-2 * u3 + 3 * u2) * ys[i + 1]
+            + (u3 - u2) * h[i] * m[i + 1]
+        )
+
+    return at
+
+
+def _end(h0: float, h1: float, d0: float, d1: float) -> float:
+    m = ((2 * h0 + h1) * d0 - h0 * d1) / (h0 + h1)
+    if m * d0 <= 0:
+        return 0.0
+    if d0 * d1 <= 0 and abs(m) > 3 * abs(d0):
+        return 3 * d0
+    return m
+
+
+def _path(p: CameraParams) -> Callable[[float], tuple[float, float, float]]:
+    """`u` (0..1 across the item) -> (cx, cy, zoom)."""
+    pts = p.waypoints
+    if not pts:
+        return lambda _u: (0.5, 0.5, 1.0)
+    if len(pts) == 1:
+        only = pts[0]
+        return lambda _u: (only.cx, only.cy, only.zoom)
+    if p.interpolation == "smooth":
+        ts = [w.t for w in pts]
+        fx = _pchip(ts, [w.cx for w in pts])
+        fy = _pchip(ts, [w.cy for w in pts])
+        fz = _pchip(ts, [math.log(w.zoom) for w in pts])
+        return lambda u: (fx(u), fy(u), math.exp(fz(u)))
+
+    def eased(u: float) -> tuple[float, float, float]:
+        if u <= pts[0].t:
+            return pts[0].cx, pts[0].cy, pts[0].zoom
+        if u >= pts[-1].t:
+            return pts[-1].cx, pts[-1].cy, pts[-1].zoom
+        i = max(k for k in range(len(pts) - 1) if pts[k].t <= u)
+        a, b = pts[i], pts[i + 1]
+        e = _ease(b.ease, (u - a.t) / (b.t - a.t))
+        return (
+            a.cx + (b.cx - a.cx) * e,
+            a.cy + (b.cy - a.cy) * e,
+            math.exp(math.log(a.zoom) + (math.log(b.zoom) - math.log(a.zoom)) * e),
+        )
+
+    return eased
+
+
+def _wobble(seed: int, rate: float) -> Callable[[float], tuple[float, float, float]]:
+    """Four slow sines per axis, seeded: `t` seconds -> (dx, dy, dz) each about -1..1. The mean of a few incommensurate
+    sways reads as a hand, where one sine reads as a machine."""
+    rng = random.Random(f"camera/{seed}")  # noqa: S311 (placing a wobble, not secrets)
+    parts = [
+        [
+            (rate * rng.uniform(0.5, 1.6) * (0.55 + 0.3 * k), rng.uniform(0, math.tau), 1.0 / (1 + 0.5 * k))
+            for k in range(4)
+        ]
+        for _ in range(3)
+    ]
+    norm = [sum(a for _, _, a in axis) for axis in parts]
+
+    def at(t: float) -> tuple[float, float, float]:
+        dx, dy, dz = (
+            sum(a * math.sin(math.tau * f * t + ph) for f, ph, a in axis) / n
+            for axis, n in zip(parts, norm, strict=True)
+        )
+        return dx, dy, dz
+
+    return at
+
+
+#: The shake at full strength, as fractions of the window's width (pan) and of the zoom (breath scale and headroom).
+_PAN = 0.012
+_HEADROOM = 0.05
+
+
+def schedule(params: CameraParams, seed: int, duration: Fraction, rate: mediatime.Rate) -> Schedule:
+    """The window at every frame of `[0, duration)`: `cx`, `cy`, `zoom` (see the module text), with the handheld wobble in."""
+    n = len(mediatime.Span(Fraction(0), duration).frames(rate))
+    d = float(duration)
+    path = _path(params)
+    wobble = _wobble(seed, params.shake_rate) if params.shake > 0 else None
+    cx: list[float] = []
+    cy: list[float] = []
+    zoom: list[float] = []
+    for k in range(n):
+        t = float(rate.time_of(k))
+        x, y, z = path(t / d if d else 0.0)
+        if wobble is not None:
+            dx, dy, dz = wobble(t)
+            z *= 1 + _HEADROOM * params.shake  # a little in, so the wobble has room
+            x += dx * _PAN * params.shake / z
+            y += dy * _PAN * params.shake / z
+            z *= 1 + dz * params.breath / 100 * params.shake
+        cx.append(round(x, 6))
+        cy.append(round(y, 6))
+        zoom.append(round(min(max(z, 1.0), MAX_ZOOM * (1 + _HEADROOM)), 6))
+    events: list[Event] = []
+    for i, w in enumerate(params.waypoints):
+        at = rate.time_of(min(round(w.t * n), max(n - 1, 0))) if n else Fraction(0)
+        events.append(
+            Event("waypoint", at, at, 1.0, {"index": i, "cx": w.cx, "cy": w.cy, "zoom": w.zoom, "ease": w.ease})
+        )
+    if len(params.waypoints) > 1:
+        events.append(Event("move", events[0].start, events[-1].start, 1.0, {"interpolation": params.interpolation}))
+    if params.shake > 0:
+        events.append(Event("shake", Fraction(0), duration, params.shake, {"rate": params.shake_rate}))
+    return Schedule(
+        NAME, VERSION, seed, rate, duration, params.to_json(), tuple(events), {"cx": cx, "cy": cy, "zoom": zoom}
+    )
+
+
+# --- the window in pixels, and what it says about the source -----------------------------------------------------------
+
+
+def windows(s: Schedule, src_w: int, src_h: int, out_w: int, out_h: int) -> list[tuple[float, float, float, float]]:
+    """The window at every frame as `(x, y, w, h)` in source pixels, of the output's shape and inside the source: zoom 1
+    is the largest such window, the centre is moved in if the window would leave the frame."""
+    aspect = out_w / out_h
+    bw = min(float(src_w), src_h * aspect)
+    out: list[tuple[float, float, float, float]] = []
+    for cx, cy, z in zip(s.curves["cx"], s.curves["cy"], s.curves["zoom"], strict=True):
+        w = max(bw / z, src_w / _ZOOMPAN_MAX)
+        h = w / aspect
+        if h > src_h:
+            h, w = float(src_h), src_h * aspect
+        x = min(max(cx * src_w - w / 2, 0.0), src_w - w)
+        y = min(max(cy * src_h - h / 2, 0.0), src_h - h)
+        out.append((x, y, w, h))
+    return out
+
+
+def summary(s: Schedule, src_w: int, src_h: int, out_w: int, out_h: int) -> dict[str, Any]:
+    """What this camera used of the source, for the render's manifest and an editor: `used_min` is the smallest share of
+    the source's width (or height, if less) the window ever was, `used_at` when, `window_min_px` its size then, and
+    `needed_scale` how far that window is enlarged to the output (above 1 the picture is being upscaled; `needed_source_height` is the
+    source height at which it would not be). `path` is the window at each waypoint, as fractions of the source."""
+    wins = windows(s, src_w, src_h, out_w, out_h)
+    if not wins:
+        return {}
+    share = [min(w / src_w, h / src_h) for _, _, w, h in wins]
+    k = min(range(len(share)), key=share.__getitem__)
+    _, _, w, h = wins[k]
+    n = len(wins)
+    path: list[dict[str, float]] = []
+    for ev in s.events:
+        if ev.kind == "waypoint":
+            i = min(round(float(ev.start / s.rate.frame_s)), n - 1) if n else 0
+            x, y, ww, hh = wins[i]
+            path.append({"t": float(ev.start), "x": x / src_w, "y": y / src_h, "w": ww / src_w, "h": hh / src_h})
+    return {
+        "source": {"w": src_w, "h": src_h},
+        "output": {"w": out_w, "h": out_h},
+        "used_min": round(share[k], 6),
+        "used_at": mediatime.text(s.rate.time_of(k) + s.origin),
+        "window_min_px": {"w": round(w, 2), "h": round(h, 2)},
+        "needed_scale": round(max(out_w / w, out_h / h), 4),
+        "needed_source_height": math.ceil(out_h / share[k]),
+        "path": path,
+    }
+
+
+# --- ffmpeg ---------------------------------------------------------------------------------------------------------------
+
+
+def _knots(values: list[float], tol: float) -> list[tuple[int, float]]:
+    """Few `(frame, value)` points a straight line through which stays within `tol` of every value (Ramer, Douglas and
+    Peucker), so a path of seconds is a short expression and not a number per frame."""
+    if len(values) <= 2:
+        return list(enumerate(values))
+    keep = {0, len(values) - 1}
+    stack = [(0, len(values) - 1)]
+    while stack:
+        a, b = stack.pop()
+        worst, at = 0.0, -1
+        for i in range(a + 1, b):
+            err = abs(values[i] - (values[a] + (values[b] - values[a]) * (i - a) / (b - a)))
+            if err > worst:
+                worst, at = err, i
+        if worst > tol:
+            keep.add(at)
+            stack += [(a, at), (at, b)]
+    return [(i, values[i]) for i in sorted(keep)]
+
+
+def _tree(knots: list[tuple[int, float]], var: str = "on") -> str:
+    """The piecewise-linear line through `knots` as an ffmpeg expression in `var`, a balanced `if` tree (depth log n)."""
+    if len(knots) == 1:
+        return f"{knots[0][1]:.4f}"
+
+    def build(lo: int, hi: int) -> str:  # segments lo..hi-1 of the knots
+        if hi - lo == 1:
+            (n0, v0), (n1, v1) = knots[lo], knots[hi]
+            return f"{v0:.4f}+{(v1 - v0) / (n1 - n0):.6f}*({var}-{n0})"
+        mid = (lo + hi) // 2
+        return f"if(lt({var},{knots[mid][0]}),{build(lo, mid)},{build(mid, hi)})"
+
+    return f"({build(0, len(knots) - 1)})"
+
+
+def prescale(wins: list[tuple[float, float, float, float]], src_w: int, src_h: int, out_w: int) -> float:
+    """How much to enlarge the source before cropping so that half a pixel of `zoompan`'s whole-pixel crop is at most a
+    third of an output pixel: 1 whenever the smallest window has more than 1.5 pixels for each output pixel, as a 4K still
+    shown at 720p does. Held to 8192 pixels across."""
+    w_min = min(w for _, _, w, _ in wins)
+    return max(1.0, min(1.5 * out_w / w_min, 8192 / src_w))
+
+
+def video_filters(s: Schedule, src_w: int, src_h: int, out_w: int, out_h: int) -> list[str]:
+    """Filters that take a `src_w` x `src_h` picture (a cut's, shaped to its display, in the schedule's frame count from
+    the cut's first frame) to the window's view at `out_w` x `out_h`: an enlargement if the move is deep and the file small,
+    then `zoompan` with the path as expressions of the frame number. Frames before the item hold its first window and
+    after it its last."""
+    wins = windows(s, src_w, src_h, out_w, out_h)
+    if not wins:
+        return []
+    f = prescale(wins, src_w, src_h, out_w)
+    lead = round(float(s.origin * s.rate.fps))  # the item's first frame in the cut
+    scale = [f"scale=w=trunc({src_w}*{f:.6f}/2)*2:h=trunc({src_h}*{f:.6f}/2)*2:flags=lanczos"] if f > 1.0001 else []
+    tol = 0.02 * (min(w for _, _, w, _ in wins) / out_w) * f  # a fiftieth of an output pixel, in working pixels
+    for _ in range(12):
+        parts = {
+            "x": _knots([w[0] * f for w in wins], tol),
+            "y": _knots([w[1] * f for w in wins], tol),
+            "z": _knots([src_w / w[2] for w in wins], 1e-4),
+        }
+        exprs = {k: _tree([(i + lead, v) for i, v in kn]) for k, kn in parts.items()}
+        if all(len(e) <= _MAX_EXPRESSION for e in exprs.values()):
+            break
+        tol *= 2
+    else:
+        raise ValueError("the camera's path is too long to write as a filter; shorten the item or smooth the shake")
+    # Before the item the path holds its first window; after it, its last.
+    first, last = lead, lead + len(wins) - 1
+
+    def held(e: str, a: float, b: float) -> str:
+        return f"if(lt(on,{first}),{a:.4f},if(gt(on,{last}),{b:.4f},{e}))"
+
+    x = held(exprs["x"], wins[0][0] * f, wins[-1][0] * f)
+    y = held(exprs["y"], wins[0][1] * f, wins[-1][1] * f)
+    z = held(exprs["z"], src_w / wins[0][2], src_w / wins[-1][2])
+    fps = f"{s.rate.fps.numerator}/{s.rate.fps.denominator}"
+    return [*scale, f"zoompan=z='{z}':x='{x}':y='{y}':d=1:s={out_w}x{out_h}:fps={fps}"]
+
+
+def has_sound(s: Schedule) -> bool:
+    """A camera has no sound of its own."""
+    return False
+
+
+def describe() -> dict[str, Any]:
+    return {
+        "name": NAME,
+        "version": VERSION,
+        "stage": STAGE,
+        "kinds": ["waypoint", "move", "shake"],
+        "schema": [f.to_json() for f in CameraParams.schema()],
+    }

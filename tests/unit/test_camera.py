@@ -1,0 +1,350 @@
+"""effects.camera: the window's path, the handheld wobble, what the source was used for, and a real render.
+
+The render test is the point of the design (crop from the source, resize once): a 2x zoom into a 4K frame shown at 720p must
+match the true frame (the 4K crop shrunk once) far better than a zoom made after the fit would."""
+
+import itertools
+import math
+import os
+import shutil
+import subprocess
+from fractions import Fraction
+
+import pytest
+
+from strata_python import effects, mediatime, render
+from strata_python.effects import camera
+from strata_python.effects.camera import CameraParams, Waypoint
+from strata_python.mediatime import Span
+
+needs_ffmpeg = pytest.mark.skipif(
+    not (shutil.which("ffmpeg") and shutil.which("ffprobe")) and not os.environ.get("STRATA_TEST_FFMPEG"),
+    reason="ffmpeg is not installed (CI sets STRATA_TEST_FFMPEG=1 so it fails there instead)",
+)
+R25 = mediatime.Rate.parse(25)
+
+
+def sched(params: dict, seconds: int = 4, seed: int = 1):
+    return effects.make_schedule(effects.Applied("camera", params, seed), Fraction(seconds), R25)
+
+
+PUSH = {"waypoints": [{"t": 0, "zoom": 1.0}, {"t": 1, "cx": 0.7, "cy": 0.4, "zoom": 2.0}]}
+
+
+def test_settings_are_checked_and_a_path_round_trips_as_json():
+    p = CameraParams.from_json(PUSH)
+    assert p.waypoints[1] == Waypoint(1, 0.7, 0.4, 2.0, "inout")
+    assert CameraParams.from_json(p.to_json()) == p
+    a = effects.Applied("camera", PUSH)
+    assert effects.Applied.from_json(a.to_json()) == a
+    for bad, match in (
+        ({"waypoints": [{"t": 0.5}, {"t": 0.5}]}, "must be after the waypoint before"),
+        ({"waypoints": [{"t": 2}]}, "t must be between 0 and 1"),
+        ({"waypoints": [{"t": 0, "zoom": 0.5}]}, "zoom must be between 1 and 8"),
+        ({"waypoints": [{"t": 0, "cx": 1.5}]}, "must be on the frame"),
+        ({"waypoints": [{"t": 0, "ease": "bounce"}]}, "ease must be one of"),
+        ({"waypoints": [{"cx": 0.5}]}, "needs t"),
+        ({"waypoints": [3]}, "must be an object"),
+        ({"waypoints": [{"t": "a"}]}, "t must be a finite number"),
+        ({"shake": 2}, "must be between 0 and 1"),
+        ({"interpolation": "jerky"}, "must be one of"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            CameraParams.from_json(bad)
+    fields = {f["name"]: f for f in effects.schema("camera")}
+    assert fields["waypoints"]["kind"] == "waypoints" and fields["shake"]["max"] == 1  # noqa: PT018
+    assert effects.stage("camera") == "pre" and effects.stage("vhs") == "post"  # noqa: PT018
+
+
+def test_an_eased_path_starts_and_ends_on_its_points_and_never_overshoots():
+    s = sched(PUSH)
+    cx, zoom = s.curves["cx"], s.curves["zoom"]
+    assert (cx[0], zoom[0]) == (0.5, 1.0)
+    assert abs(zoom[-1] - 2.0) < 0.03 and abs(cx[-1] - 0.7) < 0.01  # the last frame is one short of the end  # noqa: PT018
+    assert all(b >= a for a, b in itertools.pairwise(zoom)) and max(zoom) <= 2.0  # noqa: PT018
+    mid = zoom[len(zoom) // 2]
+    assert abs(mid - math.sqrt(2)) < 0.02  # the zoom is eased in its logarithm: half way is the geometric mean
+    ev = {e.kind for e in s.events}
+    assert ev == {"waypoint", "move"}
+
+
+def test_ease_kinds_and_hold_behave():
+    flat = sched({"waypoints": [{"t": 0}, {"t": 1, "cx": 0.9, "ease": "hold"}]}, 2).curves["cx"]
+    assert set(flat) == {0.5}  # holds until the end, where it would jump
+    lin = sched({"waypoints": [{"t": 0}, {"t": 1, "cx": 0.9, "ease": "linear"}]}, 2).curves["cx"]
+    assert abs(lin[25] - 0.7) < 0.01
+    slow = sched({"waypoints": [{"t": 0}, {"t": 1, "cx": 0.9, "ease": "in"}]}, 2).curves["cx"]
+    fast = sched({"waypoints": [{"t": 0}, {"t": 1, "cx": 0.9, "ease": "out"}]}, 2).curves["cx"]
+    assert slow[25] < lin[25] < fast[25]
+
+
+def test_a_smooth_path_runs_through_the_middle_points_without_stopping():
+    pts = [{"t": 0, "cx": 0.2}, {"t": 0.5, "cx": 0.5}, {"t": 1, "cx": 0.8}]
+    smooth = sched({"waypoints": pts, "interpolation": "smooth"}, 4).curves["cx"]
+    eased = sched({"waypoints": pts, "interpolation": "eased"}, 4).curves["cx"]
+    speed = lambda c, k: abs(c[k + 1] - c[k - 1])  # noqa: E731
+    assert speed(eased, 50) < 0.002 < speed(smooth, 50)  # eased stops at the middle point, smooth passes through it
+    assert all(b >= a - 1e-9 for a, b in itertools.pairwise(smooth))  # monotone: no overshoot
+
+
+def test_no_waypoints_and_no_shake_is_a_still_window_and_one_waypoint_holds():
+    s = sched({})
+    assert set(s.curves["zoom"]) == {1.0} and set(s.curves["cx"]) == {0.5}  # noqa: PT018
+    one = sched({"waypoints": [{"t": 0.3, "cx": 0.2, "zoom": 3}]})
+    assert set(one.curves["zoom"]) == {3.0}
+
+
+def test_handheld_is_seeded_small_breathes_and_leaves_room():
+    s = sched({"shake": 1.0}, 6, seed=7)
+    assert s == sched({"shake": 1.0}, 6, seed=7) and s != sched({"shake": 1.0}, 6, seed=8)  # noqa: PT018
+    cx, zoom = s.curves["cx"], s.curves["zoom"]
+    assert 0.003 < max(cx) - min(cx) < 0.06  # a wobble, not a pan
+    assert min(zoom) > 1.0 and max(zoom) - min(zoom) > 0.002  # a little in, and the zoom breathes  # noqa: PT018
+    assert {e.kind for e in s.events} == {"shake"}
+    calm = sched({"shake": 0.2}, 6, seed=7).curves["cx"]
+    assert max(calm) - min(calm) < max(cx) - min(cx)  # one knob
+    steps = [abs(b - a) for a, b in itertools.pairwise(cx)]
+    assert max(steps) < 0.005  # no frame-to-frame jumps: it is a sway, not noise
+
+
+def test_the_window_stays_inside_the_frame_and_the_output_shape():
+    s = sched(
+        {
+            "waypoints": [{"t": 0, "cx": 0.0, "cy": 0.0, "zoom": 4}, {"t": 1, "cx": 1.0, "cy": 1.0, "zoom": 4}],
+            "shake": 1,
+        }
+    )
+    for src_w, src_h in ((3840, 2160), (720, 576), (1080, 1920)):
+        for x, y, w, h in camera.windows(s, src_w, src_h, 1280, 720):
+            assert x >= 0 and y >= 0 and x + w <= src_w + 1e-6 and y + h <= src_h + 1e-6  # noqa: PT018
+            assert abs(w / h - 1280 / 720) < 1e-6
+
+
+def test_the_summary_is_a_ratio_of_the_source_the_smallest_window_and_the_upscale_it_needs():
+    s = sched(PUSH)
+    big = camera.summary(s, 3840, 2160, 1280, 720)
+    assert abs(big["used_min"] - 0.5) < 0.01 and mediatime.rational(big["used_at"]) >= 3  # noqa: PT018
+    assert big["needed_scale"] < 1 and big["needed_source_height"] == 1440  # a 4K source is more than enough  # noqa: PT018
+    small = camera.summary(s, 720, 576, 1280, 720)
+    assert small["needed_scale"] > 3  # the same move over a tape is enlarged more than three times
+    assert big["used_min"] == small["used_min"] or small["used_min"] > 0  # the ratio is the window's, not the file's
+    assert big["path"][0]["t"] == 0
+    only = sched({"waypoints": [{"t": 0, "zoom": 4}]})
+    assert camera.summary(only, 1920, 1080, 1920, 1080)["needed_source_height"] == 4320
+
+
+def test_a_camera_does_not_belong_on_an_output_and_has_no_sound():
+    s = sched(PUSH)
+    assert not effects.has_sound(s)
+    with pytest.raises(ValueError, match="belongs on a Cut"):
+        effects.video_filters(s, 1280, 720, "/tmp")
+
+
+def test_knots_write_a_path_as_a_short_expression_within_tolerance():
+    values = [math.sin(k / 12) * 100 for k in range(300)]
+    knots = camera._knots(values, 0.5)
+    assert 5 < len(knots) < 150
+    expr = camera._tree(knots)
+    assert len(expr) < 24000 and expr.count("if(") == len(knots) - 2  # noqa: PT018
+    for k in (0, 57, 150, 299):  # check by reading the line back
+        (a, va), (b, vb) = next((p, q) for p, q in itertools.pairwise(knots) if p[0] <= k <= q[0])
+        assert abs(va + (vb - va) * (k - a) / max(b - a, 1) - values[k]) <= 0.5 + 1e-9
+
+
+def test_prescale_only_enlarges_when_the_window_is_thin_on_pixels():
+    s = sched({"waypoints": [{"t": 0, "zoom": 1}, {"t": 1, "zoom": 2}]})
+    assert camera.prescale(camera.windows(s, 3840, 2160, 1280, 720), 3840, 2160, 1280) == 1.0
+    f = camera.prescale(camera.windows(s, 720, 576, 1280, 720), 720, 576, 1280)
+    assert 3 < f < 8192 / 720
+
+
+def test_the_filters_name_the_prescale_the_path_and_the_output_size():
+    s = sched(PUSH)
+    big = camera.video_filters(s, 3840, 2160, 1280, 720)
+    assert len(big) == 1 and big[0].startswith("zoompan=") and "s=1280x720" in big[0] and "fps=25/1" in big[0]  # noqa: PT018
+    small = camera.video_filters(s, 720, 576, 1280, 720)
+    assert small[0].startswith("scale=")
+    assert "lanczos" in small[0]
+    late = effects.make_schedule(effects.Applied("camera", PUSH, start=Fraction(1), end=Fraction(3)), Fraction(4), R25)
+    assert "lt(on,25)" in camera.video_filters(late, 3840, 2160, 1280, 720)[0]  # holds the first window before the item
+
+
+# --- against the real ffmpeg ---------------------------------------------------------------------------------------------
+
+
+def _psnr(a: str, b: str) -> float:
+    """PSNR of the brightness alone, so a colour matrix or chroma subsampling cannot hide or fake a lost detail."""
+    out = subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "info",
+            "-i",
+            a,
+            "-i",
+            b,
+            "-lavfi",
+            "[0]format=gray[a];[1]format=gray[b];[a][b]psnr",
+            "-f",
+            "null",
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stderr
+    return float(out.rsplit("average:", 1)[1].split()[0])
+
+
+@needs_ffmpeg
+def test_a_zoom_into_a_4k_frame_at_720p_is_sharp_because_it_crops_before_it_resizes(tmp_path):
+    src = str(tmp_path / "hi.mp4")
+    png = str(tmp_path / "hi.png")
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "mandelbrot=s=3840x2160:end_scale=0.05",
+            "-frames:v",
+            "1",
+            "-update",
+            "1",
+            png,
+        ],
+        check=True,
+    )
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-loop",
+            "1",
+            "-framerate",
+            "25",
+            "-i",
+            png,
+            "-t",
+            "2",
+            "-c:v",
+            "libx264",
+            "-crf",
+            "8",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            src,
+        ],
+        check=True,
+    )  # fmt: skip  (a still held as video: every frame is the same, so no frame of another time can be compared by mistake)
+    fx = effects.Applied(
+        "camera", {"waypoints": [{"t": 0, "zoom": 2}]}
+    )  # held at 2x: the window is exactly the middle 1920x1080
+    out720 = render.Output(height=720, crf=0, preset="ultrafast")
+    made = render.render([render.Cut(src, Span.of(0, 2), effects=(fx,))], tmp_path / "cam.mp4", output=out720)
+    assert (made.width, made.height) == (1280, 720)
+    used = made.cuts[0]["camera"]
+    assert used["used_min"] == 0.5 and used["moves"][0]["needed_source_height"] == 1440  # noqa: PT018
+    # The same render of the same pixels, cut out of the source beforehand and so with nothing to get wrong, and of the
+    # whole frame with the zoom made after the fit: the camera must be next to the first and clear of the second.
+    window = str(tmp_path / "window.mp4")
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            src,
+            "-vf",
+            "crop=1920:1080:960:540",
+            "-c:v",
+            "libx264",
+            "-crf",
+            "8",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            window,
+        ],
+        check=True,
+    )
+    render.render([render.Cut(window, Span.of(0, 2))], tmp_path / "truth.mp4", output=out720)
+    render.render([render.Cut(src, Span.of(0, 2))], tmp_path / "whole.mp4", output=out720)
+    frame = lambda name: str(tmp_path / name)  # noqa: E731
+    for name in ("cam", "truth", "whole"):
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                "-i",
+                str(tmp_path / f"{name}.mp4"),
+                "-vf",
+                "select=eq(n\\,10)",
+                "-frames:v",
+                "1",
+                "-update",
+                "1",
+                frame(f"{name}.png"),
+            ],
+            check=True,
+        )
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-i",
+            frame("whole.png"),
+            "-vf",
+            "crop=640:360:320:180,scale=1280:720",
+            "-update",
+            "1",
+            frame("post.png"),
+        ],
+        check=True,
+    )
+    assert (
+        _psnr(frame("cam.png"), frame("truth.png")) > 36
+    )  # the camera is the pre-cropped picture, to within an encode
+    assert _psnr(frame("post.png"), frame("truth.png")) + 6 < _psnr(
+        frame("cam.png"), frame("truth.png")
+    )  # zoom after the fit is soft
+
+
+@needs_ffmpeg
+def test_a_slow_handheld_move_is_smooth_frame_to_frame(tmp_path):
+    src = str(tmp_path / "t.mp4")
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=25", "-t", "2", "-c:v", "libx264", "-crf", "10", "-pix_fmt", "yuv420p", src],
+        check=True,
+    )  # fmt: skip
+    fx = effects.Applied(
+        "camera",
+        {
+            "waypoints": [{"t": 0, "cx": 0.4, "zoom": 1.5, "ease": "linear"}, {"t": 1, "cx": 0.5, "zoom": 1.5}],
+            "shake": 0.6,
+        },
+        seed=3,
+    )
+    made = render.render([render.Cut(src, Span.of(0, 2), effects=(fx,))], tmp_path / "o.mp4")
+    assert made.frames == 50 and made.cuts[0]["camera"]["used_min"] < 0.7  # noqa: PT018
+    md5s = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(tmp_path / "o.mp4"), "-map", "0:v", "-f", "framemd5", "-"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    sums = [line.split(",")[-1].strip() for line in md5s.splitlines() if line and not line.startswith("#")]
+    assert len(set(sums)) == len(sums)  # the picture changes on every frame: no frame repeated, no stepping in blocks

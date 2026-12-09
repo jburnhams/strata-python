@@ -4,6 +4,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `effects` `camera`: a rostrum camera (Ken Burns) and handheld look, for a still or a video. `Applied("camera", {"waypoints": [{"t": 0, "zoom": 1}, {"t": 1, "cx": 0.7, "cy": 0.4, "zoom": 2, "ease": "inout"}], "interpolation": "eased"})` moves a window of the output's shape over a `Cut`'s picture: each waypoint is a centre (`cx`, `cy`, fractions of the source), a `zoom` (1 is the largest window that fits) and an ease into it (`inout`, `in`, `out`, `linear`, `hold`); `interpolation="smooth"` drifts through three or more points without stopping. `shake` (0 to 1, with `shake_rate` and `breath`) adds a seeded handheld wobble. It works on the source's own pixels before the fit to the output, so a 720p pan over a 4K picture is as sharp as the pixels allow; it belongs on a `Cut` (`Output.effects` refuses it). The manifest's cut gets `camera: {used_min, moves}`: `used_min` is the smallest share of the source's width the window ever was (a ratio, so a later upscaler can work out `output height / used_min` as the source height it needs), with `window_min_px`, `needed_scale` and `needed_source_height` per move. Roll and copying a clip's measured motion are not there yet.
+- `effects.stage(name)` ("pre" or "post"), `effects.pre_fit_filters(...)`, and a `waypoints` kind of setting (a list of records; `schema(name)` gives it as kind `"waypoints"`).
+
 ## 0.5.16 (2026-12-09)
 
 ### Added

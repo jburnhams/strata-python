@@ -80,7 +80,7 @@ def test_the_schema_is_what_a_form_is_drawn_from():
         "hunt",
         "zoom",
     }
-    assert effects.names() == ["focus", "gain", "hiss", "pause", "vhs"]
+    assert effects.names() == ["camera", "focus", "gain", "hiss", "pause", "vhs"]
     with pytest.raises(ValueError, match="no effect called 'blur'"):
         effects.schema("blur")
 
