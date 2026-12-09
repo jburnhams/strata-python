@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import wave
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
@@ -765,3 +766,85 @@ def test_interlacing_combs_what_moves_and_leaves_what_is_still(clips, tmp_path):
         for y in range(20, 124):
             line = slice(y * 192, (y + 1) * 192)
             assert combed[line] == (before[line] if y % 2 == older else plain[line]), (order, y)
+
+
+def test_settings_are_named_never_positional_and_can_be_changed_by_name():
+    for cls in (vhs.VhsParams, focus.FocusParams):
+        with pytest.raises(TypeError, match="positional"):
+            cls(0.5, 2)  # type: ignore[misc]
+    p = vhs.VhsParams(rate=2)
+    assert p.with_(intensity=0.9).intensity == 0.9 and p.with_(intensity=0.9).rate == 2  # noqa: PT018
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        p.with_(intensity=5)
+
+
+def test_a_schedule_of_another_version_is_refused_in_words(tmp_path):
+    s = vhs.schedule(vhs.VhsParams(), 1, Fraction(4), R25)
+    old = effects.Schedule(**{**s.__dict__, "version": 2})
+    for call in (
+        lambda: effects.video_filters(old, 192, 144, str(tmp_path)),
+        lambda: effects.audio_filters(old, str(tmp_path)),
+        lambda: effects.audio_wav(old, str(tmp_path / "x.wav")),
+    ):
+        with pytest.raises(ValueError, match="version 2 cannot be rendered by version 3"):
+            call()
+
+
+def _read(path: str) -> list[int]:
+    with wave.open(path) as w:
+        raw = w.readframes(w.getnframes())
+    return list(array.array("h", raw))
+
+
+def test_the_sound_is_as_present_as_the_picture_on_the_same_frame_when_the_origin_is_between_frames(tmp_path):
+    # presence climbs through the span; the sound of an event must be scaled by the frame the picture shows then
+    params = vhs.VhsParams(intensity_start=0, intensity=1, intensity_end=1, mid_at=1, curve="linear", **only("dropout"))
+    for origin in (Fraction(0), Fraction(51, 50)):
+        s = vhs.schedule(params, 2, Fraction(6), R25).shifted(origin)
+        assert effects.audio_wav(s, str(tmp_path / "a.wav"), 48000)
+        pcm = _read(str(tmp_path / "a.wav"))
+        first = 0 if origin == 0 else 26
+        for e in s.events:
+            lo, hi = int(e.start * 48000), int(e.end * 48000)
+            chunk = pcm[lo:hi]
+            if len(chunk) < 4800:
+                continue
+            k = int(float(e.start * 25)) - first  # the frame the event starts on
+            assert 0 <= k < len(s.curves["presence"])
+            # silent where the picture is clean: the first frame's presence is 0 or 1 by the same rule for both
+            expected = s.curves["presence"][k]
+            assert (max(abs(x) for x in chunk[:480]) == 0) == (expected == 0)
+            break
+
+
+@needs_ffmpeg
+def test_an_echo_weakens_with_the_picture_frame_by_frame(clips, tmp_path):
+    params = {
+        **NO_WEAR, "rate": 0.5, "audio": False, "intensity_start": 0.3, "intensity": 0.3, "intensity_end": 0, "mid_at": 0,
+        "curve": "linear", "fault_min": 5, "fault_max": 5, "margin": 0, **only("ghost"),
+    }  # fmt: skip
+    for seed in range(40):  # a seed whose echo is on while the heaviness runs out
+        fx = effects.Applied("vhs", {**params, "rate": 3}, seed=seed)
+        made = effects.make_schedule(fx, Fraction(6), R25)
+        presence = made.curves["presence"]
+        found = [e for e in made.events if e.kind == "ghost"]
+        frames = [n for e in found[:1] for n in range(int(e.start * 25), int(e.end * 25)) if presence[n] > 0]
+        if sum(0 < presence[n] < 1 for n in frames) >= 10 and max(presence[n] for n in frames) == 1:
+            break
+    else:
+        raise AssertionError("no seed has an echo over the fade")
+    render.render([render.Cut(clips.a, Span.of(0, 6), effects=(fx,))], tmp_path / "f.mp4", output=_lossless())
+    render.render([render.Cut(clips.a, Span.of(0, 6))], tmp_path / "p.mp4", output=_lossless())
+
+    def off(n: int) -> int:
+        a, b = _luma(str(tmp_path / "f.mp4"), n), _luma(str(tmp_path / "p.mp4"), n)
+        return sum(abs(x - y) for x, y in zip(a, b, strict=True))
+
+    # each frame's echo is its own: the echo at every frame follows that frame's presence, not a step of a quarter of the event
+    strong, weak = max(frames, key=lambda n: presence[n]), min(frames, key=lambda n: presence[n])
+    assert presence[weak] < 0.5 < presence[strong] and off(weak) < 0.7 * off(strong)  # noqa: PT018
+    fading = [n for n in frames if 0 < presence[n] < 1]
+    assert len(fading) >= 8
+    assert [off(n) for n in fading] == sorted((off(n) for n in fading), reverse=True) or len(
+        {off(n) for n in fading}
+    ) > 4

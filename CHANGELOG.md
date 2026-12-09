@@ -11,7 +11,12 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Changed
 
-- A `vhs` effect with default (or older stored) settings now has the picture settings on (`detail` 0.6, `chroma_smear` 3, `scanlines` 0.22, `interlace` 0.6, `field_jitter` 1); set them to 1, 0, 0, 0, 0 for the 0.5.13 look. `render.RECIPE` is 4.
+- A `vhs` effect with default (or older stored) settings now has the picture settings on (`detail` 0.6, `chroma_smear` 3, `scanlines` 0.22, `interlace` 0.6, `field_jitter` 1). Setting them to 1, 0, 0, 0, 0 gives the 0.5.13 picture for a fixed, non-transition `intensity` of 0.5; the softness (`gblur`) now follows the heaviness (sigma `softness * (0.5 + heaviness)`), so at other intensities it differs from 0.5.13's constant `softness`. `render.RECIPE` is 4.
+
+### Breaking
+
+- `VhsParams`, `FocusParams` and every `Params` subclass are keyword-only: `VhsParams(0.5, 2)` is a `TypeError`. Construct with keywords (`VhsParams(rate=2)`), or change settings with `params.with_(intensity=0.9)`. (Stored JSON, `from_json` and `Applied` are unchanged.)
+- A `vhs` `Schedule` saved by version 2 (before `curves["presence"]`) is refused with a version error when rendered or its sound made: make it again with `effects.make_schedule`.
 
 ## 0.5.13 (2026-12-09)
 

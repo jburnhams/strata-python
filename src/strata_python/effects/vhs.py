@@ -46,7 +46,7 @@ def _weight(default: float, label: str, help: str) -> Any:
     return param(default, label, min=0, max=1.5, step=0.05, help=help, group="Mix")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class VhsParams(Params):
     ordered = (
         ("roll_min", "roll_max"), ("tear_min", "tear_max"), ("static_min", "static_max"), ("dropout_min", "dropout_max"),
@@ -796,10 +796,19 @@ def _quote(path: str) -> str:
     return "".join("\\\\\\" + c if c in "':,;[]=" else c for c in path)
 
 
+def _current(s: Schedule) -> None:
+    """ValueError for a schedule made by another version of this effect: its curves are not the ones the filters read."""
+    if s.version != VERSION:
+        raise ValueError(
+            f"a vhs schedule of version {s.version} cannot be rendered by version {VERSION}: make it again with make_schedule"
+        )
+
+
 def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[str]:
     """The ffmpeg filters for `s`, for a yuv420p picture of `width` x `height` whose timestamps are the schedule's time.
     The displacement and paint files are written into `workdir`. The result is a chain with side branches (`;` and
     labels), to be joined with commas after one input and before one output."""
+    _current(s)
     p = VhsParams.from_json(s.params)
     whole = [(s.origin, s.origin + s.duration)]
     spans = {k: [(e.start, e.end) for e in s.events if e.kind == k] for k in KINDS}
@@ -838,6 +847,9 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
     shift_map = _Y4m(f"{base}.map.y4m", 2, height, s.rate) if moved else None
     layer = _Y4m(f"{base}.layer.y4m", lw, lh, s.rate) if painted else None
     mask = _Y4m(f"{base}.mask.y4m", lw, lh, s.rate) if painted else None
+    # an echo's strength, a flat 2 x 2 mask a frame: the echo is blended in by it, luma only
+    echoes = {i: f"{base}.echo{i}.y4m" for i, e in enumerate(s.events) if e.kind == "ghost"}
+    echo_files = {i: _Y4m(path, 2, 2, s.rate) for i, path in echoes.items()}
     blank_map = bytes((128,)) * (2 * height + 2 * (height // 2))
     blank = bytes(lw * lh) + bytes((128,)) * (lw * lh // 2)
     clear = bytes(lw * lh * 3 // 2)
@@ -847,6 +859,9 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
     eased: dict[str, list[str]] = {"soft": [], "res": [], "scan": []}
     last_eased: dict[str, str] = {}
     last_colour = last_roll = ""
+    for y4m in echo_files.values():
+        if first:
+            y4m.write(bytes(6))
     if first:  # one neutral frame, which ffmpeg repeats up to where the effect starts
         if shift_map:
             shift_map.write(blank_map)
@@ -855,6 +870,14 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
             mask.write(clear)
     for k in range(frames):
         f = _frame(s, p, k, width, height, wear)
+        now = s.rate.time_of(first + k)
+        for i, y4m in echo_files.items():
+            e = s.events[i]
+            weight = 0.0
+            if e.start <= now < e.end:
+                level = e.attrs["level"] * _remaining(e.attrs, float((now - e.start) / (e.end - e.start)))
+                weight = 1 - 1 / (1 + 0.8 * level * _at(s.curves["presence"], k))
+            y4m.write(bytes((round(255 * weight),) * 4) + bytes(2))
         if shift_map:
             shift_map.write(_maps(f, height))
         if layer and mask:
@@ -889,7 +912,7 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
         f"{end} hue@h{tag} h 0, hue@h{tag} s 1, hue@h{tag} b 0, chromashift@c{tag} cbh 0, chromashift@c{tag} crh 0;"
     )
     rolls.append(f"{end} crop@r{tag} y 0;")
-    for out in (shift_map, layer, mask):
+    for out in (shift_map, layer, mask, *echo_files.values()):
         if out:
             out.close()
     still = _Y4m(f"{base}.still.y4m", 2, height, s.rate)  # no vertical displacement, ever
@@ -933,30 +956,20 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
             f"split{label('r1')}{label('r2')};{label('r1')}{label('r2')}vstack,{commanded('roll')},"
             f"crop@r{tag}=w={width}:h={height}:x=0:y=0"
         )
-    for i, e in enumerate(s.events):
-        if e.kind != "ghost":
-            continue
+    for i, path in echoes.items():
+        e = s.events[i]
         off, vertical = e.attrs["offset"] // 2 * 2, e.attrs["vertical"]  # even: chroma is half size
         if vertical:
             echo = f"crop=w=iw:h=ih-{off}:x=0:y=0,pad=w=iw:h=ih+{off}:x=0:y={off},fillborders=top={off}:mode=smear"
         else:
             echo = f"crop=w=iw-{off}:h=ih:x=0:y=0,pad=w=iw+{off}:h=ih:x={off}:y=0,fillborders=left={off}:mode=smear"
-        one, two, late = label(f"g{i}a"), label(f"g{i}b"), label(f"g{i}c")
-        # one echo for the whole fault; a leaving one weakens in steps, each a blend of its own for its stretch
-        steps = 4 if e.attrs.get("leaving") or _varies(p) else 1
-        frames_in = s.rate.frame_at(e.end - e.start)
-        for j in range(steps):
-            lo = e.start + s.rate.time_of(frames_in * j // steps)
-            hi = e.start + s.rate.time_of(frames_in * (j + 1) // steps)
-            if hi <= lo:
-                continue
-            there = _at(s.curves["presence"], s.rate.frame_at(lo - s.origin))
-            keep = 1 / (1 + 0.8 * e.attrs["level"] * _remaining(e.attrs, j / steps) * there)
-            one, two, late = label(f"g{i}.{j}a"), label(f"g{i}.{j}b"), label(f"g{i}.{j}c")
-            chain.append(
-                f"split{one}{two};{two}{echo}{late};{one}{late}blend=c0_mode=normal:c0_opacity={keep:.4f}"
-                f":c1_opacity=1:c2_opacity=1:enable='{_union([(lo, hi)])}'"
-            )
+        one, two, late, weight = label(f"g{i}a"), label(f"g{i}b"), label(f"g{i}c"), label(f"g{i}m")
+        # the echo's strength each frame is a flat mask read beside the picture: no command has to land on the right frame
+        chain.append(
+            f"{_TAGS},split{one}{two};{two}{echo},{_TAGS}{late};"
+            f"movie={_quote(path)},{lead}scale=w={width}:h={height}:flags=neighbor,{_TAGS}{weight};"
+            f"{one}{late}{weight}maskedmerge=enable='{_union([(e.start, e.end)])}'"
+        )
     if coloured:
         gate = _union(coloured)
         chain.append(commanded("colour"))
@@ -1035,10 +1048,12 @@ def audio_wav(s: Schedule, path: str, sample_rate: int = 48000, level_db: float 
     of the effect (`s.origin + s.duration`), silent before the effect starts, so it mixes in with no delay of its own;
     say whether there is anything to mix (False when the settings turn sound off or there are no events; no file).
     `level_db` is added to the settings' level (how loud the footage is, when it is followed)."""
+    _current(s)
     p = VhsParams.from_json(s.params)
     if not has_sound(s):
         return False
     n = round((s.origin + s.duration) * sample_rate)
+    first_frame = len(mediatime.Span(Fraction(0), s.origin).frames(s.rate)) if s.origin else 0  # the picture's own
     mixed = array.array("f", bytes(4 * n))
     for e in s.events:
         i0 = round(e.start * sample_rate)
@@ -1074,7 +1089,7 @@ def audio_wav(s: Schedule, path: str, sample_rate: int = 48000, level_db: float 
                 v = 0.3 * strength * loop[k % len(loop)]
             else:  # colour and level faults: a mains hum that swells
                 v = 0.14 * strength * math.sin(2 * math.pi * 50 * tt) * (0.6 + 0.4 * math.sin(tt * 17)) * attack
-            frame = int((i0 + k) / sample_rate * float(s.rate.fps)) - int(s.origin * s.rate.fps)
+            frame = int((i0 + k) / sample_rate * float(s.rate.fps)) - first_frame
             mixed[i0 + k] += v * _remaining(e.attrs, k / (i1 - i0)) * _at(s.curves["presence"], frame)
     first = round(s.origin * sample_rate)
     per_frame = sample_rate / float(s.rate.fps)
@@ -1096,6 +1111,7 @@ def audio_wav(s: Schedule, path: str, sample_rate: int = 48000, level_db: float 
 def audio_filters(s: Schedule, workdir: str) -> list[str]:
     """What happens to the footage's own sound: pitch warbles while the tape is faulting, and the sound is lost as the
     picture is buried."""
+    _current(s)
     p = VhsParams.from_json(s.params)
     if not p.audio:
         return []
