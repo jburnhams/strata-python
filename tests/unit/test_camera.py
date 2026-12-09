@@ -127,7 +127,10 @@ def test_the_summary_is_a_ratio_of_the_source_the_smallest_window_and_the_upscal
     assert big["needed_scale"] < 1 and big["needed_source_height"] == 1440  # a 4K source is more than enough  # noqa: PT018
     small = camera.summary(s, 720, 576, 1280, 720)
     assert small["needed_scale"] > 3  # the same move over a tape is enlarged more than three times
-    assert big["used_min"] == small["used_min"] or small["used_min"] > 0  # the ratio is the window's, not the file's
+    # The ratio is the window's, not the file's: a 4:3 tape into 16:9 is limited by its height (a 16:9 window of its
+    # 720 width is 405 tall at zoom 1 and half that at 2), not its width.
+    assert abs(small["used_min"] - (720 / 2 * 9 / 16) / 576) < 1e-3
+    assert abs(small["needed_scale"] - 1280 / 360) < 0.01
     assert big["path"][0]["t"] == 0
     only = sched({"waypoints": [{"t": 0, "zoom": 4}]})
     assert camera.summary(only, 1920, 1080, 1920, 1080)["needed_source_height"] == 4320
@@ -348,3 +351,125 @@ def test_a_slow_handheld_move_is_smooth_frame_to_frame(tmp_path):
     ).stdout
     sums = [line.split(",")[-1].strip() for line in md5s.splitlines() if line and not line.startswith("#")]
     assert len(set(sums)) == len(sums)  # the picture changes on every frame: no frame repeated, no stepping in blocks
+
+
+def test_a_summary_of_a_camera_that_starts_late_reports_each_waypoint_in_the_items_own_frames():
+    fx = effects.Applied("camera", PUSH, start=Fraction(1), end=Fraction(3))
+    s = effects.make_schedule(fx, Fraction(4), R25)
+    paths = camera.summary(s, 3840, 2160, 1280, 720)["path"]
+    assert [round(p["w"], 2) for p in paths] == [1.0, 0.5]  # the first waypoint is the wide one, not the last window
+
+
+def test_the_filters_give_a_narrow_source_the_output_shape_before_they_zoom_it():
+    s = sched({"waypoints": [{"t": 0, "zoom": 1}]})
+    tape = camera.video_filters(s, 768, 576, 1280, 720)
+    assert any(f.startswith("pad=") for f in tape)  # 4:3 into 16:9: bars either side, never reached by the window
+    wide = camera.video_filters(s, 3840, 1080, 1280, 720)
+    assert any(f.startswith("pad=") for f in wide)  # a wider source gets bars above and below
+    assert not any(f.startswith("pad=") for f in camera.video_filters(s, 3840, 2160, 1280, 720))
+
+
+@needs_ffmpeg
+def test_a_tape_shaped_source_is_cropped_and_not_stretched_to_the_output(tmp_path):
+    def make(name: str, vf: str, size: str) -> str:
+        path = str(tmp_path / name)
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                f"testsrc2=s={size}:r=25:d=1",
+                "-vf",
+                vf,
+                "-c:v",
+                "libx264",
+                "-crf",
+                "8",
+                "-pix_fmt",
+                "yuv420p",
+                path,
+            ],
+            check=True,
+        )
+        return path
+
+    first = make("first.mp4", "null", "1280x720")  # makes the output 16:9 at 720p; the tape is the second cut
+    tape = make("tape.mp4", "null", "768x576")
+    window = str(tmp_path / "window.mp4")  # the middle 16:9 of the 4:3 frame, as the camera at zoom 1 should show it
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            tape,
+            "-vf",
+            "crop=768:432:0:72",
+            "-c:v",
+            "libx264",
+            "-crf",
+            "8",
+            "-pix_fmt",
+            "yuv420p",
+            window,
+        ],
+        check=True,
+    )
+    fx = effects.Applied("camera", {"waypoints": [{"t": 0, "zoom": 1}]})
+    out = render.Output(height=720, crf=0, preset="ultrafast")
+    one = render.Cut(first, Span.of(0, 1))
+    render.render([one, render.Cut(tape, Span.of(0, 1), effects=(fx,))], tmp_path / "cam.mp4", output=out)
+    render.render([one, render.Cut(window, Span.of(0, 1))], tmp_path / "truth.mp4", output=out)
+    for name in ("cam", "truth"):
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                "-i",
+                str(tmp_path / f"{name}.mp4"),
+                "-vf",
+                "select=eq(n\\,30)",
+                "-frames:v",
+                "1",
+                "-update",
+                "1",
+                str(tmp_path / f"{name}.png"),
+            ],
+            check=True,
+        )
+    assert (
+        _psnr(str(tmp_path / "cam.png"), str(tmp_path / "truth.png")) > 30
+    )  # a picture stretched from 4:3 would be far from it
+
+
+@needs_ffmpeg
+def test_two_cameras_on_one_cut_are_refused(tmp_path):
+    src = str(tmp_path / "x.mp4")
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=320x180:r=25:d=1",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            src,
+        ],
+        check=True,
+    )
+    two = (effects.Applied("camera", PUSH), effects.Applied("camera", {"shake": 0.3}))
+    with pytest.raises(ValueError, match="one camera"):
+        render.render([render.Cut(src, Span.of(0, 1), effects=two)], tmp_path / "o.mp4")

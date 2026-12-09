@@ -300,7 +300,7 @@ def windows(s: Schedule, src_w: int, src_h: int, out_w: int, out_h: int) -> list
     bw = min(float(src_w), src_h * aspect)
     out: list[tuple[float, float, float, float]] = []
     for cx, cy, z in zip(s.curves["cx"], s.curves["cy"], s.curves["zoom"], strict=True):
-        w = max(bw / z, src_w / _ZOOMPAN_MAX)
+        w = max(bw / z, max(src_w, src_h * aspect) / _ZOOMPAN_MAX)  # zoompan's own limit, on the padded frame
         h = w / aspect
         if h > src_h:
             h, w = float(src_h), src_h * aspect
@@ -325,7 +325,7 @@ def summary(s: Schedule, src_w: int, src_h: int, out_w: int, out_h: int) -> dict
     path: list[dict[str, float]] = []
     for ev in s.events:
         if ev.kind == "waypoint":
-            i = min(round(float(ev.start / s.rate.frame_s)), n - 1) if n else 0
+            i = min(max(round(float((ev.start - s.origin) / s.rate.frame_s)), 0), n - 1)  # the item's own frames
             x, y, ww, hh = wins[i]
             path.append({"t": float(ev.start), "x": x / src_w, "y": y / src_h, "w": ww / src_w, "h": hh / src_h})
     return {
@@ -396,14 +396,29 @@ def video_filters(s: Schedule, src_w: int, src_h: int, out_w: int, out_h: int) -
         return []
     f = prescale(wins, src_w, src_h, out_w)
     lead = round(float(s.origin * s.rate.fps))  # the item's first frame in the cut
-    scale = [f"scale=w=trunc({src_w}*{f:.6f}/2)*2:h=trunc({src_h}*{f:.6f}/2)*2:flags=lanczos"] if f > 1.0001 else []
+    # The working picture: the source, enlarged if the move is deep and the file small.
+    enlarge = f > 1.0001
+    work_w = int(src_w * f / 2) * 2 if enlarge else src_w
+    work_h = int(src_h * f / 2) * 2 if enlarge else src_h
+    fx, fy = work_w / src_w, work_h / src_h
+    steps = [f"scale=w=trunc({src_w}*{f:.6f}/2)*2:h=trunc({src_h}*{f:.6f}/2)*2:flags=lanczos"] if enlarge else []
+    # `zoompan` takes a window of iw/zoom by ih/zoom: the picture's own shape. The window is the output's shape, so the
+    # picture is first given that shape with black bars. The window never reaches them (it is kept inside the source), and
+    # a 4:3 tape into 16:9 is then not stretched.
+    aspect = out_w / out_h
+    if work_w / work_h < aspect:
+        pad_w, pad_h = math.ceil(work_h * aspect / 2) * 2, work_h
+    else:
+        pad_w, pad_h = work_w, math.ceil(work_w / aspect / 2) * 2
+    px, py = (pad_w - work_w) // 2, (pad_h - work_h) // 2
+    if (pad_w, pad_h) != (work_w, work_h):
+        steps.append(f"pad=w={pad_w}:h={pad_h}:x={px}:y={py}:color=black")
     tol = 0.02 * (min(w for _, _, w, _ in wins) / out_w) * f  # a fiftieth of an output pixel, in working pixels
+    zoom_of = [pad_w / (w[2] * fx) for w in wins]
+    xs = [w[0] * fx + px for w in wins]
+    ys = [w[1] * fy + py for w in wins]
     for _ in range(12):
-        parts = {
-            "x": _knots([w[0] * f for w in wins], tol),
-            "y": _knots([w[1] * f for w in wins], tol),
-            "z": _knots([src_w / w[2] for w in wins], 1e-4),
-        }
+        parts = {"x": _knots(xs, tol), "y": _knots(ys, tol), "z": _knots(zoom_of, 1e-4)}
         exprs = {k: _tree([(i + lead, v) for i, v in kn]) for k, kn in parts.items()}
         if all(len(e) <= _MAX_EXPRESSION for e in exprs.values()):
             break
@@ -416,11 +431,11 @@ def video_filters(s: Schedule, src_w: int, src_h: int, out_w: int, out_h: int) -
     def held(e: str, a: float, b: float) -> str:
         return f"if(lt(on,{first}),{a:.4f},if(gt(on,{last}),{b:.4f},{e}))"
 
-    x = held(exprs["x"], wins[0][0] * f, wins[-1][0] * f)
-    y = held(exprs["y"], wins[0][1] * f, wins[-1][1] * f)
-    z = held(exprs["z"], src_w / wins[0][2], src_w / wins[-1][2])
+    x = held(exprs["x"], xs[0], xs[-1])
+    y = held(exprs["y"], ys[0], ys[-1])
+    z = held(exprs["z"], zoom_of[0], zoom_of[-1])
     fps = f"{s.rate.fps.numerator}/{s.rate.fps.denominator}"
-    return [*scale, f"zoompan=z='{z}':x='{x}':y='{y}':d=1:s={out_w}x{out_h}:fps={fps}"]
+    return [*steps, f"zoompan=z='{z}':x='{x}':y='{y}':d=1:s={out_w}x{out_h}:fps={fps}"]
 
 
 def has_sound(s: Schedule) -> bool:

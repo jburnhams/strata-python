@@ -305,6 +305,11 @@ def _render(
         v_src = derive._video(info)  # pyright: ignore[reportPrivateUsage]
         src_h = (v_src.height or 2) // 2 * 2
         src_w = int(float(_display_aspect(v_src)) * src_h / 2) * 2
+        if len(pre_fx) > 1:
+            raise ValueError(
+                "a cut takes one camera: its window is taken from the file's own pixels, so a second would need the first's "
+                "picture; give the one camera more waypoints instead"
+            )
         pre_video = [f for sc in pre_fx for f in effects.pre_fit_filters(sc, src_w, src_h, width, height)]
         video = [
             *derive._deinterlace(fi),  # pyright: ignore[reportPrivateUsage]
