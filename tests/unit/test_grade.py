@@ -315,3 +315,16 @@ def test_a_partial_cut_look_needs_a_cube(tmp_path):
     assert grade.cut_look_filters(grade.Look(str(dat)), str(tmp_path), "0")  # full strength: ffmpeg reads it
     with pytest.raises(ValueError, match=r"needs a \.cube"):
         grade.cut_look_filters(grade.Look(str(dat), 0.5), str(tmp_path), "0")
+
+
+def test_a_partial_cut_look_refuses_what_baking_would_change(tmp_path):
+    wild = tmp_path / "wild.cube"
+    wild.write_text("LUT_3D_SIZE 2\n" + "\n".join(f"{2 * x - 0.5} 0 0" for x in [0, 1] * 4) + "\n")
+    assert grade.cut_look_filters(grade.Look(str(wild)), str(tmp_path), "0")  # full strength reads it as it is
+    with pytest.raises(ValueError, match="outside 0 to 1"):
+        grade.cut_look_filters(grade.Look(str(wild), 0.5), str(tmp_path), "0")
+    ok = tmp_path / "ok.cube"
+    grade.write_cube(ok, lambda r, g, b: (r, g, b), size=2)
+    with pytest.raises(ValueError, match="nearest"):
+        grade.cut_look_filters(grade.Look(str(ok), 0.5, "nearest"), str(tmp_path), "0")
+    assert grade.cut_look_filters(grade.Look(str(ok), 1.0, "nearest"), str(tmp_path), "0")

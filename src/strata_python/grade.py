@@ -191,6 +191,9 @@ def blended_cube(look: Look, out: str | os.PathLike[str]) -> str:
     last = size - 1
     k = look.strength
 
+    if any(not 0.0 <= v <= 1.0 for row in rows for v in row):
+        raise ValueError(f"{look.path}: a table with values outside 0 to 1 cannot be mixed to a partial strength")
+
     def mixed(r: float, g: float, b: float) -> Sequence[float]:
         i = round(r * last) + size * (round(g * last) + size * round(b * last))
         want = rows[i]
@@ -209,6 +212,10 @@ def cut_look_filters(look: Look | None, work: str, tag: str) -> list[str]:
         raise ValueError(f"{look.path}: a cut's look is a 3D LUT file ({', '.join(sorted(_LUT3D))}), not a Hald CLUT")
     path = look.path
     if look.strength < 1.0:
+        if (
+            look.interp == "nearest"
+        ):  # the mixed table's nodes sit off the original colours, so a nearest pick would posterize
+            raise ValueError(f"{path}: a cut's look below full strength cannot use nearest interpolation")
         if os.path.splitext(path)[1].lower() != ".cube":
             raise ValueError(
                 f"{path}: a cut's look below full strength needs a .cube file (the table is mixed with no change)"

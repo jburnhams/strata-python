@@ -4,7 +4,7 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-09
 
-**A look on one cut (`Cut.look`), for reels' colour studio** (requested by Jonathan: a source's look is per project and applies wherever that source is cut).
+**A look on one cut (`Cut.look`), for reels' colour studio** (requested for an app's per-project look on a source).
 - `src/strata_python/grade.py`: `cut_look_filters` (a `lut3d` in the cut's linear chain) and `blended_cube` (strength baked into the table, because a cut's chain is re-run on its own for focus blends and cannot split and `blend` as `look_graph` does). `src/strata_python/render.py`: `Cut.look`, applied after `fix_filters`, named in the cut's manifest entry. Tests in `tests/unit/test_grade.py` and `tests/unit/test_render.py` (a real render: only the looked cut is darker).
 - Baked strength matches the blended one only up to rounding; the whole-edit look keeps `look_graph`.
 

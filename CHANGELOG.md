@@ -6,7 +6,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
-- `render.Cut(look=Look(...))`: a look for one cut alone (an app's look for that source in that project), a 3D `.cube`, laid on after the cut's `grade` and before the cuts are joined, so each cut can have its own look and `Output.look` still grades the whole edit after it. A strength below 1 is baked into a table written for that render (a `.cube` only; another format at partial strength is a `ValueError`). A Hald CLUT is refused on a cut (`ValueError`; keep it on `Output.look`). The manifest's cut entry carries the look (with the file's hash). `grade.cut_look_filters` and `grade.blended_cube` are the pieces.
+- `render.Cut(look=Look(...))`: a look for one cut alone (an app's look for that source in that project), a 3D `.cube`, laid on after the cut's `grade` and before the cuts are joined, so each cut can have its own look and `Output.look` still grades the whole edit after it. A strength below 1 is baked into a table written for that render (a `.cube` only, with a table inside 0 to 1 and not `nearest` interpolation; otherwise a `ValueError`; full strength has no such limits). `look` is the last field of `Cut`, so positional calls are unchanged. A Hald CLUT is refused on a cut (`ValueError`; keep it on `Output.look`). The manifest's cut entry carries the look (with the file's hash). `grade.cut_look_filters` and `grade.blended_cube` are the pieces.
 
 ## 0.5.16 (2026-12-09)
 

@@ -80,11 +80,11 @@ class Cut:
     audio_stems: tuple[AudioStem, ...] = ()
     #: The cut's colour fix (a shot's levels, white balance, saturation); None leaves it as converted. See `grade`.
     grade: colour.Grade | None = None
+    #: Effects on this cut, in the order applied, with times in the cut's own time (0 is its first frame); see `effects`.
+    effects: tuple[Applied, ...] = ()
     #: A look for this cut alone (a project's look on this source), a 3D `.cube`, laid on after `grade` and before the cuts are
     #: joined; `Output.look` is still the whole edit's, after it. A strength below 1 is baked into the table. See `grade.Look`.
     look: colour.Look | None = None
-    #: Effects on this cut, in the order applied, with times in the cut's own time (0 is its first frame); see `effects`.
-    effects: tuple[Applied, ...] = ()
 
 
 @dataclass(frozen=True)
