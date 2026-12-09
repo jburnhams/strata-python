@@ -602,3 +602,27 @@ def test_a_tilted_handheld_picture_never_shows_a_corner_of_black(tmp_path):
     ).stdout
     assert len(raw) == 50 * 64
     assert min(raw) > 200  # the top left corner is white in every frame: the zoom left room for the tilt
+
+
+def test_slices_of_an_item_join_into_the_whole_item_frame_for_frame():
+    item = {
+        "waypoints": [{"t": 0, "zoom": 1}, {"t": 0.5, "cx": 0.7, "zoom": 2.5}, {"t": 1, "cx": 0.4, "zoom": 1.5}],
+        "shake": 0.8,
+        "shake_roll": 1.0,
+        "motion": _track(300),
+    }
+    whole = effects.make_schedule(effects.Applied("camera", item, 5), Fraction(8), R25)
+    at = Fraction(0)
+    for length in (Fraction(3), Fraction(88, 25), Fraction(37, 25)):  # three shots, 8 seconds in all, cut on frames
+        part = effects.make_schedule(
+            effects.Applied("camera", camera.slice_params(item, Fraction(8), at, at + length), 5), length, R25
+        )
+        k0 = round(at * 25)
+        for name in ("cx", "cy", "zoom", "roll"):
+            got, want = part.curves[name], whole.curves[name][k0 : k0 + len(part.curves[name])]
+            assert max(abs(a - b) for a, b in zip(got, want, strict=True)) < 2e-4, name
+        at += length
+    with pytest.raises(ValueError, match="not inside"):
+        camera.slice_params(item, Fraction(8), Fraction(7), Fraction(9))
+    with pytest.raises(ValueError, match="must start"):
+        CameraParams.from_json({"slice_from": 0.6, "slice_to": 0.4})

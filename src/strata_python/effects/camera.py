@@ -218,6 +218,35 @@ class CameraParams(Params):
         group="Motion",
     )
 
+    slice_from: float = param(
+        0.0,
+        "Slice starts",
+        min=0,
+        max=1,
+        step=0.01,
+        help="Set by an editor when it cuts a camera across shots; leave alone",
+        group="Slice",
+    )
+    slice_to: float = param(
+        1.0,
+        "Slice ends",
+        min=0,
+        max=1,
+        step=0.01,
+        help="Set by an editor when it cuts a camera across shots; leave alone",
+        group="Slice",
+    )
+    slice_offset: float = param(
+        0.0,
+        "Slice offset",
+        min=0,
+        max=86400,
+        step=0.01,
+        unit="s",
+        help="Seconds into the camera item this slice starts; leave alone",
+        group="Slice",
+    )
+
     def __post_init__(self) -> None:
         m: Any = self.motion  # from JSON it is a dict
         if m is not None and not isinstance(m, MotionTrack):
@@ -228,6 +257,8 @@ class CameraParams(Params):
         points = tuple(w if isinstance(w, Waypoint) else _waypoint(w, i) for i, w in enumerate(raw))
         object.__setattr__(self, "waypoints", points)
         super().__post_init__()
+        if not self.slice_from < self.slice_to:
+            raise ValueError(f"the slice must start ({self.slice_from}) before it ends ({self.slice_to})")
         last = -1.0
         for i, w in enumerate(points):
             where = f"waypoint {i + 1}"
@@ -396,6 +427,10 @@ def schedule(params: CameraParams, seed: int, duration: Fraction, rate: mediatim
     d = float(duration)
     path = _path(params)
     wobble = _wobble(seed, params.shake_rate) if params.shake > 0 else None
+    # A slice is a stretch of a longer item, made when an editor cuts the item across shots: the path is read from `slice_from`
+    # to `slice_to` of it and the wobble and the clip's motion from `slice_offset` seconds in, so each shot's piece joins the next.
+    span = params.slice_to - params.slice_from
+    off = params.slice_offset
     cx: list[float] = []
     cy: list[float] = []
     zoom: list[float] = []
@@ -418,17 +453,17 @@ def schedule(params: CameraParams, seed: int, duration: Fraction, rate: mediatim
         room *= math.cos(theta) + math.sin(theta) * _TILT_ASPECT
     for k in range(n):
         t = float(rate.time_of(k))
-        x, y, z = path(t / d if d else 0.0)
+        x, y, z = path(params.slice_from + span * (t / d if d else 0.0))
         z *= room
         r = 0.0
         if wobble is not None:
-            dx, dy, dz, dr = wobble(t)
+            dx, dy, dz, dr = wobble(off + t)
             x += dx * _PAN * params.shake / z
             y += dy * _PAN * params.shake / z
             z *= 1 + dz * params.breath / 100 * params.shake
             r += dr * params.shake_roll * params.shake
         if track is not None and params.motion_gain > 0:
-            mx, my, mz, mr = track.at(params.motion_start + t, params.motion_loop)
+            mx, my, mz, mr = track.at(params.motion_start + off + t, params.motion_loop)
             g = params.motion_gain
             x -= mx * g  # the window goes the way the picture did not
             y -= my * g
@@ -440,11 +475,14 @@ def schedule(params: CameraParams, seed: int, duration: Fraction, rate: mediatim
         roll.append(round(r, 4))
     events: list[Event] = []
     for i, w in enumerate(params.waypoints):
-        at = rate.time_of(min(round(w.t * n), max(n - 1, 0))) if n else Fraction(0)
+        if not params.slice_from <= w.t <= params.slice_to:
+            continue
+        share = (w.t - params.slice_from) / span
+        at = rate.time_of(min(round(share * n), max(n - 1, 0))) if n else Fraction(0)
         events.append(
             Event("waypoint", at, at, 1.0, {"index": i, "cx": w.cx, "cy": w.cy, "zoom": w.zoom, "ease": w.ease})
         )
-    if len(params.waypoints) > 1:
+    if len([e for e in events if e.kind == "waypoint"]) > 1:
         events.append(Event("move", events[0].start, events[-1].start, 1.0, {"interpolation": params.interpolation}))
     if params.shake > 0:
         events.append(Event("shake", Fraction(0), duration, params.shake, {"rate": params.shake_rate}))
@@ -468,6 +506,21 @@ def schedule(params: CameraParams, seed: int, duration: Fraction, rate: mediatim
         tuple(events),
         {"cx": cx, "cy": cy, "zoom": zoom, "roll": roll},
     )
+
+
+def slice_params(params: dict[str, Any], length: Fraction, a: Fraction, b: Fraction) -> dict[str, Any]:
+    """The settings of the stretch `[a, b)` of a camera item `length` seconds long, for an editor that cuts the item across shots:
+    each piece is its own `Applied`, and together their windows are the item's, frame for frame (the path, the wobble and a clip's
+    motion carry on from one piece to the next). A piece of a piece composes."""
+    if not 0 <= a < b <= length:
+        raise ValueError(f"the stretch [{a}, {b}) is not inside a camera item of {length} seconds")
+    p = CameraParams.from_json(params)
+    share_a, share_b = float(a / length), float(b / length)
+    out = p.to_json()
+    out["slice_from"] = p.slice_from + (p.slice_to - p.slice_from) * share_a
+    out["slice_to"] = p.slice_from + (p.slice_to - p.slice_from) * share_b
+    out["slice_offset"] = p.slice_offset + float(a)
+    return CameraParams.from_json(out).to_json()
 
 
 # --- the window in pixels, and what it says about the source -----------------------------------------------------------
