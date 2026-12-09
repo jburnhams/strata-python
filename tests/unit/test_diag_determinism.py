@@ -21,14 +21,16 @@ def test_diagnose(tmp_path):
     base = f"sine=frequency=440:sample_rate=48000:duration=6,aformat=channel_layouts=stereo,apad,atrim=end_sample={n}[a];"
     stem = f"[1:a]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=end_sample={n}[b];"
     lim = "alimiter=limit=0.98:attack=5:release=50:level=0:latency=1"
+    vib = "vibrato=f=7:d=0.4:enable='between(t,1,3)'"
+    base_v = base.replace("[a];", f",{vib}[a];")
     graphs = {
         "amix first": f"{base}{stem}[a][b]amix=inputs=2:duration=first:normalize=0,atrim=end_sample={n}",
         "amix longest": f"{base}{stem}[a][b]amix=inputs=2:duration=longest:normalize=0,atrim=end_sample={n}",
         "amix first + alimiter": f"{base}{stem}[a][b]amix=inputs=2:duration=first:normalize=0,{lim},atrim=end_sample={n}",
-        "vibrato then amix": f"{base.replace('[a];', ',vibrato=f=7:d=0.4:enable=\\'between(t,1,3)\\'[a];')}{stem}[a][b]amix=inputs=2:duration=first:normalize=0,atrim=end_sample={n}",
+        "vibrato then amix": f"{base_v}{stem}[a][b]amix=inputs=2:duration=first:normalize=0,atrim=end_sample={n}",
         "amerge+pan": f"{base}{stem}[a][b]amerge=inputs=2,pan=stereo|c0=c0+c2|c1=c1+c3,atrim=end_sample={n}",
         "alimiter alone": f"{base}[a]{lim},atrim=end_sample={n}[o]".replace("[a]" + lim, "[a]" + lim),
-        "vibrato alone": f"{base.replace('[a];', ',vibrato=f=7:d=0.4:enable=\\'between(t,1,3)\\'[o];')}".rstrip(";"),
+        "vibrato alone": base_v.replace("[a];", "[o]"),
     }
     lines = [f"ffmpeg {render.ffmpeg_version()} os={os.name} cpus={os.cpu_count()}"]
     for name, g in graphs.items():
