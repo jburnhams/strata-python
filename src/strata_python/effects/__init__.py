@@ -29,7 +29,7 @@ from fractions import Fraction
 from typing import Any
 
 from strata_python import mediatime
-from strata_python.effects import focus, pause, vhs
+from strata_python.effects import focus, pause, sound, vhs
 from strata_python.effects.params import Field, Params, param
 from strata_python.effects.schedule import Event, Schedule
 
@@ -44,6 +44,8 @@ _REGISTRY: dict[str, tuple[type[Params], Any, Any]] = {
     vhs.NAME: (vhs.VhsParams, vhs.schedule, vhs),
     focus.NAME: (focus.FocusParams, focus.schedule, focus),
     pause.NAME: (pause.PauseParams, pause.schedule, pause),
+    sound.GAIN: (sound.GainParams, sound.gain_schedule, sound),
+    sound.HISS: (sound.HissParams, sound.hiss_schedule, sound),
 }
 
 
@@ -117,6 +119,8 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
         return vhs.video_filters(s, width, height, workdir)
     if s.effect == pause.NAME:
         return pause.video_filters(s, width, height, workdir)
+    if s.effect in (sound.GAIN, sound.HISS):
+        return []  # sound only
     return focus.video_filters(s, width, height, workdir)
 
 
@@ -124,6 +128,8 @@ def audio_wav(s: Schedule, path: str, sample_rate: int = 48000, level_db: float 
     """Write the effect's generated sound as a WAV of the schedule's length; False (and no file) when it has none."""
     if s.effect == pause.NAME:
         return pause.audio_wav(s, path, sample_rate, level_db)
+    if s.effect in (sound.GAIN, sound.HISS):
+        return sound.audio_wav(s, path, sample_rate, level_db)
     return vhs.audio_wav(s, path, sample_rate, level_db) if s.effect == vhs.NAME else False
 
 
@@ -131,6 +137,8 @@ def audio_filters(s: Schedule, workdir: str) -> list[str]:
     """Filters that process the cut's own sound."""
     if s.effect == pause.NAME:
         return pause.audio_filters(s, workdir)
+    if s.effect in (sound.GAIN, sound.HISS):
+        return sound.audio_filters(s)
     return focus.audio_filters(s, workdir) if s.effect == focus.NAME else vhs.audio_filters(s, workdir)
 
 
@@ -145,4 +153,6 @@ def has_sound(s: Schedule) -> bool:
         return vhs.has_sound(s)
     if s.effect == pause.NAME:
         return pause.has_sound(s)
+    if s.effect in (sound.GAIN, sound.HISS):
+        return sound.has_sound(s)
     return bool(focus.FocusParams.from_json(s.params).lowpass)

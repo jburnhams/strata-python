@@ -22,7 +22,6 @@ import array
 import dataclasses
 import math
 import os
-import random
 import tempfile
 import wave
 from dataclasses import dataclass
@@ -30,7 +29,7 @@ from fractions import Fraction
 from typing import Any
 
 from strata_python import mediatime
-from strata_python.effects import vhs
+from strata_python.effects import sound, vhs
 from strata_python.effects.params import Params, param
 from strata_python.effects.schedule import Event, Schedule
 
@@ -357,7 +356,7 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
 
 def has_sound(s: Schedule) -> bool:
     p = PauseParams.from_json(s.params)
-    return p.hiss > 0 or p.thump or vhs.has_sound(_vhs_view(s))
+    return p.hiss > 0 or p.thump or p.audio_mode != "keep" or vhs.has_sound(_vhs_view(s))
 
 
 def audio_filters(s: Schedule, workdir: str) -> list[str]:
@@ -379,12 +378,8 @@ def audio_wav(s: Schedule, path: str, sample_rate: int = 48000, level_db: float 
     n = round((s.origin + s.duration) * sample_rate)
     first = round(s.origin * sample_rate)
     mixed = array.array("f", bytes(4 * n))
-    rng = random.Random(s.seed * 15485863)  # noqa: S311 (the sound of hiss, not a secret)
     if p.hiss > 0:
-        held = 0.0
-        for i in range(first, n):
-            held += 0.6 * ((rng.random() * 2 - 1) - held)  # high-passed-ish noise: tape hiss is bright
-            mixed[i] += p.hiss * 0.5 * held
+        sound.hiss_into(mixed, first, n, p.hiss, 0.6, s.seed, sample_rate)
     if p.thump:
         for k in range(min(n - first, round(0.12 * sample_rate))):
             tt = k / sample_rate

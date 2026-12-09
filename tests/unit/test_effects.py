@@ -76,7 +76,7 @@ def test_the_schema_is_what_a_form_is_drawn_from():
         "hunt",
         "zoom",
     }
-    assert effects.names() == ["focus", "pause", "vhs"]
+    assert effects.names() == ["focus", "gain", "hiss", "pause", "vhs"]
     with pytest.raises(ValueError, match="no effect called 'blur'"):
         effects.schema("blur")
 
@@ -730,3 +730,48 @@ def test_the_judder_flips_between_two_pictures_and_the_sign_shows_only_when_on(c
     held = frames[25:100]
     assert 2 < len(set(held)) <= 4  # field A/B, each with the sign on or off
     assert len(set(frames[25:37])) == 2  # a quarter second flip: A then B... within the first blink, sign on
+
+
+# --- sound-only effects ------------------------------------------------------------------------------------------------
+
+
+def test_gain_and_hiss_are_registered_sound_only_effects(tmp_path):
+    assert {"gain", "hiss"} <= set(effects.names())
+    assert {f["name"] for f in effects.schema("gain")} == {"mute", "gain_db", "fade"}
+    gain = effects.make_schedule(effects.Applied("gain", {"mute": True}, start=1, end=3), Fraction(5), R25)
+    assert effects.video_filters(gain, 192, 144, str(tmp_path)) == []
+    (expr,) = effects.audio_filters(gain, str(tmp_path))
+    assert "between(t,1.000000,3.000000)" in expr and "+(0.00000-1)*" in expr  # noqa: PT018 (silent target inside)
+    assert effects.has_sound(gain)  # it takes part in the sound pass...
+    assert not effects.audio_wav(gain, str(tmp_path / "g.wav"))  # ...but makes no stem
+    with pytest.raises(ValueError, match="Level change"):
+        effects.Applied("gain", {"gain_db": 40})
+
+
+def test_hiss_writes_a_stem_that_is_silent_before_it_starts(tmp_path):
+    s = effects.make_schedule(effects.Applied("hiss", {"level_db": -6}, seed=2, start=1, end=2), Fraction(3), R25)
+    assert effects.has_sound(s)
+    wav = str(tmp_path / "h.wav")
+    assert effects.audio_wav(s, wav, 8000)
+    import wave
+
+    with wave.open(wav, "rb") as w:
+        samples = array.array("h", w.readframes(w.getnframes()))
+    assert len(samples) == 16000
+    assert max(map(abs, samples[:8000])) == 0 and max(map(abs, samples[8200:15800])) > 500  # noqa: PT018
+
+
+@needs_ffmpeg
+def test_a_gain_mutes_the_sound_under_it_and_leaves_the_rest(clips, tmp_path):
+    src = str(tmp_path / "tone.mp4")
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=192x144:r=25:d=3", "-f", "lavfi", "-i", "sine=f=440:d=3",
+         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", src],
+        check=True,
+    )  # fmt: skip
+    fx = effects.Applied("gain", {"mute": True, "fade": 0}, start=1, end=2)
+    render.render([render.Cut(src, Span.of(0, 3))], tmp_path / "o.mp4", output=render.Output(effects=(fx,)))
+    a = _samples(str(tmp_path / "o.mp4"))
+    rms = lambda lo, hi: (sum(x * x for x in a[lo * 48000 : hi * 48000]) / (48000 * (hi - lo))) ** 0.5  # noqa: E731
+    assert rms(0, 1) > 0.05 and rms(2, 3) > 0.05  # noqa: PT018
+    assert rms(1, 2) < 0.03  # a millisecond of fade and the codec leak a little
