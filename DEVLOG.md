@@ -4,6 +4,10 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-09
 
+**A look on one cut (`Cut.look`), for reels' colour studio** (requested for an app's per-project look on a source).
+- `src/strata_python/grade.py`: `cut_look_filters` (a `lut3d` in the cut's linear chain) and `blended_cube` (strength baked into the table, because a cut's chain is re-run on its own for focus blends and cannot split and `blend` as `look_graph` does). `src/strata_python/render.py`: `Cut.look`, applied after `fix_filters`, named in the cut's manifest entry. Tests in `tests/unit/test_grade.py` and `tests/unit/test_render.py` (a real render: only the looked cut is darker).
+- Baked strength matches the blended one only up to rounding; the whole-edit look keeps `look_graph`.
+
 **`effects` `pause`: a paused VHS tape.** Asked for (reels): a filter item that freezes the picture like a paused tape, with a pause sign, judder and tape artifacts, that holds its frame for its whole length even where no clip is under it, and that other filters can stack on. Plan: `paused-vhs-plan.md` (answers: cover what is under it, hold the frame at the start, blocky sign, mute plus hiss, one effect with the VHS preset inside).
 - `src/strata_python/effects/pause.py` **new**: settings, schedule (`hold`, `flip`, `sign`, `thump` events plus `vhs.schedule` with a stopped-tape preset whose constant wear scales with `intensity`), video filters (`freezeframes` on a split of the stream, field line-doubling and a one-field-lower copy overlaid in the flip spans, the sign as `drawbox` runs of a 5x7 font, the noise band as a moving crop with `noise` overlaid with a horizontal wobble, then `vhs.video_filters` on the embedded schedule), audio filters (a `volume` expression over the stretch) and the generated stem.
 - `src/strata_python/effects/__init__.py`: registered; the dispatchers route `pause`.
