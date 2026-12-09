@@ -1,6 +1,8 @@
 """`gitrepo.checkout` against real git repositories on disk, fetched over the `file://` protocol like a remote."""
 
 import subprocess
+import sys
+import time
 from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import url2pathname
@@ -150,8 +152,13 @@ def test_histories_with_no_common_ancestor_are_refused(remote: dict[str, str], t
 
 def test_a_git_that_runs_too_long_is_stopped(remote: dict[str, str], tmp_path: Path) -> None:
     co = gitrepo.checkout(remote["url"], remote["a"], "", tmp_path / "work")
+    # A git that is still running at the deadline: an alias that sleeps. `git log` with a zero timeout was a race, since
+    # git could exit before the first poll and so never reach the deadline (it failed on a fast runner).
+    sleeper = f'!"{Path(sys.executable).as_posix()}" -c "import time; time.sleep(60)"'
+    started = time.monotonic()
     with pytest.raises(gitrepo.CheckoutError, match="did not finish"):
-        co.git("log", timeout=0.0)
+        co.git("-c", f"alias.sleeper={sleeper}", "sleeper", timeout=0.5)
+    assert time.monotonic() - started < 30  # the sleeper was stopped, not waited for
 
 
 def test_a_missing_git_is_explained(remote: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
