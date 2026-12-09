@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-09
+
+**`effects` `pause`: a paused VHS tape.** Asked for (Jonathan, reels): a filter item that freezes the picture like a paused tape, with a pause sign, judder and tape artifacts, that holds its frame for its whole length even where no clip is under it, and that other filters can stack on. Plan: `/mnt/project-files/effects/paused-vhs-plan.md` (answers: cover what is under it, hold the frame at the start, blocky sign, mute plus hiss, one effect with the VHS preset inside).
+- `src/strata_python/effects/pause.py` **new**: settings, schedule (`hold`, `flip`, `sign`, `thump` events plus `vhs.schedule` with a stopped-tape preset whose constant wear scales with `intensity`), video filters (`freezeframes` on a split of the stream, field line-doubling and a one-field-lower copy overlaid in the flip spans, the sign as `drawbox` runs of a 5x7 font, the noise band as a moving crop with `noise` overlaid with a horizontal wobble, then `vhs.video_filters` on the embedded schedule), audio filters (a `volume` expression over the stretch) and the generated stem.
+- `src/strata_python/effects/__init__.py`: registered; the dispatchers route `pause`.
+- `tests/unit/test_effects.py`: schedule, settings and the word check, the sign inside its corner, sound, a hold over a gap that stays one frame to the end with the frames before it the input's own, the flips and the blinking sign.
+- Known limits: the band's strength does not grow over the hold (no per-frame curve yet); the sign's colour goes through ffmpeg's RGB to YUV default matrix. Not yet run on real tape.
+
 ## 2026-12-08
 
 **`hwenc` and `Output.encoder`: a hardware encoder where there is one.** Asked for (reels timeline preview; Jonathan: do the same as strata-360, which picks VideoToolbox on macOS and NVENC on Windows and falls back to software). Written fresh here, not copied.

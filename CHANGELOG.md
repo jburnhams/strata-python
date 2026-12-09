@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `effects` `pause`: a paused VHS tape. `Applied("pause", {...}, start=..., end=...)` holds the picture at its start for the whole stretch, whatever is under it (other clips, a `Gap`, nothing), so on `Output.effects` it can run past the last clip. It line-doubles one field and flips between two fields (`fields`, `judder`, `bounce`), draws a blocky 5x7 "PAUSE" sign (`sign_style`, `sign_text`, `sign_colour`, `sign_corner`, `sign_size`, `sign_delay`, `sign_blink`, `sign_duty`), crawls a noise band (`band`, `band_height`, `band_speed`, `band_direction`) and lays the `vhs` damage for a stopped tape under it with one `intensity` and `faults`. Sound: the footage's own sound is muted or ducked for the stretch (`audio_mode`, `duck_db`) and a generated stem of hiss, tape faults and a thump is mixed in (`hiss`, `hiss_db`, `thump`). Events `hold`, `flip`, `sign`, `thump` plus the VHS kinds; `schema("pause")` draws its form. Items on later effects stack on top of it as usual.
+
 ## 0.5.13 (2026-12-09)
 
 ### Added

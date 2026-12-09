@@ -76,7 +76,7 @@ def test_the_schema_is_what_a_form_is_drawn_from():
         "hunt",
         "zoom",
     }
-    assert effects.names() == ["focus", "vhs"]
+    assert effects.names() == ["focus", "pause", "vhs"]
     with pytest.raises(ValueError, match="no effect called 'blur'"):
         effects.schema("blur")
 
@@ -654,3 +654,79 @@ def test_a_work_folder_with_an_apostrophe_in_its_path_still_renders(clips, tmp_p
     fx = (effects.Applied("focus", {"side": "out"}),)
     made = render.render([render.Cut(clips.a, Span.of(0, 2), effects=fx)], tmp_path / "o.mp4", output=_lossless())
     assert made.frames == 50 and made.cuts[0]["effects"][0]["effect"] == "focus"  # noqa: PT018
+
+
+# --- pause -----------------------------------------------------------------------------------------------------------
+
+QUIET: dict[str, Any] = {"intensity": 0, "faults": 0, "band": 0, "sign_style": "none", "thump": False, "hiss": 0}
+
+
+def test_a_pause_schedule_holds_flips_signs_and_embeds_the_tape():
+    fx = effects.Applied("pause", {"judder": 2, "sign_blink": 1, "intensity": 0.8, "faults": 2}, seed=4, start=1, end=7)
+    s = effects.make_schedule(fx, Fraction(8), R25)
+    kinds = {e.kind for e in s.events}
+    assert {"hold", "flip", "sign", "thump"} <= kinds and kinds & set(vhs.KINDS)  # noqa: PT018
+    assert "roll" not in kinds  # a stopped tape does not roll
+    assert s.events == effects.make_schedule(fx, Fraction(8), R25).events  # deterministic
+    assert all(s.origin <= e.start <= e.end <= s.origin + s.duration for e in s.events)
+    flips = [e for e in s.events if e.kind == "flip"]
+    assert len(flips) == 12  # 2 Hz: a flip every half second
+    assert all(e.end - e.start <= Fraction(1, 4) for e in flips)
+
+
+def test_the_pause_settings_are_checked_and_the_word_must_be_drawable():
+    assert {f["name"] for f in effects.schema("pause")} >= {"sign_text", "judder", "band", "audio_mode", "intensity"}
+    with pytest.raises(ValueError, match="cannot show"):
+        effects.Applied("pause", {"sign_text": "pause?"})
+    with pytest.raises(ValueError, match="Blink"):
+        effects.Applied("pause", {"sign_blink": 9})
+
+
+def test_the_sign_is_boxes_inside_the_picture_in_its_corner():
+    p = effects.pause.PauseParams.from_json({"sign_corner": "bottom-right"})
+    boxes = effects.pause._glyph_boxes(p, "PAUSE", 720, 576)  # pyright: ignore[reportPrivateUsage]
+    assert boxes and all(x + w <= 720 and y + h <= 576 for x, y, w, h in boxes)  # noqa: PT018
+    assert min(x for x, *_ in boxes) > 360
+    assert min(y for _, y, *_ in boxes) > 288
+
+
+def test_a_pause_makes_sound_even_with_no_faults_and_mutes_the_footage(tmp_path):
+    fx = effects.Applied("pause", {**QUIET, "hiss": 0.5, "faults": 0}, start=1, end=2)
+    s = effects.make_schedule(fx, Fraction(3), R25)
+    assert effects.has_sound(s)
+    assert any("if(between(t,1.000000,2.000000),0.00000,1)" in f for f in effects.audio_filters(s, str(tmp_path)))
+    keep = effects.make_schedule(effects.Applied("pause", {**QUIET, "audio_mode": "keep"}, end=1), Fraction(1), R25)
+    assert not effects.has_sound(keep) and effects.audio_filters(keep, str(tmp_path)) == []  # noqa: PT018
+    wav = str(tmp_path / "p.wav")
+    assert effects.audio_wav(s, wav, 8000) and os.path.getsize(wav) > 8000 * 2 * 2  # noqa: PT018
+
+
+@needs_ffmpeg
+def test_a_pause_holds_the_frame_past_the_last_clip_and_leaves_the_rest_alone(clips, tmp_path):
+    cuts = [
+        render.Cut(clips.a, Span.of(0, 3)),
+        render.Gap(Fraction(2)),
+    ]  # the pause runs over the gap: no clip to hold from
+    fx = effects.Applied("pause", {**QUIET, "judder": 0, "fields": "two"}, start=1, end=5)
+    plain = render.render(cuts, tmp_path / "plain.mp4", output=_lossless())
+    made = render.render(cuts, tmp_path / "pause.mp4", output=render.Output(crf=0, preset="ultrafast", effects=(fx,)))
+    one, two = _frame_md5s(str(tmp_path / "plain.mp4")), _frame_md5s(str(tmp_path / "pause.mp4"))
+    assert len(one) == len(two) == 125 == plain.frames == made.frames
+    assert one[:25] == two[:25]  # before the pause: the input's own frames
+    assert len(set(two[25:125])) == 1 and two[25] != one[26]  # noqa: PT018 (one held frame, from the start, to the end)
+
+
+@needs_ffmpeg
+def test_the_judder_flips_between_two_pictures_and_the_sign_shows_only_when_on(clips, tmp_path):
+    cuts = [render.Cut(clips.a, Span.of(0, 4))]
+    fx = effects.Applied(
+        "pause",
+        {**QUIET, "judder": 2, "sign_style": "bars", "sign_blink": 1, "sign_duty": 0.5, "sign_size": 4},
+        start=1,
+        end=4,
+    )
+    render.render(cuts, tmp_path / "p.mp4", output=render.Output(crf=0, preset="ultrafast", effects=(fx,)))
+    frames = _frame_md5s(str(tmp_path / "p.mp4"))
+    held = frames[25:100]
+    assert 2 < len(set(held)) <= 4  # field A/B, each with the sign on or off
+    assert len(set(frames[25:37])) == 2  # a quarter second flip: A then B... within the first blink, sign on
