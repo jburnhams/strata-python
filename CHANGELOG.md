@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 0.5.12 (2026-12-09)
+
 ### Changed
 
 - `effects` `focus` is far stronger and, between two cuts, no longer a visible cut. The blur at the cut is 90 px (was 22), the breath is slow and deep and swings through sharp to the other side of focus, and the shot before breathes the same way backwards into the cut (`lead`, 3 s; `lead=0` for the old single defocus over `ramp`). Where a `side="out"` cut is followed by a `side="in"` cut, `render` crossfades their blurred pictures across the cut (`blend`, 1 s, half each side; 0 for a plain cut), mixing colour perceptually (OKLab lightness, chroma and hue) so it does not pass through grey. The edit's length is unchanged. New event kinds `breath_out` and `blend`.
