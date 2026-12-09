@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 0.5.14 (2026-12-09)
+
 ### Fixed
 
 - `captures` review fixes: ids no longer allow `:` (Windows drive and stream paths); `put` writes a temp file, inserts the row, then renames, so a failed or racing put never leaves or overwrites a file (a lost race is a `Conflict`); `delete` tombstones before unlinking; ink strokes reject booleans. `exercises`: an empty `repeat` no longer spins on a huge count, `check_beat` takes the earliest tap as origin even when unsorted, `check_extreme` raises `ValueError` for an index out of range.
