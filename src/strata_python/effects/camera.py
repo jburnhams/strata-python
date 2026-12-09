@@ -11,9 +11,9 @@ It applies to whatever is under it, a still or a video, and is the one effect th
   source, so it needs no file size: `cx`, `cy` are the window's centre as fractions across and down the source, `zoom` is
   1 for the largest window of the output's shape that fits and 2 for half its width. `windows` then gives pixels for a
   given source and output shape, never leaving the frame, and `summary` says how much of the source was used. That is the
-  metadata a later upscaling step needs: `used_min`, the smallest share of the source's width ever seen, is a ratio, so
-  the source resolution needed for an output of `H` pixels is `H / used_min` whatever file or proxy was read. Nothing is
-  upscaled here.
+  metadata a later upscaling step needs: `used_min`, the smaller of the window's shares of the source's width and
+  height at its smallest, is a ratio, and `needed_source_height` is the source height that makes that window full size
+  at the output (from the window's own shape, whatever file or proxy was read). Nothing is upscaled here.
 - **A path of waypoints, eased between.** Each waypoint (`t` as a share of the item's length, the window, the ease into
   it from the one before) is a rectangle an editor draws on the frame. `interpolation="eased"` stops at every waypoint
   as each segment's ease says; `"smooth"` runs a monotone spline through them (no stop, no overshoot), for a drift
@@ -453,7 +453,8 @@ def schedule(params: CameraParams, seed: int, duration: Fraction, rate: mediatim
     peak_roll = 0.0
     if track is not None and params.motion_gain > 0:
         pdx, pdy, proll = track.peak()
-        room *= 1 + 2 * max(pdx, pdy) * params.motion_gain
+        # a shift of p of the source each way needs a window of 1 - 2p of it (a margin of p on each side)
+        room /= 1 - 2 * min(max(pdx, pdy) * params.motion_gain, 0.4)
         peak_roll = proll * params.motion_gain
     if wobble is not None:
         room *= 1 + _HEADROOM * params.shake
@@ -662,7 +663,7 @@ def video_filters(s: Schedule, src_w: int, src_h: int, out_w: int, out_h: int) -
     tilt = math.radians(max(map(abs, rolls), default=0.0))
     # A tilted picture needs more picture than it shows: the window is taken larger by what the turn sweeps out of the
     # corners, turned, and cut back to the output's size (turning an output-sized picture would leave black corners).
-    rr = math.cos(tilt) + math.sin(tilt) * max(aspect, 1 / aspect) if tilt > 1e-6 else 1.0
+    rr = math.cos(tilt) + math.sin(tilt) * min(max(aspect, 1 / aspect), _TILT_ASPECT) if tilt > 1e-6 else 1.0
     big_w, big_h = (math.ceil(out_w * rr / 2) * 2, math.ceil(out_h * rr / 2) * 2) if rr > 1.0 else (out_w, out_h)
     big: list[tuple[float, float, float, float]] = []
     for x0, y0, w0, h0 in wins:
@@ -673,12 +674,14 @@ def video_filters(s: Schedule, src_w: int, src_h: int, out_w: int, out_h: int) -
     zoom_of = [pad_w / (w[2] * fx) for w in big]
     xs = [w[0] * fx + px for w in big]
     ys = [w[1] * fy + py for w in big]
-    for _ in range(12):
-        parts = {"x": _knots(xs, tol), "y": _knots(ys, tol), "z": _knots(zoom_of, 1e-4)}
+    ztol = 1e-4
+    for _ in range(24):
+        parts = {"x": _knots(xs, tol), "y": _knots(ys, tol), "z": _knots(zoom_of, ztol)}
         exprs = {k: _tree([(i + lead, v) for i, v in kn]) for k, kn in parts.items()}
         if sum(len(e) for e in exprs.values()) <= _MAX_EXPRESSION:
             break
         tol *= 2
+        ztol *= 2
     else:
         raise ValueError("the camera's path is too long to write as a filter; shorten the item or smooth the shake")
     # Before the item the path holds its first window; after it, its last.
@@ -696,12 +699,14 @@ def video_filters(s: Schedule, src_w: int, src_h: int, out_w: int, out_h: int) -
         # A tilt about the middle of the output, in radians (ffmpeg turns clockwise for a positive angle). The picture was
         # given room for it in the schedule's zoom, so no corner shows.
         rtol, angle = 1e-4, "0"
-        for _ in range(12):
+        for _ in range(24):
             knots = _knots([math.radians(r) for r in rolls], rtol)
             angle = _tree([(i + lead, v) for i, v in knots], "n")
             if len(angle) <= _MAX_EXPRESSION // 5:
                 break
             rtol *= 2
+        else:
+            raise ValueError("the camera's tilt is too long to write as a filter; shorten the item or smooth the shake")
         out.append(
             f"rotate=a='if(lt(n,{first}),{math.radians(rolls[0]):.6f},if(gt(n,{last}),{math.radians(rolls[-1]):.6f},{angle}))':ow=iw:oh=ih:c=black"
         )

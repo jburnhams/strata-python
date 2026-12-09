@@ -639,3 +639,22 @@ def test_a_camera_adds_no_sound_filters_and_a_bad_list_is_a_sentence_not_a_type_
     for bad in ({"motion": {"rate": 25, "dx": 5, "dy": [0, 0]}}, {"waypoints": 5}):
         with pytest.raises(ValueError, match="must be a list"):
             CameraParams.from_json(bad)
+
+
+def test_a_motion_peak_is_followed_exactly_not_clamped_at_the_edge_of_the_picture():
+    n = 50
+    shift = tuple(0.1 * math.sin(i / n * 2 * math.pi) for i in range(n))
+    track = camera.MotionTrack(25, shift, (0.0,) * n)
+    s = sched({"motion": track, "motion_gain": 1.0}, 2)
+    wins = camera.windows(s, 1920, 1080, 1920, 1080)  # a window as wide as it can be: the room has to come from zoom
+    for (x, _, w, _), cx in zip(wins, s.curves["cx"], strict=True):
+        assert (
+            abs(x - (cx * 1920 - w / 2)) < 0.01
+        )  # the centre is where the track put it; the frame did not push it back
+
+
+def test_a_long_noisy_zoom_is_written_coarser_not_refused():
+    n = 500
+    zoom = tuple(0.3 * (-1) ** i for i in range(n))  # a zoom that never settles, 20 seconds at 25 fps
+    s = sched({"motion": camera.MotionTrack(25, (0.0,) * n, (0.0,) * n, zoom=zoom)}, 20)
+    assert camera.video_filters(s, 1920, 1080, 1280, 720)
