@@ -674,6 +674,6 @@ def test_the_warble_changes_the_pitch_of_the_sounds_the_effect_makes(tmp_path):
     for w in (0.0, 1.0):
         s = effects.make_schedule(effects.Applied("vhs", {**base, "warble": w}, seed=4), Fraction(8), R25)
         assert effects.audio_wav(s, str(tmp_path / f"w{w}.wav"))
-        made[w] = open(tmp_path / f"w{w}.wav", "rb").read()
+        made[w] = (tmp_path / f"w{w}.wav").read_bytes()
     assert made[0.0] != made[1.0]
     assert len(made[0.0]) == len(made[1.0])
