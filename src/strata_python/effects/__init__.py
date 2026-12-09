@@ -167,6 +167,8 @@ def audio_wav(s: Schedule, path: str, sample_rate: int = 48000, level_db: float 
 
 def audio_filters(s: Schedule, workdir: str) -> list[str]:
     """Filters that process the cut's own sound."""
+    if s.effect == camera.NAME:
+        return []  # a camera has no sound; it can sit on a cut beside effects that do
     if s.effect == pause.NAME:
         return pause.audio_filters(s, workdir)
     if s.effect in (sound.GAIN, sound.HISS):

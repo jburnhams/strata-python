@@ -631,3 +631,11 @@ def test_slices_of_an_item_join_into_the_whole_item_frame_for_frame():
         camera.slice_params(item, Fraction(8), Fraction(7), Fraction(9))
     with pytest.raises(ValueError, match="must start"):
         CameraParams.from_json({"slice_from": 0.6, "slice_to": 0.4})
+
+
+def test_a_camera_adds_no_sound_filters_and_a_bad_list_is_a_sentence_not_a_type_error():
+    s = sched(PUSH)
+    assert effects.audio_filters(s, "unused") == [] and not effects.has_sound(s)  # noqa: PT018
+    for bad in ({"motion": {"rate": 25, "dx": 5, "dy": [0, 0]}}, {"waypoints": 5}):
+        with pytest.raises(ValueError, match="must be a list"):
+            CameraParams.from_json(bad)

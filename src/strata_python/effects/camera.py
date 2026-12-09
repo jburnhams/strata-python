@@ -25,7 +25,7 @@ It applies to whatever is under it, a still or a video, and is the one effect th
 - **ffmpeg.** `zoompan` crops at whole pixels, which would step on a slow move, so the picture is first made large
   enough that half a pixel is a third of an output pixel at most (`prescale`; a 4K source into 720p needs none), and the
   path is written as a piecewise-linear expression in the frame number from a handful of knots (`_knots`), not one value
-  per frame, which would overrun the command line. Not done yet: roll (rotation), and copying a measured clip's motion.
+  per frame, which would overrun the command line. Not done yet: measuring a clip's motion to make a `MotionTrack` (playing one back, and roll, are done).
 """
 
 from __future__ import annotations
@@ -81,7 +81,12 @@ class MotionTrack:
 
     def __post_init__(self) -> None:
         for name in ("dx", "dy", "zoom", "roll"):
-            object.__setattr__(self, name, tuple(getattr(self, name)))
+            try:
+                object.__setattr__(self, name, tuple(getattr(self, name)))
+            except TypeError:
+                raise ValueError(
+                    f"the motion track's {name} must be a list of numbers, not {getattr(self, name)!r}"
+                ) from None
         n = len(self.dx)
         rate: Any = self.rate  # from JSON it can be anything
         if isinstance(rate, bool) or not isinstance(rate, int | float) or not 0 < rate <= 240:
@@ -253,7 +258,12 @@ class CameraParams(Params):
             if not isinstance(m, dict):
                 raise ValueError(f"the motion track must be an object with rate, dx and dy, not {m!r}")
             object.__setattr__(self, "motion", _track(cast("dict[str, Any]", m)))
-        raw: tuple[Any, ...] = tuple(self.waypoints or ())  # from JSON these are dicts, until made into Waypoints here
+        try:
+            raw: tuple[Any, ...] = tuple(
+                self.waypoints or ()
+            )  # from JSON these are dicts, until made into Waypoints here
+        except TypeError:
+            raise ValueError(f"the camera's waypoints must be a list, not {self.waypoints!r}") from None
         points = tuple(w if isinstance(w, Waypoint) else _waypoint(w, i) for i, w in enumerate(raw))
         object.__setattr__(self, "waypoints", points)
         super().__post_init__()
