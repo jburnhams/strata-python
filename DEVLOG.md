@@ -11,6 +11,11 @@ Why each change was made and which files it touched, newest day first. For what 
 - `src/strata_python/effects/sound.py` **new**: `gain` and `hiss` as effects of their own (requested: audio filter items beside the picture ones; a picture effect's sound should be a separate, linked, reorderable item). `hiss_into` is shared with `pause`. `has_sound` is true for a gain and for a pause that mutes, because the render's sound pass is gated on it (a pause with no stem but a mute used to leave the footage's sound untouched: found by the gain test).
 - Known limits: the band's strength does not grow over the hold (no per-frame curve yet); the sign's colour goes through ffmpeg's RGB to YUV default matrix. Not yet run on real tape.
 
+**Why a render sometimes differed between identical runs on Windows.** The byte-repeat test (`test_the_same_effects_give_the_same_bytes_...`) failed on the Windows leg only, about one run in four.
+- Found by diagnostics run on that runner (draft PR #169, closed): the picture was identical every run (stream md5); the render's audio graph run alone, as PCM and as AAC, and the generated WAV, were identical every run; in the real render the audio stream differed. Taking one filter out at a time: the render repeated (1 distinct of 14) only without `vibrato`; with it, 2 to 5 distinct of 14 in every form (as is, no `enable`, after an `aformat` to double, depth 0), and an AAC "Input contains (near) NaN" error when the limiter was also removed, so it hands on garbage samples. Linux (ffmpeg 9.0.2) was 1 distinct in all of them.
+- `src/strata_python/effects/vhs.py`: no `vibrato`; `warble` is applied to the generated sound's tones instead. `tests/unit/test_effects.py`: the byte test renders six times, and a test that no sound filter is `vibrato`.
+- Not verified here: that the Windows leg is stable after the fix beyond CI runs (the cause is established by the removal test, 14 runs each, not by reading ffmpeg's source).
+
 **Review fixes on PR 164**
 
 - `src/strata_python/captures/store.py`: SAFE_ID without `:`, put via temp file then row then rename, delete tombstone first, bool-free strokes, docstring example.

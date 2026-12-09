@@ -10,6 +10,12 @@ What each release adds or changes for an app that depends on strata-python, newe
 - `effects` `pause`: a paused VHS tape. `Applied("pause", {...}, start=..., end=...)` holds the picture at its start for the whole stretch, whatever is under it (other clips, a `Gap`, nothing), so on `Output.effects` it can run past the last clip. It line-doubles one field and flips between two fields (`fields`, `judder`, `bounce`), draws a blocky 5x7 "PAUSE" sign (`sign_style`, `sign_text`, `sign_colour`, `sign_corner`, `sign_size`, `sign_delay`, `sign_blink`, `sign_duty`), crawls a noise band (`band`, `band_height`, `band_speed`, `band_direction`) and lays the `vhs` damage for a stopped tape under it with one `intensity` and `faults`. Sound: the footage's own sound is muted or ducked for the stretch (`audio_mode`, `duck_db`) and a generated stem of hiss, tape faults and a thump is mixed in (`hiss`, `hiss_db`, `thump`). Events `hold`, `flip`, `sign`, `thump` plus the VHS kinds; `schema("pause")` draws its form. Items on later effects stack on top of it as usual.
 - `effects` `gain` and `hiss`: sound-only effects, so a picture effect's sound can be its own timeline item beside it. `Applied("gain", {"mute": True})` silences (or `gain_db` ducks or lifts) the sound under its stretch with a fade at each end; `Applied("hiss", {"level_db": -18})` adds steady hiss as a generated stem. Both draw their forms from `schema(name)`, have no picture filters, and take part in the sound pass whether on a `Cut` or on `Output.effects`. `pause` now also takes part in it when it only mutes or ducks (before, a pause with no hiss and no thump left the sound alone).
 
+## 0.5.15 (2026-12-09)
+
+### Fixed
+
+- `effects` `vhs`: a render with sound events no longer differs between identical runs on some ffmpeg builds. ffmpeg's `vibrato` gives different samples on identical runs (seen on the Windows ffmpeg 9.1 build, in every form, even with no depth), so the footage's own sound is no longer pitch-warbled; `warble` now wobbles the pitch of the sounds the effect makes (rolls, jitter, hum).
+
 ## 0.5.14 (2026-12-09)
 
 ### Fixed

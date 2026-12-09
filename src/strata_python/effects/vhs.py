@@ -231,7 +231,13 @@ class VhsParams(Params):
     thump_hz: float = param(55.0, "Roll thump", min=20, max=200, step=1, unit="Hz", group="Sound")
     hiss: float = param(0.25, "Static loudness", min=0, max=1, step=0.05, group="Sound")
     warble: float = param(
-        0.4, "Pitch warble", min=0, max=1, step=0.05, help="Wow on the footage's own sound during faults", group="Sound"
+        0.4,
+        "Pitch warble",
+        min=0,
+        max=1,
+        step=0.05,
+        help="Wow on the pitch of the sounds the effect makes (rolls, jitter, hum)",
+        group="Sound",
     )
 
 
@@ -851,13 +857,18 @@ def audio_wav(s: Schedule, path: str, sample_rate: int = 48000, level_db: float 
         rng = random.Random(e.attrs["seed"] * 104729)  # noqa: S311 (the sound of static, not a secret)
         strength = e.intensity
         phase = held = 0.0
+
+        def wow(tt: float) -> float:
+            """The pitch wobbling about its note, 7 times a second, as deep as `warble` says."""
+            return 1 + 0.35 * p.warble * math.sin(2 * math.pi * 7 * tt)
+
         loop = [rng.random() * 2 - 1 for _ in range(sample_rate // 25)] if e.kind == "stutter" else []
         for k in range(i1 - i0):
             tt = k / sample_rate
             attack = min(1.0, tt / 0.004)
             white = rng.random() * 2 - 1
             if e.kind == "roll":
-                phase += 2 * math.pi * p.thump_hz * (1 + 0.6 * tt / ((i1 - i0) / sample_rate)) / sample_rate
+                phase += 2 * math.pi * p.thump_hz * (1 + 0.6 * tt / ((i1 - i0) / sample_rate)) / sample_rate * wow(tt)
                 v = 0.7 * math.sin(phase) * math.exp(-tt * 3) + p.hiss * 0.15 * white
             elif e.kind == "static":
                 v = p.hiss * (0.5 + strength) * white
@@ -870,13 +881,26 @@ def audio_wav(s: Schedule, path: str, sample_rate: int = 48000, level_db: float 
                     held = 1.0 if rng.random() < 0.5 else 0.0
                 v = 0.45 * strength * held * white * math.exp(-(k % (sample_rate // 50)) / 90)
             elif e.kind == "jitter":
-                v = 0.16 * strength * math.copysign(1.0, math.sin(2 * math.pi * 100 * tt)) * attack
+                v = (
+                    0.16
+                    * strength
+                    * math.copysign(
+                        1.0, math.sin(2 * math.pi * 100 * tt + 6 * p.warble * math.sin(2 * math.pi * 7 * tt))
+                    )
+                    * attack
+                )
             elif e.kind == "crease":
                 v = 0.4 * strength * white * abs(math.sin(2 * math.pi * 23 * tt))
             elif e.kind == "stutter":
                 v = 0.3 * strength * loop[k % len(loop)]
             else:  # colour and level faults: a mains hum that swells
-                v = 0.14 * strength * math.sin(2 * math.pi * 50 * tt) * (0.6 + 0.4 * math.sin(tt * 17)) * attack
+                v = (
+                    0.14
+                    * strength
+                    * math.sin(2 * math.pi * 50 * tt + 4 * p.warble * math.sin(2 * math.pi * 7 * tt))
+                    * (0.6 + 0.4 * math.sin(tt * 17))
+                    * attack
+                )
             mixed[i0 + k] += v * _remaining(e.attrs, k / (i1 - i0))
     first = round(s.origin * sample_rate)
     per_frame = sample_rate / float(s.rate.fps)
@@ -896,15 +920,13 @@ def audio_wav(s: Schedule, path: str, sample_rate: int = 48000, level_db: float 
 
 
 def audio_filters(s: Schedule, workdir: str) -> list[str]:
-    """What happens to the footage's own sound: pitch warbles while the tape is faulting, and the sound is lost as the
-    picture is buried."""
+    """What happens to the footage's own sound: it is lost as the picture is buried. (It is not pitch-warbled: ffmpeg's
+    `vibrato` gives different samples on identical runs on some builds, so a render could not repeat; `warble` is in the
+    generated sound instead.)"""
     p = VhsParams.from_json(s.params)
     if not p.audio:
         return []
     out: list[str] = []
-    shaken = [(e.start, e.end) for e in s.events if e.kind in ("roll", "tear", "jitter", "crease", "stutter")]
-    if p.warble > 0 and shaken:
-        out.append(f"vibrato=f=7:d={p.warble:.3f}:enable='{_union(shaken)}'")
     cover = s.curves["cover"]
     if any(cover):
         tag = _tag(s, workdir, ".acmd")

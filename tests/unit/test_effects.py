@@ -509,6 +509,10 @@ def test_the_same_effects_give_the_same_bytes_and_the_manifest_says_what_they_di
     out = render.Output(preset="ultrafast", effects=(effects.Applied("focus", {"side": "out"}, start=4, end=6),))
     cuts = [render.Cut(clips.a, Span.of(0, 6), effects=fx)]
     one = render.render(cuts, tmp_path / "one.mp4", output=out)
+    # five more: on one CI runner (Windows, ffmpeg 9.1) one repeat in four used to differ, and two renders could pass by luck
+    for n in range(5):
+        again = render.render(cuts, tmp_path / f"again{n}.mp4", output=out)
+        assert one.sha256 == again.sha256, f"render {n + 2} differs"
     two = render.render(cuts, tmp_path / "two.mp4", output=out)
     assert one.sha256 == two.sha256
     m = one.manifest()
@@ -818,3 +822,22 @@ def test_effects_act_on_the_sound_in_the_order_given(tmp_path):
     assert (
         after < before / 2
     )  # a later mute silences the hiss before it (a millisecond of fade and the codec leak a little)
+
+
+def test_the_footages_own_sound_is_never_run_through_ffmpegs_vibrato(tmp_path):
+    """`vibrato` gives different samples on identical runs on some builds (the Windows ffmpeg 9.1 runner, in every form
+    tried, even with no depth): a render with it could not repeat. The warble is in the sound the effect makes."""
+    s = effects.make_schedule(effects.Applied("vhs", {"rate": 2.0, "warble": 1.0}, seed=3), Fraction(6), R25)
+    assert any(e.kind in ("roll", "tear", "jitter", "crease") for e in s.events)
+    assert not any("vibrato" in f for f in effects.audio_filters(s, str(tmp_path)))
+
+
+def test_the_warble_changes_the_pitch_of_the_sounds_the_effect_makes(tmp_path):
+    base = {"rate": 2.0, "audio": True, **only("roll", "jitter", "luma")}
+    made = {}
+    for w in (0.0, 1.0):
+        s = effects.make_schedule(effects.Applied("vhs", {**base, "warble": w}, seed=4), Fraction(8), R25)
+        assert effects.audio_wav(s, str(tmp_path / f"w{w}.wav"))
+        made[w] = (tmp_path / f"w{w}.wav").read_bytes()
+    assert made[0.0] != made[1.0]
+    assert len(made[0.0]) == len(made[1.0])
