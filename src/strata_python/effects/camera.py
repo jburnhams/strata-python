@@ -46,8 +46,10 @@ VERSION = 1
 STAGE = "pre"  # before the fit to the output: see `effects.stage`
 EASES = ("inout", "in", "out", "linear", "hold")
 INTERPOLATIONS = ("eased", "smooth")
+LOOPS = ("mirror", "wrap", "hold")
 MAX_ZOOM = 8.0
 _ZOOMPAN_MAX = 10.0  # zoompan's own limit on the zoom it takes
+_MAX_TRACK = 30000  # frames: twenty minutes at 25 a second
 _MAX_EXPRESSION = 24000  # characters of one expression: a command line holds 32 K on Windows, and three are used
 
 
@@ -61,6 +63,90 @@ class Waypoint:
     cy: float = 0.5
     zoom: float = 1.0
     ease: str = "inout"
+
+
+@dataclass(frozen=True)
+class MotionTrack:
+    """How the picture of a real clip moved from frame to frame, measured by a tracker, to be played back on another picture.
+    One value per frame at `rate` frames a second: `dx`, `dy` are how far the picture's content shifted, as fractions of the
+    frame's width and height (right and down positive), `zoom` its change of size (0.01 is one per cent larger), `roll` its
+    turn in degrees (clockwise positive). The `camera` moves its window the opposite way to the content, so a still shakes as
+    the clip did. `zoom` and `roll` may be left empty for none. Use `shake_only` to take the deliberate pan out of a track."""
+
+    rate: float
+    dx: tuple[float, ...]
+    dy: tuple[float, ...]
+    zoom: tuple[float, ...] = ()
+    roll: tuple[float, ...] = ()
+
+    def __post_init__(self) -> None:
+        for name in ("dx", "dy", "zoom", "roll"):
+            object.__setattr__(self, name, tuple(getattr(self, name)))
+        n = len(self.dx)
+        rate: Any = self.rate  # from JSON it can be anything
+        if isinstance(rate, bool) or not isinstance(rate, int | float) or not 0 < rate <= 240:
+            raise ValueError(
+                f"the motion track's rate must be a number of frames a second up to 240, not {self.rate!r}"
+            )
+        if not 2 <= n <= _MAX_TRACK:
+            raise ValueError(f"a motion track needs between 2 and {_MAX_TRACK} frames, not {n}")
+        for name, limit in (("dx", 0.5), ("dy", 0.5), ("zoom", 0.5), ("roll", 10.0)):
+            vals: tuple[Any, ...] = getattr(self, name)
+            if vals and len(vals) != n:
+                raise ValueError(f"the motion track's {name} has {len(vals)} values but dx has {n}")
+            if any(
+                isinstance(v, bool) or not isinstance(v, int | float) or not math.isfinite(v) or abs(v) > limit
+                for v in vals
+            ):
+                raise ValueError(f"the motion track's {name} must be numbers between -{limit:g} and {limit:g}")
+
+    @property
+    def duration(self) -> float:
+        """Seconds the track covers."""
+        return len(self.dx) / self.rate
+
+    def at(self, t: float, loop: str = "mirror") -> tuple[float, float, float, float]:
+        """`(dx, dy, zoom, roll)` at `t` seconds, interpolated between frames; past the end it `mirror`s back and forth,
+        `wrap`s round, or `hold`s the last frame."""
+        n = len(self.dx)
+        pos = t * self.rate
+        if loop == "wrap":
+            pos %= n - 1
+        elif loop == "mirror":
+            pos %= 2 * (n - 1)
+            pos = 2 * (n - 1) - pos if pos > n - 1 else pos
+        pos = min(max(pos, 0.0), n - 1.0)
+        i = min(int(pos), n - 2)
+        u = pos - i
+
+        def lerp(v: tuple[float, ...]) -> float:
+            return v[i] + (v[i + 1] - v[i]) * u if v else 0.0
+
+        return lerp(self.dx), lerp(self.dy), lerp(self.zoom), lerp(self.roll)
+
+    def peak(self) -> tuple[float, float, float]:
+        """The largest `(|dx|, |dy|, |roll|)`."""
+        return max(map(abs, self.dx)), max(map(abs, self.dy)), max(map(abs, self.roll), default=0.0)
+
+
+def shake_only(track: MotionTrack, seconds: float = 1.0) -> MotionTrack:
+    """The track without its slow part: each value less the average over the `seconds` around it, so a pan or a push that
+    the footage made on purpose is left out and only the shake is kept."""
+    half = max(1, round(seconds * track.rate / 2))
+
+    def high(v: tuple[float, ...]) -> tuple[float, ...]:
+        if not v:
+            return v
+        total = [0.0]
+        for x in v:
+            total.append(total[-1] + x)
+        out: list[float] = []
+        for i in range(len(v)):
+            lo, hi = max(0, i - half), min(len(v), i + half + 1)
+            out.append(v[i] - (total[hi] - total[lo]) / (hi - lo))
+        return tuple(out)
+
+    return MotionTrack(track.rate, high(track.dx), high(track.dy), high(track.zoom), high(track.roll))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -98,7 +184,46 @@ class CameraParams(Params):
         group="Handheld",
     )
 
+    shake_roll: float = param(
+        0.3,
+        "Handheld roll",
+        min=0,
+        max=3,
+        step=0.1,
+        unit="°",
+        help="How far the handheld shake tilts the picture",
+        group="Handheld",
+    )
+    motion: MotionTrack | None = param(  # noqa: RUF009 (`param` only makes the field's metadata)
+        None, "Motion of a clip", help="A measured clip's shake, played back on this picture", group="Motion"
+    )
+    motion_start: float = param(
+        0.0,
+        "Start in the clip",
+        min=0,
+        max=3600,
+        step=0.1,
+        unit="s",
+        help="Where in the measured clip to start",
+        group="Motion",
+    )
+    motion_gain: float = param(
+        1.0, "Amount", min=0, max=4, step=0.05, help="1 is the clip's own movement", group="Motion"
+    )
+    motion_loop: str = param(
+        "mirror",
+        "When the clip runs out",
+        choices=LOOPS,
+        help="mirror: back and forth; wrap: again from the start; hold: stay put",
+        group="Motion",
+    )
+
     def __post_init__(self) -> None:
+        m: Any = self.motion  # from JSON it is a dict
+        if m is not None and not isinstance(m, MotionTrack):
+            if not isinstance(m, dict):
+                raise ValueError(f"the motion track must be an object with rate, dx and dy, not {m!r}")
+            object.__setattr__(self, "motion", _track(cast("dict[str, Any]", m)))
         raw: tuple[Any, ...] = tuple(self.waypoints or ())  # from JSON these are dicts, until made into Waypoints here
         points = tuple(w if isinstance(w, Waypoint) else _waypoint(w, i) for i, w in enumerate(raw))
         object.__setattr__(self, "waypoints", points)
@@ -121,6 +246,16 @@ class CameraParams(Params):
                 raise ValueError(f"{where}: zoom must be between 1 and {MAX_ZOOM:g}, not {w.zoom}")
             if w.ease not in EASES:
                 raise ValueError(f"{where}: ease must be one of {', '.join(EASES)}, not {w.ease!r}")
+
+
+def _track(d: dict[str, Any]) -> MotionTrack:
+    known = {"rate", "dx", "dy", "zoom", "roll"}
+    extra = sorted(set(d) - known)
+    if extra or "rate" not in d or "dx" not in d or "dy" not in d:
+        raise ValueError(
+            f"the motion track needs rate, dx and dy and may have zoom and roll, not {', '.join(extra) or 'nothing else'}"
+        )
+    return MotionTrack(**{k: d[k] for k in known if k in d})
 
 
 def _waypoint(d: Any, i: int) -> Waypoint:
@@ -226,7 +361,7 @@ def _path(p: CameraParams) -> Callable[[float], tuple[float, float, float]]:
     return eased
 
 
-def _wobble(seed: int, rate: float) -> Callable[[float], tuple[float, float, float]]:
+def _wobble(seed: int, rate: float) -> Callable[[float], tuple[float, float, float, float]]:
     """Four slow sines per axis, seeded: `t` seconds -> (dx, dy, dz) each about -1..1. The mean of a few incommensurate
     sways reads as a hand, where one sine reads as a machine."""
     rng = random.Random(f"camera/{seed}")  # noqa: S311 (placing a wobble, not secrets)
@@ -235,16 +370,16 @@ def _wobble(seed: int, rate: float) -> Callable[[float], tuple[float, float, flo
             (rate * rng.uniform(0.5, 1.6) * (0.55 + 0.3 * k), rng.uniform(0, math.tau), 1.0 / (1 + 0.5 * k))
             for k in range(4)
         ]
-        for _ in range(3)
+        for _ in range(4)
     ]
     norm = [sum(a for _, _, a in axis) for axis in parts]
 
-    def at(t: float) -> tuple[float, float, float]:
-        dx, dy, dz = (
+    def at(t: float) -> tuple[float, float, float, float]:
+        dx, dy, dz, dr = (
             sum(a * math.sin(math.tau * f * t + ph) for f, ph, a in axis) / n
             for axis, n in zip(parts, norm, strict=True)
         )
-        return dx, dy, dz
+        return dx, dy, dz, dr
 
     return at
 
@@ -252,6 +387,7 @@ def _wobble(seed: int, rate: float) -> Callable[[float], tuple[float, float, flo
 #: The shake at full strength, as fractions of the window's width (pan) and of the zoom (breath scale and headroom).
 _PAN = 0.012
 _HEADROOM = 0.05
+_TILT_ASPECT = 2.0  # the widest picture a tilt's headroom is made for (2:1); a squarer one has a little to spare
 
 
 def schedule(params: CameraParams, seed: int, duration: Fraction, rate: mediatime.Rate) -> Schedule:
@@ -263,18 +399,45 @@ def schedule(params: CameraParams, seed: int, duration: Fraction, rate: mediatim
     cx: list[float] = []
     cy: list[float] = []
     zoom: list[float] = []
+    roll: list[float] = []
+    track = params.motion
+    # Room for what is added to the path: the window is made smaller by twice the largest shift (it can then move that
+    # far each way without leaving the picture) and by what a tilt of the picture sweeps out of its corners. Constant
+    # over the item, so the picture does not breathe because of it.
+    room = 1.0
+    peak_roll = 0.0
+    if track is not None and params.motion_gain > 0:
+        pdx, pdy, proll = track.peak()
+        room *= 1 + 2 * max(pdx, pdy) * params.motion_gain
+        peak_roll = proll * params.motion_gain
+    if wobble is not None:
+        room *= 1 + _HEADROOM * params.shake
+        peak_roll += params.shake_roll * params.shake  # the two add, so their peaks can meet
+    if peak_roll:
+        theta = math.radians(peak_roll)
+        room *= math.cos(theta) + math.sin(theta) * _TILT_ASPECT
     for k in range(n):
         t = float(rate.time_of(k))
         x, y, z = path(t / d if d else 0.0)
+        z *= room
+        r = 0.0
         if wobble is not None:
-            dx, dy, dz = wobble(t)
-            z *= 1 + _HEADROOM * params.shake  # a little in, so the wobble has room
+            dx, dy, dz, dr = wobble(t)
             x += dx * _PAN * params.shake / z
             y += dy * _PAN * params.shake / z
             z *= 1 + dz * params.breath / 100 * params.shake
+            r += dr * params.shake_roll * params.shake
+        if track is not None and params.motion_gain > 0:
+            mx, my, mz, mr = track.at(params.motion_start + t, params.motion_loop)
+            g = params.motion_gain
+            x -= mx * g  # the window goes the way the picture did not
+            y -= my * g
+            z *= 1 + mz * g
+            r += mr * g
         cx.append(round(x, 6))
         cy.append(round(y, 6))
-        zoom.append(round(min(max(z, 1.0), MAX_ZOOM * (1 + _HEADROOM)), 6))
+        zoom.append(round(min(max(z, 1.0), MAX_ZOOM * 1.5), 6))
+        roll.append(round(r, 4))
     events: list[Event] = []
     for i, w in enumerate(params.waypoints):
         at = rate.time_of(min(round(w.t * n), max(n - 1, 0))) if n else Fraction(0)
@@ -285,8 +448,25 @@ def schedule(params: CameraParams, seed: int, duration: Fraction, rate: mediatim
         events.append(Event("move", events[0].start, events[-1].start, 1.0, {"interpolation": params.interpolation}))
     if params.shake > 0:
         events.append(Event("shake", Fraction(0), duration, params.shake, {"rate": params.shake_rate}))
+    if track is not None:
+        events.append(
+            Event(
+                "motion",
+                Fraction(0),
+                duration,
+                min(params.motion_gain, 1.0),
+                {"gain": params.motion_gain, "loop": params.motion_loop},
+            )
+        )
     return Schedule(
-        NAME, VERSION, seed, rate, duration, params.to_json(), tuple(events), {"cx": cx, "cy": cy, "zoom": zoom}
+        NAME,
+        VERSION,
+        seed,
+        rate,
+        duration,
+        params.to_json(),
+        tuple(events),
+        {"cx": cx, "cy": cy, "zoom": zoom, "roll": roll},
     )
 
 
@@ -414,9 +594,21 @@ def video_filters(s: Schedule, src_w: int, src_h: int, out_w: int, out_h: int) -
     if (pad_w, pad_h) != (work_w, work_h):
         steps.append(f"pad=w={pad_w}:h={pad_h}:x={px}:y={py}:color=black")
     tol = 0.02 * (min(w for _, _, w, _ in wins) / out_w) * f  # a fiftieth of an output pixel, in working pixels
-    zoom_of = [pad_w / (w[2] * fx) for w in wins]
-    xs = [w[0] * fx + px for w in wins]
-    ys = [w[1] * fy + py for w in wins]
+    rolls = s.curves["roll"]
+    tilt = math.radians(max(map(abs, rolls), default=0.0))
+    # A tilted picture needs more picture than it shows: the window is taken larger by what the turn sweeps out of the
+    # corners, turned, and cut back to the output's size (turning an output-sized picture would leave black corners).
+    rr = math.cos(tilt) + math.sin(tilt) * max(aspect, 1 / aspect) if tilt > 1e-6 else 1.0
+    big_w, big_h = (math.ceil(out_w * rr / 2) * 2, math.ceil(out_h * rr / 2) * 2) if rr > 1.0 else (out_w, out_h)
+    big: list[tuple[float, float, float, float]] = []
+    for x0, y0, w0, h0 in wins:
+        wb, hb = min(w0 * rr, float(src_w)), min(h0 * rr, float(src_h))
+        big.append(
+            (min(max(x0 + w0 / 2 - wb / 2, 0.0), src_w - wb), min(max(y0 + h0 / 2 - hb / 2, 0.0), src_h - hb), wb, hb)
+        )
+    zoom_of = [pad_w / (w[2] * fx) for w in big]
+    xs = [w[0] * fx + px for w in big]
+    ys = [w[1] * fy + py for w in big]
     for _ in range(12):
         parts = {"x": _knots(xs, tol), "y": _knots(ys, tol), "z": _knots(zoom_of, 1e-4)}
         exprs = {k: _tree([(i + lead, v) for i, v in kn]) for k, kn in parts.items()}
@@ -435,7 +627,18 @@ def video_filters(s: Schedule, src_w: int, src_h: int, out_w: int, out_h: int) -
     y = held(exprs["y"], ys[0], ys[-1])
     z = held(exprs["z"], zoom_of[0], zoom_of[-1])
     fps = f"{s.rate.fps.numerator}/{s.rate.fps.denominator}"
-    return [*steps, f"zoompan=z='{z}':x='{x}':y='{y}':d=1:s={out_w}x{out_h}:fps={fps}"]
+    out = [*steps, f"zoompan=z='{z}':x='{x}':y='{y}':d=1:s={big_w}x{big_h}:fps={fps}"]
+    if any(abs(r) > 1e-4 for r in rolls):
+        # A tilt about the middle of the output, in radians (ffmpeg turns clockwise for a positive angle). The picture was
+        # given room for it in the schedule's zoom, so no corner shows.
+        knots = _knots([math.radians(r) for r in rolls], 1e-4)
+        angle = _tree([(i + lead, v) for i, v in knots], "n")
+        out.append(
+            f"rotate=a='if(lt(n,{first}),{math.radians(rolls[0]):.6f},if(gt(n,{last}),{math.radians(rolls[-1]):.6f},{angle}))':ow=iw:oh=ih:c=black"
+        )
+    if (big_w, big_h) != (out_w, out_h):
+        out.append(f"crop=w={out_w}:h={out_h}")  # the middle of the turned picture
+    return out
 
 
 def has_sound(s: Schedule) -> bool:
@@ -448,6 +651,6 @@ def describe() -> dict[str, Any]:
         "name": NAME,
         "version": VERSION,
         "stage": STAGE,
-        "kinds": ["waypoint", "move", "shake"],
+        "kinds": ["waypoint", "move", "shake", "motion"],
         "schema": [f.to_json() for f in CameraParams.schema()],
     }

@@ -473,3 +473,132 @@ def test_two_cameras_on_one_cut_are_refused(tmp_path):
     two = (effects.Applied("camera", PUSH), effects.Applied("camera", {"shake": 0.3}))
     with pytest.raises(ValueError, match="one camera"):
         render.render([render.Cut(src, Span.of(0, 1), effects=two)], tmp_path / "o.mp4")
+
+
+# --- a measured clip's motion, and roll ------------------------------------------------------------------------------
+
+
+def _track(n: int = 50, rate: float = 25.0, **kw) -> dict:
+    return {
+        "rate": rate,
+        "dx": [0.01 * math.sin(k / 3) for k in range(n)],
+        "dy": [0.005 * math.cos(k / 4) for k in range(n)],
+        **kw,
+    }
+
+
+def test_a_motion_track_is_checked_and_sampled_between_frames_and_looped():
+    t = camera.MotionTrack(10, (0.0, 0.1, 0.0), (0.0, 0.0, 0.0), roll=(0.0, 2.0, 0.0))
+    assert t.duration == 0.3 and t.peak() == (0.1, 0.0, 2.0)  # noqa: PT018
+    assert t.at(0.05) == pytest.approx((0.05, 0.0, 0.0, 1.0))  # half way between two frames
+    assert t.at(0.2, "hold")[0] == 0.0 and t.at(0.3, "hold")[0] == 0.0  # noqa: PT018
+    assert t.at(0.2, "wrap")[0] == pytest.approx(t.at(0.0)[0]) and t.at(0.3, "mirror")[0] == pytest.approx(t.at(0.1)[0])  # noqa: PT018
+    assert t.at(0.15, "mirror")[0] == pytest.approx(t.at(0.25, "mirror")[0])  # back and forth about the end
+    for bad, match in (
+        ({"rate": 0}, "rate"),
+        ({"dx": [0.0]}, "between 2 and"),
+        ({"dy": [0.0, 0.0]}, "dy has 2 values but dx has 3"),
+        ({"dx": [0.0, 0.0, 0.9]}, "dx must be numbers between"),
+        ({"roll": [0, 0, 99]}, "roll must be numbers between"),
+        ({"zoom": [0, 0]}, "zoom has 2 values"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            camera.MotionTrack(**{"rate": 10, "dx": (0.0, 0.0, 0.0), "dy": (0.0, 0.0, 0.0)} | bad)  # ty: ignore[invalid-argument-type]
+    with pytest.raises(ValueError, match="needs rate, dx and dy"):
+        CameraParams.from_json({"motion": {"rate": 25}})
+    with pytest.raises(ValueError, match="must be an object"):
+        CameraParams.from_json({"motion": 3})
+
+
+def test_shake_only_takes_the_deliberate_pan_out_of_a_track():
+    n = 100
+    pan = [0.2 * k / n for k in range(n)]  # a steady drift
+    shake = [0.004 * math.sin(k * 1.3) for k in range(n)]
+    t = camera.shake_only(
+        camera.MotionTrack(25, tuple(p + s for p, s in zip(pan, shake, strict=True)), (0.0,) * n), 0.5
+    )
+    assert max(abs(v) for v in t.dx[10:-10]) < 0.01  # the 0.2 drift is gone, the wobble stays
+    assert max(abs(v) for v in t.dx[10:-10]) > 0.002
+
+
+def test_a_clips_motion_moves_the_window_the_other_way_and_the_gain_scales_it():
+    p = {"motion": _track(), "motion_gain": 1.0}
+    s = sched(p, 2)
+    base = sched({"motion": _track(), "motion_gain": 0.0}, 2)
+    assert set(base.curves["cx"]) == {0.5}  # no gain, no movement
+    track = camera.MotionTrack.__call__(**_track())
+    for k in (3, 10, 31):
+        assert s.curves["cx"][k] - 0.5 == pytest.approx(-track.at(k / 25)[0], abs=1e-5)
+    half = sched({"motion": _track(), "motion_gain": 0.5}, 2)
+    assert (max(half.curves["cx"]) - min(half.curves["cx"])) == pytest.approx(
+        (max(s.curves["cx"]) - min(s.curves["cx"])) / 2, rel=0.02
+    )
+    assert min(s.curves["zoom"]) > 1.0  # room to move, so the window is never pushed back from an edge
+    late = sched({"motion": _track(), "motion_start": 1.0}, 2)
+    assert late.curves["cx"][0] - 0.5 == pytest.approx(-track.at(1.0)[0], abs=1e-5)
+    assert any(e.kind == "motion" for e in s.events)
+
+
+def test_the_window_follows_the_track_without_leaving_the_frame():
+    s = sched({"motion": _track(200)}, 8)
+    for x, y, w, h in camera.windows(s, 1920, 1080, 1280, 720):
+        assert x >= 0 and y >= 0 and x + w <= 1920 + 1e-6 and y + h <= 1080 + 1e-6  # noqa: PT018
+
+
+def test_handheld_roll_and_a_clips_roll_are_a_curve_with_room_for_the_tilt():
+    s = sched({"shake": 1.0, "shake_roll": 1.0}, 4)
+    roll = s.curves["roll"]
+    assert 0.1 < max(map(abs, roll)) <= 1.0 and min(s.curves["zoom"]) > 1.0 + 0.05  # noqa: PT018
+    none = sched({"shake": 1.0, "shake_roll": 0.0}, 4)
+    assert set(none.curves["roll"]) == {0.0}
+    clip = sched({"motion": _track(roll=[0.5] * 50)}, 2)
+    assert set(clip.curves["roll"]) == {0.5}
+    assert any(f.startswith("rotate=") for f in camera.video_filters(s, 1920, 1080, 1280, 720))
+    assert not any(f.startswith("rotate=") for f in camera.video_filters(none, 1920, 1080, 1280, 720))
+
+
+@needs_ffmpeg
+def test_a_tilted_handheld_picture_never_shows_a_corner_of_black(tmp_path):
+    src = str(tmp_path / "white.mp4")
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=white:s=1280x720:r=25:d=2",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            src,
+        ],
+        check=True,
+    )
+    fx = effects.Applied(
+        "camera",
+        {"shake": 1.0, "shake_roll": 3.0, "motion": _track(60, roll=[2.0 * math.sin(k / 5) for k in range(60)])},
+        seed=2,
+    )
+    render.render([render.Cut(src, Span.of(0, 2), effects=(fx,))], tmp_path / "o.mp4")
+    raw = subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-i",
+            str(tmp_path / "o.mp4"),
+            "-vf",
+            "crop=8:8:0:0,format=gray",
+            "-f",
+            "rawvideo",
+            "-",
+        ],
+        capture_output=True,
+        check=True,
+    ).stdout
+    assert len(raw) == 50 * 64
+    assert min(raw) > 200  # the top left corner is white in every frame: the zoom left room for the tilt

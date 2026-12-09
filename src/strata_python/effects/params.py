@@ -28,7 +28,7 @@ class Field:
 
     name: str
     label: str
-    kind: str  # "float" | "int" | "bool" | "choice" | "waypoints"
+    kind: str  # "float" | "int" | "bool" | "choice" | "waypoints" | "track"
     default: Any
     min: float | None = None
     max: float | None = None
@@ -88,7 +88,7 @@ class Params:
             if kind == "bool":
                 if not isinstance(v, bool):
                     raise ValueError(f"{label} ({f.name}) must be true or false, not {v!r}")
-            elif kind == "waypoints":
+            elif kind in ("waypoints", "track"):
                 pass  # a list of records: the effect's own `__post_init__` checks them (it has the rules for each)
             elif kind == "choice":
                 if m["choices"] and v not in m["choices"]:
@@ -139,6 +139,8 @@ class Params:
 def _kind_of(f: dataclasses.Field[Any]) -> str | None:
     """The form kind of a setting from its annotation (a string under `from __future__ import annotations`)."""
     name = f.type if isinstance(f.type, str) else getattr(f.type, "__name__", "")
+    if "MotionTrack" in name:
+        return "track"  # a measured clip's movement: per-frame numbers, chosen from a clip, not typed
     if "Waypoint" in name:
         return "waypoints"  # `tuple[Waypoint, ...]`: a path of keyframes, drawn by an editor as points on a frame, not a field
     return _KINDS.get(name)
