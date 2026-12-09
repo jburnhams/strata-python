@@ -2,12 +2,18 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-09
+
+**`captures.store`: capture-only speech and ink (#162).** Asked for (Flashtap, "yes and yes" to building capture-only speech and ink): a shared store so a child's recording or handwriting is kept, a grown-up rates it, and a model's verdict can be added later (strata-models, deferred), with retention rules because both are personal data.
+- Design decisions: bytes in files under `root` with a row to index them, never in a table or git; a tombstone row after `delete` so the outbox's retry cannot restore a deleted capture; ratings and verdicts are separate tables and never merge, so the app chooses which counts; the same table pattern as `recommend.store` (`capture_tables(metadata)` into the app's own models and migrations).
+- `src/strata_python/captures/__init__.py`, `src/strata_python/captures/store.py` **new**; `tests/unit/test_captures_store.py` **new** (real SQLite and real files); `AGENTS.md` layout line.
+
 ## 2026-12-08
 
 **`exercises`: answer checks for the new strata-react exercise components (#161).** Asked for (Flashtap creative-exercises round): common code goes in strata-python and judging that needs a model goes through strata-models, so every deterministic check the new components need lives here once, for every app. The round's proposal is in the Flashtap project files (`creative-exercises-proposal-2026-12-08.md`); the components are strata-react #496 to #503.
 - Design decision: one `Verdict` type with a fixed near-miss word instead of a sentence, so an app counts reasons the way Flashtap reads distractors; GridWorld is judged by running the program here (predict, fix and build rounds share it), and scene rules are pure functions the component draws from, so a picture cannot disagree with its mark.
 - `src/strata_python/exercises.py` **new**; `tests/unit/test_exercises.py` **new** (every branch, every reason; the module is at full line coverage).
-- Not done: the captures store (#162), which is the next change.
+- Done next: the captures store (#162), below.
 
 **`effects`: VHS damage and focus pulls, with their timings as data.** Asked for (reels effects thread): a VHS look with exaggerated sync-loss scrolling, static and tearing, and a focus transition (out of focus, a breath, into focus), all configurable and each outputting its timings so matching audio effects can be driven from them. The app (strata-reels) owns the concept of a filter as a timeline item; this is the ffmpeg implementation that is reusable.
 - Design decision: every effect is `schedule(params, seed, duration, rate)` (pure: events and per-frame curves) then readers of the schedule: picture filters, generated sound, cue sheet. Picture and sound cannot disagree, timings are testable without pixels, an editor can draw them before rendering.
