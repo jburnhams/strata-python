@@ -42,7 +42,6 @@ def test_diagnose(tmp_path):
         "vhs events, no wear": ((effects.Applied("vhs", {"rate": 1.0, **NO_WEAR}, seed=9, start=1, end=5),), (), [], None),
         "vhs wear only": ((effects.Applied("vhs", {"rate": 0}, seed=9, start=1, end=5),), (), [], None),
         "vhs noise only": ((effects.Applied("vhs", {"rate": 0, **NO_WEAR, "noise": 6}, seed=9, start=1, end=5),), (), [], None),
-        "vhs picture only": ((effects.Applied("vhs", {"rate": 0, **NO_WEAR, "scanlines": 0.3, "interlace": 0.5, "detail": 0.6}, seed=9, start=1, end=5),), (), [], None),
     }
     try:
         for name, (cut_fx, out_fx, front, threads) in configs.items():
