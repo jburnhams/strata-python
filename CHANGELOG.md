@@ -10,7 +10,35 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Changed
 
-- A focus pair rendered by `render` is now fitted to its shots by default, so it differs from 0.5.14's fixed full pull unless `adapt` is false. `render.RECIPE` is 4.
+- A focus pair rendered by `render` is now fitted to its shots by default, so it differs from 0.5.14's fixed full pull unless `adapt` is false. `render.RECIPE` is 5.
+
+## 0.6.0 (2026-12-09)
+
+## 0.5.16 (2026-12-09)
+
+### Added
+
+- A render's sound effects now act in the order given: each effect's processing (a `gain`, a `pause`'s mute) applies to the sound so far, the footage and the stems of the effects before it, and then its own stem is mixed in. Before, all processing ran on the footage and all stems were mixed after, so a mute could not silence a hiss. Nothing changes for effects that only process or only generate.
+- `effects` `pause`: a paused VHS tape. `Applied("pause", {...}, start=..., end=...)` holds the picture at its start for the whole stretch, whatever is under it (other clips, a `Gap`, nothing), so on `Output.effects` it can run past the last clip. It line-doubles one field and flips between two fields (`fields`, `judder`, `bounce`), draws a blocky 5x7 "PAUSE" sign (`sign_style`, `sign_text`, `sign_colour`, `sign_corner`, `sign_size`, `sign_delay`, `sign_blink`, `sign_duty`), crawls a noise band (`band`, `band_height`, `band_speed`, `band_direction`) and lays the `vhs` damage for a stopped tape under it with one `intensity` and `faults`. Sound: the footage's own sound is muted or ducked for the stretch (`audio_mode`, `duck_db`) and a generated stem of hiss, tape faults and a thump is mixed in (`hiss`, `hiss_db`, `thump`). Events `hold`, `flip`, `sign`, `thump` plus the VHS kinds; `schema("pause")` draws its form. Items on later effects stack on top of it as usual.
+- `effects` `gain` and `hiss`: sound-only effects, so a picture effect's sound can be its own timeline item beside it. `Applied("gain", {"mute": True})` silences (or `gain_db` ducks or lifts) the sound under its stretch with a fade at each end; `Applied("hiss", {"level_db": -18})` adds steady hiss as a generated stem. Both draw their forms from `schema(name)`, have no picture filters, and take part in the sound pass whether on a `Cut` or on `Output.effects`. `pause` now also takes part in it when it only mutes or ducks (before, a pause with no hiss and no thump left the sound alone).
+- `effects` `vhs`: heaviness over time. `intensity_start` and `intensity_end` (0 to 1; -1, the default, is the same as `intensity`, which is the middle), `mid_at` and `curve` (`smooth`, `linear`, `ease_in`, `ease_out`). Faults, wear, echoes and sound follow `curves["intensity"]`; below 0.2 everything fades out, so a start or end of 0 is the clean picture. New `curves["presence"]`.
+- `effects` `vhs`: how tape looks on a screen: `detail` (horizontal resolution), `lines` (fewer lines, doubled up), `chroma_smear`, `scanlines`, `scanline_spacing`, `interlace` with `field_order`, and `field_jitter`. With `rate` 0 and the other wear set to 0 these are a clean VHS look on their own.
+
+### Changed
+
+- `effects` `pause`: its tape takes the new screen look in proportion to its `intensity` (none at 0, so frames still stay the input's), without interlacing or field jitter.
+- A `vhs` effect with default (or older stored) settings now has the picture settings on (`detail` 0.6, `chroma_smear` 3, `scanlines` 0.22, `interlace` 0.6, `field_jitter` 1). Setting them to 1, 0, 0, 0, 0 gives the 0.5.13 picture for a fixed, non-transition `intensity` of 0.5; the softness (`gblur`) now follows the heaviness (sigma `softness * (0.5 + heaviness)`), so at other intensities it differs from 0.5.13's constant `softness`. `render.RECIPE` is 5.
+
+### Breaking
+
+- `VhsParams`, `FocusParams` and every `Params` subclass are keyword-only: `VhsParams(0.5, 2)` is a `TypeError`. Construct with keywords (`VhsParams(rate=2)`), or change settings with `params.with_(intensity=0.9)`. (Stored JSON, `from_json` and `Applied` are unchanged.)
+- A `vhs` `Schedule` saved by version 2 (before `curves["presence"]`) is refused with a version error when rendered or its sound made: make it again with `effects.make_schedule`.
+
+## 0.5.15 (2026-12-09)
+
+### Fixed
+
+- `effects` `vhs`: a render with sound events no longer differs between identical runs on some ffmpeg builds. ffmpeg's `vibrato` gives different samples on identical runs (seen on the Windows ffmpeg 9.1 build, in every form, even with no depth), so the footage's own sound is no longer pitch-warbled; `warble` now wobbles the pitch of the sounds the effect makes (rolls, jitter, hum).
 
 ## 0.5.14 (2026-12-09)
 
