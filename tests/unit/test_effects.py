@@ -795,3 +795,23 @@ def test_a_late_hiss_stem_is_the_same_length_and_the_faults_sit_at_the_set_level
     assert effects.audio_wav(s, wav, 8000)
     with wave.open(wav, "rb") as w:
         assert w.getnframes() == 301 * 8000
+
+
+@needs_ffmpeg
+def test_effects_act_on_the_sound_in_the_order_given(tmp_path):
+    src = str(tmp_path / "tone.mp4")
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=192x144:r=25:d=3", "-f", "lavfi", "-i", "sine=f=440:d=3",
+         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", src],
+        check=True,
+    )  # fmt: skip
+    hiss = effects.Applied("hiss", {"level_db": -6, "fade": 0}, start=1, end=2)
+    mute = effects.Applied("gain", {"mute": True, "fade": 0}, start=1, end=2)
+
+    def level(order: tuple[effects.Applied, ...], name: str) -> float:
+        render.render([render.Cut(src, Span.of(0, 3))], tmp_path / name, output=render.Output(effects=order))
+        a = _samples(str(tmp_path / name))[48000:96000]
+        return (sum(x * x for x in a) / len(a)) ** 0.5
+
+    assert level((hiss, mute), "a.mp4") < 0.03  # a later mute silences the hiss before it
+    assert level((mute, hiss), "b.mp4") > 0.1  # an earlier one leaves the hiss that comes after
