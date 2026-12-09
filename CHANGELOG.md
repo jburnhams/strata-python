@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 0.7.1 (2026-12-09)
+
 ### Changed
 
 - `render.RECIPE` is 6: every cut is scaled to its display shape from an even coded height, so an odd-height source's width can differ by two pixels. A manifest keyed on the recipe is made again.
