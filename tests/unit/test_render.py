@@ -147,11 +147,31 @@ def test_a_gap_is_black_and_silent_for_its_length_between_two_cuts(sources, tmp_
     assert abs(_samples(str(tmp_path / "reel.mp4")) - 48000) <= 1024
 
 
+def test_a_focus_pull_either_side_of_a_gap_is_two_pulls_not_one_blend(sources, tmp_path):
+    out = render.Applied("focus", {"side": "out"})
+    into = render.Applied("focus", {"side": "in"})
+    cuts = [
+        render.Cut(sources["a"], Span.of("0", "1"), interlace="progressive", effects=(out,)),
+        render.Gap(Fraction(2, 5)),
+        render.Cut(sources["a"], Span.of("1", "2"), interlace="progressive", effects=(into,)),
+    ]
+    made = render.render(cuts, tmp_path / "reel.mp4", output=render.Output(preset="ultrafast"))
+    assert made.duration == Fraction(12, 5)
+    assert [bool(c.get("gap")) for c in made.cuts] == [False, True, False]
+
+
 def test_a_gap_cannot_start_an_edit_or_be_empty(sources, tmp_path):
     with pytest.raises(ValueError, match="begin with a cut"):
         render.render([render.Gap(Fraction(1)), render.Cut(sources["a"], Span.of("0", "1"))], tmp_path / "x.mp4")
     with pytest.raises(ValueError, match="longer than nothing"):
         render.Gap(Fraction(0))
+    # half a frame rounds up, never to even: 12.5 frames is 13
+    made = render.render(
+        [render.Cut(sources["a"], Span.of("0", "1"), interlace="progressive"), render.Gap(Fraction(1, 2))],
+        tmp_path / "half.mp4",
+        output=render.Output(preset="ultrafast"),
+    )
+    assert made.duration == Fraction(38, 25)
     with pytest.raises(ValueError, match="shorter than a frame"):
         render.render([render.Cut(sources["a"], Span.of("0", "1")), render.Gap(Fraction(1, 100))], tmp_path / "x.mp4")
 

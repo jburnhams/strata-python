@@ -248,10 +248,10 @@ def _render(
     sample = 0
     total_frames = 0
     inp = 0
-    chains: list[_Chain] = []
+    chains: list[_Chain | None] = []  # one per item, in step with the labels: None for a gap
     for k, c in enumerate(cuts):
         if isinstance(c, Gap):
-            frames_out = round(c.length * rate.fps)
+            frames_out = math.floor(c.length * rate.fps + Fraction(1, 2))  # half a frame rounds up, not to even
             if frames_out < 1:
                 raise ValueError(f"a gap of {c.length} s is shorter than a frame")
             end_sample = round((at + Fraction(frames_out) / rate.fps) * output.audio_rate)
@@ -267,6 +267,7 @@ def _render(
             at += Fraction(frames_out) / rate.fps
             sample = end_sample
             total_frames += frames_out
+            chains.append(None)
             continue
         info = infos[c.path]
         own = _rate_of(info)
@@ -482,7 +483,7 @@ def _pictures(
     graph: list[str],
     args: list[str],
     inp: int,
-    chains: Sequence[_Chain],
+    chains: Sequence[_Chain | None],
     rate: mediatime.Rate,
     width: int,
     height: int,
@@ -496,6 +497,8 @@ def _pictures(
     tails: dict[int, tuple[str, int]] = {}
     for k in range(len(chains) - 1):
         a, b = chains[k], chains[k + 1]
+        if a is None or b is None:  # a gap between two cuts is no neighbour to blend with
+            continue
         h = min(_blend_frames(a, "out", rate), _blend_frames(b, "in", rate))
         if not h:
             continue
@@ -529,6 +532,8 @@ def _pictures(
         inp += 1
     fps = f"{rate.fps.numerator}/{rate.fps.denominator}"
     for k, c in enumerate(chains):
+        if c is None:
+            continue
         head, h0 = heads.get(k, ("", 0))
         tail, h1 = tails.get(k, ("", 0))
         source = f"[{c.input}:v:0]{c.filters}"
