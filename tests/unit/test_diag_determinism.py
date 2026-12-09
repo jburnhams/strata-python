@@ -29,9 +29,9 @@ def test_diagnose(tmp_path):
             base = ["ffmpeg", "-v", "error", "-nostdin", *inputs, "-filter_complex", graph]
             pcm, aac = [], []
             for _ in range(6):
-                p = subprocess.run([*base, "-map", "[a]", "-f", "s16le", "-"], capture_output=True)
+                p = subprocess.run([*base, "-map", "[a]", "-f", "s16le", "-", "-map", "[v]", "-f", "null", "-"], capture_output=True)
                 pcm.append(f"{hashlib.md5(p.stdout).hexdigest()[:6]}/{len(p.stdout)}" if p.returncode == 0 else f"err {p.stderr[-200:]!r}")  # noqa: S324
-                q = subprocess.run([*base, "-map", "[a]", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-fflags", "+bitexact", "-flags:a", "+bitexact", "-f", "adts", "-"], capture_output=True)
+                q = subprocess.run([*base, "-map", "[a]", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-fflags", "+bitexact", "-flags:a", "+bitexact", "-f", "adts", "-", "-map", "[v]", "-f", "null", "-"], capture_output=True)
                 aac.append(f"{hashlib.md5(q.stdout).hexdigest()[:6]}/{len(q.stdout)}" if q.returncode == 0 else "err")  # noqa: S324
             report.append(f"graph audio: pcm {len(set(pcm))} distinct {pcm}")
             report.append(f"graph audio: aac {len(set(aac))} distinct {aac}")
