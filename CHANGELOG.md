@@ -4,6 +4,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `render.Output(encoder="auto")` encodes with the platform's hardware H.264 encoder (VideoToolbox on macOS, NVENC on Windows) when this ffmpeg has it and a test encode works, else software; `Output.bitrate` (default `6M`) is what a hardware encoder is asked for (x264 keeps using `crf`). The default `encoder="software"` is unchanged and bit-exact; hardware output is not, and the manifest's output names what was used (`encoder_used`). `strata_python.hwenc` has the probes (`hardware_h264()`, `video_args()`); `STRATA_ENCODER=software` forces software. An output without it has the JSON it had, so an app's render key is unchanged.
+- `render.Gap(length)`: black picture and silence for `length` seconds between cuts, for an edit with nothing placed there (a timeline's gap). `render([Cut(...), Gap(Fraction(2)), Cut(...)], out)`; the first item must be a `Cut` (it gives the size), a gap is rounded to the output's frames (half a frame up), and the manifest's `cuts` lists it as `{"gap": true, "length", "at"}`. An edit without gaps is unchanged, so `RECIPE` stays 2.
+
 ## 0.5.12 (2026-12-09)
 
 ### Changed
