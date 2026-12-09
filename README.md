@@ -226,7 +226,11 @@ from strata_python.speech import ClipStore, add_clip_routes, build
 
 store = ClipStore(os.path.join(SETTINGS.home(), "voice"))  # keep it out of git if it holds recordings
 built = build(
-    store, lines(), app="myapp", voice="bf_emma", params={"language": "en-gb", "seed": 0},
+    store,
+    lines(),
+    app="myapp",
+    voice="bf_emma",
+    params={"language": "en-gb", "seed": 0},
     per_line=lambda line: None if needs_a_person(line) else {},  # None: not made, listed in built.skipped
     now=sm.role_settings("speak"),  # remakes a clip when the role's model or settings change
 )
@@ -445,7 +449,9 @@ migrations = "migrations"        # the app's Alembic revisions, unchanged
 
   lock_row(db, Learner, a.learner_id)  # serialise one learner's writes (FOR UPDATE on Postgres, the write lock on SQLite)
   row, duplicate = insert_once(
-      db, Attempt, a.event_id,
+      db,
+      Attempt,
+      a.event_id,
       make=lambda: judge(db, a),  # runs only for an id not seen yet
       same=lambda old: (old.choice, utc(old.at)) == (a.choice, a.at),  # what the client sent
   )

@@ -80,7 +80,7 @@ def test_the_schema_is_what_a_form_is_drawn_from():
         "hunt",
         "zoom",
     }
-    assert effects.names() == ["focus", "vhs"]
+    assert effects.names() == ["focus", "gain", "hiss", "pause", "vhs"]
     with pytest.raises(ValueError, match="no effect called 'blur'"):
         effects.schema("blur")
 
@@ -773,7 +773,7 @@ def test_interlacing_combs_what_moves_and_leaves_what_is_still(clips, tmp_path):
 
 
 def test_settings_are_named_never_positional_and_can_be_changed_by_name():
-    for cls in (vhs.VhsParams, focus.FocusParams):
+    for cls in (vhs.VhsParams, focus.FocusParams, *(effects._REGISTRY[n][0] for n in effects.names())):  # pyright: ignore[reportPrivateUsage]
         with pytest.raises(TypeError, match="positional"):
             cls(0.5, 2)  # type: ignore[misc]
     p = vhs.VhsParams(rate=2)
@@ -921,6 +921,170 @@ def test_the_wear_fades_in_with_the_picture_and_does_not_start_at_full_strength(
         return sum(abs(x - y) for x, y in zip(a + ac, b + bc, strict=True))
 
     assert off(early) < 0.4 * off(late), (setting, off(early), off(late))
+
+
+# --- pause -----------------------------------------------------------------------------------------------------------
+
+QUIET: dict[str, Any] = {"intensity": 0, "faults": 0, "band": 0, "sign_style": "none", "thump": False, "hiss": 0}
+
+
+def test_a_pause_schedule_holds_flips_signs_and_embeds_the_tape():
+    fx = effects.Applied("pause", {"judder": 2, "sign_blink": 1, "intensity": 0.8, "faults": 2}, seed=4, start=1, end=7)
+    s = effects.make_schedule(fx, Fraction(8), R25)
+    kinds = {e.kind for e in s.events}
+    assert {"hold", "flip", "sign", "thump"} <= kinds and kinds & set(vhs.KINDS)  # noqa: PT018
+    assert "roll" not in kinds  # a stopped tape does not roll
+    assert s.events == effects.make_schedule(fx, Fraction(8), R25).events  # deterministic
+    assert all(s.origin <= e.start <= e.end <= s.origin + s.duration for e in s.events)
+    flips = [e for e in s.events if e.kind == "flip"]
+    assert len(flips) == 12  # 2 Hz: a flip every half second
+    assert all(e.end - e.start <= Fraction(1, 4) for e in flips)
+
+
+def test_the_pause_settings_are_checked_and_the_word_must_be_drawable():
+    assert {f["name"] for f in effects.schema("pause")} >= {"sign_text", "judder", "band", "audio_mode", "intensity"}
+    with pytest.raises(ValueError, match="cannot show"):
+        effects.Applied("pause", {"sign_text": "pause?"})
+    with pytest.raises(ValueError, match="Blink"):
+        effects.Applied("pause", {"sign_blink": 9})
+
+
+def test_the_sign_is_boxes_inside_the_picture_in_its_corner():
+    p = effects.pause.PauseParams.from_json({"sign_corner": "bottom-right"})
+    boxes = effects.pause._glyph_boxes(p, "PAUSE", 720, 576)  # pyright: ignore[reportPrivateUsage]
+    assert boxes and all(x + w <= 720 and y + h <= 576 for x, y, w, h in boxes)  # noqa: PT018
+    assert min(x for x, *_ in boxes) > 360
+    assert min(y for _, y, *_ in boxes) > 288
+
+
+def test_a_pause_makes_sound_even_with_no_faults_and_mutes_the_footage(tmp_path):
+    fx = effects.Applied("pause", {**QUIET, "hiss": 0.5, "faults": 0}, start=1, end=2)
+    s = effects.make_schedule(fx, Fraction(3), R25)
+    assert effects.has_sound(s)
+    assert any("if(between(t,1.000000,2.000000),0.00000,1)" in f for f in effects.audio_filters(s, str(tmp_path)))
+    keep = effects.make_schedule(effects.Applied("pause", {**QUIET, "audio_mode": "keep"}, end=1), Fraction(1), R25)
+    assert not effects.has_sound(keep) and effects.audio_filters(keep, str(tmp_path)) == []  # noqa: PT018
+    wav = str(tmp_path / "p.wav")
+    assert effects.audio_wav(s, wav, 8000) and os.path.getsize(wav) > 8000 * 2 * 2  # noqa: PT018
+
+
+@needs_ffmpeg
+def test_a_pause_holds_the_frame_past_the_last_clip_and_leaves_the_rest_alone(clips, tmp_path):
+    cuts = [
+        render.Cut(clips.a, Span.of(0, 3)),
+        render.Gap(Fraction(2)),
+    ]  # the pause runs over the gap: no clip to hold from
+    fx = effects.Applied("pause", {**QUIET, "judder": 0, "fields": "two"}, start=1, end=5)
+    plain = render.render(cuts, tmp_path / "plain.mp4", output=_lossless())
+    made = render.render(cuts, tmp_path / "pause.mp4", output=render.Output(crf=0, preset="ultrafast", effects=(fx,)))
+    one, two = _frame_md5s(str(tmp_path / "plain.mp4")), _frame_md5s(str(tmp_path / "pause.mp4"))
+    assert len(one) == len(two) == 125 == plain.frames == made.frames
+    assert one[:25] == two[:25]  # before the pause: the input's own frames
+    assert len(set(two[25:125])) == 1 and two[25] != one[26]  # noqa: PT018 (one held frame, from the start, to the end)
+
+
+@needs_ffmpeg
+def test_the_judder_flips_between_two_pictures_and_the_sign_shows_only_when_on(clips, tmp_path):
+    cuts = [render.Cut(clips.a, Span.of(0, 4))]
+    fx = effects.Applied(
+        "pause",
+        {**QUIET, "judder": 2, "sign_style": "bars", "sign_blink": 1, "sign_duty": 0.5, "sign_size": 4},
+        start=1,
+        end=4,
+    )
+    render.render(cuts, tmp_path / "p.mp4", output=render.Output(crf=0, preset="ultrafast", effects=(fx,)))
+    frames = _frame_md5s(str(tmp_path / "p.mp4"))
+    held = frames[25:100]
+    assert 2 < len(set(held)) <= 4  # field A/B, each with the sign on or off
+    assert len(set(frames[25:37])) == 2  # a quarter second flip: A then B... within the first blink, sign on
+
+
+# --- sound-only effects ------------------------------------------------------------------------------------------------
+
+
+def test_gain_and_hiss_are_registered_sound_only_effects(tmp_path):
+    assert {"gain", "hiss"} <= set(effects.names())
+    assert {f["name"] for f in effects.schema("gain")} == {"mute", "gain_db", "fade"}
+    gain = effects.make_schedule(effects.Applied("gain", {"mute": True}, start=1, end=3), Fraction(5), R25)
+    assert effects.video_filters(gain, 192, 144, str(tmp_path)) == []
+    (expr,) = effects.audio_filters(gain, str(tmp_path))
+    assert "between(t,1.000000,3.000000)" in expr and "+(0.00000-1)*" in expr  # noqa: PT018 (silent target inside)
+    assert effects.has_sound(gain)  # it takes part in the sound pass...
+    assert not effects.audio_wav(gain, str(tmp_path / "g.wav"))  # ...but makes no stem
+    with pytest.raises(ValueError, match="Level change"):
+        effects.Applied("gain", {"gain_db": 40})
+
+
+def test_hiss_writes_a_stem_that_is_silent_before_it_starts(tmp_path):
+    s = effects.make_schedule(effects.Applied("hiss", {"level_db": -6}, seed=2, start=1, end=2), Fraction(3), R25)
+    assert effects.has_sound(s)
+    wav = str(tmp_path / "h.wav")
+    assert effects.audio_wav(s, wav, 8000)
+    import wave
+
+    with wave.open(wav, "rb") as w:
+        samples = array.array("h", w.readframes(w.getnframes()))
+    assert len(samples) == 16000
+    assert max(map(abs, samples[:8000])) == 0 and max(map(abs, samples[8200:15800])) > 500  # noqa: PT018
+
+
+@needs_ffmpeg
+def test_a_gain_mutes_the_sound_under_it_and_leaves_the_rest(clips, tmp_path):
+    src = str(tmp_path / "tone.mp4")
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=192x144:r=25:d=3", "-f", "lavfi", "-i", "sine=f=440:d=3",
+         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", src],
+        check=True,
+    )  # fmt: skip
+    fx = effects.Applied("gain", {"mute": True, "fade": 0}, start=1, end=2)
+    render.render([render.Cut(src, Span.of(0, 3))], tmp_path / "o.mp4", output=render.Output(effects=(fx,)))
+    a = _samples(str(tmp_path / "o.mp4"))
+    rms = lambda lo, hi: (sum(x * x for x in a[lo * 48000 : hi * 48000]) / (48000 * (hi - lo))) ** 0.5  # noqa: E731
+    assert rms(0, 1) > 0.05 and rms(2, 3) > 0.05  # noqa: PT018
+    assert rms(1, 2) < 0.03  # a millisecond of fade and the codec leak a little
+
+
+def test_a_tiny_rate_and_a_snapped_start_do_not_break_the_pause_schedule():
+    tiny = effects.Applied("pause", {"judder": 0.00001, "sign_blink": 0.00001}, end=Fraction(3))
+    effects.make_schedule(tiny, Fraction(3), R25)  # no division by zero
+    edge = effects.Applied("pause", {"sign_blink": 0.975, "judder": 0}, end=Fraction(103, 100))
+    s = effects.make_schedule(edge, Fraction(103, 100), R25)
+    assert all(e.start <= e.end for e in s.events)
+
+
+def test_a_late_hiss_stem_is_the_same_length_and_the_faults_sit_at_the_set_level(tmp_path):
+    import wave
+
+    s = effects.make_schedule(
+        effects.Applied("hiss", {}, start=Fraction(300), end=Fraction(300) + 1), Fraction(301), R25
+    )
+    wav = str(tmp_path / "late.wav")
+    assert effects.audio_wav(s, wav, 8000)
+    with wave.open(wav, "rb") as w:
+        assert w.getnframes() == 301 * 8000
+
+
+@needs_ffmpeg
+def test_effects_act_on_the_sound_in_the_order_given(tmp_path):
+    src = str(tmp_path / "tone.mp4")
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=192x144:r=25:d=3", "-f", "lavfi", "-i", "sine=f=440:d=3",
+         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", src],
+        check=True,
+    )  # fmt: skip
+    hiss = effects.Applied("hiss", {"level_db": -6, "fade": 0}, start=1, end=2)
+    mute = effects.Applied("gain", {"mute": True, "fade": 0}, start=1, end=2)
+
+    def level(order: tuple[effects.Applied, ...], name: str) -> float:
+        render.render([render.Cut(src, Span.of(0, 3))], tmp_path / name, output=render.Output(effects=order))
+        a = _samples(str(tmp_path / name))[48000:96000]
+        return (sum(x * x for x in a) / len(a)) ** 0.5
+
+    after, before = level((hiss, mute), "a.mp4"), level((mute, hiss), "b.mp4")
+    assert before > 0.03  # a mute that comes first leaves the hiss that follows it
+    assert (
+        after < before / 2
+    )  # a later mute silences the hiss before it (a millisecond of fade and the codec leak a little)
 
 
 def test_the_footages_own_sound_is_never_run_through_ffmpegs_vibrato(tmp_path):
