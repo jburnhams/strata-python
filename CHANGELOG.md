@@ -4,6 +4,15 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `effects` `vhs`: heaviness over time. `intensity_start` and `intensity_end` (0 to 1; -1, the default, is the same as `intensity`, which is the middle), `mid_at` and `curve` (`smooth`, `linear`, `ease_in`, `ease_out`). Faults, wear, echoes and sound follow `curves["intensity"]`; below 0.2 everything fades out, so a start or end of 0 is the clean picture. New `curves["presence"]`.
+- `effects` `vhs`: how tape looks on a screen: `detail` (horizontal resolution), `lines` (fewer lines, doubled up), `chroma_smear`, `scanlines`, `scanline_spacing`, `interlace` with `field_order`, and `field_jitter`. With `rate` 0 and the other wear set to 0 these are a clean VHS look on their own.
+
+### Changed
+
+- A `vhs` effect with default (or older stored) settings now has the picture settings on (`detail` 0.6, `chroma_smear` 3, `scanlines` 0.22, `interlace` 0.6, `field_jitter` 1); set them to 1, 0, 0, 0, 0 for the 0.5.13 look. `render.RECIPE` is 4.
+
 ## 0.5.13 (2026-12-09)
 
 ### Added

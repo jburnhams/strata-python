@@ -47,7 +47,8 @@ from strata_python import grade as colour  # not `grade`: `Cut.grade` is a field
 from strata_python.effects import Applied, blend
 
 #: The version of the recipe: raise it when the output changes for the same arguments.
-RECIPE = 3  # 3: focus pulls are deeper and blend across the cut; vhs dropouts, tears and tracking noise redrawn.
+RECIPE = 4  # 4: vhs has interlacing, scan lines and lower resolution, and heaviness over time.
+# 3: focus pulls are deeper and blend across the cut; vhs dropouts, tears and tracking noise redrawn.
 # 2: SD sources converted to Rec.709 and the output tagged; optional per-cut grade and output look
 
 # x264's output depends on its thread count, so it is fixed: the same file on a 4-core laptop and a 32-core server.

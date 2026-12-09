@@ -37,7 +37,8 @@ from strata_python.effects.params import Params, param
 from strata_python.effects.schedule import Event, Schedule
 
 NAME = "vhs"
-VERSION = 2  # 2: intensity, overlapping faults, ghost/colour/luma/jitter/stutter/crease, transitions
+VERSION = 3  # 3: heaviness over time, interlacing, scan lines and lower resolution
+# 2: intensity, overlapping faults, ghost/colour/luma/jitter/stutter/crease, transitions
 KINDS = ("roll", "tear", "static", "dropout", "ghost", "colour", "luma", "jitter", "stutter", "crease")
 
 
@@ -60,9 +61,32 @@ class VhsParams(Params):
         min=0,
         max=1,
         step=0.05,
-        help="One control for how often faults happen, how many at once and how hard: 0 barely, 1 a destroyed tape",
+        help="One control for how often faults happen, how many at once and how hard: 0 barely, 1 a destroyed tape. "
+        "With a start or end set, this is the middle",
         group="When",
     )
+    intensity_start: float = param(
+        -1.0,
+        "Start heaviness",
+        min=-1,
+        max=1,
+        step=0.05,
+        help="Heaviness at the start of the span, easing to the middle; -1 for the same as Intensity; 0 for clean",
+        group="Over time",
+    )
+    intensity_end: float = param(
+        -1.0,
+        "End heaviness",
+        min=-1,
+        max=1,
+        step=0.05,
+        help="Heaviness at the end, eased to from the middle; -1 for the same as Intensity; 0 for clean",
+        group="Over time",
+    )
+    mid_at: float = param(
+        0.5, "Middle at", min=0, max=1, step=0.05, help="Where in the span the middle is", group="Over time"
+    )
+    curve: str = param("smooth", "Easing", choices=("smooth", "linear", "ease_in", "ease_out"), group="Over time")
     rate: float = param(
         0.8,
         "Faults a second",
@@ -222,6 +246,48 @@ class VhsParams(Params):
         help="A band of torn, speckled lines along the bottom",
         group="Tape",
     )
+    # --- how a tape looks on a screen (every frame of the span)
+    detail: float = param(
+        0.6,
+        "Horizontal detail",
+        min=0.1,
+        max=1,
+        step=0.05,
+        help="Share of the picture's width resolved (VHS is near 0.45 of a digital SD frame); 1 for all of it",
+        group="Picture",
+    )
+    lines: int = param(
+        0,
+        "Vertical lines",
+        min=0,
+        max=2160,
+        step=8,
+        unit="lines",
+        help="Draw only this many lines and double them up (288 or 240 for one field); 0 for all",
+        group="Picture",
+    )
+    chroma_smear: float = param(
+        3.0, "Colour smear", min=0, max=20, step=0.5, unit="px", help="Colour is far softer than light", group="Picture"
+    )
+    scanlines: float = param(
+        0.22, "Scan lines", min=0, max=1, step=0.02, help="How dark the gaps between lines are", group="Picture"
+    )
+    scanline_spacing: int = param(
+        0, "Scan line spacing", min=0, max=16, unit="lines", help="0 chooses from the picture's height", group="Picture"
+    )
+    interlace: float = param(
+        0.6,
+        "Interlacing",
+        min=0,
+        max=1,
+        step=0.05,
+        help="Alternate lines lag a frame, combing on movement",
+        group="Picture",
+    )
+    field_order: str = param("tff", "Field order", choices=("tff", "bff"), group="Picture")
+    field_jitter: float = param(
+        1.0, "Field jitter", min=0, max=12, step=0.5, unit="px", help="The two fields shake apart", group="Picture"
+    )
     # --- sound
     audio: bool = param(True, "Make the sound", help="Glitch sounds aligned to the events", group="Sound")
     audio_gain_db: float = param(-12.0, "Sound level", min=-60, max=6, step=1, unit="dB", group="Sound")
@@ -250,19 +316,47 @@ _LEAVES = {
 }  # fmt: skip
 
 
+def _varies(p: VhsParams) -> bool:
+    return p.intensity_start >= 0 or p.intensity_end >= 0
+
+
+def _base(p: VhsParams, t: float, duration: float, frame: float) -> float:
+    """The heaviness asked for at `t`: `intensity`, or from the start's to it and on to the end's, eased."""
+    if not _varies(p):
+        return p.intensity
+    last = max(duration - frame, frame)
+    middle = p.mid_at * last
+    if t <= middle:
+        a, b = p.intensity_start, p.intensity
+        x = t / middle if middle > 0 else 1.0
+    else:
+        a, b = p.intensity, p.intensity_end
+        x = (t - middle) / (last - middle) if last > middle else 1.0
+    a, b = (p.intensity if v < 0 else v for v in (a, b))
+    x = min(1.0, max(0.0, x))
+    x = {"smooth": _smooth(x), "linear": x, "ease_in": x * x, "ease_out": 1 - (1 - x) ** 2}[p.curve]
+    return a + (b - a) * x
+
+
+def _presence(p: VhsParams, heaviness: float) -> float:
+    """How much of everything is there: easing to or from nothing, the faults and the wear fade out together."""
+    return min(1.0, heaviness / 0.2) if _varies(p) else 1.0
+
+
 def _severity(p: VhsParams, t: float, duration: float, frame: float) -> tuple[float, float]:
     """At `t`: how far gone the tape is (`intensity`, climbing to 1 beside a transition's cut) and how much of the
     picture is buried (1: nothing to be made out)."""
+    base = _base(p, t, duration, frame)
     if p.transition == "none":
-        return p.intensity, 0.0
+        return base, 0.0
     if p.transition == "out":
         x = _smooth(1 - (duration - frame - t - p.peak) / p.ramp)
         # buried from about two thirds of the way up the climb, wholly at the top
-        return p.intensity + (1 - p.intensity) * x, _smooth((x - 0.45) / 0.55)
+        return base + (1 - base) * x, _smooth((x - 0.45) / 0.55)
     y = min(1.0, max(0.0, (t - p.peak) / p.ease))
     left = {"smooth": 1 - _smooth(y), "linear": 1 - y, "slow": 1 - y * y}[p.ease_curve]
     # the noise thins all the way through the recovery, so the picture comes up under it rather than appearing
-    return p.intensity + (1 - p.intensity) * left, left
+    return base + (1 - base) * left, left
 
 
 def schedule(params: VhsParams, seed: int, duration: Fraction, rate: mediatime.Rate) -> Schedule:
@@ -277,6 +371,7 @@ def schedule(params: VhsParams, seed: int, duration: Fraction, rate: mediatime.R
     severity = [_severity(p, float(rate.time_of(k)), d, frame) for k in range(n)]
     env = [e for e, _ in severity]
     cover = [c for _, c in severity]
+    presence = [max(_presence(p, _base(p, float(rate.time_of(k)), d, frame)), cover[k]) for k in range(n)]
     weights = [getattr(p, f"{k}_weight") for k in KINDS]
     events: list[Event] = []
     busy: dict[str, Fraction] = {}
@@ -300,16 +395,38 @@ def schedule(params: VhsParams, seed: int, duration: Fraction, rate: mediatime.R
         events.append(_event(p, kind, start, end, strength, rng, seed * 7919 + len(events)))
 
     end_limit = duration - mediatime.rational(p.margin)
-    speed = p.rate * (0.25 + 3 * p.intensity**1.5)
-    t = mediatime.rational(p.margin) + _gap(rng, speed)
+
+    def at_frame(t: Fraction) -> int:
+        return min(n - 1, rate.frame_at(t))
+
+    def speed_at(t: Fraction) -> float:
+        heaviness = env[at_frame(t)] if _varies(p) else p.intensity
+        return p.rate * (0.25 + 3 * heaviness**1.5)
+
+    def gap(t: Fraction) -> Fraction:
+        """How long to the next burst. Where the heaviness changes, the wait is spent at each moment's own rate: one
+        drawn at the quiet start would otherwise leap the heavy middle."""
+        if not _varies(p) or p.rate <= 0:
+            return _gap(rng, speed_at(t))
+        owed = 0.5 + rng.random()
+        at = t
+        while owed > 0 and at < duration:
+            owed -= speed_at(at) * float(rate.frame_s)
+            at += rate.frame_s
+        return at - t
+
+    t = mediatime.rational(p.margin)
+    t += gap(t)
     while sum(weights) > 0 and p.rate > 0 and t < end_limit:
-        e = env[min(n - 1, rate.frame_at(t))]
+        e = env[at_frame(t)]
         together = 1 + int(rng.random() * (0.5 + 3.5 * e))
+        if _varies(p) and rng.random() >= presence[at_frame(t)]:
+            together = 0  # fewer bursts where there is little, and none where there is nothing
         for i, kind in enumerate(_pick(rng, weights, together)):
             offset = mediatime.rational(round(rng.random() * 0.15, 4)) if i else Fraction(0)
             lo, hi = _length(p, kind)
             add(kind, min(t + offset, end_limit), lo + rng.random() * (hi - lo), e, (low, high))
-        t += rate.frame_s if rng.random() < p.cluster else max(rate.frame_s, _gap(rng, speed))
+        t += rate.frame_s if rng.random() < p.cluster else max(rate.frame_s, gap(t))
     if worst:
         at = high if p.transition == "out" else Fraction(0)
         for kind, weight in zip(KINDS, weights, strict=True):
@@ -329,7 +446,11 @@ def schedule(params: VhsParams, seed: int, duration: Fraction, rate: mediatime.R
     events.sort(key=lambda e: (e.start, e.end, e.kind))
     return Schedule(
         NAME, VERSION, seed, rate, duration, p.to_json(), tuple(events),
-        {"intensity": [round(e, 4) for e in env], "cover": [round(c, 4) for c in cover]},
+        {
+            "intensity": [round(e, 4) for e in env],
+            "cover": [round(c, 4) for c in cover],
+            "presence": [round(x, 4) for x in presence],
+        },
     )  # fmt: skip
 
 
@@ -430,6 +551,10 @@ class _Frame:
     colour_noise: bool = False
 
 
+def _at(curve: list[float], k: int) -> float:
+    return curve[min(max(0, k), len(curve) - 1)]
+
+
 def _remaining(attrs: dict[str, Any], u: float) -> float:
     """How much of a fault is left `u` of the way through it: all of it, unless it is one of a recovery's, leaving."""
     return (1 - u) ** 0.7 if attrs.get("leaving") else 1.0
@@ -447,7 +572,8 @@ def _frame(s: Schedule, p: VhsParams, k: int, width: int, height: int, wear: boo
         a = e.attrs
         u = float((now - e.start) / (e.end - e.start))
         mine = random.Random(a["seed"] * 1009 + k)  # noqa: S311
-        g = _remaining(a, u)
+        here = _at(s.curves["presence"], k)
+        g = _remaining(a, u) * here
         level = shake = 0.0  # drawn on even lines and held for the odd one below
         if e.kind == "tear":
             h = max(2, round(a["height"]))
@@ -495,7 +621,7 @@ def _frame(s: Schedule, p: VhsParams, k: int, width: int, height: int, wear: boo
                 for _ in range(3):
                     x = mine.random()
                     f.marks.append((y, x, x + mine.uniform(0.01, 0.2), mine.choice((16, 200, 235)), g * middle))
-        elif e.kind == "roll":
+        elif e.kind == "roll" and here >= 0.5:
             # steady, then a bounce as the picture locks again
             lock = min(1.0, u / 0.85)
             bounce = 0.0 if u < 0.85 else 0.05 * math.sin((u - 0.85) / 0.15 * math.pi)
@@ -536,11 +662,17 @@ def _frame(s: Schedule, p: VhsParams, k: int, width: int, height: int, wear: boo
             f.cover[y] = max(f.cover[y], min(1.0, level))
             f.shift[y] += shake
     if wear:
-        hs = round(p.headswitch)
+        here = _at(s.curves["presence"], k)
+        # the two fields shake apart, one way on one frame and the other on the next
+        if p.field_jitter > 0 and here > 0:
+            apart = here * p.field_jitter * (1 if k % 2 else -1) * rng.uniform(0.4, 1.0)
+            for y in range(1, height, 2):
+                f.shift[y] += apart
+        hs = round(p.headswitch * here)
         for y in range(max(0, height - hs), height):
             depth = (y - (height - hs)) / max(1, hs)
-            f.shift[y] += p.headswitch_shift * (depth + rng.uniform(-0.25, 0.25))
-        band = round(p.tracking)
+            f.shift[y] += here * p.headswitch_shift * (depth + rng.uniform(-0.25, 0.25))
+        band = round(p.tracking * here)
         for y in range(max(0, height - band), height):
             depth = (y - (height - band) + 1) / band
             f.shift[y] += rng.gauss(0, 7) * depth**2
@@ -674,14 +806,26 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
     cover = s.curves["cover"]
     buried = [(s.origin + s.rate.time_of(k), s.origin + s.rate.time_of(k + 1)) for k, c in enumerate(cover) if c > 0]
     hs = p.headswitch > 0 and p.headswitch_shift > 0
-    wear = hs or p.tracking > 0
-    moved = spans["tear"] + spans["jitter"] + spans["crease"] + buried + (whole if wear else [])
+    wear = hs or p.tracking > 0 or p.field_jitter > 0
+    # the frames the wear is on: all of them, except where it is easing from or to nothing
+    presence = s.curves["presence"]
+    seen = (
+        [
+            (s.origin + s.rate.time_of(k), min(s.origin + s.duration, s.origin + s.rate.time_of(k + 1)))
+            for k, x in enumerate(presence)
+            if x > 0.02
+        ]
+        if _varies(p)
+        else whole
+    )
+    moved = spans["tear"] + spans["jitter"] + spans["crease"] + buried + (seen if wear else [])
     painted = (
         spans["tear"] + spans["static"] + spans["dropout"] + spans["crease"] + spans["roll"] + buried
-        + (whole if p.tracking > 0 else [])
+        + (seen if p.tracking > 0 else [])
     )  # fmt: skip
     coloured = spans["colour"] + spans["luma"]
-    if not (moved or painted or coloured or any(spans.values()) or p.chroma_shift or p.softness or p.noise):
+    screen = p.detail < 1 or p.lines or p.chroma_smear or p.scanlines or p.interlace
+    if not (moved or painted or coloured or any(spans.values()) or p.chroma_shift or p.softness or p.noise or screen):
         return []
 
     tag = _tag(s, workdir, ".colour.cmd")
@@ -699,6 +843,9 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
     clear = bytes(lw * lh * 3 // 2)
     colours: list[str] = []
     rolls: list[str] = []
+    # strengths that follow the heaviness frame by frame
+    eased: dict[str, list[str]] = {"soft": [], "res": [], "scan": []}
+    last_eased: dict[str, str] = {}
     last_colour = last_roll = ""
     if first:  # one neutral frame, which ffmpeg repeats up to where the effect starts
         if shift_map:
@@ -723,6 +870,16 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
         if colour != last_colour:
             colours.append(f"{at} {colour};")
             last_colour = colour
+        here, heavy = _at(s.curves["presence"], k), _at(s.curves["intensity"], k)
+        for name, command in (
+            # softer the heavier it is; at the middle setting, as asked
+            ("soft", f"gblur@s{tag} sigma {max(0.01, p.softness * here * (0.5 + heavy)):.3f}"),
+            ("res", f"blend@l{tag} all_opacity {1 - here:.3f}"),
+            ("scan", f"blend@n{tag} all_opacity {1 - here:.3f}"),
+        ):
+            if command != last_eased.get(name):
+                eased[name].append(f"{at} {command};")
+                last_eased[name] = command
         roll = f"crop@r{tag} y {f.roll}"
         if roll != last_roll:
             rolls.append(f"{at} {roll};")
@@ -738,7 +895,7 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
     still = _Y4m(f"{base}.still.y4m", 2, height, s.rate)  # no vertical displacement, ever
     still.write(blank_map)
     still.close()
-    for name, lines in (("colour", colours), ("roll", rolls)):
+    for name, lines in (("colour", colours), ("roll", rolls), *eased.items()):
         with open(f"{base}.{name}.cmd", "w") as handle:
             handle.write("\n".join(lines) + "\n")
 
@@ -786,14 +943,15 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
             echo = f"crop=w=iw-{off}:h=ih:x=0:y=0,pad=w=iw+{off}:h=ih:x={off}:y=0,fillborders=left={off}:mode=smear"
         one, two, late = label(f"g{i}a"), label(f"g{i}b"), label(f"g{i}c")
         # one echo for the whole fault; a leaving one weakens in steps, each a blend of its own for its stretch
-        steps = 4 if e.attrs.get("leaving") else 1
+        steps = 4 if e.attrs.get("leaving") or _varies(p) else 1
         frames_in = s.rate.frame_at(e.end - e.start)
         for j in range(steps):
             lo = e.start + s.rate.time_of(frames_in * j // steps)
             hi = e.start + s.rate.time_of(frames_in * (j + 1) // steps)
             if hi <= lo:
                 continue
-            keep = 1 / (1 + 0.8 * e.attrs["level"] * _remaining(e.attrs, j / steps))
+            there = _at(s.curves["presence"], s.rate.frame_at(lo - s.origin))
+            keep = 1 / (1 + 0.8 * e.attrs["level"] * _remaining(e.attrs, j / steps) * there)
             one, two, late = label(f"g{i}.{j}a"), label(f"g{i}.{j}b"), label(f"g{i}.{j}c")
             chain.append(
                 f"split{one}{two};{two}{echo}{late};{one}{late}blend=c0_mode=normal:c0_opacity={keep:.4f}"
@@ -814,14 +972,53 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
             ],
             f"maskedmerge=enable='{_union(painted)}'",
         )
-    span_gate = _union(whole)
+    gate = _union(seen)
     if p.chroma_shift > 0:
         sh = round(p.chroma_shift / 2)
-        chain.append(f"chromashift=cbh={sh}:crh={sh}:enable='{span_gate}'")
+        chain.append(f"chromashift=cbh={sh}:crh={sh}:enable='{gate}'")
     if p.softness > 0:
-        chain.append(f"gblur=sigma={p.softness}:sigmaV=0.01:enable='{span_gate}'")
+        chain.append(commanded("soft"))
+        chain.append(f"gblur@s{tag}=sigma={p.softness}:sigmaV=0.01:enable='{gate}'")
+    if p.chroma_smear > 0:
+        chain.append(f"gblur=sigma={p.chroma_smear}:sigmaV=0.01:planes=6:enable='{gate}'")
+    if p.detail < 1 or 0 < p.lines < height:
+        # fewer samples across (and, asked, fewer lines, each drawn twice or more), blended in by how much is there
+        across = max(2, round(width * p.detail / 2) * 2)
+        down = max(2, p.lines // 2 * 2) if 0 < p.lines < height else height
+        small = f"scale=w={across}:h={down}:flags=area,scale=w={width}:h={down}:flags=bicubic"
+        if down != height:
+            small += f",scale=w={width}:h={height}:flags=neighbor"
+        one, two, low = label("l1"), label("l2"), label("l3")
+        chain.append(
+            f"{commanded('res')},{_TAGS},split{one}{two};{two}{small},{_TAGS}{low};{one}{low}"
+            f"blend@l{tag}=all_mode=normal:all_opacity=0:enable='{gate}'"
+        )
+    if p.interlace > 0:
+        # one field is a frame behind: movement combs, stillness does not
+        older = 0 if p.field_order == "tff" else 1
+        mix = f"if(eq(mod(Y,2),{older}),A+{p.interlace:.3f}*(B-A),A)"
+        one, two, late = label("i1"), label("i2"), label("i3")
+        chain.append(
+            f"split{one}{two};{two}tpad=start=1:start_mode=clone{late};{one}{late}"
+            f"blend=all_expr='{mix}':shortest=1:enable='{_union([(a, b) for a, b in seen])}'"
+        )
+    if p.scanlines > 0:
+        # luma only (a dark line drawn on all three planes would drain the colour), with the light the gaps take given
+        # back to the lines, so the picture does not dim
+        spacing = p.scanline_spacing or 2 * max(1, round(height / 576))
+        spacing = max(2, spacing)
+        thick = spacing // 2
+        gain = 1 / (1 - p.scanlines * thick / spacing * 0.8)
+        lit = f"16+max(0,A-16)*{gain:.4f}"
+        mix = f"min(235,if(lt(mod(Y,{spacing}),{thick}),16+max(0,A-16)*{(1 - p.scanlines) * gain:.4f},{lit}))"
+        one, two, lined = label("n1"), label("n2"), label("n3")
+        chain.append(
+            f"{commanded('scan')},split{one}{two};{two}split{label('n4')}{label('n5')};{label('n4')}{label('n5')}"
+            f"blend=c0_expr='{mix}':c1_expr='A':c2_expr='A'{lined};{one}{lined}"
+            f"blend@n{tag}=all_mode=normal:all_opacity=0:enable='{gate}'"
+        )
     if p.noise > 0:
-        chain.append(f"noise=c0s={round(p.noise)}:c0f=t+u:c0_seed={s.seed % 2**31}:enable='{span_gate}'")
+        chain.append(f"noise=c0s={round(p.noise)}:c0f=t+u:c0_seed={s.seed % 2**31}:enable='{gate}'")
     return chain
 
 
@@ -877,7 +1074,8 @@ def audio_wav(s: Schedule, path: str, sample_rate: int = 48000, level_db: float 
                 v = 0.3 * strength * loop[k % len(loop)]
             else:  # colour and level faults: a mains hum that swells
                 v = 0.14 * strength * math.sin(2 * math.pi * 50 * tt) * (0.6 + 0.4 * math.sin(tt * 17)) * attack
-            mixed[i0 + k] += v * _remaining(e.attrs, k / (i1 - i0))
+            frame = int((i0 + k) / sample_rate * float(s.rate.fps)) - int(s.origin * s.rate.fps)
+            mixed[i0 + k] += v * _remaining(e.attrs, k / (i1 - i0)) * _at(s.curves["presence"], frame)
     first = round(s.origin * sample_rate)
     per_frame = sample_rate / float(s.rate.fps)
     rng = random.Random(s.seed * 32452843)  # noqa: S311

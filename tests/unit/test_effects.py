@@ -31,7 +31,10 @@ needs_ffmpeg = pytest.mark.skipif(
     reason="ffmpeg is not installed (CI sets STRATA_TEST_FFMPEG=1 so it fails there instead)",
 )
 R25 = mediatime.Rate.parse(25)
-NO_WEAR: dict[str, Any] = {"chroma_shift": 0, "softness": 0, "noise": 0, "headswitch": 0, "tracking": 0}
+NO_WEAR: dict[str, Any] = {
+    "chroma_shift": 0, "softness": 0, "noise": 0, "headswitch": 0, "tracking": 0, "detail": 1, "lines": 0,
+    "chroma_smear": 0, "scanlines": 0, "interlace": 0, "field_jitter": 0,
+}  # fmt: skip
 
 
 def only(*kinds: str) -> dict[str, float]:
@@ -320,7 +323,7 @@ def test_a_plain_cut_is_at_peak_blur_and_a_buried_transition_has_sound_with_no_f
 @needs_ffmpeg
 @pytest.mark.parametrize("origin", [Fraction(0), Fraction(1), Fraction(51, 50)])
 def test_an_effect_that_starts_inside_a_cut_starts_where_it_says(clips, tmp_path, origin):
-    params = {"rate": 0, "tracking": 40, "chroma_shift": 0, "softness": 0, "noise": 0, "headswitch": 0}
+    params = {**NO_WEAR, "rate": 0, "tracking": 40}
     fx = (effects.Applied("vhs", params, start=origin),)
     render.render([render.Cut(clips.a, Span.of(0, 2), effects=fx)], tmp_path / "f.mp4", output=_lossless())
     render.render([render.Cut(clips.a, Span.of(0, 2))], tmp_path / "p.mp4", output=_lossless())
@@ -654,3 +657,111 @@ def test_a_work_folder_with_an_apostrophe_in_its_path_still_renders(clips, tmp_p
     fx = (effects.Applied("focus", {"side": "out"}),)
     made = render.render([render.Cut(clips.a, Span.of(0, 2), effects=fx)], tmp_path / "o.mp4", output=_lossless())
     assert made.frames == 50 and made.cuts[0]["effects"][0]["effect"] == "focus"  # noqa: PT018
+
+
+def test_heaviness_goes_from_the_start_to_the_middle_to_the_end():
+    p = vhs.VhsParams(intensity_start=0, intensity=0.8, intensity_end=0.2, mid_at=0.25, curve="linear")
+    s = vhs.schedule(p, 1, Fraction(8), R25)
+    heavy = s.curves["intensity"]
+    assert (heavy[0], heavy[-1], max(heavy)) == (0.0, 0.2, pytest.approx(0.8, abs=0.02))
+    peak = heavy.index(max(heavy))
+    assert 48 <= peak <= 52 and heavy[: peak + 1] == sorted(heavy[: peak + 1])  # noqa: PT018
+    assert heavy[peak:] == sorted(heavy[peak:], reverse=True)
+    presence = s.curves["presence"]
+    assert presence[0] == 0.0 and presence[peak] == 1.0 and presence[-1] == 1.0  # noqa: PT018
+    for curve in ("smooth", "ease_in", "ease_out"):
+        other = vhs.schedule(
+            vhs.VhsParams(intensity_start=0, intensity=0.8, mid_at=1, curve=curve), 1, Fraction(8), R25
+        ).curves["intensity"]
+        assert other[0] == 0.0 and other[-1] == 0.8 and other == sorted(other)  # noqa: PT018
+    flat = vhs.schedule(vhs.VhsParams(intensity=0.6), 1, Fraction(8), R25)
+    assert set(flat.curves["intensity"]) == {0.6} and set(flat.curves["presence"]) == {1.0}  # noqa: PT018
+
+
+def test_a_short_ease_in_and_out_has_its_faults_in_the_heavy_middle():
+    for seed in range(12):
+        p = vhs.VhsParams(intensity_start=0, intensity=0.9, intensity_end=0)
+        s = vhs.schedule(p, seed, Fraction(6), R25)
+        assert any(Fraction(3, 2) <= e.start <= Fraction(9, 2) for e in s.events), seed
+
+
+def test_faults_are_thick_where_it_is_heavy_and_absent_where_it_is_clean():
+    p = vhs.VhsParams(intensity_start=0, intensity=0.1, intensity_end=1, mid_at=0.4, curve="linear", margin=0)
+    s = vhs.schedule(p, 3, Fraction(20), R25)
+    early = [e for e in s.events if e.start < 4]
+    late = [e for e in s.events if e.start >= 16]
+    assert len(late) > 3 * len(early)
+    jitters = [e.attrs["amount"] for e in s.events if e.kind == "jitter"]
+    assert jitters[-1] > 2 * jitters[0]
+
+
+@needs_ffmpeg
+def test_a_vhs_that_eases_in_starts_clean_with_all_its_wear_and_ends_worn(clips, tmp_path):
+    fx = effects.Applied("vhs", {"intensity_start": 0, "intensity": 0, "intensity_end": 1, "audio": False}, seed=2)
+    render.render([render.Cut(clips.b, Span.of(0, 5), effects=(fx,))], tmp_path / "f.mp4", output=_lossless())
+    render.render([render.Cut(clips.b, Span.of(0, 5))], tmp_path / "p.mp4", output=_lossless())
+    one, two = _frame_md5s(str(tmp_path / "p.mp4")), _frame_md5s(str(tmp_path / "f.mp4"))
+    assert len(one) == len(two) == 125
+    assert one[:60] == two[:60] and all(a != b for a, b in zip(one[90:], two[90:], strict=True))  # noqa: PT018
+
+
+def _only_picture(**settings: Any) -> effects.Applied:
+    return effects.Applied("vhs", {**NO_WEAR, "rate": 0, "audio": False, **settings})
+
+
+def _luma(path: str, frame: int) -> bytes:
+    """The luma plane as stored: `gray` would rescale the range, and swscale may mix neighbouring lines doing it."""
+    return subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", path, "-vf", f"select=eq(n\\,{frame})", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"],
+        capture_output=True, check=True,
+    ).stdout[: 192 * 144]  # fmt: skip
+
+
+def _grey_frame(tmp_path, clip: str, name: str, fx: "effects.Applied | None", n: int = 30) -> bytes:
+    cut = render.Cut(clip, Span.of(0, 2), effects=() if fx is None else (fx,))
+    render.render([cut], tmp_path / f"{name}.mp4", output=_lossless())
+    return _luma(str(tmp_path / f"{name}.mp4"), n)
+
+
+@needs_ffmpeg
+def test_scan_lines_darken_every_other_line(clips, tmp_path):
+    plain = _grey_frame(tmp_path, clips.a, "p", None)
+    lined = _grey_frame(tmp_path, clips.a, "f", _only_picture(scanlines=0.6))
+    row = lambda raw, y: sum(raw[y * 192 : (y + 1) * 192])  # noqa: E731
+    assert all(row(lined, y) < 0.7 * row(lined, y + 1) for y in (40, 42, 44))  # dark gaps between lit lines
+    whole = sum(lined) / sum(plain)
+    assert 0.8 < whole < 1.05, whole  # the lit lines make up most of what the gaps take
+    colour = [
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-i", str(tmp_path / f"{n}.mp4"), "-frames:v", "1", "-f", "rawvideo",
+             "-pix_fmt", "yuv420p", "-"], capture_output=True, check=True,
+        ).stdout[192 * 144 :]
+        for n in ("p", "f")
+    ]  # fmt: skip
+    assert colour[0] == colour[1]  # the colour is not drained
+
+
+@needs_ffmpeg
+def test_less_detail_and_fewer_lines_soften_across_and_double_down(clips, tmp_path):
+    plain = _grey_frame(tmp_path, clips.a, "p", None)
+    soft = _grey_frame(tmp_path, clips.a, "a", _only_picture(detail=0.25))
+
+    # hard steps across (squared, so that an edge spread over several pixels counts for less than a sharp one)
+    def hard(raw: bytes) -> int:
+        return sum((x - y) ** 2 for x, y in itertools.pairwise(raw))
+
+    assert hard(soft) < 0.6 * hard(plain)
+    few = _grey_frame(tmp_path, clips.a, "b", _only_picture(lines=72))
+    pairs = [few[y * 192 : (y + 1) * 192] == few[(y + 1) * 192 : (y + 2) * 192] for y in range(0, 144, 2)]
+    assert all(pairs)
+
+
+@needs_ffmpeg
+def test_interlacing_combs_what_moves_and_leaves_what_is_still(clips, tmp_path):
+    for order, older in (("tff", 0), ("bff", 1)):
+        plain = _grey_frame(tmp_path, clips.a, "p", None)
+        combed = _grey_frame(tmp_path, clips.a, order, _only_picture(interlace=1, field_order=order))
+        before = _luma(str(tmp_path / "p.mp4"), 29)
+        for y in range(20, 124):
+            line = slice(y * 192, (y + 1) * 192)
+            assert combed[line] == (before[line] if y % 2 == older else plain[line]), (order, y)
