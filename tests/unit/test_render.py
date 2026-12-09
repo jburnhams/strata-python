@@ -6,6 +6,7 @@ CI installs ffmpeg and sets STRATA_TEST_FFMPEG=1, so a missing tool fails there;
 import json
 import os
 import shutil
+import struct
 import subprocess
 from fractions import Fraction
 
@@ -62,13 +63,16 @@ def _frame_numbers(path: str) -> list[int]:
     return [round((float(line.split("=")[1]) - 16) / 2) for line in out.splitlines() if "YAVG" in line]
 
 
-def _samples(path: str) -> int:
-    out = subprocess.run(
+def _pcm(path: str) -> bytes:
+    return subprocess.run(
         ["ffmpeg", "-v", "error", "-i", path, "-map", "0:a:0", "-f", "s16le", "-ac", "1", "-"],
         check=True,
         capture_output=True,
     ).stdout
-    return len(out) // 2
+
+
+def _samples(path: str) -> int:
+    return len(_pcm(path)) // 2
 
 
 def test_each_cut_keeps_exactly_its_frames_in_order(sources, tmp_path):
@@ -145,6 +149,15 @@ def test_a_gap_is_black_and_silent_for_its_length_between_two_cuts(sources, tmp_
     # The picture's brightness is 16 + 2 x the frame's own number: frames 10..14 are the black gap (16 is black in TV range).
     assert _frame_numbers(str(tmp_path / "reel.mp4")) == [*range(10), *([0] * 5), *range(25, 35)]
     assert abs(_samples(str(tmp_path / "reel.mp4")) - 48000) <= 1024
+    # The gap is 0.4 s to 0.6 s; its middle is silent (the edges are left out for the AAC encoder's ringing).
+    pcm = _pcm(str(tmp_path / "reel.mp4"))
+    middle = struct.unpack(
+        f"<{(int(0.55 * 48000) - int(0.45 * 48000))}h", pcm[2 * int(0.45 * 48000) : 2 * int(0.55 * 48000)]
+    )
+    assert max(abs(v) for v in middle) < 200
+    # ...and the cut either side of it is not: the check could not tell a tone from silence otherwise.
+    before = struct.unpack("<4800h", pcm[2 * 4800 : 2 * 9600])
+    assert max(abs(v) for v in before) > 1000
 
 
 def test_a_focus_pull_either_side_of_a_gap_is_two_pulls_not_one_blend(sources, tmp_path):
