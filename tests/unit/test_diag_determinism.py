@@ -1,48 +1,58 @@
-"""TEMPORARY diagnostic 3: the render's own audio graph, as PCM and as AAC, repeated (always fails to show the report)."""
+"""TEMPORARY diagnostic 4: is the generated wav the same every time, and the audio chain's inputs (always fails)."""
 
+import glob
 import hashlib
 import os
 import subprocess
+from fractions import Fraction
 from typing import Any
 
-from strata_python import effects, media, render
+from strata_python import effects, media, mediatime, render
 from strata_python.mediatime import Span
 
 from test_effects import NO_WEAR
 
 
+def _md5(b: bytes) -> str:
+    return hashlib.md5(b).hexdigest()[:8]  # noqa: S324
+
+
 def test_diagnose(tmp_path):
+    report = [f"ffmpeg {render.ffmpeg_version()} os={os.name} cpus={os.cpu_count()}"]
+    rate = mediatime.Rate.parse(25)
+    wavs = []
+    for i in range(6):
+        s = effects.make_schedule(effects.Applied("vhs", {"rate": 1.0, **NO_WEAR}, seed=9, start=1, end=5), Fraction(6), rate)
+        p = str(tmp_path / f"w{i}.wav")
+        effects.audio_wav(s, p, 48000, 0.0)
+        wavs.append(_md5(open(p, "rb").read()))
+    report.append(f"wav generated 6x: {len(set(wavs))} distinct {wavs}")
     clip = str(tmp_path / "a.mp4")
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=192x144:rate=25:duration=6",
                     "-c:v", "libx264", "-crf", "0", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-an", "-t", "6", clip], check=True)  # fmt: skip
     real = media.ffmpeg
-    report: list[str] = [f"ffmpeg {render.ffmpeg_version()} os={os.name} cpus={os.cpu_count()}"]
-    state: dict[str, Any] = {"on": False}
+    seen: list[dict[str, Any]] = []
 
     def wrapped(args, **kw):
-        out = real(args, **kw)
-        if state["on"] and "-filter_complex" in args:
-            state["on"] = False
-            a = list(args)
-            graph = a[a.index("-filter_complex") + 1]
-            inputs = a[: a.index("-filter_complex")]
-            base = ["ffmpeg", "-v", "error", "-nostdin", *inputs, "-filter_complex", graph]
-            pcm, aac = [], []
-            for _ in range(6):
-                p = subprocess.run([*base, "-map", "[a]", "-f", "s16le", "-", "-map", "[v]", "-f", "null", "-"], capture_output=True)
-                pcm.append(f"{hashlib.md5(p.stdout).hexdigest()[:6]}/{len(p.stdout)}" if p.returncode == 0 else f"err {p.stderr[-200:]!r}")  # noqa: S324
-                q = subprocess.run([*base, "-map", "[a]", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-fflags", "+bitexact", "-flags:a", "+bitexact", "-f", "adts", "-", "-map", "[v]", "-f", "null", "-"], capture_output=True)
-                aac.append(f"{hashlib.md5(q.stdout).hexdigest()[:6]}/{len(q.stdout)}" if q.returncode == 0 else "err")  # noqa: S324
-            report.append(f"graph audio: pcm {len(set(pcm))} distinct {pcm}")
-            report.append(f"graph audio: aac {len(set(aac))} distinct {aac}")
-            report.append("graph: " + graph[:900])
-        return out
+        a = list(args)
+        files = {}
+        for f in glob.glob(os.path.join(os.path.dirname(a[a.index("-i", a.index("-i") + 1) + 1]) if False else "", "")):
+            pass
+        for x in a:
+            if isinstance(x, str) and x.endswith(".wav") and os.path.exists(x):
+                files[os.path.basename(x)] = _md5(open(x, "rb").read())
+        seen.append({"wav": files, "graph_len": len(a[a.index("-filter_complex") + 1]) if "-filter_complex" in a else 0})
+        return real(args, **kw)
 
     media.ffmpeg = wrapped  # type: ignore[assignment]
     try:
         fx = effects.Applied("vhs", {"rate": 1.0, **NO_WEAR}, seed=9, start=1, end=5)
-        state["on"] = True
-        render.render([render.Cut(clip, Span.of(0, 6), effects=(fx,))], str(tmp_path / "o.mp4"), output=render.Output(preset="ultrafast"))
+        shas = []
+        for i in range(4):
+            r = render.render([render.Cut(clip, Span.of(0, 6), effects=(fx,))], str(tmp_path / f"o{i}.mp4"), output=render.Output(preset="ultrafast"))
+            shas.append(r.sha256[:8])
     finally:
         media.ffmpeg = real  # type: ignore[assignment]
+    report.append(f"render sha {len(set(shas))} distinct {shas}")
+    report.append(f"wav inputs per render: {[s['wav'] for s in seen]}")
     raise AssertionError("\n" + "\n".join(report))
