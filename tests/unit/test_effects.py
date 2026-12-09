@@ -848,3 +848,72 @@ def test_an_echo_weakens_with_the_picture_frame_by_frame(clips, tmp_path):
     assert [off(n) for n in fading] == sorted((off(n) for n in fading), reverse=True) or len(
         {off(n) for n in fading}
     ) > 4
+
+
+def _planes(path: str, frame: int) -> tuple[bytes, bytes]:
+    raw = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", path, "-vf", f"select=eq(n\\,{frame})", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"],
+        capture_output=True, check=True,
+    ).stdout  # fmt: skip
+    return raw[: 192 * 144], raw[192 * 144 :]
+
+
+@needs_ffmpeg
+def test_chroma_smear_softens_the_colour_and_leaves_the_light_alone(clips, tmp_path):
+    render.render(
+        [render.Cut(clips.a, Span.of(0, 2), effects=(_only_picture(chroma_smear=6),))],
+        tmp_path / "f.mp4",
+        output=_lossless(),
+    )
+    render.render([render.Cut(clips.a, Span.of(0, 2))], tmp_path / "p.mp4", output=_lossless())
+    (ly, lc), (py, pc) = _planes(str(tmp_path / "f.mp4"), 30), _planes(str(tmp_path / "p.mp4"), 30)
+    assert ly == py
+    hard = lambda raw: sum((x - y) ** 2 for x, y in itertools.pairwise(raw))  # noqa: E731
+    assert hard(lc) < 0.6 * hard(pc)
+
+
+@needs_ffmpeg
+def test_field_jitter_moves_the_odd_lines_and_alternates_from_frame_to_frame(clips, tmp_path):
+    render.render(
+        [render.Cut(clips.a, Span.of(0, 2), effects=(_only_picture(field_jitter=6),))],
+        tmp_path / "f.mp4",
+        output=_lossless(),
+    )
+    render.render([render.Cut(clips.a, Span.of(0, 2))], tmp_path / "p.mp4", output=_lossless())
+
+    def shift_of(frame: int) -> int:
+        (jy, _), (py, _) = _planes(str(tmp_path / "f.mp4"), frame), _planes(str(tmp_path / "p.mp4"), frame)
+        for y in range(0, 144, 2):
+            assert jy[y * 192 : (y + 1) * 192] == py[y * 192 : (y + 1) * 192]  # the even field stays
+        y = 81  # an odd line with detail
+        row, ref = jy[y * 192 : (y + 1) * 192], py[y * 192 : (y + 1) * 192]
+        best = min(
+            range(-12, 13), key=lambda d: sum(abs(row[x] - ref[min(191, max(0, x + d))]) for x in range(20, 170))
+        )
+        return best
+
+    moved = [shift_of(n) for n in (20, 21, 22, 23)]
+    assert all(m != 0 for m in moved) and moved[0] * moved[1] < 0 and moved[1] * moved[2] < 0  # noqa: PT018
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("setting", ["noise", "chroma_smear", "chroma_shift", "interlace"])
+def test_the_wear_fades_in_with_the_picture_and_does_not_start_at_full_strength(clips, tmp_path, setting):
+    full = {"noise": 20, "chroma_smear": 8, "chroma_shift": 12, "interlace": 1}[setting]
+    fx = effects.Applied(
+        "vhs",
+        {**NO_WEAR, "rate": 0, "audio": False, "intensity_start": 0, "intensity": 1, "intensity_end": 1, "mid_at": 1,
+         "curve": "linear", setting: full},
+        seed=2,
+    )  # fmt: skip
+    render.render([render.Cut(clips.b, Span.of(0, 6), effects=(fx,))], tmp_path / "f.mp4", output=_lossless())
+    render.render([render.Cut(clips.b, Span.of(0, 6))], tmp_path / "p.mp4", output=_lossless())
+    presence = effects.make_schedule(fx, Fraction(6), R25).curves["presence"]
+    early = next(n for n, x in enumerate(presence) if 0.03 < x < 0.12)  # just over the threshold
+    late = next(n for n, x in enumerate(presence) if x == 1)
+
+    def off(n: int) -> int:
+        (a, ac), (b, bc) = _planes(str(tmp_path / "f.mp4"), n), _planes(str(tmp_path / "p.mp4"), n)
+        return sum(abs(x - y) for x, y in zip(a + ac, b + bc, strict=True))
+
+    assert off(early) < 0.4 * off(late), (setting, off(early), off(late))

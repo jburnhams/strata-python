@@ -850,18 +850,24 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
     # an echo's strength, a flat 2 x 2 mask a frame: the echo is blended in by it, luma only
     echoes = {i: f"{base}.echo{i}.y4m" for i, e in enumerate(s.events) if e.kind == "ghost"}
     echo_files = {i: _Y4m(path, 2, 2, s.rate) for i, path in echoes.items()}
+    # how far the lagging field shows, a mask a frame: every other line, by which field is the older
+    interlace_file = _Y4m(f"{base}.interlace.y4m", 2, height, s.rate) if p.interlace > 0 else None
+    older = 0 if p.field_order == "tff" else 1
+    no_lines = bytes(2 * height + 2 * (height // 2))
     blank_map = bytes((128,)) * (2 * height + 2 * (height // 2))
     blank = bytes(lw * lh) + bytes((128,)) * (lw * lh // 2)
     clear = bytes(lw * lh * 3 // 2)
     colours: list[str] = []
     rolls: list[str] = []
     # strengths that follow the heaviness frame by frame
-    eased: dict[str, list[str]] = {"soft": [], "res": [], "scan": []}
+    eased: dict[str, list[str]] = {"soft": [], "res": [], "scan": [], "shift": [], "smear": [], "noise": []}
     last_eased: dict[str, str] = {}
     last_colour = last_roll = ""
     for y4m in echo_files.values():
         if first:
             y4m.write(bytes(6))
+    if interlace_file is not None and first:
+        interlace_file.write(no_lines)
     if first:  # one neutral frame, which ffmpeg repeats up to where the effect starts
         if shift_map:
             shift_map.write(blank_map)
@@ -878,6 +884,11 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
                 level = e.attrs["level"] * _remaining(e.attrs, float((now - e.start) / (e.end - e.start)))
                 weight = 1 - 1 / (1 + 0.8 * level * _at(s.curves["presence"], k))
             y4m.write(bytes((round(255 * weight),) * 4) + bytes(2))
+        if interlace_file is not None:
+            level = round(255 * p.interlace * _at(s.curves["presence"], k))
+            rows = b"".join(bytes((level, level)) if y % 2 == older else bytes(2) for y in range(height))
+            half = bytes(level if r % 2 == older else 0 for r in range(height // 2))
+            interlace_file.write(rows + half + half)
         if shift_map:
             shift_map.write(_maps(f, height))
         if layer and mask:
@@ -896,6 +907,12 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
         here, heavy = _at(s.curves["presence"], k), _at(s.curves["intensity"], k)
         for name, command in (
             # softer the heavier it is; at the middle setting, as asked
+            (
+                "shift",
+                f"chromashift@w{tag} cbh {round(p.chroma_shift / 2 * here)}, chromashift@w{tag} crh {round(p.chroma_shift / 2 * here)}",
+            ),
+            ("smear", f"gblur@m{tag} sigma {max(0.01, p.chroma_smear * here):.3f}"),
+            ("noise", f"blend@z{tag} all_opacity {1 - here:.3f}"),
             ("soft", f"gblur@s{tag} sigma {max(0.01, p.softness * here * (0.5 + heavy)):.3f}"),
             ("res", f"blend@l{tag} all_opacity {1 - here:.3f}"),
             ("scan", f"blend@n{tag} all_opacity {1 - here:.3f}"),
@@ -912,7 +929,7 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
         f"{end} hue@h{tag} h 0, hue@h{tag} s 1, hue@h{tag} b 0, chromashift@c{tag} cbh 0, chromashift@c{tag} crh 0;"
     )
     rolls.append(f"{end} crop@r{tag} y 0;")
-    for out in (shift_map, layer, mask, *echo_files.values()):
+    for out in (shift_map, layer, mask, interlace_file, *echo_files.values()):
         if out:
             out.close()
     still = _Y4m(f"{base}.still.y4m", 2, height, s.rate)  # no vertical displacement, ever
@@ -988,12 +1005,14 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
     gate = _union(seen)
     if p.chroma_shift > 0:
         sh = round(p.chroma_shift / 2)
-        chain.append(f"chromashift=cbh={sh}:crh={sh}:enable='{gate}'")
+        chain.append(commanded("shift"))
+        chain.append(f"chromashift@w{tag}=cbh={sh}:crh={sh}:enable='{gate}'")
     if p.softness > 0:
         chain.append(commanded("soft"))
         chain.append(f"gblur@s{tag}=sigma={p.softness}:sigmaV=0.01:enable='{gate}'")
     if p.chroma_smear > 0:
-        chain.append(f"gblur=sigma={p.chroma_smear}:sigmaV=0.01:planes=6:enable='{gate}'")
+        chain.append(commanded("smear"))
+        chain.append(f"gblur@m{tag}=sigma={p.chroma_smear}:sigmaV=0.01:planes=6:enable='{gate}'")
     if p.detail < 1 or 0 < p.lines < height:
         # fewer samples across (and, asked, fewer lines, each drawn twice or more), blended in by how much is there
         across = max(2, round(width * p.detail / 2) * 2)
@@ -1006,14 +1025,17 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
             f"{commanded('res')},{_TAGS},split{one}{two};{two}{small},{_TAGS}{low};{one}{low}"
             f"blend@l{tag}=all_mode=normal:all_opacity=0:enable='{gate}'"
         )
-    if p.interlace > 0:
-        # one field is a frame behind: movement combs, stillness does not
-        older = 0 if p.field_order == "tff" else 1
-        mix = f"if(eq(mod(Y,2),{older}),A+{p.interlace:.3f}*(B-A),A)"
-        one, two, late = label("i1"), label("i2"), label("i3")
+    if interlace_file is not None:
+        # one field is a frame behind: movement combs, stillness does not. How far is a mask read beside the picture
+        one, two, three = label("i1"), label("i2"), label("i5")
+        late, behind, weight = label("i3"), label("i6"), label("i4")
+        # the frame before, kept as long as the picture (the extra frame `tpad` adds would lengthen it, and a mask merge
+        # has no `shortest`): a blend of the two with nothing of the top, ended by the shorter
         chain.append(
-            f"split{one}{two};{two}tpad=start=1:start_mode=clone{late};{one}{late}"
-            f"blend=all_expr='{mix}':shortest=1:enable='{_union([(a, b) for a, b in seen])}'"
+            f"{_TAGS},split=3{one}{two}{three};{two}tpad=start=1:start_mode=clone{late};"
+            f"{three}{late}blend=all_mode=normal:all_opacity=0:shortest=1,{_TAGS}{behind};"
+            f"movie={_quote(interlace_file.path)},{lead}scale=w={width}:h={height}:flags=neighbor,{_TAGS}{weight};"
+            f"{one}{behind}{weight}maskedmerge=enable='{_union(seen)}'"
         )
     if p.scanlines > 0:
         # luma only (a dark line drawn on all three planes would drain the colour), with the light the gaps take given
@@ -1031,7 +1053,12 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
             f"blend@n{tag}=all_mode=normal:all_opacity=0:enable='{gate}'"
         )
     if p.noise > 0:
-        chain.append(f"noise=c0s={round(p.noise)}:c0f=t+u:c0_seed={s.seed % 2**31}:enable='{gate}'")
+        one, two, grain = label("z1"), label("z2"), label("z3")
+        chain.append(
+            f"{commanded('noise')},{_TAGS},split{one}{two};"
+            f"{two}noise=c0s={round(p.noise)}:c0f=t+u:c0_seed={s.seed % 2**31},{_TAGS}{grain};{one}{grain}"
+            f"blend@z{tag}=all_mode=normal:all_opacity=0:enable='{gate}'"
+        )
     return chain
 
 
