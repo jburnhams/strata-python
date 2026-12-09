@@ -6,13 +6,23 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Changed
 
-- `render.RECIPE` is 5: every cut is scaled to its display shape from an even coded height, so an odd-height source's width can differ by two pixels. A manifest keyed on the recipe is made again.
+- `render.RECIPE` is 6: every cut is scaled to its display shape from an even coded height, so an odd-height source's width can differ by two pixels. A manifest keyed on the recipe is made again.
 
 ### Added
 
 - `effects` `camera`: a rostrum camera (Ken Burns) and handheld look, for a still or a video. `Applied("camera", {"waypoints": [{"t": 0, "zoom": 1}, {"t": 1, "cx": 0.7, "cy": 0.4, "zoom": 2, "ease": "inout"}], "interpolation": "eased"})` moves a window of the output's shape over a `Cut`'s picture: each waypoint is a centre (`cx`, `cy`, fractions of the source), a `zoom` (1 is the largest window that fits) and an ease into it (`inout`, `in`, `out`, `linear`, `hold`); `interpolation="smooth"` drifts through three or more points without stopping. `shake` (0 to 1, with `shake_rate` and `breath`) adds a seeded handheld wobble. It works on the source's own pixels before the fit to the output, so a 720p pan over a 4K picture is as sharp as the pixels allow; it belongs on a `Cut` (`Output.effects` refuses it), one camera to a cut (give it more waypoints), and a source of another shape than the output (a 4:3 tape into 16:9) is cropped to the output's shape, not stretched. The manifest's cut gets `camera: {used_min, moves}`: `used_min` is the smaller of the window's shares of the source's width and height at its smallest (a ratio; `needed_source_height` is the source height a later upscaler needs, from the window's own shape), with `window_min_px`, `needed_scale` and `needed_source_height` per move. `shake` also tilts the picture a little (`shake_roll`, degrees; the picture is taken larger and cut back so no corner shows). `motion` plays a measured clip's shake back on the picture: a `MotionTrack` (`rate`, per-frame `dx`, `dy` as fractions of the frame, optional `zoom` and `roll` in degrees), with `motion_gain`, `motion_start` and `motion_loop` (`mirror`, `wrap`, `hold`); `camera.shake_only(track)` takes a clip's deliberate pan out of a track. The measuring itself is not here (it belongs with the strata-models tape analyses); a setting of kind `"track"` in `schema("camera")` is chosen from a clip, not typed.
 - `camera.slice_params(params, length, a, b)` gives the settings for the stretch `[a, b)` of a camera item, so an editor that cuts the item across shots (one `Applied` per cut, as a cut takes one camera) keeps the move whole: the path, the handheld wobble and a clip's motion carry on from piece to piece, frame for frame. It sets the `slice_from`, `slice_to` and `slice_offset` settings (group "Slice" in the schema, for an editor to leave out of its form).
 - `effects.stage(name)` ("pre" or "post"), `effects.pre_fit_filters(...)`, and a `waypoints` kind of setting (a list of records; `schema(name)` gives it as kind `"waypoints"`).
+
+## 0.7.0 (2026-12-09)
+
+### Added
+
+- `effects` `focus`: fits itself to how different the two shots are. `render` measures the end of the cut before and the start of the cut after (their mean colour, how their light is laid out and how their colours are, `effects.blend.difference`, 0 to 1) and sets `difference` on both halves of a focus pair, which scales the blur, the breathing before the cut, the blend and the breath: shots that are alike get a short, shallow pull (never below `min_depth` 0.3 and `min_length` 0.35, with the blend at least 0.5 s), unlike shots the full pull. Both halves get the same number, so the blur at the cut matches. `adapt` (default on) turns it off; `difference` can be set by hand; the measured value is in the schedule's `params` and so in the manifest.
+
+### Changed
+
+- A focus pair rendered by `render` is now fitted to its shots by default, so it differs from 0.5.14's fixed full pull unless `adapt` is false. `render.RECIPE` is 5.
 
 ## 0.6.1 (2026-12-09)
 
@@ -35,7 +45,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 ### Changed
 
 - `effects` `pause`: its tape takes the new screen look in proportion to its `intensity` (none at 0, so frames still stay the input's), without interlacing or field jitter.
-- A `vhs` effect with default (or older stored) settings now has the picture settings on (`detail` 0.6, `chroma_smear` 3, `scanlines` 0.22, `interlace` 0.6, `field_jitter` 1). Setting them to 1, 0, 0, 0, 0 gives the 0.5.13 picture for a fixed, non-transition `intensity` of 0.5; the softness (`gblur`) now follows the heaviness (sigma `softness * (0.5 + heaviness)`), so at other intensities it differs from 0.5.13's constant `softness`. `render.RECIPE` is 4.
+- A `vhs` effect with default (or older stored) settings now has the picture settings on (`detail` 0.6, `chroma_smear` 3, `scanlines` 0.22, `interlace` 0.6, `field_jitter` 1). Setting them to 1, 0, 0, 0, 0 gives the 0.5.13 picture for a fixed, non-transition `intensity` of 0.5; the softness (`gblur`) now follows the heaviness (sigma `softness * (0.5 + heaviness)`), so at other intensities it differs from 0.5.13's constant `softness`. `render.RECIPE` is 5.
 
 ### Breaking
 

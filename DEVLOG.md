@@ -44,6 +44,12 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-08
 
+**`effects` `focus`: depth and length from how different the shots are.** Asked for: for two shots that are close together the blur only needs to be deep and long enough for the colours to meet.
+- `src/strata_python/effects/blend.py`: `mean_image`, `difference`. First attempt used 4 x 4 cells and a tight chroma scale: a busy synthetic clip measured 0.3 against itself 12 frames on. Recalibrated on real tape (12 x 12 cells; adjacent 0.1, one scene 0.4, same room 0.55, other places 0.65 to 0.95).
+- `src/strata_python/effects/focus.py`: `adapt`, `difference`, `min_depth`, `min_length`; `_effective` scales peak blur, lead, ramp, tau, blend and zoom together and is read by the schedule, the filters and the sound, so they cannot disagree.
+- `src/strata_python/render.py`: `_picture` (a cut's picture before its effects, shared), `_fit_transitions` and `_measure`: before the cuts are built, the pair's two sides are looked at (six frames each, shrunk to 48 x 36, through the same picture chain) and both halves get the number.
+- Caveat: the measure is a heuristic on three numbers; two different rooms with similar light can score low and get a shallow pull, and it can be set by hand.
+
 **`effects` `vhs`: heaviness over time, interlacing, scan lines and resolution.** Asked for after the rework: start, middle and end heaviness so the damage can ease in or out, and VHS interlacing and a scan line and resolution look.
 - `src/strata_python/effects/vhs.py`: the envelope (`_base`, `_presence`); schedule version 3. A wait drawn at a quiet start leapt the heavy middle of a short span (no fault for four of six seconds), so where heaviness varies the wait is spent at each moment's rate. Picture settings as filters after the damage: resolution as a scaled copy blended in; interlace as one field taken from the frame before; scan lines on luma only with the light given back (`drawgrid` darkened all three planes and drained the colour).
 - Not done: line doubling or loss of resolution that grows with heaviness (only softness does), bloom.

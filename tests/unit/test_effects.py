@@ -576,9 +576,9 @@ def test_a_focus_pull_blurs_both_sides_of_the_cut_and_sharpens_again(clips, tmp_
         render.Cut(
             clips.a,
             Span.of(0, 3),
-            effects=(effects.Applied("focus", {"side": "out", "lead": 0, "ramp": 0.8, "zoom": 0.03}),),
+            effects=(effects.Applied("focus", {"side": "out", "lead": 0, "ramp": 0.8, "zoom": 0.03, "adapt": False}),),
         ),
-        render.Cut(clips.b, Span.of(0, 6), effects=(effects.Applied("focus", {"side": "in"}),)),
+        render.Cut(clips.b, Span.of(0, 6), effects=(effects.Applied("focus", {"side": "in", "adapt": False}),)),
     ]
     out = tmp_path / "pull.mp4"
     render.render(cuts, out, output=_lossless())
@@ -662,6 +662,44 @@ def test_a_work_folder_with_an_apostrophe_in_its_path_still_renders(clips, tmp_p
     fx = (effects.Applied("focus", {"side": "out"}),)
     made = render.render([render.Cut(clips.a, Span.of(0, 2), effects=fx)], tmp_path / "o.mp4", output=_lossless())
     assert made.frames == 50 and made.cuts[0]["effects"][0]["effect"] == "focus"  # noqa: PT018
+
+
+def test_a_focus_pull_fits_itself_to_how_different_the_shots_are():
+    near = focus.schedule(focus.FocusParams(side="out", difference=0.05), 0, Fraction(8), R25)
+    far = focus.schedule(focus.FocusParams(side="out", difference=1.0), 0, Fraction(8), R25)
+    plain = focus.schedule(focus.FocusParams(side="out"), 0, Fraction(8), R25)
+    assert far.curves == plain.curves  # a full difference, or none measured, is the full pull
+    assert (
+        focus.schedule(focus.FocusParams(side="out", adapt=False, difference=0.0), 0, Fraction(8), R25).curves
+        == plain.curves
+    )
+    assert near.curves["sigma"][-1] == pytest.approx(0.3 * 90 + 0.7 * 0.05 * 90, abs=0.2)  # least depth plus a little
+    lit = lambda s: sum(x > 0 for x in s.curves["sigma"])  # noqa: E731
+    assert lit(near) < 0.5 * lit(far)  # and far shorter
+    blend_near = next(e for e in near.events if e.kind == "blend")
+    assert 0 < blend_near.end - blend_near.start <= Fraction(1, 2)  # still long enough for the colours to meet
+    inn = focus.schedule(focus.FocusParams(side="in", difference=0.05), 0, Fraction(8), R25)
+    assert inn.curves["sigma"][0] == near.curves["sigma"][-1]  # both halves reach the same blur at the cut
+    assert near.params["difference"] == 0.05  # what made it is in the schedule
+
+
+def test_the_difference_of_two_pictures_is_small_for_alike_and_large_for_unlike():
+    w, h = 48, 36
+
+    def flat(r: int, g: int, b: int) -> bytes:
+        return bytes((r, g, b)) * (w * h)
+
+    def split(left: tuple[int, int, int], right: tuple[int, int, int]) -> bytes:
+        row = bytes(left) * (w // 2) + bytes(right) * (w // 2)
+        return row * h
+
+    a = split((200, 150, 100), (60, 60, 70))
+    same = blend.difference([a], [a], w, h)
+    nearby = blend.difference([a], [split((205, 150, 100), (60, 62, 70))], w, h)
+    other = blend.difference([a], [split((20, 80, 200), (230, 230, 40))], w, h)
+    assert same == 0 and nearby < 0.1 and other > 0.8  # noqa: PT018
+    assert blend.difference([flat(10, 10, 10)], [flat(240, 240, 240)], w, h) > 0.3
+    assert blend.difference([a, a], [a], w, h) == 0
 
 
 def test_heaviness_goes_from_the_start_to_the_middle_to_the_end():

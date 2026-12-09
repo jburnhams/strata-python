@@ -144,3 +144,34 @@ def crossfade(out: Sequence[bytes], into: Sequence[bytes]) -> bytes:
         for p, q in zip(a, b, strict=True):
             made += bytes(srgb(mix(p, q, w, direction)))
     return bytes(made)
+
+
+def mean_image(frames: Sequence[bytes]) -> bytes:
+    """The average of several rgb24 frames of one size: what a shot's last (or first) moments look like."""
+    count = len(frames)
+    return bytes(round(sum(f[i] for f in frames) / count) for i in range(len(frames[0])))
+
+
+def difference(a: Sequence[bytes], b: Sequence[bytes], width: int, height: int) -> float:
+    """How different two shots are, 0 (the same picture) to 1 (nothing in common), from rgb24 frames of the end of one
+    and the start of the next, `width` x `height` (multiples of 12 each). Three things the colour blend has to hide: the
+    shots' mean colours (OKLab distance), how their light is laid out (the lightness of 12 x 12 pixel cells) and how
+    their colours are (the chroma of those cells); each scaled so that a very different pair is near 1, and averaged.
+    The scales come from real tape: a cut inside one shot measures about 0.1, two moments of one scene about 0.4, two
+    shots of the same room about 0.55, and shots of different places 0.65 to 0.95."""
+    x, y = pixels(mean_image(a)), pixels(mean_image(b))
+    mean = [[sum(p[k] for p in img) / len(img) for k in range(3)] for img in (x, y)]
+    colour = math.dist(mean[0], mean[1])
+
+    def cells(img: list[Lab]) -> list[Lab]:
+        out: list[Lab] = []
+        for j in range(0, height, 12):
+            for i in range(0, width, 12):
+                block = [img[(j + dj) * width + i + di] for dj in range(12) for di in range(12)]
+                out.append((sum(p[0] for p in block), sum(p[1] for p in block), sum(p[2] for p in block)))
+        return [(p[0] / 144, p[1] / 144, p[2] / 144) for p in out]
+
+    ca, cb = cells(x), cells(y)
+    light = sum(abs(p[0] - q[0]) for p, q in zip(ca, cb, strict=True)) / len(ca)
+    tint = sum(math.dist(p[1:], q[1:]) for p, q in zip(ca, cb, strict=True)) / len(ca)
+    return min(1.0, (min(1.0, light / 0.2) + min(1.0, colour / 0.08) + min(1.0, tint / 0.04)) / 3)
