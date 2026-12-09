@@ -32,6 +32,11 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-08
 
+**`effects` `vhs`: heaviness over time, interlacing, scan lines and resolution.** Asked for after the rework: start, middle and end heaviness so the damage can ease in or out, and VHS interlacing and a scan line and resolution look.
+- `src/strata_python/effects/vhs.py`: the envelope (`_base`, `_presence`); schedule version 3. A wait drawn at a quiet start leapt the heavy middle of a short span (no fault for four of six seconds), so where heaviness varies the wait is spent at each moment's rate. Picture settings as filters after the damage: resolution as a scaled copy blended in; interlace as one field taken from the frame before; scan lines on luma only with the light given back (`drawgrid` darkened all three planes and drained the colour).
+- Not done: line doubling or loss of resolution that grows with heaviness (only softness does), bloom.
+- `src/strata_python/render.py`: `RECIPE` 4. `tests/unit/test_effects.py`: the envelope, faults in the middle of a short ease, clean frames where it is 0 with all wear on, scan lines, detail and line doubling, interlace per field order.
+
 **`exercises`: answer checks for the new strata-react exercise components (#161).** Asked for (Flashtap creative-exercises round): common code goes in strata-python and judging that needs a model goes through strata-models, so every deterministic check the new components need lives here once, for every app. The round's proposal is in the Flashtap project files (`creative-exercises-proposal-2026-12-08.md`); the components are strata-react #496 to #503.
 - Design decision: one `Verdict` type with a fixed near-miss word instead of a sentence, so an app counts reasons the way Flashtap reads distractors; GridWorld is judged by running the program here (predict, fix and build rounds share it), and scene rules are pure functions the component draws from, so a picture cannot disagree with its mark.
 - `src/strata_python/exercises.py` **new**; `tests/unit/test_exercises.py` **new** (every branch, every reason; the module is at full line coverage).

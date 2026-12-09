@@ -39,7 +39,7 @@ NAME = "focus"
 VERSION = 2  # 2: deeper slower breath through to the far side of focus, a hold and blend at the cut
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class FocusParams(Params):
     side: str = param(
         "out",

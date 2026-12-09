@@ -87,7 +87,7 @@ _BARS = ("## ##", "## ##", "## ##", "## ##", "## ##", "## ##", "## ##")  # the t
 _COLOURS = {"white": "0xf0f0f0", "green": "0x40ff70", "red": "0xff4040", "amber": "0xffb020", "cyan": "0x40e8ff"}
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class PauseParams(Params):
     # --- the held picture
     hold_offset: int = param(
@@ -189,6 +189,10 @@ def _vhs(p: PauseParams) -> vhs.VhsParams:
         # the tape's constant wear grows with the one intensity setting, and is none at 0 (frames then stay the input's)
         chroma_shift=round(10 * p.intensity, 1), softness=round(2 * p.intensity, 1), noise=round(16 * p.intensity),
         headswitch=round(30 * p.intensity), tracking=round(80 * p.intensity / 2) * 2,
+        # the screen look (detail, smear, scan lines) grows the same way and is none at 0; a held frame has no motion to comb, and the
+        # pause's own flips are its field structure, so no interlacing or field jitter
+        detail=round(1 - 0.4 * p.intensity, 2), chroma_smear=round(3 * p.intensity, 1), scanlines=round(0.22 * p.intensity, 2),
+        interlace=0.0, field_jitter=0.0,
     )  # fmt: skip
 
 

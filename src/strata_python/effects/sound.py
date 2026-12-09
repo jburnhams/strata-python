@@ -24,7 +24,7 @@ HISS = "hiss"
 VERSION = 1
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class GainParams(Params):
     mute: bool = param(
         False, "Mute", help="Silence the sound under this item (the level below is then ignored)", group="Level"
@@ -37,7 +37,7 @@ class GainParams(Params):
     )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class HissParams(Params):
     level_db: float = param(-18.0, "Level", min=-60, max=6, step=1, unit="dB", group="Hiss")
     amount: float = param(
