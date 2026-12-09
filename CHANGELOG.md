@@ -10,6 +10,14 @@ What each release adds or changes for an app that depends on strata-python, newe
 - `camera.slice_params(params, length, a, b)` gives the settings for the stretch `[a, b)` of a camera item, so an editor that cuts the item across shots (one `Applied` per cut, as a cut takes one camera) keeps the move whole: the path, the handheld wobble and a clip's motion carry on from piece to piece, frame for frame. It sets the `slice_from`, `slice_to` and `slice_offset` settings (group "Slice" in the schema, for an editor to leave out of its form).
 - `effects.stage(name)` ("pre" or "post"), `effects.pre_fit_filters(...)`, and a `waypoints` kind of setting (a list of records; `schema(name)` gives it as kind `"waypoints"`).
 
+## 0.6.1 (2026-12-09)
+
+### Added
+
+- `render.Cut(look=Look(...))`: a look for one cut alone (an app's look for that source in that project), a 3D `.cube`, laid on after the cut's `grade` and before the cuts are joined, so each cut can have its own look and `Output.look` still grades the whole edit after it. A strength below 1 is baked into a table written for that render (a `.cube` only, with a table inside 0 to 1 and not `nearest` interpolation; otherwise a `ValueError`; full strength has no such limits). `look` is the last field of `Cut`, so positional calls are unchanged. A Hald CLUT is refused on a cut (`ValueError`; keep it on `Output.look`). The manifest's cut entry carries the look (with the file's hash). `grade.cut_look_filters` and `grade.blended_cube` are the pieces.
+
+## 0.6.0 (2026-12-09)
+
 ## 0.5.16 (2026-12-09)
 
 ### Added

@@ -82,6 +82,9 @@ class Cut:
     grade: colour.Grade | None = None
     #: Effects on this cut, in the order applied, with times in the cut's own time (0 is its first frame); see `effects`.
     effects: tuple[Applied, ...] = ()
+    #: A look for this cut alone (a project's look on this source), a 3D `.cube`, laid on after `grade` and before the cuts are
+    #: joined; `Output.look` is still the whole edit's, after it. A strength below 1 is baked into the table. See `grade.Look`.
+    look: colour.Look | None = None
 
 
 @dataclass(frozen=True)
@@ -215,9 +218,10 @@ def render(
     progress: Callable[[float], None] | None = None,
     timeout: float | None = None,
 ) -> Rendered:
-    if not output.effects and not any(isinstance(c, Cut) and c.effects for c in cuts):
+    # A cut's look below full strength is a table written for this render, which also needs the folder.
+    if not output.effects and not any(isinstance(c, Cut) and (c.effects or c.look is not None) for c in cuts):
         return _render(cuts, out, output, progress, timeout, "")
-    # Effects keep command files and generated sound in a folder that must outlive the ffmpeg run.
+    # Effects keep command files and generated sound (and a partial look's table) in a folder that must outlive the ffmpeg run.
     with tempfile.TemporaryDirectory(prefix="strata-fx-") as work:
         return _render(cuts, out, output, progress, timeout, work)
 
@@ -325,6 +329,7 @@ def _render(
             *colour.to_709(colour.source_colour(derive._video(info))),  # pyright: ignore[reportPrivateUsage]
             *colour.fix_filters(c.grade),
             *pre_video,
+            *colour.cut_look_filters(c.look, work, f"{len(chains)}"),
             f"scale=w={width}:h={height}:force_original_aspect_ratio=decrease:force_divisible_by=2",
             f"pad=w={width}:h={height}:x=(ow-iw)/2:y=(oh-ih)/2,setsar=1",
             "format=yuv420p",
@@ -400,6 +405,8 @@ def _render(
         }
         if c.grade is not None and not c.grade.is_identity:
             cut_desc["grade"] = c.grade.to_json()
+        if c.look is not None and c.look.strength > 0.0:
+            cut_desc["look"] = c.look.to_json()
         if c.audio_stems:
             cut_desc["audio_stems"] = [s.to_json() for s in c.audio_stems]
         if cut_fx:
