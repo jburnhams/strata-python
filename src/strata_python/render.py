@@ -45,10 +45,11 @@ from typing import IO, Any
 
 from strata_python import derive, effects, files, hwenc, media, mediatime
 from strata_python import grade as colour  # not `grade`: `Cut.grade` is a field of that name
-from strata_python.effects import Applied, blend
+from strata_python.effects import Applied, blend, camera
 
 #: The version of the recipe: raise it when the output changes for the same arguments.
-RECIPE = 5  # 5: a focus pair is fitted to the difference of its shots.
+RECIPE = 6  # 6: a cut is scaled to its display shape from an even coded height (as the camera plans it).
+# 5: a focus pair is fitted to the difference of its shots.
 # 4: vhs has interlacing, scan lines and lower resolution, and heaviness over time.
 # 3: focus pulls are deeper and blend across the cut; vhs dropouts, tears and tracking noise redrawn.
 # 2: SD sources converted to Rec.709 and the output tagged; optional per-cut grade and output look
@@ -304,9 +305,22 @@ def _render(
             fi = fields[c.path]
         length = Fraction(len(kept), 1) / own.fps
         frames_out = round(length * rate.fps)
-        video = _picture(c, info, fi, len(kept), own, frames_out, rate, width, height, work, f"{len(chains)}")
         cut_fx = [effects.make_schedule(e, Fraction(frames_out) / rate.fps, rate) for e in fitted[k]]
-        for sched in cut_fx:
+        pre_fx = [sc for sc in cut_fx if effects.stage(sc.effect) == "pre"]
+        post_fx = [sc for sc in cut_fx if effects.stage(sc.effect) != "pre"]
+        if len(pre_fx) > 1:
+            raise ValueError(
+                "a cut takes one camera: its window is taken from the file's own pixels, so a second would need the first's "
+                "picture; give the one camera more waypoints instead"
+            )
+        # A pre-fit effect (the camera) takes its window from the cut's picture at its display shape and gives the
+        # output's shape, so the fit after it changes nothing.
+        src_w, src_h = _display_shape(info)
+        pre_video = [f for sc in pre_fx for f in effects.pre_fit_filters(sc, src_w, src_h, width, height)]
+        video = _picture(
+            c, info, fi, len(kept), own, frames_out, rate, width, height, work, f"{len(chains)}", pre=pre_video
+        )
+        for sched in post_fx:
             video += effects.video_filters(sched, width, height, work)
         chains.append(_Chain(c.path, seek, ",".join(video), frames_out, cut_fx, len(graph), v_in))
         graph.append("")  # the cut's picture, written once its neighbours are known
@@ -383,12 +397,20 @@ def _render(
             cut_desc["audio_stems"] = [s.to_json() for s in c.audio_stems]
         if cut_fx:
             cut_desc["effects"] = [sc.shifted(at).to_json() for sc in cut_fx]
+        if pre_fx:
+            # What the cameras used of this file, as ratios (so a later upscale can work out the source it needs).
+            used = [camera.summary(sc, src_w, src_h, width, height) for sc in pre_fx if sc.effect == camera.NAME]
+            cut_desc["camera"] = {"used_min": math.prod(u["used_min"] for u in used), "moves": used}
         described.append(cut_desc)
         at += Fraction(frames_out) / rate.fps
         sample = end_sample
         total_frames += frames_out
     inp = _pictures(graph, args, inp, chains, rate, width, height, work, timeout)
     look = output.look
+    if any(effects.stage(e.effect) == "pre" for e in output.effects):
+        raise ValueError(
+            "the camera works on a cut's own picture before the fit, so it belongs on a Cut, not on an Output"
+        )
     out_fx = [effects.make_schedule(e, at, rate) for e in output.effects]
     # Names the stream after the last step that touches it, so each optional step can be left out.
     final_v = "vf" if out_fx else "v"
@@ -458,6 +480,13 @@ def _render(
     )
 
 
+def _display_shape(info: media.Probe) -> tuple[int, int]:
+    """The cut's picture at its display shape, square pixels and an even height: what the first `scale` of `_picture` makes."""
+    v = derive._video(info)  # pyright: ignore[reportPrivateUsage]
+    h = (v.height or 2) // 2 * 2
+    return int(float(_display_aspect(v)) * h / 2) * 2, h
+
+
 def _picture(
     c: Cut,
     info: media.Probe,
@@ -470,9 +499,11 @@ def _picture(
     height: int,
     work: str,
     tag: str,
+    pre: Sequence[str] = (),
 ) -> list[str]:
     """A cut's picture as the output has it, before its effects: deinterlaced, on the output's frames, in the output's
-    shape and colourspace, with the cut's own colour fix."""
+    shape and colourspace, with the cut's own colour fix. `pre` is what goes before the fit (a camera's window)."""
+    src_w, src_h = _display_shape(info)
     return [
         *derive._deinterlace(fi),  # pyright: ignore[reportPrivateUsage]
         f"trim=end_frame={kept}",
@@ -482,10 +513,11 @@ def _picture(
         # Display shape first (square pixels), then fitted into the output's box, letterboxed if it differs.
         # An even height (colorspace refuses odd sizes) and TV range (a full-range file is converted, never just relabelled;
         # the format is named because a yuvj420p stream would otherwise stay full range whatever out_range says).
-        "scale=w=trunc(ih*dar/2)*2:h=trunc(ih/2)*2:out_range=tv,setsar=1,format=yuv420p",
+        f"scale=w={src_w}:h={src_h}:out_range=tv,setsar=1,format=yuv420p",
         # One colourspace for every cut: SD tape (601) to Rec.709, then the cut's own fix in it.
         *colour.to_709(colour.source_colour(derive._video(info))),  # pyright: ignore[reportPrivateUsage]
         *colour.fix_filters(c.grade),
+        *pre,
         *colour.cut_look_filters(c.look, work, tag),
         f"scale=w={width}:h={height}:force_original_aspect_ratio=decrease:force_divisible_by=2",
         f"pad=w={width}:h={height}:x=(ow-iw)/2:y=(oh-ih)/2,setsar=1",

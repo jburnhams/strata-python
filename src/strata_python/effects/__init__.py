@@ -29,14 +29,27 @@ from fractions import Fraction
 from typing import Any
 
 from strata_python import mediatime
-from strata_python.effects import focus, pause, sound, vhs
+from strata_python.effects import camera, focus, pause, sound, vhs
 from strata_python.effects.params import Field, Params, param
 from strata_python.effects.schedule import Event, Schedule
 
 __all__ = [
-    "Applied", "Event", "Field", "Params", "Schedule", "audio_filters", "audio_wav", "follows_level", "has_sound", "make_schedule",
-    "names", "param",
-    "schema", "video_filters",
+    "Applied",
+    "Event",
+    "Field",
+    "Params",
+    "Schedule",
+    "audio_filters",
+    "audio_wav",
+    "follows_level",
+    "has_sound",
+    "make_schedule",
+    "names",
+    "param",
+    "pre_fit_filters",
+    "schema",
+    "stage",
+    "video_filters",
 ]  # fmt: skip
 
 #: name -> (settings class, schedule function, description)
@@ -44,6 +57,7 @@ _REGISTRY: dict[str, tuple[type[Params], Any, Any]] = {
     vhs.NAME: (vhs.VhsParams, vhs.schedule, vhs),
     focus.NAME: (focus.FocusParams, focus.schedule, focus),
     pause.NAME: (pause.PauseParams, pause.schedule, pause),
+    camera.NAME: (camera.CameraParams, camera.schedule, camera),
     sound.GAIN: (sound.GainParams, sound.gain_schedule, sound),
     sound.HISS: (sound.HissParams, sound.hiss_schedule, sound),
 }
@@ -57,6 +71,20 @@ def names() -> list[str]:
 def schema(effect: str) -> list[dict[str, Any]]:
     """The settings of `effect` as JSON a form is drawn from: name, label, kind, default, bounds, unit, choices, help, group."""
     return [f.to_json() for f in _lookup(effect)[0].schema()]
+
+
+def stage(effect: str) -> str:
+    """`"pre"` for an effect that works on a cut's own picture before it is fitted to the output (the camera: a window
+    taken from the source's pixels), `"post"` for the rest (on the fitted picture, or on the joined edit)."""
+    return str(getattr(_lookup(effect)[2], "STAGE", "post"))
+
+
+def pre_fit_filters(s: Schedule, src_w: int, src_h: int, out_w: int, out_h: int) -> list[str]:
+    """Filters for a `"pre"` effect: they take the cut's picture at `src_w` x `src_h` and give the output's shape,
+    `out_w` x `out_h`, so the fit that follows changes nothing."""
+    if s.effect == camera.NAME:
+        return camera.video_filters(s, src_w, src_h, out_w, out_h)
+    raise ValueError(f"the {s.effect} effect does not work before the fit")
 
 
 def _lookup(effect: str) -> tuple[type[Params], Any, Any]:
@@ -119,6 +147,10 @@ def video_filters(s: Schedule, width: int, height: int, workdir: str) -> list[st
         return vhs.video_filters(s, width, height, workdir)
     if s.effect == pause.NAME:
         return pause.video_filters(s, width, height, workdir)
+    if s.effect == camera.NAME:
+        raise ValueError(
+            "the camera works on a cut's own picture before the fit, so it belongs on a Cut, not on an Output"
+        )
     if s.effect in (sound.GAIN, sound.HISS):
         return []  # sound only
     return focus.video_filters(s, width, height, workdir)
@@ -135,6 +167,8 @@ def audio_wav(s: Schedule, path: str, sample_rate: int = 48000, level_db: float 
 
 def audio_filters(s: Schedule, workdir: str) -> list[str]:
     """Filters that process the cut's own sound."""
+    if s.effect == camera.NAME:
+        return []  # a camera has no sound; it can sit on a cut beside effects that do
     if s.effect == pause.NAME:
         return pause.audio_filters(s, workdir)
     if s.effect in (sound.GAIN, sound.HISS):
@@ -149,6 +183,8 @@ def follows_level(s: Schedule) -> bool:
 
 def has_sound(s: Schedule) -> bool:
     """Whether `s` adds sound: a generated stem or a filter on the cut's own."""
+    if s.effect == camera.NAME:
+        return False
     if s.effect == vhs.NAME:
         return vhs.has_sound(s)
     if s.effect == pause.NAME:
