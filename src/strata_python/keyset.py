@@ -13,7 +13,7 @@ drop rows from the pages. `key` is SQL the app wrote, never a client's text; ids
 
 from __future__ import annotations
 
-from typing import Literal, cast
+from typing import Literal
 
 Way = Literal["ASC", "DESC"]
 
@@ -23,7 +23,7 @@ def _checked(way: str) -> Way:
     (a lower-case `desc` would order descending in one and page ascending in the other)."""
     if way not in ("ASC", "DESC"):
         raise ValueError(f"way must be 'ASC' or 'DESC', not {way!r}")
-    return cast(Way, way)
+    return way
 
 
 def order_by(key: str, way: Way, *, row: str = "t", id_col: str = "id") -> str:
