@@ -52,3 +52,29 @@ def test_a_cursor_row_that_has_gone_ends_the_list():
     con.executemany("INSERT INTO t VALUES (?, ?)", [("a", 1), ("b", 2)])
     where, args = keyset.after("{}.n", "ASC", "gone", table="t")
     assert con.execute(f"SELECT t.id FROM t WHERE {where}", args).fetchall() == []
+
+
+def test_integer_ids_page_through_and_a_bad_way_is_refused():
+    con = sqlite3.connect(":memory:")
+    con.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, n INTEGER)")
+    con.executemany("INSERT INTO t VALUES (?, ?)", [(i, i % 3) for i in range(1, 8)])
+    got: list[int] = []
+    last: int | None = None
+    while True:
+        where, args = ("1 = 1", []) if last is None else keyset.after("{}.n", "DESC", last, table="t")
+        ids = [
+            r[0]
+            for r in con.execute(
+                f"SELECT t.id FROM t WHERE {where} ORDER BY {keyset.order_by('{}.n', 'DESC')} LIMIT 2", args
+            )
+        ]
+        got += ids
+        if len(ids) < 2:
+            break
+        last = ids[-1]
+    assert got == [5, 2, 7, 4, 1, 6, 3]  # n = 2, 2, then 1s, then 0s: ties by id descending
+    for bad in ("desc", "DESC; DROP TABLE t"):
+        with pytest.raises(ValueError, match="way must be"):
+            keyset.order_by("{}.n", bad)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="way must be"):
+            keyset.after("{}.n", bad, 1, table="t")  # type: ignore[arg-type]
