@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `keyset`: `after(key, way, after_id, table=...)` and `order_by(key, way)` give the SQL for paging by cursor under any sort (views, length, date), reading the last row's key by its id so the cursor stays one opaque id (`contracts.Page.next`) whatever the sort. Use it instead of an offset or a per-sort cursor format.
+
 ## 0.7.1 (2026-12-09)
 
 ### Changed
