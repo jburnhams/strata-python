@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-10
+
+**`keyset`: cursor paging under any sort.** Asked for (tubes search filters, jburnhams/tubes#122): sorting a library by views and length while still paging by cursor. Tubes wrote the SQL in `library.videos`; every list app with a sort will need the same, so it lives here.
+- `src/strata_python/keyset.py` **new**: `after` (the WHERE for rows after an id, key read from the table by id) and `order_by`. NULL keys are the app's to wrap so unknown sorts last both ways; a cursor row that has gone ends the list.
+- `tests/unit/test_keyset.py` **new**: real SQLite, every page size over ties and unknown keys, the SQL text, a gone cursor row.
+- `AGENTS.md`, `CHANGELOG.md`: layout line and release note.
+
 ## 2026-12-09
 
 **`effects` `camera`: rostrum camera and handheld.** Asked for (reels): a filter that pans and zooms over whatever is under it, keyframed with easing, that records how much of the source it used so a later step can upscale harder, and later a handheld look and the motion of a measured clip. Plan: `ken-burns-plan.md` (the maintainer chose pre-fit and waypoints).
