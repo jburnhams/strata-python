@@ -1,0 +1,409 @@
+"""Round items derived from a story by code, and the matrix of which rounds a story can feed. Standard library only.
+
+The model writes the story (sentences, events, entities, relations, quantities, wrong-answer seeds); everything a
+round needs beyond that is derived here, so a round is never a second thing to write and an answer key cannot drift
+from the story:
+
+    item = order_item(story)              # cards in a shuffled order, key = the event ids in story order
+    check_order(placed_ids, item.key)     # strata_python.exercises judges the answer
+
+    matrix(story)                         # one Cell per round type: can it be built from this story, and why not
+    check_matrix(story, claimed=["order", "route"])   # problems where a claimed cell cannot build
+
+Each derivation raises `CannotBuild` with the first thing missing, and every `Item` names the sentences that are its
+evidence (`evidence`), so a wrong answer can replay the clue sentence. Shuffles take a `seed` (`random.Random`), so the
+same story and seed give the same item and a decision log can replay it.
+
+The matrix is data: `ROUND_TYPES` rows of (id, family, interaction, needs, levels, skills). `needs` are affordance tags
+that `affordances(story)` computes from the story's events, entities, relations, quantities, facts and seeds, never
+kept by hand. `check_matrix` is the "claimed cell cannot build" check: it fails when a row's tags say a story can feed
+it but its derivation raises, or the other way round, so the tags and the code cannot disagree unnoticed. A model may
+propose tags for a story (a `tag-story` role); only a tag code can verify counts.
+"""
+
+from __future__ import annotations
+
+import random
+from collections.abc import Callable, Collection, Sequence
+from dataclasses import dataclass, field
+from typing import Any, TypeVar
+
+from strata_python.stories.model import Entity, Event, Quantity, Relation, Story
+
+__all__ = [
+    "ROUND_TYPES",
+    "CannotBuild",
+    "Card",
+    "Cell",
+    "Item",
+    "RoundType",
+    "affordances",
+    "cause_item",
+    "check_matrix",
+    "compare_item",
+    "count_item",
+    "derive_all",
+    "first_item",
+    "matrix",
+    "order_item",
+    "route_item",
+    "scene_item",
+    "true_false_item",
+    "who_item",
+]
+
+
+_T = TypeVar("_T")
+
+
+class CannotBuild(ValueError):
+    """The story lacks something the round needs; the message says what."""
+
+
+@dataclass(frozen=True)
+class Card:
+    """One thing to pick, order or place: an id the answer is given in, the words on it and an optional picture."""
+
+    id: str
+    text: str
+    picture: str | None = None
+
+
+@dataclass(frozen=True)
+class Item:
+    """A derived round item. `key` by round: order, route: ids in order; first, who, compare: `(id,)`; scene: object id
+    to target id; cause: `((cause event, effect event), ...)`; count: the number; true/false: the bool."""
+
+    round: str
+    prompt: str
+    cards: tuple[Card, ...]
+    key: Any
+    evidence: tuple[str, ...]
+    targets: tuple[Card, ...] = ()  # scene: where objects go; cause: the effects to match
+
+
+# ---- reading the story ----------------------------------------------------------------------------------------------
+
+
+def _entity(story: Story, id: str | None) -> Entity | None:
+    return next((e for e in story.entities if e.id == id), None)
+
+
+def _name(story: Story, id: str | None) -> str:
+    e = _entity(story, id)
+    return e.name if e else ""
+
+
+def _say(story: Story, ev: Event) -> str:
+    """The words on an event's card: its caption, else actor, action and object."""
+    if ev.caption:
+        return ev.caption
+    return " ".join(x for x in (_name(story, ev.actor), ev.action, _name(story, ev.object)) if x)
+
+
+def _card(story: Story, ev: Event) -> Card:
+    obj = _entity(story, ev.object) or _entity(story, ev.actor)
+    return Card(ev.id, _say(story, ev), obj.picture if obj else None)
+
+
+def _in_turn(story: Story) -> list[Event]:
+    """Events in story order, the first of each sentence only: two events in one sentence cannot be told apart by it."""
+    index = {s.id: i for i, s in enumerate(story.sentences)}
+    seen: set[str] = set()
+    out: list[Event] = []
+    for ev in sorted(story.events, key=lambda e: index.get(e.sentence, 10**6)):
+        if ev.sentence not in seen:
+            seen.add(ev.sentence)
+            out.append(ev)
+    return out
+
+
+def _shuffled(items: Sequence[_T], seed: int) -> list[_T]:
+    """`items` in a seeded order that is not the given one (when there is more than one thing to shuffle)."""
+    out = list(items)
+    rng = random.Random(seed)  # noqa: S311 - a seeded shuffle of cards, not a secret
+    for _ in range(20):
+        rng.shuffle(out)
+        if len(out) < 2 or out != list(items):
+            break
+    return out
+
+
+def _counts(story: Story) -> list[Quantity]:
+    return [q for q in story.quantities if q.kind == "count" and _entity(story, q.entity)]
+
+
+def _positions(story: Story) -> list[Relation]:
+    return [
+        r for r in story.relations if r.kind in ("position", "contains") and _entity(story, r.a) and _entity(story, r.b)
+    ]
+
+
+def _causes(story: Story) -> list[Relation]:
+    ids = {e.id for e in story.events}
+    return [r for r in story.relations if r.kind == "cause" and r.a in ids and r.b in ids and r.a != r.b]
+
+
+def _places(story: Story) -> list[tuple[str, Event]]:
+    seen: dict[str, Event] = {}
+    for ev in _in_turn(story):
+        if ev.place and _entity(story, ev.place) and ev.place not in seen:
+            seen[ev.place] = ev
+    return list(seen.items())
+
+
+def _actors(story: Story) -> list[Event]:
+    return [ev for ev in _in_turn(story) if (e := _entity(story, ev.actor)) is not None and e.kind == "character"]
+
+
+def _swappable(story: Story) -> list[tuple[str, str, str]]:
+    """(fact id, true text, false text): a fact whose first `must_say` phrase is in its text and has a wrong answer."""
+    seeds = {s.fact: s for s in story.seeds}
+    out: list[tuple[str, str, str]] = []
+    for f in story.facts:
+        seed = seeds.get(f.id)
+        if seed and seed.wrong and f.must_say and f.must_say[0] in f.text:
+            out.append((f.id, f.text, f.text.replace(f.must_say[0], seed.wrong[0], 1)))
+    return out
+
+
+# ---- the derivations ------------------------------------------------------------------------------------------------
+
+
+def order_item(story: Story, *, n: int = 4, seed: int = 0) -> Item:
+    """Put-in-order: up to `n` events from different sentences as cards in a shuffled order; the key is their ids in
+    story order."""
+    evs = _in_turn(story)
+    if len(evs) < 3:
+        raise CannotBuild("needs three events in different sentences")
+    chosen = evs[: max(3, n)]
+    cards = tuple(_shuffled([_card(story, e) for e in chosen], seed))
+    return Item("order", "Put these in the order they happened.", cards, tuple(e.id for e in chosen), _ev(chosen))
+
+
+def first_item(story: Story, *, seed: int = 0) -> Item:
+    """Which-first: the earliest and latest events from different sentences; the key is the earlier one."""
+    evs = _in_turn(story)
+    if len(evs) < 2:
+        raise CannotBuild("needs two events in different sentences")
+    pair = [evs[0], evs[-1]]
+    cards = tuple(_shuffled([_card(story, e) for e in pair], seed))
+    return Item("first", "Which happened first?", cards, (pair[0].id,), _ev(pair))
+
+
+def scene_item(story: Story) -> Item:
+    """Scene board: where each thing goes, from the story's position and contains relations (object id to the id of the
+    thing it is in, on or by). The prompt is the relations' own prepositions, so the board says what the story said."""
+    rels = _positions(story)
+    if len(rels) < 2:
+        raise CannotBuild("needs two position or contains relations between its entities")
+    cards = tuple(Card(r.a, _name(story, r.a), (_entity(story, r.a) or Entity("", "object", "")).picture) for r in rels)
+    targets = tuple(Card(t, _name(story, t)) for t in dict.fromkeys(r.b for r in rels))
+    key = {r.a: r.b for r in rels}
+    if len(key) != len(rels):
+        raise CannotBuild("a thing is placed in two places")
+    return Item("scene", "Put each thing where the story put it.", cards, key, _sentences_of(story, [r.a for r in rels]),
+                targets)  # fmt: skip
+
+
+def route_item(story: Story, *, seed: int = 0) -> Item:
+    """Route: the places the events happen in, in order of first visit (at least three)."""
+    places = _places(story)
+    if len(places) < 3:
+        raise CannotBuild("needs events in three different places")
+    cards = tuple(_shuffled([Card(p, _name(story, p)) for p, _ in places], seed))
+    return Item(
+        "route", "Show where they went, in order.", cards, tuple(p for p, _ in places), _ev([e for _, e in places])
+    )
+
+
+def count_item(story: Story, *, seed: int = 0) -> Item:
+    """How many: the first count quantity, with the key and wrong answers one or two away (never below zero)."""
+    qs = _counts(story)
+    if not qs:
+        raise CannotBuild("needs a count quantity")
+    q = qs[0]
+    value = int(q.value)
+    near = [v for v in (value + 1, value - 1, value + 2, value - 2) if v >= 0 and v != value][:3]
+    cards = tuple(Card(str(v), str(v)) for v in _shuffled([value, *near], seed))
+    return Item("count", f"How many {_name(story, q.entity)}?", cards, value, (q.sentence,) if q.sentence else ())
+
+
+def compare_item(story: Story) -> Item:
+    """More or fewer: two counted things with different numbers; the key is the one there are more of."""
+    qs = _counts(story)
+    pair = next(
+        ((a, b) for i, a in enumerate(qs) for b in qs[i + 1 :] if a.value != b.value and a.entity != b.entity), None
+    )
+    if pair is None:
+        raise CannotBuild("needs two counts of different things with different numbers")
+    a, b = pair
+    cards = (Card(a.entity, _name(story, a.entity)), Card(b.entity, _name(story, b.entity)))
+    more = a if a.value > b.value else b
+    return Item(
+        "compare", "Which are there more of?", cards, (more.entity,), tuple(q.sentence for q in pair if q.sentence)
+    )
+
+
+def who_item(story: Story) -> Item:
+    """Who did it: the first event with a character as its actor, choosing among the story's characters (at most four)."""
+    acts = _actors(story)
+    chars = [e for e in story.entities if e.kind == "character"]
+    if not acts or len(chars) < 2:
+        raise CannotBuild("needs an event with a character as its actor and two characters")
+    ev = acts[0]
+    others = [c for c in chars if c.id != ev.actor][:3]
+    who = _entity(story, ev.actor)
+    assert who is not None  # noqa: S101 - `_actors` checked it
+    cards = tuple(Card(c.id, c.name, c.picture) for c in [who, *others])
+    what = " ".join(x for x in (ev.action, _name(story, ev.object)) if x)
+    return Item("who", f"Who {what}?", cards, (who.id,), _ev([ev]))
+
+
+def cause_item(story: Story, *, seed: int = 0) -> Item:
+    """Cause and effect pairs: each cause relation joins a cause event to its effect; the board matches them (at least
+    two, so there is something to match)."""
+    rels = _causes(story)
+    if len(rels) < 2:
+        raise CannotBuild("needs two cause relations between its events")
+    by_id = {e.id: e for e in story.events}
+    causes = tuple(_card(story, by_id[r.a]) for r in rels)
+    effects = tuple(_shuffled([_card(story, by_id[r.b]) for r in rels], seed))
+    key = tuple((r.a, r.b) for r in rels)
+    return Item("cause", "Match each cause to what it made happen.", causes, key,
+                _ev([by_id[r.a] for r in rels] + [by_id[r.b] for r in rels]), effects)  # fmt: skip
+
+
+def true_false_item(story: Story, *, fact: str | None = None, truth: bool = True) -> Item:
+    """True or false: a fact as written, or with its `must_say` phrase swapped for the seed's first wrong answer."""
+    options = _swappable(story)
+    if not options:
+        raise CannotBuild("needs a fact with a phrase to say and a wrong answer for it")
+    chosen = next((o for o in options if o[0] == fact), None) if fact else options[0]
+    if chosen is None:
+        raise CannotBuild(f"fact {fact!r} has no phrase to swap or no wrong answer")
+    fid, true, false = chosen
+    ev = next(f.evidence for f in story.facts if f.id == fid)
+    return Item("truefalse", true if truth else false, (Card("true", "True"), Card("false", "False")), truth, ev)
+
+
+def _ev(events: Sequence[Event]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(e.sentence for e in events))
+
+
+def _sentences_of(story: Story, entity_ids: Sequence[str]) -> tuple[str, ...]:
+    ids = set(entity_ids)
+    return _ev([e for e in story.events if {e.actor, e.object, e.place} & ids])
+
+
+# ---- the matrix -----------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RoundType:
+    """A round as data. `needs` are affordance tags (`affordances`); `levels` the story levels it is offered at (empty:
+    all); `skills` what a correct answer credits; `derive` builds its item."""
+
+    id: str
+    family: str
+    interaction: str
+    needs: tuple[str, ...]
+    derive: Callable[[Story], Item]
+    levels: tuple[str, ...] = ()
+    skills: tuple[str, ...] = ()
+
+
+ROUND_TYPES: tuple[RoundType, ...] = (
+    RoundType("order", "sequence", "order-cards", ("sequence",), order_item, skills=("sequence",)),
+    RoundType("first", "sequence", "pick-one", ("event-pair",), first_item, skills=("sequence",)),
+    RoundType("scene", "place", "drag-to-target", ("positions",), scene_item, skills=("position",)),
+    RoundType("route", "place", "order-cards", ("route",), route_item, skills=("sequence", "place")),
+    RoundType("count", "maths", "pick-one", ("counts",), count_item, skills=("number",)),
+    RoundType("compare", "maths", "pick-one", ("compare",), compare_item, skills=("number", "compare")),
+    RoundType("who", "detail", "pick-one", ("actors",), who_item, skills=("detail",)),
+    RoundType("cause", "cause", "match-pairs", ("causes",), cause_item, skills=("cause",)),
+    RoundType("truefalse", "detail", "pick-one", ("swappable",), true_false_item, skills=("detail",)),
+)
+
+
+def affordances(story: Story) -> frozenset[str]:
+    """What the story offers, counted from its structure. The tags `RoundType.needs` name."""
+    tags: set[str] = set()
+    turns = _in_turn(story)
+    if len(turns) >= 2:
+        tags.add("event-pair")
+    if len(turns) >= 3:
+        tags.add("sequence")
+    if len(_places(story)) >= 3:
+        tags.add("route")
+    if len(_positions(story)) >= 2:
+        tags.add("positions")
+    counts = _counts(story)
+    if counts:
+        tags.add("counts")
+    if any(a.value != b.value and a.entity != b.entity for i, a in enumerate(counts) for b in counts[i + 1 :]):
+        tags.add("compare")
+    if _actors(story) and len([e for e in story.entities if e.kind == "character"]) >= 2:
+        tags.add("actors")
+    if len(_causes(story)) >= 2:
+        tags.add("causes")
+    if _swappable(story):
+        tags.add("swappable")
+    return frozenset(tags)
+
+
+@dataclass(frozen=True)
+class Cell:
+    """One round type for one story: `ok` when it can be built, else `reason`; `offered` when the story's level is one
+    the round is offered at; `skills` what it credits."""
+
+    round: str
+    ok: bool
+    offered: bool
+    reason: str = ""
+    skills: tuple[str, ...] = field(default=())
+
+
+def matrix(story: Story, rounds: Sequence[RoundType] = ROUND_TYPES) -> tuple[Cell, ...]:
+    """Every round type for `story`: built (not just tagged), so a cell is ok only when its item exists."""
+    out: list[Cell] = []
+    for r in rounds:
+        offered = not r.levels or story.level in r.levels
+        try:
+            r.derive(story)
+        except CannotBuild as e:
+            out.append(Cell(r.id, False, offered, str(e), r.skills))
+        else:
+            out.append(Cell(r.id, True, offered, "", r.skills))
+    return tuple(out)
+
+
+def derive_all(story: Story, rounds: Sequence[RoundType] = ROUND_TYPES) -> dict[str, Item]:
+    """The item of every round the story can feed."""
+    out: dict[str, Item] = {}
+    for r in rounds:
+        try:
+            out[r.id] = r.derive(story)
+        except CannotBuild:
+            continue
+    return out
+
+
+def check_matrix(story: Story, claimed: Collection[str] = (), rounds: Sequence[RoundType] = ROUND_TYPES) -> list[str]:
+    """Problems: a claimed round that cannot build (with why), an unknown claim, and any round whose tags and
+    derivation disagree (the tags say it can be built and it cannot, or the reverse). Empty when all is well."""
+    by_id = {r.id: r for r in rounds}
+    cells = {c.round: c for c in matrix(story, rounds)}
+    tags = affordances(story)
+    out: list[str] = []
+    for c in claimed:
+        if c not in by_id:
+            out.append(f"{c}: no such round type")
+        elif not cells[c].ok:
+            out.append(f"{c}: claimed but cannot build: {cells[c].reason}")
+    for r in rounds:
+        tagged = all(n in tags for n in r.needs)
+        if tagged != cells[r.id].ok:
+            word = "says it can be built and it cannot" if tagged else "says it cannot be built and it can"
+            out.append(f"{r.id}: its tags {word} ({cells[r.id].reason or 'it built'})")
+    return out

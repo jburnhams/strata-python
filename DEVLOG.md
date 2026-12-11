@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-11 (round items and matrix)
+
+**`stories.rounds` and three exercise checks (#192).** Asked for with the stories series, built into the same PR.
+- `src/strata_python/stories/rounds.py` **new**: derivations from events, relations, quantities and seeds, a round type table, computed affordance tags and the matrix check. Two events in one sentence count once (a sentence cannot tell them apart), a route needs three places, a cause match needs two cause relations (one is nothing to match), a true/false false statement swaps a fact's first `must_say` phrase for its seed's first wrong answer. `check_matrix` is deliberately two-sided: a tag the code cannot back is as much a bug as a builder the tags do not predict.
+- `src/strata_python/exercises.py`: `check_scene`, `check_route`, `check_pairs`, beside `check_labels` and `check_order`, whose reasons they reuse.
+- `tests/unit/test_stories_rounds.py` **new**: one example story, a test per round type, the matrix and the checks.
+- Not done: the matrix of the 13 trial stories (the packs are in learning-research, not reachable from here), per-level offering data (`levels` is empty for every row: the level names are the app's), and a `tag-story` role.
+
 ## 2026-12-11 (stories web)
 
 **`stories.web`: the review routes (#191).** Asked for with the stories series, built into the same PR as `stories.build` at Jonathan's word.
