@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-11 (stories build)
+
+**`stories.build`: say a story and time its words (#190).** Asked for with the stories series: each sentence needs a clip and word times so a word can be highlighted, a clip cut and the reading checked.
+- `src/strata_python/stories/build.py` **new**: `build_story` composes what exists rather than adding a second clip system: `speech.build` makes and keeps the clips (so idempotence, a recording standing over a made clip and per-line failures are its rules), `transcribe` hears each, `wer.word_errors` checks the words, and `_timeline` validates the times (in order, inside the clip, up to 0.1 s of overlap trimmed, more refused). A failing sentence is returned unbuilt and reported, never half kept. `lead_and_last` is the usual `split`; words of the later clip are offset by the earlier clip's length. `build_handler` is the queue handler (a misheard line is in the result, not an exception, so the queue does not retry it).
+- `src/strata_python/stories/model.py`: `Sentence.clips` (default empty).
+- `tests/unit/test_stories_build.py` **new**: real WAVs and a real ClipStore, the roles through `fake_models` over HTTP, the handler on a real SQLite queue.
+- Not done: a clip-length check against the audio itself (the time check uses the stored clip length, which `ClipStore.put` already read from the WAV).
+
 ## 2026-12-11 (round support)
 
 **`stories.supports`: which rounds a story can feed, and why not (#199).** The model, its slots and its `support` row came with #194; what was missing was the per-kind answer with a reason.
