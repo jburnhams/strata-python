@@ -301,3 +301,15 @@ def test_crop_grayscale_trims_shadows_and_edge_touching_photo() -> None:
     cropped_tex = scan.crop_scanned_photo(tex_edge, pad_inset=0)
     assert cropped_tex.box[0] >= 55
     assert cropped_tex.box[2] >= 95
+
+    # Brighter neutral photo (180) on a 150 bed is NOT trimmed by shadow-edge trimming
+    bright_on_bed = np.full((200, 200, 3), 150, dtype=np.uint8)
+    bright_on_bed[40:160, 40:160] = 180
+    cropped_bright = scan.crop_scanned_photo(bright_on_bed, pad_inset=0)
+    assert cropped_bright.image.shape[:2] == (120, 120)
+
+    # Mid-grey streak (128) crossing dark top (30) and bright bottom (226) is still detected
+    split_bg = np.full((160, 120, 3), 30, dtype=np.uint8)
+    split_bg[80:, :] = 226
+    split_bg[:, 60:62] = 128
+    assert scan.find_streaks(split_bg) == [(60, 61)]

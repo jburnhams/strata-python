@@ -97,22 +97,31 @@ def active_scan_rows(img: Image, *, white_threshold: int = 252, min_non_white_fr
 
 
 def _column_deviation(sub: Image, rad: int, *, bright_only: bool) -> NDArray[np.float32]:
-    w = int(sub.shape[1])
-    raw_mean = np.asarray(sub.mean(axis=0, dtype=np.float32), dtype=np.float32)
-    col_mean = raw_mean if raw_mean.ndim == 2 else raw_mean.reshape(w, 1)
-    c = int(col_mean.shape[1])
-    pad = np.empty((w + 2 * rad, c), dtype=np.float32)
-    pad[:rad] = col_mean[0]
-    pad[rad : rad + w] = col_mean
-    pad[rad + w :] = col_mean[-1]
-    win = np.empty((2 * rad + 1, w, c), dtype=np.float32)
-    for i in range(2 * rad + 1):
-        win[i] = pad[i : i + w]
-    base = np.asarray(np.median(win, axis=0), dtype=np.float32)
-    delta = col_mean - base
-    if bright_only:
-        return np.asarray(delta.max(axis=1), dtype=np.float32)
-    return np.asarray(np.abs(delta).max(axis=1), dtype=np.float32)
+    """Per-column deviation from local horizontal median, aggregated over horizontal bands so mid-grey streaks whose
+    positive and negative row deltas cancel in a full-column mean are still detected."""
+    h, w = int(sub.shape[0]), int(sub.shape[1])
+    n_bands = min(8, max(1, h // 4))
+    acc = np.zeros(w, dtype=np.float32)
+    for b in range(n_bands):
+        y0 = (b * h) // n_bands
+        y1 = ((b + 1) * h) // n_bands
+        raw_mean = np.asarray(sub[y0:y1].mean(axis=0, dtype=np.float32), dtype=np.float32)
+        col_mean = raw_mean if raw_mean.ndim == 2 else raw_mean.reshape(w, 1)
+        c = int(col_mean.shape[1])
+        pad = np.empty((w + 2 * rad, c), dtype=np.float32)
+        pad[:rad] = col_mean[0]
+        pad[rad : rad + w] = col_mean
+        pad[rad + w :] = col_mean[-1]
+        win = np.empty((2 * rad + 1, w, c), dtype=np.float32)
+        for i in range(2 * rad + 1):
+            win[i] = pad[i : i + w]
+        base = np.asarray(np.median(win, axis=0), dtype=np.float32)
+        delta = col_mean - base
+        if bright_only:
+            acc += np.asarray(delta.max(axis=1), dtype=np.float32)
+        else:
+            acc += np.asarray(np.abs(delta).max(axis=1), dtype=np.float32)
+    return acc / float(n_bands)
 
 
 def find_streaks(
@@ -241,7 +250,7 @@ def _trim_shadow_edges(crop: Image, bg_bgr: NDArray[np.float32], max_trim: int =
         mad = float(np.median(np.abs(line - med)))
         dist_bg = float(np.sqrt(np.sum((med - bg_bgr) ** 2)))
         chroma = float(np.max(med) - np.min(med))
-        return mad < 6.0 and chroma < 24.0 and dist_bg < 55.0
+        return mad < 6.0 and chroma < 24.0 and dist_bg < 55.0 and float(np.mean(med)) < float(np.mean(bg_bgr))
 
     cf = crop.astype(np.float32)
     max_x = min(max_trim, w // 10)
