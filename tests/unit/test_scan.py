@@ -313,3 +313,38 @@ def test_crop_grayscale_trims_shadows_and_edge_touching_photo() -> None:
     split_bg[80:, :] = 226
     split_bg[:, 60:62] = 128
     assert scan.find_streaks(split_bg) == [(60, 61)]
+
+
+def test_rectify_photo_quad_warps_keystone_and_handles_full_frame() -> None:
+    # Draw a bright white-bordered print tilted as a trapezoid on a dark wooden table
+    h, w = 400, 500
+    scene = np.full((h, w, 3), (45, 75, 115), dtype=np.uint8)
+    true_quad = np.array([[60, 45], [440, 60], [465, 355], [35, 340]], dtype=np.int32)
+    cv2.fillConvexPoly(scene, true_quad, (220, 215, 210))
+    # Slightly noisy VLM corners (~4-6 px off): LSD should snap onto the exact print edges
+    vlm_corners = {
+        "tl": [round((60 - 4) / (w - 1) * 1000), round((45 + 5) / (h - 1) * 1000)],
+        "tr": [round((440 + 4) / (w - 1) * 1000), round((60 - 4) / (h - 1) * 1000)],
+        "br": [round((465 - 5) / (w - 1) * 1000), round((355 + 4) / (h - 1) * 1000)],
+        "bl": [round((35 + 4) / (w - 1) * 1000), round((340 - 4) / (h - 1) * 1000)],
+    }
+    res = scan.rectify_photo_quad(scene, vlm_corners, snap_lsd=True, pad_inset=3)
+    assert len(res.snapped_sides) >= 3
+    # Rectified interior must be pure print (~215), with zero wooden table border (~75)
+    assert float(res.image.mean()) > 205.0
+    assert 370 <= res.image.shape[1] <= 440
+    assert 275 <= res.image.shape[0] <= 315
+
+    # Full-bleed corners [0..1000] leave image unchanged
+    full = scan.rectify_photo_quad(scene, {"tl": [0, 0], "tr": [1000, 0], "br": [1000, 1000], "bl": [0, 1000]})
+    assert full.image.shape == scene.shape
+    assert full.snapped_sides == ()
+
+    # snap_lsd=False still warps using the proposed corners directly
+    nosnap = scan.rectify_photo_quad(scene, vlm_corners, snap_lsd=False, pad_inset=6)
+    assert nosnap.snapped_sides == ()
+    assert float(nosnap.image.mean()) > 195.0
+
+    # Tiny area quad falls back cleanly to original image
+    tiny = scan.rectify_photo_quad(scene, {"tl": [450, 450], "tr": [550, 450], "br": [550, 550], "bl": [450, 550]})
+    assert tiny.image.shape == scene.shape
