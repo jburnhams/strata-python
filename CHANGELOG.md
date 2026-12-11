@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `stories`: what an app needs around the strata-models roles `write-story`, `judge-story` and `edit-story` for short read-aloud stories with listening questions, with no model call in it: `code_checks` and `computed_scores` (key-fact wording, limits, word list as a score only, required skills, choice form and sound-alikes, British English), `judged_scores` and `composite` (half computed, half the judge's reading; `DEFAULT_SCORING` holds the weights; a story missing a key fact takes a penalty), `apply_patch` (validates an edit's exact replacements and remaps evidence), `blind_context` and `edit_context` (what the models are shown), and `best_of_n(spec, draft, judge, edit)`, which edits up to N times from the best candidate so far, tells the editor its weakest categories, and keeps every candidate with its scores, parent and patch.
+
 ## 0.7.3 (2026-12-11)
 
 ### Fixed

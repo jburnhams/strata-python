@@ -4,6 +4,12 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-11
 
+**`stories`: the story scoring and best-of-N loop, shared** (asked for: common code in strata-python, used by strata-models and the apps).
+- `src/strata_python/stories.py` **new**: the typed, standard-library-only port of strata-models' `stratamodels/stories.py` (jburnhams/strata-models#310) plus `weakest`, `blockers`, `Candidate`/`BestOfN` and `best_of_n`. The word list and the weights are arguments, not files: no path and no config file here (`DEFAULT_SCORING` is replaceable as a whole). The eval-only parts (planted faults, `[score]` params) stay in strata-models.
+- `tests/unit/test_stories.py` **new**: checks, score and gate, patches, the loop with plain functions for the judge and editor.
+- `AGENTS.md`, `CHANGELOG.md`: layout line and release note.
+- Not done: strata-models still has its own copy; it switches to this module after the release.
+
 **`fake_urlopen` reaches `http.Http`.** Found moving Tubes from 0.2.29 to 0.7.2: eight of its tests that go through `Http` (YouTube, iPlayer, related) failed with "could not be reached", because `Http` has opened through its own redirect-safe opener since the redirect-safety change and the fixture only patched `urllib.request.urlopen`.
 - `src/strata_python/http.py`: `_OPENER` is now the public `OPENER` (pyright refuses a private name used from the plugin); `mcp_auth` keeps its own private one.
 - `src/strata_python/pytest_plugin.py`: the fixture also routes `http.OPENER.open` to the fake.
