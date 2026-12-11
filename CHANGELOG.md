@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 0.7.3 (2026-12-11)
+
 ### Fixed
 
 - The `fake_urlopen` fixture reaches `http.Http` again: Http opens through its own redirect-safe opener (since 0.5.x), which the fixture did not replace, so an app's tests of an `Http` client reached for the real network. Nothing to change, except a test that patched `urllib.request.urlopen` or the private `http._OPENER` by hand: use `fake_urlopen` instead (the opener is now the public `http.OPENER`).
