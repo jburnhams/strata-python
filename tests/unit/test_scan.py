@@ -45,6 +45,8 @@ def test_active_scan_rows_trims_white_padding_and_handles_empty() -> None:
 
     img = np.full((200, 100, 3), 255, dtype=np.uint8)
     img[:120, :] = 100
+    # A narrow 1 px streak extending into the white tail must not defeat trimming
+    img[:, 50] = 200
     assert scan.active_scan_rows(img) == 120
 
     gray = np.full((200, 100), 255, dtype=np.uint8)
@@ -188,7 +190,7 @@ def test_align_and_merge_scans_grayscale_and_crop_common() -> None:
     other[:, :6] = 0
     res = scan.align_and_merge_scans(clean, mask, other, mask, refine_ecc=False, crop_common=True)
     assert res.image.ndim == 2
-    assert res.image.shape[1] <= clean.shape[1]
+    assert res.image.shape[1] < clean.shape[1]
 
 
 def test_estimate_affine_rejects_flat_images() -> None:
@@ -243,7 +245,8 @@ def test_edge_cases_black_rows_border_streaks_all_shadows_and_fallbacks() -> Non
     pairs = scan.pair_rotated_scans([flat, big, small])
     assert [(p.primary, p.secondary) for p in pairs] == [(0, None), (1, None), (2, None)]
 
-    # Fallback when SIFT finds no matches and ECC cannot converge (flat images)
+    # Fallback when SIFT finds no matches (flat images): returns unblended streak-repaired base with aligned=False
     m = np.zeros((64, 64), dtype=np.uint8)
     res_flat = scan.align_and_merge_scans(flat[:64, :64], m, flat[:64, :64], m, refine_ecc=True, crop_common=False)
     assert res_flat.image.shape == (64, 64, 3)
+    assert res_flat.aligned is False

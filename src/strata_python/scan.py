@@ -64,6 +64,7 @@ class MergeResult:
     outlier_pixels_a: int
     outlier_pixels_b: int
     ecc_correlation: float | None
+    aligned: bool = True
 
 
 def _u8(arr: object) -> Image:
@@ -82,13 +83,16 @@ def _gray(img: Image) -> Image:
     return img if img.ndim == 2 else _u8(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY))
 
 
-def active_scan_rows(img: Image, *, white_threshold: int = 252) -> int:
-    """Height `y_end` of the active scanned strip above pure-white ADF bottom padding."""
+def active_scan_rows(img: Image, *, white_threshold: int = 252, min_non_white_frac: float = 0.02) -> int:
+    """Height `y_end` of the active scanned strip above pure-white ADF bottom padding.
+
+    Requires at least `min_non_white_frac` of columns in a row to be non-white so a narrow scanner streak extending
+    into the white padding cannot defeat trimming."""
     h = int(img.shape[0])
     if h == 0:
         return 0
-    row_min = img.min(axis=(1, 2)) if img.ndim == 3 else img.min(axis=1)
-    nz = np.nonzero(row_min < white_threshold)[0]
+    non_white = (img.min(axis=2) < white_threshold) if img.ndim == 3 else (img < white_threshold)
+    nz = np.nonzero(non_white.mean(axis=1) >= min_non_white_frac)[0]
     return int(nz[-1]) + 1 if nz.size > 0 else h
 
 
@@ -449,7 +453,15 @@ def align_and_merge_scans(
     if aff is None:
         _, aff = estimate_affine(other, base)
     if aff is None:
-        aff = np.array([[wa / max(1, wb), 0.0, 0.0], [0.0, ha / max(1, hb), 0.0]], dtype=np.float64)
+        # Registration failed: return streak-repaired `base` without blending a misaligned second pass (avoids ghosting).
+        return MergeResult(
+            image=remove_streaks(base),
+            inpainted_pixels=0,
+            outlier_pixels_a=0,
+            outlier_pixels_b=0,
+            ecc_correlation=None,
+            aligned=False,
+        )
 
     ecc_cc: float | None = None
     if refine_ecc and min(ha, wa, hb, wb) >= 32:
