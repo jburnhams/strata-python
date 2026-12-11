@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-11 (stories)
+
+**`stories`: the story model and pack file (#186, first of the stories series in #193).** Asked for: one typed model of a story and everything a round needs from it, shared because stories may serve other apps; the checks, loop, store, build, web routes and rounds (#187 to #192) build on it.
+- `src/strata_python/stories/__init__.py`, `model.py` **new**: frozen dataclasses (`Story`, `Sentence`, `Entity`, `Fact`, `Event`, `Quantity`, `Relation`, `Hook`, `Seed`, `Question`, `Pack`), one codec over the type hints for load, dump and JSON Schema (unknown keys refused), `problems`/`validate` (ids unique and resolving, keys among choices, sequence keys a permutation, slots with an entity, word times in order), `support` (the round-support row), `load_pack` (.json and .toml) and `dump_pack` (JSON).
+- `tests/unit/test_stories_model.py` **new**, `tests/utils/stories/hat-reception.json` **new**: a worked pack with invented names; every check with a failing story; TOML and JSON round trips.
+- Not done: the example is written fresh, not migrated from learning-research (not reachable from here), so its ids may differ from `hat-reception.json` there. `AGENTS.md` layout line added.
+
 ## 2026-12-11
 
 **`fake_urlopen` reaches `http.Http`.** Found moving Tubes from 0.2.29 to 0.7.2: eight of its tests that go through `Http` (YouTube, iPlayer, related) failed with "could not be reached", because `Http` has opened through its own redirect-safe opener since the redirect-safety change and the fixture only patched `urllib.request.urlopen`.

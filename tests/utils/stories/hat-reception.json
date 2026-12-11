@@ -1,0 +1,48 @@
+{
+  "stories": [
+    {
+      "id": "hat-reception",
+      "title": "The Red Hat",
+      "level": "early",
+      "status": "approved",
+      "theme": "sharing",
+      "sentences": [
+        {"id": "s1", "text": "Mo has a red hat."},
+        {"id": "s2", "text": "The wind blows the hat away."},
+        {"id": "s3", "text": "Pip the dog runs and gets it.", "paragraph": "p2"},
+        {"id": "s4", "text": "Mo is glad and gives Pip two biscuits.", "paragraph": "p2"}
+      ],
+      "stops": ["s2"],
+      "entities": [
+        {"id": "mo", "kind": "character", "name": "Mo", "picture": "pic-mo", "slot": "hero"},
+        {"id": "pip", "kind": "character", "name": "Pip", "plural": "Pips", "tags": ["dog"]},
+        {"id": "hat", "kind": "object", "name": "hat", "tags": ["red"]},
+        {"id": "biscuit", "kind": "object", "name": "biscuit", "plural": "biscuits"}
+      ],
+      "facts": [
+        {"id": "f-colour", "kind": "colour", "text": "The hat is red.", "must_say": ["red hat"], "evidence": ["s1"]},
+        {"id": "f-who", "kind": "who", "text": "Pip gets the hat.", "evidence": ["s3"]}
+      ],
+      "events": [
+        {"id": "e1", "action": "has", "actor": "mo", "object": "hat", "sentence": "s1", "caption": "Mo has a hat"},
+        {"id": "e2", "action": "blows away", "object": "hat", "sentence": "s2", "caption": "Wind takes it"},
+        {"id": "e3", "action": "gets", "actor": "pip", "object": "hat", "sentence": "s3", "caption": "Pip gets it"},
+        {"id": "e4", "action": "gives", "actor": "mo", "object": "biscuit", "sentence": "s4"}
+      ],
+      "quantities": [{"id": "q1", "kind": "count", "entity": "biscuit", "value": 2, "sentence": "s4"}],
+      "relations": [
+        {"id": "r1", "kind": "cause", "a": "e2", "b": "e3"},
+        {"id": "r2", "kind": "feeling", "a": "mo", "b": "e4", "detail": "glad"}
+      ],
+      "hooks": [{"id": "maths-counting", "subject": "maths", "skills": ["count to 2"]}],
+      "seeds": [{"fact": "f-who", "wrong": ["Mo gets the hat.", "The wind gets the hat."], "sounds_checked": true}],
+      "questions": [
+        {"id": "qu1", "kind": "detail", "skill": "recall", "prompt": "What colour is the hat?",
+         "choices": [{"id": "a", "text": "red"}, {"id": "b", "text": "blue"}], "key": ["a"], "evidence": ["s1"]},
+        {"id": "qu2", "kind": "sequence", "skill": "order", "prompt": "Put these in order.",
+         "choices": [{"id": "x", "text": "Wind takes it"}, {"id": "y", "text": "Pip gets it"}], "key": ["x", "y"],
+         "evidence": ["s2", "s3"]}
+      ]
+    }
+  ]
+}
