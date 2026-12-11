@@ -187,7 +187,7 @@ def test_apply_patch_and_its_validation():
         },
         "bad where": {"where": "q9.prompt", "before": "a", "after": "b", "because": "b"},
         "not present": {"where": "q1.choices", "before": "green", "after": "x", "because": "b"},
-        "key fact f1": {"where": "story", "before": "red ", "after": "", "because": "b"},
+        "required wording": {"where": "story", "before": "red ", "after": "", "because": "b"},
         "American form": {"where": "story", "before": "good day", "after": "cookie day", "because": "b"},
         "before not found exactly once": {"where": "q2.prompt", "before": "zzz", "after": "x", "because": "b"},
     }
@@ -337,3 +337,136 @@ def test_a_manual_change_is_scored_like_any_candidate():
         c.total
         > stories.score_candidate(SPEC, dict(STORY, paragraphs=["Pip found a hat."]), None, round=3, parent=1).total
     )
+
+
+def test_review_cases_for_the_text_helpers_and_scores():
+    assert stories.sentences(["Pip ran. Then he"]) == [
+        "Pip ran.",
+        "Then he",
+    ]  # a trailing fragment still reaches the judge
+    assert stories.numbered(["Pip ran. Then he"]) == ["[1] Pip ran. [2] Then he"]
+    assert not stories.stem_ok("dogs", {"do"})
+    assert stories.stem_ok("dogs", {"dog"})
+    assert stories.stem_ok("liked", {"like"})
+    assert stories.stem_ok("stopped", {"stop"})
+    assert stories.stem_ok("quickly", {"quick"})
+    fact = {"must_say": ["red"]}
+    assert stories._has("a red hat", fact)
+    assert stories._has("reds", fact)
+    assert not stories._has("a redwood tree", fact)  # pyright: ignore[reportPrivateUsage]
+    # a zero key-fact score still takes the gate's penalty
+    zero = stories.composite({"key_facts": 0.0, "length": 1.0}, None)[0]
+    assert zero == pytest.approx(max(0.0, 0.08 / 0.28 - 0.2))
+    # the word-score target follows a replacement config
+    cfg = {**stories.DEFAULT_SCORING, "targets": {"reception_word_score": 0.5, "year1_word_score": 0.5}}
+    known = {"pip", "found", "a", "the", "it", "was", "good", "day"}
+    assert (stories.computed_scores(SPEC, STORY, known, cfg)["word_list"] or 0) >= (
+        stories.computed_scores(SPEC, STORY, known)["word_list"] or 0
+    )
+    # too many sentences cost length, not only long ones
+    spec = dict(SPEC, limits={"max_sentences": 1})
+    assert (stories.computed_scores(spec, STORY)["length"] or 1) < 1.0
+
+
+def test_a_judge_reading_with_nulls_does_not_raise():
+    js = stories.judged_scores(STORY, {"answers": [], "reading_level": None, "scores": None, "key_facts": []})
+    assert js["reading_level"] == 0.0
+    assert js["evidence_stated"] is None  # no key-fact check: left out, not scored full
+
+
+def test_patch_review_cases():
+    def errs(change: dict[str, str], **kw: object) -> list[str]:
+        return stories.apply_patch(SPEC, STORY, {"changes": [change], **kw})[1]
+
+    # same sentence count but all new words
+    fresh = {
+        "where": "story",
+        "before": "It was a good day.",
+        "after": "Then Pip walked home slowly again today.",
+        "because": "b",
+    }
+    assert any("adds new content" in e for e in errs(fresh))
+    # a bogus key change is not skipped just because `after` appears inside the key
+    bogus = {"where": "q1.key", "before": "zzz", "after": "red", "because": "b"}
+    assert errs(bogus) == []  # the key already is the new text: done together with its choice
+    nope = {"where": "q1.key", "before": "zzz", "after": "re", "because": "b"}
+    assert any("before not found" in e for e in errs(nope))  # 're' is only a piece of 'red', so this is a bogus change
+    # evidence updates must name sentences that exist
+    assert any(
+        "not in the story" in e
+        for e in errs(
+            {"where": "q2.prompt", "before": "The hat", "after": "The red hat", "because": "b"},
+            evidence_updates=[{"id": "q2", "evidence": [999]}],
+        )
+    )
+    # an edit may not add a choice that is too long
+    longer = {"where": "q1.choices", "before": "blue", "after": "a very long choice indeed", "because": "b"}
+    assert any("choice too long" in e for e in errs(longer))
+    # malformed stories return errors, not exceptions
+    assert stories.apply_patch(SPEC, {"title": "x"}, {"changes": []})[1] == ["story has no paragraphs or questions"]
+
+
+def test_models_do_not_see_private_fields_at_any_depth():
+    spec = dict(SPEC, key_facts=[{"id": "f1", "text": "t", "must_say": ["red"], "_note": "hidden"}], _top=1)
+    out = stories.public_spec(spec)
+    assert "_top" not in out
+    assert "_note" not in out["key_facts"][0]
+    assert out["key_facts"][0]["must_say"] == ["red"]
+
+
+def test_a_failed_judge_call_is_never_a_pass_and_never_ranked_above_a_judged_one():
+    unjudged = stories.score_candidate(SPEC, STORY, None, round=0, parent=None)
+    assert not unjudged.passes
+    assert not unjudged.judged_ok
+    judged = stories.score_candidate(SPEC, STORY, GOOD_JUDGE, round=0, parent=None)
+    assert judged.passes
+    run = stories.best_of_n(SPEC, STORY, lambda s: None, lambda s, i, w: None, n=2)
+    assert not run.winner.passes
+
+
+def test_the_loop_gives_callables_copies_and_tells_the_editor_the_weakest():
+    told: list[list[str]] = []
+    drafts: list[dict[str, object]] = []
+
+    def judge(s: dict[str, object]) -> dict[str, object]:
+        drafts.append(s)
+        s["paragraphs"] = ["mutated"]  # a careless judge: the stored candidate must not change
+        return dict(GOOD_JUDGE, scores=dict(GOOD_JUDGE["scores"], narrative=1), issues=[])
+
+    def edit(s: dict[str, object], issues: list[dict[str, object]], weakest: list[str]) -> None:
+        told.append(weakest)
+        s["paragraphs"] = ["mutated again"]
+
+    spec = dict(SPEC, required_skills=["cause", "inference", "x"])
+    run = stories.best_of_n(spec, STORY, judge, edit, n=1)
+    assert run.candidates[0].story["paragraphs"] == STORY["paragraphs"]
+    assert told
+    assert "narrative" in told[0]
+    assert STORY["paragraphs"] == ["Pip found a red hat. The hat jumped. It was a good day."]
+
+
+def test_a_manual_change_scores_like_a_model_one():
+    model = stories.score_candidate(SPEC, STORY, GOOD_JUDGE, round=1, parent=0)
+    manual = stories.score_candidate(SPEC, STORY, GOOD_JUDGE, round=1, parent=0, source="manual")
+    assert manual.total == model.total
+    assert manual.source == "manual"
+    assert model.source == "edit"
+
+
+def test_evidence_moves_with_a_split_sentence_it_pointed_at():
+    story = dict(
+        STORY, questions=[q("q1", "detail", "detail", "When?", ["good", "bad"], "good", [3]), *STORY["questions"][1:]]
+    )
+    split = {
+        "changes": [
+            {
+                "where": "story",
+                "before": "It was a good day.",
+                "after": "It was good. It was a day.",
+                "because": "split",
+            }
+        ]
+    }
+    new, errs = stories.apply_patch(SPEC, story, split)
+    assert errs == []
+    assert new["questions"][0]["evidence"] in ([3], [4])  # it follows the half that keeps most of the old words

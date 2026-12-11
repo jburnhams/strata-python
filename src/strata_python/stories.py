@@ -20,7 +20,7 @@ import copy
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 Json = dict[str, Any]
 
@@ -60,10 +60,15 @@ def tokens(text: str | None) -> list[str]:
     return re.findall(r"[a-z]+(?:'[a-z]+)?", (text or "").lower())
 
 
+_SENT = re.compile(
+    r"[^.!?]+(?:[.!?]+|$)"
+)  # a trailing fragment without a full stop is still a sentence: it must reach the judge
+
+
 def sentences(paragraphs: Iterable[str]) -> list[str]:
     out: list[str] = []
     for p in paragraphs:
-        out += [s.strip() for s in re.findall(r"[^.!?]+[.!?]+", p)]
+        out += [s.strip() for s in _SENT.findall(p) if s.strip()]
     return out
 
 
@@ -73,7 +78,9 @@ def numbered(paragraphs: Iterable[str]) -> list[str]:
     out: list[str] = []
     for p in paragraphs:
         ps: list[str] = []
-        for s in re.findall(r"[^.!?]+[.!?]+", p):
+        for s in _SENT.findall(p):
+            if not s.strip():
+                continue
             n += 1
             ps.append(f"[{n}] {s.strip()}")
         out.append(" ".join(ps))
@@ -95,17 +102,25 @@ def same_answer(kind: str | None, a: str | None, b: str | None) -> bool:
 
 # ---- words as a score ---------------------------------------------------------------------------------------------------------------------
 def stem_ok(w: str, ok: Iterable[str]) -> bool:
-    """True when the word, or a plain inflection of it (plural, -ed, -ing, doubled consonant, -ies), is in `ok`."""
+    """True when the word, or a plain inflection of it (plural, -ed, -ing, -ly, a doubled consonant, -ies), is in `ok`. Only the suffix the word
+    has is stripped, so "dogs" does not match "do"."""
     pool = ok if isinstance(ok, (set, frozenset)) else set(ok)
-    c = {w, w.rstrip("s"), w[:-2], w[:-1], w[:-3], w[:-3] + "e", w[:-2] + "e", w[:-1] + "e"}
-    if len(w) > 2 and w[-1] == w[-2]:
-        c.add(w[:-1])
-    if w.endswith("ed") and len(w) > 4 and w[-3] == w[-4]:
-        c.add(w[:-3])
-    if w.endswith("ing") and len(w) > 5 and w[-4] == w[-5]:
-        c.add(w[:-4])
-    if w.endswith(("ied", "ies")):
-        c.add(w[:-3] + "y")
+    c = {w}
+    for suffix, stems in (
+        ("ies", ("y",)),
+        ("ied", ("y",)),
+        ("es", ("",)),
+        ("s", ("",)),
+        ("ed", ("", "e")),
+        ("ing", ("", "e")),
+        ("ly", ("",)),
+    ):
+        if w.endswith(suffix) and len(w) > len(suffix) + 1:
+            root = w[: -len(suffix)]
+            for add in stems:
+                c.add(root + add)
+            if suffix in ("ed", "ing") and len(root) > 2 and root[-1] == root[-2]:
+                c.add(root[:-1])
     return any(x in pool for x in c if x)
 
 
@@ -163,7 +178,9 @@ def sounds_alike(a: str, b: str) -> bool:
 
 # ---- computed half ------------------------------------------------------------------------------------------------------------------------
 def _has(txt: str, f: Mapping[str, Any]) -> bool:
-    return any(re.search(r"\b" + re.escape(str(m).lower()), txt) for m in f.get("must_say", []))
+    return any(
+        re.search(r"\b" + re.escape(str(m).lower()) + r"(?:s|es|d|ed|ing|ly)?\b", txt) for m in f.get("must_say", [])
+    )
 
 
 def code_checks(spec: Mapping[str, Any], story: Mapping[str, Any]) -> list[tuple[str, str]]:
@@ -221,7 +238,10 @@ def code_checks(spec: Mapping[str, Any], story: Mapping[str, Any]) -> list[tuple
 
 
 def computed_scores(
-    spec: Mapping[str, Any], story: Mapping[str, Any], known: Iterable[str] | None = None
+    spec: Mapping[str, Any],
+    story: Mapping[str, Any],
+    known: Iterable[str] | None = None,
+    cfg: Mapping[str, Any] | None = None,
 ) -> dict[str, float | None]:
     """{category: 0..1 or None} for the computed half; `word_list` is None without a list."""
     probs = code_checks(spec, story)
@@ -235,9 +255,11 @@ def computed_scores(
     chs = [c for q in qs for c in q.get("choices", [])]
     over = [s for s in ss if max_s and len(s.split()) > max_s]
     overc = [c for c in chs if max_c and len(c.split()) > max_c]
-    length = 1 - (len(over) + len(overc)) / max(1, len(ss) + len(chs))
+    excess = max(0, len(ss) - lim["max_sentences"]) if lim.get("max_sentences") else 0
+    excess += max(0, len(story.get("paragraphs", [])) - lim["max_paragraphs"]) if lim.get("max_paragraphs") else 0
+    length = 1 - (len(over) + len(overc) + excess) / max(1, len(ss) + len(chs))
     ws, _unk = word_score(spec, story, known)
-    target = spec.get("word_score_target", DEFAULT_SCORING["targets"]["reception_word_score"])
+    target = spec.get("word_score_target", (cfg or DEFAULT_SCORING)["targets"]["reception_word_score"])
     kinds = {q.get("kind") for q in qs} | {q.get("skill") for q in qs}
     need = list(
         dict.fromkeys(
@@ -275,15 +297,17 @@ def judged_scores(
         for q in qs
         if q["id"] in got and q.get("skill") not in ("inference", "cause")
     ]
-    sc: Mapping[str, Any] = judge.get("scores", {})
+    sc: Mapping[str, Any] = judge.get("scores") or {}
 
     def five(k: str) -> float | None:
         v = sc.get(k)
         return None if not isinstance(v, (int, float)) else max(0.0, min(1.0, (float(v) - 1) / 4))
 
     stated = [bool(f.get("stated")) for f in judge.get("key_facts", [])]
-    evidence = (sum(stated) / len(stated) if stated else 1.0) * (1 - (sum(infer) / len(infer) if infer else 0.0))
-    fits = 1.0 if judge.get("reading_level", {}).get("fits") else 0.0
+    # no key-fact check in the reading leaves the category out, rather than scoring it full
+    evidence = (sum(stated) / len(stated) * (1 - (sum(infer) / len(infer) if infer else 0.0))) if stated else None
+    level = cast(Mapping[str, Any], judge.get("reading_level") or {})
+    fits = 1.0 if level.get("fits") else 0.0
     rlv = five("vocabulary")
     return {
         "blind_answers": right / max(1, len(qs)),
@@ -315,7 +339,8 @@ def composite(
             parts[k] = w * v
             w_all += w
     total = sum(parts.values()) / w_all if w_all else 0.0
-    if computed and (computed.get("key_facts") or 1.0) < 1.0:
+    kf = (computed or {}).get("key_facts")
+    if kf is not None and kf < 1.0:
         total = max(0.0, total - cfg["gate"]["missing_key_fact_penalty"])
     return total, parts
 
@@ -337,6 +362,28 @@ def weakest(
     return [name for _l, name in sorted(lost, reverse=True)[:k]]
 
 
+def _problem_kinds(probs: Sequence[tuple[str, str]]) -> dict[str, int]:
+    """How many code problems of each kind, so an edit may not add any (a reword that still leaves a long sentence is no worse than before)."""
+    kinds = (
+        "is missing its required wording",
+        "choice too long",
+        "key is not",
+        "not an ordering",
+        "sound alike",
+        "not alike in form",
+        "American form",
+        "too many paragraphs",
+        "sentences (limit",
+    )
+    out: dict[str, int] = {}
+    for _w, m in probs:
+        k = next(
+            (k for k in kinds if k in m), "sentence over the word limit" if re.search(r"sentence \d+ has", m) else m
+        )
+        out[k] = out.get(k, 0) + 1
+    return out
+
+
 # ---- patches (edit-story) -----------------------------------------------------------------------------------------------------------------
 def apply_patch(
     spec: Mapping[str, Any],
@@ -349,6 +396,8 @@ def apply_patch(
     follows reworded sentences (by text overlap); the key facts' wording, the question kinds and skills are kept; no American form."""
     new: Json = copy.deepcopy(dict(story))
     errs: list[str] = []
+    if not isinstance(story.get("paragraphs"), list) or not isinstance(story.get("questions"), list):
+        return new, ["story has no paragraphs or questions"]
     old_s = sentences(story["paragraphs"])
     named = {i.get("where") for i in issues}
     for ch in (edit or {}).get("changes", []):
@@ -363,7 +412,10 @@ def apply_patch(
                 continue
             i, p = hits[0]
             new["paragraphs"][i] = p.replace(b, a)
-            if len(sentences([a])) > len(sentences([b])) and len(set(tokens(a)) - set(tokens(b))) > 3:
+            fresh = len(set(tokens(a)) - set(tokens(b)))
+            if fresh > (
+                3 if len(sentences([a])) > len(sentences([b])) else 6
+            ):  # a reword may bring a few words, a split fewer
                 errs.append(f"patch adds new content: only split or reword what is there ({b!r})")
             if len(sentences([b])) > len(sentences([a])) and "story" not in named:
                 errs.append(f"sentence removed without a reviewer issue on the story: {b!r}")
@@ -384,7 +436,7 @@ def apply_patch(
             elif q["key"] == b:
                 q["key"] = a
         else:
-            if fld == "key" and q[fld].count(b) != 1 and a in q[fld]:
+            if fld == "key" and b not in q[fld] and a in [x.strip() for x in q[fld].split(">")]:
                 continue  # already changed together with its choice
             if q[fld].count(b) != 1:
                 errs.append(f"{w}: before not found exactly once: {b!r}")
@@ -408,25 +460,33 @@ def apply_patch(
     for u in (edit or {}).get("evidence_updates", []):
         q = next((q for q in new["questions"] if q["id"] == u.get("id")), None)
         if q:
-            q["evidence"] = list(u.get("evidence", []))
+            ev_new = [n for n in u.get("evidence", []) if isinstance(n, int)]
+            if any(not 1 <= n <= len(new_s) for n in ev_new) or len(ev_new) != len(u.get("evidence", [])):
+                errs.append(f"{u.get('id')}: evidence update names a sentence that is not in the story")
+                continue
+            q["evidence"] = ev_new
     errs += [f"{q['id']}: evidence lost" for q in new["questions"] if not q.get("evidence")]
-    kinds_before = {(q.get("kind"), q.get("skill")) for q in story["questions"]}
-    kinds_after = {(q.get("kind"), q.get("skill")) for q in new["questions"]}
-    if kinds_before - kinds_after:
-        errs.append(f"question kinds or skills lost: {sorted(map(str, kinds_before - kinds_after))}")
-    before_probs = {m for _w, m in code_checks(spec, story) if m.startswith("key fact")}
-    errs += [
-        f"after edit: {m}"
-        for _w, m in code_checks(spec, new)
-        if (m.startswith("key fact") and m not in before_probs) or m.startswith("American")
-    ]
+    before_n = _problem_kinds(code_checks(spec, story))
+    after = code_checks(spec, new)
+    after_n = _problem_kinds(after)
+    for kind, n in after_n.items():
+        if n > before_n.get(kind, 0):
+            errs.append(f"after edit: more '{kind}' problems ({before_n.get(kind, 0)} -> {n})")
     return new, errs
 
 
 # ---- what the judge and editor are shown --------------------------------------------------------------------------------------------------
 def public_spec(spec: Mapping[str, Any]) -> Json:
-    """The spec as models see it: no hidden fields (names starting with an underscore)."""
-    return {k: v for k, v in spec.items() if not k.startswith("_")}
+    """The spec as models see it: no hidden fields (names starting with an underscore), at any depth."""
+
+    def clean(v: Any) -> Any:
+        if isinstance(v, Mapping):
+            return {k: clean(x) for k, x in cast(Mapping[str, Any], v).items() if not str(k).startswith("_")}
+        if isinstance(v, list):
+            return [clean(x) for x in cast(list[Any], v)]
+        return v
+
+    return cast(Json, clean(spec))
 
 
 def blind_context(spec: Mapping[str, Any], story: Mapping[str, Any]) -> Json:
@@ -474,6 +534,9 @@ def blockers(judge: Mapping[str, Any] | None, probs: Sequence[tuple[str, str]]) 
 
 
 # ---- best of N ----------------------------------------------------------------------------------------------------------------------------
+Source = Literal["draft", "edit", "manual", "rejected"]
+
+
 @dataclass
 class Candidate:
     """One story in a best-of-N run, with where it came from and how it scored."""
@@ -489,11 +552,16 @@ class Candidate:
     total: float
     parts: dict[str, float]
     issues: list[Json] = field(default_factory=lambda: [])
-    source: str = "edit"  # "draft", "edit", "manual" (a person's change, scored the same way) or "rejected" (an edit whose patch failed: kept, as the parent)
+    source: Source = "edit"  # a "rejected" edit is one whose patch failed or changed nothing: kept, with its parent's story and scores
+
+    @property
+    def judged_ok(self) -> bool:
+        """A judge reading exists: a candidate whose judge call failed is unjudged, never a pass."""
+        return self.judge is not None
 
     @property
     def passes(self) -> bool:
-        return not self.issues
+        return self.judged_ok and not self.issues
 
 
 @dataclass
@@ -517,9 +585,9 @@ def score_candidate(
     patch_errors: list[str] | None = None,
     known: Iterable[str] | None = None,
     cfg: Mapping[str, Any] | None = None,
-    source: str = "edit",
+    source: Source = "edit",
 ) -> Candidate:
-    comp = computed_scores(spec, story, known)
+    comp = computed_scores(spec, story, known, cfg)
     jud = judged_scores(story, judge_reading, cfg)
     total, parts = composite(comp, jud if judge_reading else None, cfg)
     return Candidate(
@@ -551,16 +619,27 @@ def best_of_n(
     """Judge the draft, then up to `n` edit rounds, each from the best candidate so far, told its blockers and its weakest score categories.
     `judge(story)` returns a judge-story reading (or None on a failed call); `edit(story, issues, weakest)` an edit-story answer (or None).
     Every candidate is kept with its scores, parent and patch. Stops early when the best passes with a total of at least 0.95 or an edit is
-    rejected or brings no change twice. The winner is the highest total (the gate keeps a story missing a key fact below one that has them
+    rejected or brings no change twice (a candidate whose judge call failed is unjudged: never a pass, never ranked above a judged one). The winner is the highest total (the gate keeps a story missing a key fact below one that has them
     all); a tie goes to the earlier candidate."""
     known_set = set(known) if known is not None else None
-    cands = [score_candidate(spec, draft, judge(draft), round=0, parent=None, known=known_set, cfg=cfg, source="draft")]
+    draft = copy.deepcopy(
+        draft
+    )  # the callables get copies: one that mutates its argument cannot rewrite a stored candidate
+    cands = [
+        score_candidate(
+            spec, draft, judge(copy.deepcopy(draft)), round=0, parent=None, known=known_set, cfg=cfg, source="draft"
+        )
+    ]
     best, stalled = 0, 0
     for r in range(1, n + 1):
         cur = cands[best]
         if cur.passes and cur.total >= 0.95:
             break
-        patch = edit(cur.story, cur.issues, weakest(cur.computed, cur.judged if cur.judge else None, cfg))
+        patch = edit(
+            copy.deepcopy(cur.story),
+            copy.deepcopy(cur.issues),
+            weakest(cur.computed, cur.judged if cur.judge else None, cfg),
+        )
         if not patch:
             stalled += 1
             if stalled >= 2:
@@ -588,8 +667,13 @@ def best_of_n(
             if stalled >= 2:
                 break
             continue
-        c = score_candidate(spec, new, judge(new), round=r, parent=best, patch=patch, known=known_set, cfg=cfg)
+        c = score_candidate(
+            spec, new, judge(copy.deepcopy(new)), round=r, parent=best, patch=patch, known=known_set, cfg=cfg
+        )
         cands.append(c)
-        if c.total > cands[best].total:
+        if (c.judged_ok, c.total) > (
+            cands[best].judged_ok,
+            cands[best].total,
+        ):  # an unjudged reading never outranks a judged one
             best = len(cands) - 1
     return BestOfN(cands, best)
