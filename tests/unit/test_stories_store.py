@@ -241,3 +241,22 @@ def test_a_run_for_the_story_keeps_the_persons_choice(store: StoryStore) -> None
     s = store.get("s1")
     assert s.chosen == mine
     assert s.auto is not None
+
+
+def test_rejudge_and_a_whole_story_rescore_repick_auto_but_one_candidate_does_not(store: StoryStore) -> None:
+    store.create("s1", SPEC)
+    a = store.add_manual("s1", STORY, judge_reading=POOR)
+    b = store.add_manual("s1", STORY)
+    store.refresh_auto("s1")
+    assert store.get("s1").auto == a
+    store.rejudge("s1", b, GOOD)
+    assert store.get("s1").auto == b
+    store.rejudge("s1", a, GOOD)  # now equal: the earlier wins
+    assert store.get("s1").auto == a
+    store.choose("s1", b)
+    store.rescore("s1", candidate=b, weights="v2")
+    assert store.get("s1").auto == a
+    heavy = copy.deepcopy(DEFAULT_SCORING)
+    store.rejudge("s1", a, POOR)
+    store.rescore("s1", cfg=heavy, weights="v3")
+    assert store.get("s1").auto == b

@@ -384,8 +384,10 @@ class StoryStore:
         weights: str = "",
         judge_role: str = "",
     ) -> StoredScore:
-        """Add a new score for a candidate from a fresh judge reading; the earlier scores stay."""
-        return self._rescore(story, candidate, judge_reading, True, known, cfg, weights, judge_role)
+        """Add a new score for a candidate from a fresh judge reading; the earlier scores stay. `auto` is re-picked."""
+        score = self._rescore(story, candidate, judge_reading, True, known, cfg, weights, judge_role)
+        self.refresh_auto(story)
+        return score
 
     def rescore(
         self,
@@ -396,10 +398,14 @@ class StoryStore:
         known: Iterable[str] | None = None,
         candidate: int | None = None,
     ) -> list[StoredScore]:
-        """Score again under other weights from each candidate's stored reading: no model call. Every candidate of the story, or just `candidate`."""
+        """Score again under other weights from each candidate's stored reading: no model call. Every candidate of the story (then `auto` is re-picked), or just `candidate` (`auto` is left: totals under
+        different weights are not comparable, so rescore the whole story after changing weights)."""
         ids = [candidate] if candidate is not None else [x.id for x in self.candidates(story)]
         words = None if known is None else list(known)  # an iterator would be spent by the first candidate
-        return [self._rescore(story, i, None, False, words, cfg, weights, None) for i in ids]
+        out = [self._rescore(story, i, None, False, words, cfg, weights, None) for i in ids]
+        if candidate is None:
+            self.refresh_auto(story)  # new weights move every total, so the pick may change
+        return out
 
     def _rescore(
         self,
