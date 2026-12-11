@@ -300,7 +300,7 @@ class StoryStore:
         judge_role: str = "",
         status: str = "done",
     ) -> list[int]:
-        """Keep a `best_of_n` result: every candidate (rejected edits too) with its first score, and the winner as the story's `auto`.
+        """Keep a `best_of_n` result: every candidate (rejected edits too) with its first score, and the story's `auto` re-picked.
         Returns the candidate ids in the result's order; `parent` indexes are turned into ids."""
         now = self._time()
         with self.engine.begin() as c:
@@ -318,8 +318,11 @@ class StoryStore:
                         c, story, cand, run=run, parent=parent, weights=weights, judge_role=judge_role, now=now
                     )
                 )
+            # the story's pick is the eligible best across everything kept, not the run's own `best` (which may be unjudged)
             c.execute(
-                update(self.t.stories).where(self.t.stories.c.id == story).values(auto=ids[result.best], updated=now)
+                update(self.t.stories)
+                .where(self.t.stories.c.id == story)
+                .values(auto=self._eligible(c, story), updated=now)
             )
         return ids
 
@@ -395,7 +398,8 @@ class StoryStore:
     ) -> list[StoredScore]:
         """Score again under other weights from each candidate's stored reading: no model call. Every candidate of the story, or just `candidate`."""
         ids = [candidate] if candidate is not None else [x.id for x in self.candidates(story)]
-        return [self._rescore(story, i, None, False, known, cfg, weights, None) for i in ids]
+        words = None if known is None else list(known)  # an iterator would be spent by the first candidate
+        return [self._rescore(story, i, None, False, words, cfg, weights, None) for i in ids]
 
     def _rescore(
         self,
@@ -453,32 +457,38 @@ class StoryStore:
     def candidates(self, story: str) -> list[StoredCandidate]:
         """The story's candidates in the order they were made, each with its latest score."""
         with self.engine.connect() as c:
-            rows = c.execute(
-                select(self.t.candidates).where(self.t.candidates.c.story == story).order_by(self.t.candidates.c.id)
-            ).all()
-            return [
-                StoredCandidate(
-                    int(r.id),
-                    str(r.story),
-                    r.run,
-                    int(r.round),
-                    r.parent,
-                    r.source,
-                    json.loads(r.data),
-                    None if r.patch is None else json.loads(r.patch),
-                    json.loads(r.patch_errors),
-                    float(r.at),
-                    self._latest(c, int(r.id)),
-                )
-                for r in rows
-            ]
+            return self._candidates(c, story)
+
+    def _candidates(self, c: Connection, story: str) -> list[StoredCandidate]:
+        rows = c.execute(
+            select(self.t.candidates).where(self.t.candidates.c.story == story).order_by(self.t.candidates.c.id)
+        ).all()
+        return [
+            StoredCandidate(
+                int(r.id),
+                str(r.story),
+                r.run,
+                int(r.round),
+                r.parent,
+                r.source,
+                json.loads(r.data),
+                None if r.patch is None else json.loads(r.patch),
+                json.loads(r.patch_errors),
+                float(r.at),
+                self._latest(c, int(r.id)),
+            )
+            for r in rows
+        ]
 
     # ---- picking ------------------------------------------------------------------------------------------------------------------------
     def eligible_best(self, story: str) -> int | None:
         """The automatic pick under the latest scores: judged candidates only, never a `rejected` copy, and only those with every key fact
         when any has them; the highest total, the earlier on a tie. None when nothing is judged."""
-        pool = [x for x in self.candidates(story) if x.score and x.score.judged_ok and x.source != "rejected"]
+        with self.engine.connect() as c:
+            return self._eligible(c, story)
 
+    def _eligible(self, c: Connection, story: str) -> int | None:
+        pool = [x for x in self._candidates(c, story) if x.score and x.score.judged_ok and x.source != "rejected"]
         rows = [(x.id, x.score) for x in pool if x.score is not None]
         whole = [r for r in rows if r[1].computed.get("key_facts", 1.0) in (None, 1.0)]
         best: tuple[int, StoredScore] | None = None
@@ -489,9 +499,9 @@ class StoryStore:
 
     def refresh_auto(self, story: str) -> int | None:
         """Set the story's `auto` to `eligible_best` (after a rescore or a rejudge) and return it."""
-        pick = self.eligible_best(story)
         with self.engine.begin() as c:
             self._story(c, story)
+            pick = self._eligible(c, story)
             c.execute(
                 update(self.t.stories).where(self.t.stories.c.id == story).values(auto=pick, updated=self._time())
             )

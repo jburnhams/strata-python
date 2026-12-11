@@ -61,6 +61,7 @@ GOOD = {
     "issues": [],
 }
 FLAWED = dict(GOOD, issues=[{"where": "story", "severity": "blocker", "type": "x"}])
+POOR = dict(GOOD, scores=dict.fromkeys(GOOD["scores"], 1))  # type: ignore[attr-defined]
 CUT = {"changes": [{"where": "story", "before": " Pip saw a bird.", "after": "", "because": "off brief"}]}
 
 
@@ -130,6 +131,13 @@ def test_a_rejected_edit_is_kept_with_its_errors(store: StoryStore) -> None:
     assert rejected
     assert rejected[0].patch_errors
     assert store.eligible_best("s1") is None  # nothing was judged
+    assert store.get("s1").auto is None  # the run's own best is unjudged, so it is not the pick
+    # a rejected copy with a high judged total still never wins
+    store.rejudge("s1", rejected[0].id, GOOD)
+    mine = store.add_manual("s1", STORY, judge_reading=POOR)
+    top = store.candidates("s1")
+    assert top[[c.id for c in top].index(rejected[0].id)].score.total > top[-1].score.total  # type: ignore[union-attr]
+    assert store.eligible_best("s1") == mine
 
 
 def test_a_manual_story_is_scored_like_any_other_and_may_be_judged(store: StoryStore) -> None:
@@ -181,17 +189,26 @@ def test_rescore_uses_the_stored_reading_and_new_weights(store: StoryStore) -> N
 
 def test_the_automatic_pick_needs_a_judge_and_prefers_every_key_fact(store: StoryStore) -> None:
     store.create("s1", SPEC)
-    full = store.add_manual("s1", STORY, judge_reading=GOOD)
+    unjudged = store.add_manual("s1", STORY)  # first, and scoring higher than the judged ones below
+    full = store.add_manual("s1", STORY, judge_reading=POOR)
     missing = dict(STORY, paragraphs=["Pip found a hat. It was a good day."])
     lacking = store.add_manual("s1", missing, judge_reading=dict(GOOD, key_facts=[]))
-    store.add_manual("s1", STORY)  # unjudged
     scores = {c.id: c.score for c in store.candidates("s1")}
+    assert scores[unjudged].total > scores[full].total  # type: ignore[union-attr]
     lacking_score = scores[lacking]
     assert lacking_score is not None
     assert (lacking_score.computed["key_facts"] or 0.0) < 1.0
     assert store.eligible_best("s1") == full
     assert store.refresh_auto("s1") == full
     assert store.get("s1").auto == full
+
+
+def test_rescore_gives_every_candidate_the_same_known_words(store: StoryStore) -> None:
+    store.create("s1", SPEC)
+    ids = [store.add_manual("s1", STORY, judge_reading=GOOD) for _ in range(3)]
+    scored = store.rescore("s1", known=iter(["pip", "hat", "red"]))
+    assert [x.candidate for x in scored] == ids
+    assert len({x.computed["word_list"] for x in scored}) == 1
 
 
 def test_the_pick_falls_back_when_no_candidate_has_every_key_fact_and_ties_go_to_the_earlier(store: StoryStore) -> None:
