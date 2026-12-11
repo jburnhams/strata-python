@@ -1,0 +1,510 @@
+"""Stories and their candidates, kept: every draft, edit and manual story with every scoring of it. Needs the db extra.
+
+    # models.py: part of the app's models, so its migrations create them
+    from strata_python.stories.store import story_tables
+    STORIES = story_tables(Base.metadata)
+
+    store = StoryStore(engine, STORIES)
+    store.create("s1", spec, band="reception")
+    store.save_run("s1", best_of_n(spec, draft, judge, edit), n=3, cost=0.04, weights="v1")
+    store.add_manual("s1", story, judge_reading=reading)       # scored like any other candidate
+    store.rescore("s1", cfg=new_weights, weights="v2")         # from the stored readings, no model call
+    store.choose("s1", store.eligible_best("s1"))
+
+Why it is shaped so (issue #200, Flashtap's story workflow):
+- A candidate is immutable (its story, patch, parent and round never change) and a score is append-only: a judge
+  reading is expensive and a change of weights is cheap, so a re-judge or a rescore adds a row and the history of
+  "what did this story score under which weights" stays. Only the story row moves (status, the chosen candidate, the
+  automatic pick).
+- `rescore` reads the stored judge reading back and runs the same pure scoring (`checks.score_candidate`), so no model
+  call is made and the numbers cannot drift from what a fresh run would give.
+- `eligible_best` is the automatic pick: only judged candidates (an unjudged one has no reading, never a pass), no
+  `rejected` copies (they repeat their parent), and when any candidate has every key fact only those compete, so a
+  story missing a fact never wins on a high total. A tie goes to the earlier candidate. A person's `choose` is
+  separate and wins: `story.chosen` is the person's, `story.auto` the machine's.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy import Column, Float, Index, Integer, MetaData, String, Table, Text, insert, select, update
+from sqlalchemy.engine import Connection, Engine, Row
+from sqlalchemy.exc import IntegrityError
+
+from strata_python.stories.checks import BestOfN, Candidate, Json, Source, score_candidate
+from strata_python.tasks import Conflict
+
+STATUSES = ("draft", "review", "approved", "retired")
+
+
+@dataclass(frozen=True)
+class Tables:
+    stories: Table
+    candidates: Table
+    scores: Table
+    runs: Table
+
+
+def story_tables(metadata: MetaData, prefix: str = "story") -> Tables:
+    stories = Table(
+        f"{prefix}_stories",
+        metadata,
+        Column("id", String(120), primary_key=True),
+        Column("spec", Text, nullable=False),  # the brief as JSON
+        Column("band", String(60), nullable=False, default=""),
+        Column("status", String(20), nullable=False, default="draft"),
+        Column("chosen", Integer, nullable=True),  # a person's pick (candidate id)
+        Column("auto", Integer, nullable=True),  # the best run's pick (candidate id)
+        Column("at", Float, nullable=False),
+        Column("updated", Float, nullable=False),
+        Index(f"ix_{prefix}_stories_status", "status", "band"),
+    )
+    candidates = Table(
+        f"{prefix}_candidates",
+        metadata,
+        Column("id", Integer, primary_key=True, autoincrement=True),
+        Column("story", String(120), nullable=False),
+        Column("run", Integer, nullable=True),
+        Column("round", Integer, nullable=False),
+        Column("parent", Integer, nullable=True),  # candidate id
+        Column("source", String(20), nullable=False),
+        Column("data", Text, nullable=False),  # the story as JSON
+        Column("patch", Text, nullable=True),
+        Column("patch_errors", Text, nullable=False, default="[]"),
+        Column("at", Float, nullable=False),
+        Index(f"ix_{prefix}_candidates_story", "story", "round"),
+    )
+    scores = Table(
+        f"{prefix}_scores",
+        metadata,
+        Column("id", Integer, primary_key=True, autoincrement=True),
+        Column("candidate", Integer, nullable=False),
+        Column("weights", String(60), nullable=False, default=""),  # which scoring config made it
+        Column("judge", Text, nullable=True),  # the reading, None when unjudged
+        Column("judge_role", String(200), nullable=False, default=""),  # who judged: a role/preset
+        Column("computed", Text, nullable=False),
+        Column("judged", Text, nullable=False),
+        Column("total", Float, nullable=False),
+        Column("parts", Text, nullable=False),
+        Column("issues", Text, nullable=False),
+        Column("at", Float, nullable=False),
+        Index(f"ix_{prefix}_scores_candidate", "candidate", "id"),
+    )
+    runs = Table(
+        f"{prefix}_runs",
+        metadata,
+        Column("id", Integer, primary_key=True, autoincrement=True),
+        Column("story", String(120), nullable=False),
+        Column("n", Integer, nullable=False),
+        Column("status", String(20), nullable=False, default="done"),
+        Column("cost", Float, nullable=False, default=0.0),
+        Column("at", Float, nullable=False),
+        Index(f"ix_{prefix}_runs_story", "story"),
+    )
+    return Tables(stories, candidates, scores, runs)
+
+
+@dataclass(frozen=True)
+class StoredScore:
+    id: int
+    candidate: int
+    weights: str
+    judge: Json | None
+    judge_role: str
+    computed: dict[str, float | None]
+    judged: dict[str, float | None]
+    total: float
+    parts: dict[str, float]
+    issues: list[Json]
+    at: float
+
+    @property
+    def judged_ok(self) -> bool:
+        return self.judge is not None
+
+
+@dataclass(frozen=True)
+class StoredCandidate:
+    id: int
+    story_id: str
+    run: int | None
+    round: int
+    parent: int | None
+    source: Source
+    story: Json
+    patch: Json | None
+    patch_errors: list[str]
+    at: float
+    score: StoredScore | None  # the latest
+
+
+@dataclass(frozen=True)
+class StoredStory:
+    id: str
+    spec: Json
+    band: str
+    status: str
+    chosen: int | None
+    auto: int | None
+    at: float
+    updated: float
+
+
+def _dumps(v: object) -> str:
+    return json.dumps(v, sort_keys=True, ensure_ascii=False)
+
+
+def _first(key: Sequence[Any] | None) -> int:
+    """The new row's integer id (an insert on these tables always has one)."""
+    if not key:
+        raise RuntimeError("insert returned no primary key")
+    return int(key[0])
+
+
+def _score(r: Row[Any]) -> StoredScore:
+    return StoredScore(
+        int(r.id),
+        int(r.candidate),
+        str(r.weights),
+        None if r.judge is None else json.loads(r.judge),
+        str(r.judge_role),
+        json.loads(r.computed),
+        json.loads(r.judged),
+        float(r.total),
+        json.loads(r.parts),
+        json.loads(r.issues),
+        float(r.at),
+    )
+
+
+class StoryStore:
+    def __init__(self, engine: Engine, tables: Tables, *, clock: Callable[[], float] | None = None) -> None:
+        self.engine = engine
+        self.t = tables
+        self._clock = clock  # a test's clock; the wall clock otherwise
+
+    def _time(self) -> float:
+        return time.time() if self._clock is None else self._clock()
+
+    # ---- stories ------------------------------------------------------------------------------------------------------------------------
+    def create(self, id: str, spec: Json, *, band: str = "", status: str = "draft") -> StoredStory:
+        """Add a story with its brief. A retry with the same brief returns the stored row; another brief is a `Conflict`."""
+        if status not in STATUSES:
+            raise ValueError(f"status is one of {', '.join(STATUSES)}")
+        now = self._time()
+        try:
+            with self.engine.begin() as c:
+                c.execute(
+                    insert(self.t.stories).values(
+                        id=id, spec=_dumps(spec), band=band, status=status, at=now, updated=now
+                    )
+                )
+        except IntegrityError:
+            have = self.get(id)
+            if have.spec != json.loads(_dumps(spec)):
+                raise Conflict(f"story {id!r} exists with a different brief") from None
+            return have
+        return self.get(id)
+
+    def get(self, id: str) -> StoredStory:
+        with self.engine.connect() as c:
+            return self._story(c, id)
+
+    def _story(self, c: Connection, id: str) -> StoredStory:
+        r = c.execute(select(self.t.stories).where(self.t.stories.c.id == id)).first()
+        if r is None:
+            raise KeyError(f"no story {id!r}")
+        return StoredStory(
+            str(r.id), json.loads(r.spec), str(r.band), str(r.status), r.chosen, r.auto, float(r.at), float(r.updated)
+        )
+
+    def set_status(self, id: str, status: str) -> None:
+        if status not in STATUSES:
+            raise ValueError(f"status is one of {', '.join(STATUSES)}")
+        with self.engine.begin() as c:
+            self._story(c, id)
+            c.execute(
+                update(self.t.stories).where(self.t.stories.c.id == id).values(status=status, updated=self._time())
+            )
+
+    def find(self, *, status: str | None = None, band: str | None = None) -> list[StoredStory]:
+        q = select(self.t.stories.c.id).order_by(self.t.stories.c.at, self.t.stories.c.id)
+        if status is not None:
+            q = q.where(self.t.stories.c.status == status)
+        if band is not None:
+            q = q.where(self.t.stories.c.band == band)
+        with self.engine.connect() as c:
+            return [self._story(c, str(i)) for i in c.execute(q).scalars()]
+
+    # ---- candidates and scores ----------------------------------------------------------------------------------------------------------
+    def _add_candidate(
+        self,
+        c: Connection,
+        story: str,
+        cand: Candidate,
+        *,
+        run: int | None,
+        parent: int | None,
+        weights: str,
+        judge_role: str,
+        now: float,
+    ) -> int:
+        key = c.execute(
+            insert(self.t.candidates).values(
+                story=story,
+                run=run,
+                round=cand.round,
+                parent=parent,
+                source=cand.source,
+                data=_dumps(cand.story),
+                patch=None if cand.patch is None else _dumps(cand.patch),
+                patch_errors=_dumps(cand.patch_errors),
+                at=now,
+            )
+        ).inserted_primary_key
+        cid = _first(key)
+        self._add_score(c, cid, cand, weights=weights, judge_role=judge_role, now=now)
+        return cid
+
+    def _add_score(
+        self, c: Connection, candidate: int, cand: Candidate, *, weights: str, judge_role: str, now: float
+    ) -> None:
+        c.execute(
+            insert(self.t.scores).values(
+                candidate=candidate,
+                weights=weights,
+                judge=None if cand.judge is None else _dumps(cand.judge),
+                judge_role=judge_role,
+                computed=_dumps(cand.computed),
+                judged=_dumps(cand.judged),
+                total=cand.total,
+                parts=_dumps(cand.parts),
+                issues=_dumps(cand.issues),
+                at=now,
+            )
+        )
+
+    def save_run(
+        self,
+        story: str,
+        result: BestOfN,
+        *,
+        n: int,
+        cost: float = 0.0,
+        weights: str = "",
+        judge_role: str = "",
+        status: str = "done",
+    ) -> list[int]:
+        """Keep a `best_of_n` result: every candidate (rejected edits too) with its first score, and the winner as the story's `auto`.
+        Returns the candidate ids in the result's order; `parent` indexes are turned into ids."""
+        now = self._time()
+        with self.engine.begin() as c:
+            self._story(c, story)
+            run = _first(
+                c.execute(
+                    insert(self.t.runs).values(story=story, n=n, status=status, cost=cost, at=now)
+                ).inserted_primary_key
+            )
+            ids: list[int] = []
+            for cand in result.candidates:
+                parent = None if cand.parent is None else ids[cand.parent]
+                ids.append(
+                    self._add_candidate(
+                        c, story, cand, run=run, parent=parent, weights=weights, judge_role=judge_role, now=now
+                    )
+                )
+            c.execute(
+                update(self.t.stories).where(self.t.stories.c.id == story).values(auto=ids[result.best], updated=now)
+            )
+        return ids
+
+    def add_manual(
+        self,
+        story: str,
+        text: Json,
+        *,
+        judge_reading: Json | None = None,
+        parent: int | None = None,
+        known: Iterable[str] | None = None,
+        cfg: Mapping[str, Any] | None = None,
+        weights: str = "",
+        judge_role: str = "",
+    ) -> int:
+        """Add a person's story as a candidate, scored like any other (`source="manual"`): the code half always, the judged half when a reading is given."""
+        now = self._time()
+        with self.engine.begin() as c:
+            row = self._story(c, story)
+            depth = (
+                c.execute(
+                    select(self.t.candidates.c.round)
+                    .where(self.t.candidates.c.story == story)
+                    .order_by(self.t.candidates.c.round.desc())
+                )
+                .scalars()
+                .first()
+            )
+            if parent is not None:
+                self._candidate_row(c, story, parent)
+            cand = score_candidate(
+                row.spec,
+                text,
+                judge_reading,
+                round=0 if depth is None else int(depth) + 1,
+                parent=None,
+                known=known,
+                cfg=cfg,
+                source="manual",
+            )
+            return self._add_candidate(
+                c, story, cand, run=None, parent=parent, weights=weights, judge_role=judge_role, now=now
+            )
+
+    def _candidate_row(self, c: Connection, story: str, id: int) -> Row[Any]:
+        r = c.execute(select(self.t.candidates).where(self.t.candidates.c.id == id)).first()
+        if r is None or r.story != story:
+            raise KeyError(f"story {story!r} has no candidate {id}")
+        return r
+
+    def rejudge(
+        self,
+        story: str,
+        candidate: int,
+        judge_reading: Json | None,
+        *,
+        known: Iterable[str] | None = None,
+        cfg: Mapping[str, Any] | None = None,
+        weights: str = "",
+        judge_role: str = "",
+    ) -> StoredScore:
+        """Add a new score for a candidate from a fresh judge reading; the earlier scores stay."""
+        return self._rescore(story, candidate, judge_reading, True, known, cfg, weights, judge_role)
+
+    def rescore(
+        self,
+        story: str,
+        *,
+        cfg: Mapping[str, Any] | None = None,
+        weights: str = "",
+        known: Iterable[str] | None = None,
+        candidate: int | None = None,
+    ) -> list[StoredScore]:
+        """Score again under other weights from each candidate's stored reading: no model call. Every candidate of the story, or just `candidate`."""
+        ids = [candidate] if candidate is not None else [x.id for x in self.candidates(story)]
+        return [self._rescore(story, i, None, False, known, cfg, weights, None) for i in ids]
+
+    def _rescore(
+        self,
+        story: str,
+        candidate: int,
+        reading: Json | None,
+        fresh: bool,
+        known: Iterable[str] | None,
+        cfg: Mapping[str, Any] | None,
+        weights: str,
+        judge_role: str | None,
+    ) -> StoredScore:
+        now = self._time()
+        with self.engine.begin() as c:
+            spec = self._story(c, story).spec
+            row = self._candidate_row(c, story, candidate)
+            last = self._latest(c, candidate)
+            judge = reading if fresh else (None if last is None else last.judge)
+            role = judge_role if judge_role is not None else ("" if last is None else last.judge_role)
+            cand = score_candidate(
+                spec,
+                json.loads(row.data),
+                judge,
+                round=int(row.round),
+                parent=None,
+                known=known,
+                cfg=cfg,
+                source=row.source,
+            )
+            self._add_score(c, candidate, cand, weights=weights, judge_role=role, now=now)
+            latest = self._latest(c, candidate)
+        if latest is None:
+            raise RuntimeError("the score just added is missing")
+        return latest
+
+    def _latest(self, c: Connection, candidate: int) -> StoredScore | None:
+        r = c.execute(
+            select(self.t.scores)
+            .where(self.t.scores.c.candidate == candidate)
+            .order_by(self.t.scores.c.id.desc())
+            .limit(1)
+        ).first()
+        return None if r is None else _score(r)
+
+    def scores(self, candidate: int) -> list[StoredScore]:
+        """Every scoring of a candidate, oldest first."""
+        with self.engine.connect() as c:
+            return [
+                _score(r)
+                for r in c.execute(
+                    select(self.t.scores).where(self.t.scores.c.candidate == candidate).order_by(self.t.scores.c.id)
+                )
+            ]
+
+    def candidates(self, story: str) -> list[StoredCandidate]:
+        """The story's candidates in the order they were made, each with its latest score."""
+        with self.engine.connect() as c:
+            rows = c.execute(
+                select(self.t.candidates).where(self.t.candidates.c.story == story).order_by(self.t.candidates.c.id)
+            ).all()
+            return [
+                StoredCandidate(
+                    int(r.id),
+                    str(r.story),
+                    r.run,
+                    int(r.round),
+                    r.parent,
+                    r.source,
+                    json.loads(r.data),
+                    None if r.patch is None else json.loads(r.patch),
+                    json.loads(r.patch_errors),
+                    float(r.at),
+                    self._latest(c, int(r.id)),
+                )
+                for r in rows
+            ]
+
+    # ---- picking ------------------------------------------------------------------------------------------------------------------------
+    def eligible_best(self, story: str) -> int | None:
+        """The automatic pick under the latest scores: judged candidates only, never a `rejected` copy, and only those with every key fact
+        when any has them; the highest total, the earlier on a tie. None when nothing is judged."""
+        pool = [x for x in self.candidates(story) if x.score and x.score.judged_ok and x.source != "rejected"]
+
+        rows = [(x.id, x.score) for x in pool if x.score is not None]
+        whole = [r for r in rows if r[1].computed.get("key_facts", 1.0) in (None, 1.0)]
+        best: tuple[int, StoredScore] | None = None
+        for r in whole or rows:
+            if best is None or r[1].total > best[1].total:
+                best = r
+        return None if best is None else best[0]
+
+    def refresh_auto(self, story: str) -> int | None:
+        """Set the story's `auto` to `eligible_best` (after a rescore or a rejudge) and return it."""
+        pick = self.eligible_best(story)
+        with self.engine.begin() as c:
+            self._story(c, story)
+            c.execute(
+                update(self.t.stories).where(self.t.stories.c.id == story).values(auto=pick, updated=self._time())
+            )
+        return pick
+
+    def choose(self, story: str, candidate: int | None) -> None:
+        """A person's pick (None clears it); the candidate must be this story's."""
+        with self.engine.begin() as c:
+            self._story(c, story)
+            if candidate is not None:
+                self._candidate_row(c, story, candidate)
+            c.execute(
+                update(self.t.stories)
+                .where(self.t.stories.c.id == story)
+                .values(chosen=candidate, updated=self._time())
+            )

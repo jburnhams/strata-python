@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-11 (story candidate store)
+
+**`stories.store`: keep stories, candidates and scores (#200, closes the duplicate #189).** Asked for with the stories series: a `best_of_n` run is lost when it ends, a re-judge costs a model call, and a change of weights should not need one.
+- `src/strata_python/stories/store.py` **new**: `story_tables` (stories: the only mutable rows; candidates: immutable; scores: append-only; runs) and `StoryStore`, modelled on `captures.store` (table factory in the app's models, injectable clock, `Conflict` on a changed brief). `rescore` runs `score_candidate` over the stored story and reading, so it cannot drift from a fresh run; `eligible_best` skips unjudged candidates and `rejected` copies and, when any candidate has every key fact, everyone without one. `story.chosen` (a person) and `story.auto` (the machine) are separate, so a new run never overrides a person.
+- `tests/unit/test_stories_store.py` **new**: on real scratch databases (SQLite here, Postgres with `STRATA_TEST_PG`).
+- Not here: the migrations (the app's, like the captures tables) and moving the app's own store over (#202).
+
 ## 2026-12-11 (story client helpers)
 
 **`clients.models`: typed helpers for the strata-models story presets (#198).** Asked for with the stories series: the loop takes callables, so the shortcuts that build the contexts, call the role and parse the answer belong beside the other role shortcuts.

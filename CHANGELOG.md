@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.stories.store` (the `[db]` extra): `story_tables(metadata, prefix="story")` declares the tables (stories, candidates, scores, runs) in the app's models so its migrations create them, and `StoryStore(engine, tables)` keeps stories and every candidate: `create`, `save_run` (a `best_of_n` result, rejected edits included, the winner as the story's `auto`), `add_manual` (a person's story scored like any other), `rejudge` (a new score from a fresh reading), `rescore` (new weights over the stored readings, no model call), `eligible_best` / `refresh_auto` (judged candidates only, every key fact preferred, ties to the earlier), `choose` (a person's pick, separate from `auto`), `candidates`, `scores`, `get`, `find`, `set_status`. Candidates never change and scores are only added.
+
 ## 0.7.5 (2026-12-11)
 
 ### Added

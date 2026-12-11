@@ -1,0 +1,226 @@
+"""The story store on real SQLite files: runs kept whole, scores appended, rescored with no model call, the automatic pick."""
+
+from __future__ import annotations
+
+import copy
+from collections.abc import Iterator
+
+import pytest
+from sqlalchemy import MetaData
+
+import strata_python.db as db
+from strata_python.db.scratch import scratch_database
+from strata_python.db.testing import scratch_engine
+from strata_python.stories import DEFAULT_SCORING, best_of_n
+from strata_python.stories.store import StoryStore, story_tables
+from strata_python.tasks import Conflict
+
+SPEC = {
+    "key_facts": [
+        {"id": "f1", "text": "The hat is red.", "must_say": ["red"]},
+        {"id": "f2", "text": "The hat jumps.", "must_say": ["jump"]},
+    ],
+    "limits": {"max_words_per_sentence": 7, "max_sentences": 9, "max_paragraphs": 3, "max_words_per_choice": 4},
+    "required_skills": ["cause"],
+}
+
+
+def q(
+    id: str, kind: str, skill: str, prompt: str, choices: list[str], key: str, evidence: list[int]
+) -> dict[str, object]:
+    return {
+        "id": id,
+        "kind": kind,
+        "skill": skill,
+        "prompt": prompt,
+        "choices": choices,
+        "key": key,
+        "evidence": evidence,
+    }
+
+
+STORY = {
+    "title": "The Hat",
+    "paragraphs": ["Pip found a red hat. The hat jumped. It was a good day."],
+    "questions": [
+        q("q1", "detail", "detail", "What colour was the hat?", ["red", "blue"], "red", [1]),
+        q("q2", "gap", "missing-word", "The hat blank.", ["jumped", "sat"], "jumped", [2]),
+        q("q3", "order", "order", "Which first?", ["Pip ran", "Pip hid"], "Pip ran", [1, 2]),
+        q("q4", "sequence", "sequence", "In order.", ["Pip ran", "Pip hid"], "Pip ran > Pip hid", [1, 2]),
+    ],
+}
+WEAK = dict(STORY, paragraphs=["Pip found a red hat. The hat jumped. It was a good day. Pip saw a bird."])
+GOOD = {
+    "answers": [
+        {"id": x["id"], "choice": x["key"], "needs_inference": False}  # type: ignore[index]
+        for x in STORY["questions"]  # type: ignore[attr-defined]
+    ],
+    "key_facts": [{"id": "f1", "stated": True}, {"id": "f2", "stated": True}],
+    "reading_level": {"fits": True},
+    "scores": {"vocabulary": 5, "brief_fidelity": 5, "narrative": 5, "distractors": 5, "listening_only": 5},
+    "issues": [],
+}
+FLAWED = dict(GOOD, issues=[{"where": "story", "severity": "blocker", "type": "x"}])
+CUT = {"changes": [{"where": "story", "before": " Pip saw a bird.", "after": "", "because": "off brief"}]}
+
+
+@pytest.fixture
+def store() -> Iterator[StoryStore]:
+    meta = MetaData(naming_convention=db.NAMING_CONVENTION)
+    tables = story_tables(meta)
+    ticks = iter(range(1000, 100000))
+    with scratch_database(False) as url:
+        engine = scratch_engine(url)
+        meta.create_all(engine)
+        try:
+            yield StoryStore(engine, tables, clock=lambda: float(next(ticks)))
+        finally:
+            engine.dispose()
+
+
+def run_one() -> object:
+    return best_of_n(SPEC, WEAK, lambda s: GOOD if s == STORY else FLAWED, lambda s, i, w: CUT, n=3)
+
+
+def test_a_story_is_created_once_and_a_retry_gets_the_first(store: StoryStore) -> None:
+    s = store.create("s1", SPEC, band="reception")
+    assert (s.status, s.band, s.chosen, s.auto) == ("draft", "reception", None, None)
+    assert store.create("s1", copy.deepcopy(SPEC)) == s
+    with pytest.raises(Conflict):
+        store.create("s1", dict(SPEC, required_skills=[]))
+    with pytest.raises(ValueError, match="status"):
+        store.create("s2", SPEC, status="nope")
+    with pytest.raises(KeyError):
+        store.get("missing")
+    store.set_status("s1", "review")
+    assert [x.id for x in store.find(status="review")] == ["s1"]
+    assert store.find(band="year1") == []
+    with pytest.raises(ValueError, match="status"):
+        store.set_status("s1", "nope")
+
+
+def test_a_run_is_kept_whole_with_parents_as_ids(store: StoryStore) -> None:
+    store.create("s1", SPEC)
+    result = best_of_n(SPEC, WEAK, lambda s: GOOD if s == STORY else FLAWED, lambda s, i, w: CUT, n=3)
+    ids = store.save_run("s1", result, n=3, cost=0.5, weights="v1", judge_role="judge-story")
+    cands = store.candidates("s1")
+    assert [c.id for c in cands] == ids
+    assert [c.source for c in cands] == [c.source for c in result.candidates]
+    assert cands[0].parent is None
+    assert cands[1].parent == ids[0]
+    assert cands[1].patch == CUT
+    assert cands[1].story == STORY
+    sc = cands[1].score
+    assert sc is not None
+    assert sc.weights == "v1"
+    assert sc.judge_role == "judge-story"
+    assert sc.total == pytest.approx(result.candidates[1].total)
+    assert sc.judge == GOOD
+    assert store.get("s1").auto == ids[result.best]
+    with pytest.raises(KeyError):
+        store.save_run("nope", result, n=3)
+
+
+def test_a_rejected_edit_is_kept_with_its_errors(store: StoryStore) -> None:
+    store.create("s1", SPEC)
+    bad = {"changes": [{"where": "story", "before": "zzz", "after": "x", "because": "b"}]}
+    result = best_of_n(dict(SPEC, required_skills=["cause", "x"]), STORY, lambda s: None, lambda s, i, w: bad, n=5)
+    store.save_run("s1", result, n=5)
+    rejected = [c for c in store.candidates("s1") if c.source == "rejected"]
+    assert rejected
+    assert rejected[0].patch_errors
+    assert store.eligible_best("s1") is None  # nothing was judged
+
+
+def test_a_manual_story_is_scored_like_any_other_and_may_be_judged(store: StoryStore) -> None:
+    store.create("s1", SPEC)
+    first = store.add_manual("s1", STORY)
+    second = store.add_manual("s1", STORY, judge_reading=GOOD, parent=first, weights="v1", judge_role="person")
+    a, b = store.candidates("s1")
+    assert (a.id, a.source, a.round, a.score and a.score.judged_ok) == (first, "manual", 0, False)
+    assert (b.id, b.round, b.parent) == (second, 1, first)
+    assert a.score is not None
+    assert b.score is not None
+    assert b.score.judged_ok
+    assert b.score.total > a.score.total
+    with pytest.raises(KeyError):
+        store.add_manual("s1", STORY, parent=999)
+    assert store.eligible_best("s1") == second
+
+
+def test_rejudge_adds_a_score_and_keeps_the_old(store: StoryStore) -> None:
+    store.create("s1", SPEC)
+    cid = store.add_manual("s1", STORY)
+    new = store.rejudge("s1", cid, GOOD, judge_role="judge-story")
+    history = store.scores(cid)
+    assert len(history) == 2
+    assert history[0].judge is None
+    assert history[1] == new
+    assert new.judge_role == "judge-story"
+    assert store.candidates("s1")[0].score == new
+    with pytest.raises(KeyError):
+        store.rejudge("s1", 999, GOOD)
+
+
+def test_rescore_uses_the_stored_reading_and_new_weights(store: StoryStore) -> None:
+    store.create("s1", SPEC)
+    cid = store.add_manual("s1", STORY, judge_reading=GOOD, weights="v1", judge_role="judge-story")
+    before = store.scores(cid)[0]
+    heavy = copy.deepcopy(DEFAULT_SCORING)
+    heavy["judged"]["narrative"] = 5.0
+    (after,) = store.rescore("s1", cfg=heavy, weights="v2")
+    assert after.weights == "v2"
+    assert after.judge == GOOD  # the reading carried over: no model call
+    assert after.judge_role == "judge-story"
+    assert after.judged == before.judged
+    assert after.total != before.total
+    assert len(store.scores(cid)) == 2
+    (same,) = store.rescore("s1", candidate=cid, weights="v3")
+    assert same.total == pytest.approx(before.total)
+
+
+def test_the_automatic_pick_needs_a_judge_and_prefers_every_key_fact(store: StoryStore) -> None:
+    store.create("s1", SPEC)
+    full = store.add_manual("s1", STORY, judge_reading=GOOD)
+    missing = dict(STORY, paragraphs=["Pip found a hat. It was a good day."])
+    lacking = store.add_manual("s1", missing, judge_reading=dict(GOOD, key_facts=[]))
+    store.add_manual("s1", STORY)  # unjudged
+    scores = {c.id: c.score for c in store.candidates("s1")}
+    lacking_score = scores[lacking]
+    assert lacking_score is not None
+    assert (lacking_score.computed["key_facts"] or 0.0) < 1.0
+    assert store.eligible_best("s1") == full
+    assert store.refresh_auto("s1") == full
+    assert store.get("s1").auto == full
+
+
+def test_the_pick_falls_back_when_no_candidate_has_every_key_fact_and_ties_go_to_the_earlier(store: StoryStore) -> None:
+    store.create("s1", SPEC)
+    missing = dict(STORY, paragraphs=["Pip found a hat. It was a good day."])
+    a = store.add_manual("s1", missing, judge_reading=GOOD)
+    store.add_manual("s1", missing, judge_reading=GOOD)
+    assert store.eligible_best("s1") == a
+
+
+def test_a_person_chooses_and_the_choice_is_checked(store: StoryStore) -> None:
+    store.create("s1", SPEC)
+    store.create("s2", SPEC)
+    mine = store.add_manual("s1", STORY)
+    other = store.add_manual("s2", STORY)
+    store.choose("s1", mine)
+    assert store.get("s1").chosen == mine
+    with pytest.raises(KeyError):
+        store.choose("s1", other)
+    store.choose("s1", None)
+    assert store.get("s1").chosen is None
+    assert store.get("s1").auto is None  # a choice never moves the machine's pick
+
+
+def test_a_run_for_the_story_keeps_the_persons_choice(store: StoryStore) -> None:
+    store.create("s1", SPEC)
+    mine = store.add_manual("s1", STORY)
+    store.choose("s1", mine)
+    store.save_run("s1", run_one(), n=3)  # type: ignore[arg-type]
+    s = store.get("s1")
+    assert s.chosen == mine
+    assert s.auto is not None
