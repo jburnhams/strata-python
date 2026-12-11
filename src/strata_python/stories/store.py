@@ -304,7 +304,7 @@ class StoryStore:
         Returns the candidate ids in the result's order; `parent` indexes are turned into ids."""
         now = self._time()
         with self.engine.begin() as c:
-            self._story(c, story)
+            self._hold(c, story)
             run = _first(
                 c.execute(
                     insert(self.t.runs).values(story=story, n=n, status=status, cost=cost, at=now)
@@ -341,6 +341,7 @@ class StoryStore:
         """Add a person's story as a candidate, scored like any other (`source="manual"`): the code half always, the judged half when a reading is given."""
         now = self._time()
         with self.engine.begin() as c:
+            self._hold(c, story)  # round numbers are read below: one writer at a time
             row = self._story(c, story)
             depth = (
                 c.execute(
@@ -386,6 +387,7 @@ class StoryStore:
     ) -> StoredScore:
         """Add a new score for a candidate from a fresh judge reading; the earlier scores stay. `auto` is re-picked."""
         with self.engine.begin() as c:  # the score and the re-pick land together or not at all
+            self._hold(c, story)
             score = self._rescore(c, story, candidate, judge_reading, True, known, cfg, weights, judge_role)
             self._repick(c, story)
         return score
@@ -401,9 +403,10 @@ class StoryStore:
     ) -> list[StoredScore]:
         """Score again under other weights from each candidate's stored reading: no model call. Every candidate of the story (then `auto` is re-picked), or just `candidate` (`auto` is left: totals under
         different weights are not comparable, so rescore the whole story after changing weights)."""
-        ids = [candidate] if candidate is not None else [x.id for x in self.candidates(story)]
         words = None if known is None else list(known)  # an iterator would be spent by the first candidate
         with self.engine.begin() as c:
+            self._hold(c, story)
+            ids = [candidate] if candidate is not None else [x.id for x in self._candidates(c, story)]
             out = [self._rescore(c, story, i, None, False, words, cfg, weights, None) for i in ids]
             if candidate is None:
                 self._repick(c, story)  # new weights move every total, so the pick may change
@@ -508,8 +511,16 @@ class StoryStore:
     def refresh_auto(self, story: str) -> int | None:
         """Set the story's `auto` to `eligible_best` (after a rescore or a rejudge) and return it."""
         with self.engine.begin() as c:
-            self._story(c, story)
+            self._hold(c, story)
             return self._repick(c, story)
+
+    def _hold(self, c: Connection, story: str) -> None:
+        """Lock the story row until this transaction ends (KeyError when there is none), so two writers that re-pick `auto`
+        run one after the other and the second sees the first's scores. An UPDATE that changes nothing: a row lock on
+        Postgres, the write lock on SQLite, which has no SELECT FOR UPDATE (as `recommend.store` does)."""
+        t = self.t.stories
+        if not c.execute(update(t).where(t.c.id == story).values(id=t.c.id)).rowcount:
+            raise KeyError(f"no story {story!r}")
 
     def _repick(self, c: Connection, story: str) -> int | None:
         pick = self._eligible(c, story)

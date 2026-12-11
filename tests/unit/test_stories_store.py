@@ -260,3 +260,12 @@ def test_rejudge_and_a_whole_story_rescore_repick_auto_but_one_candidate_does_no
     store.rejudge("s1", a, POOR)
     store.rescore("s1", cfg=heavy, weights="v3")
     assert store.get("s1").auto == b
+
+
+def test_a_missing_story_is_a_key_error_for_every_write(store: StoryStore) -> None:
+    with pytest.raises(KeyError):
+        store.rescore("nope")
+    with pytest.raises(KeyError):
+        store.rejudge("nope", 1, GOOD)
+    with pytest.raises(KeyError):
+        store.refresh_auto("nope")
