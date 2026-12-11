@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 0.7.8 (2026-12-11)
+
 ### Added
 
 - `film_looks` (stdlib only): analytic OKLab / OKLCh period film and documentary looks (`LookSpec`, `make_look`, `family_film_cinema`, `family_film_reversal`, `family_film_print`, `modern_documentary`, `modern_bright_family`, `LOOKS`, `srgb_to_oklab`, `oklab_to_srgb`), shared by `strata-reels`, `strata-scan`, and `strata-stills`.
