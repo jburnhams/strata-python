@@ -8,12 +8,16 @@ from typing import Any
 import pytest
 
 from strata_python.stories import (
+    ROUND_KINDS,
     Choice,
+    Entity,
     Pack,
     Question,
+    Relation,
     Sentence,
     Story,
     StoryError,
+    Support,
     WordTiming,
     dump_pack,
     json_schema,
@@ -22,6 +26,7 @@ from strata_python.stories import (
     pack_to_dict,
     problems,
     support,
+    supports,
     validate,
 )
 
@@ -276,3 +281,53 @@ def test_package_reexports_the_checks_and_the_model() -> None:
     for name in [*old, *model.__all__]:
         assert getattr(pkg, name) is getattr(checks if hasattr(checks, name) else model, name), name
         assert name in pkg.__all__, name
+
+
+def test_supports_names_what_a_round_is_missing() -> None:
+    full = story()
+    for kind in ROUND_KINDS:
+        assert supports(full, kind).ok == support(full)[kind]
+    bare = Story("b", "B", "early", (Sentence("s1", "It is."),))
+    assert supports(bare, "gap") == Support(
+        False, "needs a gap question with the right word, marked as the key, and two wrong ones"
+    )
+    assert all(supports(bare, k).reason for k in ROUND_KINDS)
+    with pytest.raises(ValueError, match="unknown round kind"):
+        supports(full, "nope")
+
+
+def test_each_round_needs_its_structure_not_just_a_label() -> None:
+    base = story()
+    two = Question("q9", "gap", "missing-word", "The hat blank.", (Choice("a", "x"), Choice("b", "y")), ("a",))
+    three = dataclasses.replace(two, choices=(*two.choices, Choice("c", "z")))
+    assert not supports(dataclasses.replace(base, questions=(two,)), "gap").ok  # the word and only one wrong one
+    assert supports(dataclasses.replace(base, questions=(three,)), "gap").ok
+    one_moment = tuple(dataclasses.replace(e, sentence="s1") for e in base.events)
+    assert not supports(dataclasses.replace(base, events=one_moment, questions=()), "order").ok  # no distinct time
+    dangling = tuple(dataclasses.replace(r, a="nowhere") if r.kind == "cause" else r for r in base.relations)
+    assert not supports(dataclasses.replace(base, relations=dangling), "cause").ok
+    stray = tuple(dataclasses.replace(x, entity="nobody") for x in base.quantities)
+    assert not supports(dataclasses.replace(base, quantities=stray), "maths").ok
+
+
+def test_a_question_needs_a_key_that_names_its_choices_and_a_relation_needs_its_ends() -> None:
+    base = story()
+    three = Question(
+        "q9", "gap", "missing-word", "The hat blank.", (Choice("a", "x"), Choice("b", "y"), Choice("c", "z")), ("a",)
+    )
+    assert supports(dataclasses.replace(base, questions=(three,)), "gap").ok
+    for key in ((), ("zzz",), ("a", "b")):
+        keyless = dataclasses.replace(three, key=key)
+        assert not supports(dataclasses.replace(base, questions=(keyless,)), "gap").ok
+    assert supports(base, "feelings").ok
+    assert not supports(base, "scene").ok  # the fixture has no position or contains relation
+    lost = tuple(dataclasses.replace(r, a="nobody") if r.kind == "feeling" else r for r in base.relations)
+    assert not supports(dataclasses.replace(base, relations=lost), "feelings").ok
+    where = Relation("r9", "position", "hat", "table", "on")
+    ents = (*base.entities, Entity("hat", "object", "hat"), Entity("table", "object", "table"))
+    scene = dataclasses.replace(base, entities=ents, relations=(*base.relations, where))
+    assert supports(scene, "scene").ok
+    no_word = dataclasses.replace(where, detail=None)
+    assert not supports(dataclasses.replace(scene, relations=(no_word,)), "scene").ok
+    off = dataclasses.replace(where, b="nowhere")
+    assert not supports(dataclasses.replace(scene, relations=(off,)), "scene").ok
