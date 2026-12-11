@@ -143,11 +143,11 @@ class _SafeRedirects(urllib.request.HTTPRedirectHandler):
         return new
 
 
-_OPENER = urllib.request.build_opener(_SafeRedirects)
+OPENER = urllib.request.build_opener(_SafeRedirects)
 
 
 def _urlopen(req: urllib.request.Request, timeout: float) -> Any:
-    return _OPENER.open(req, timeout=timeout)
+    return OPENER.open(req, timeout=timeout)
 
 
 def _time_sleep(seconds: float) -> None:

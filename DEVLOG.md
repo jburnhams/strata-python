@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-11
+
+**`fake_urlopen` reaches `http.Http`.** Found moving Tubes from 0.2.29 to 0.7.2: eight of its tests that go through `Http` (YouTube, iPlayer, related) failed with "could not be reached", because `Http` has opened through its own redirect-safe opener since the redirect-safety change and the fixture only patched `urllib.request.urlopen`.
+- `src/strata_python/http.py`: `_OPENER` is now the public `OPENER` (pyright refuses a private name used from the plugin); `mcp_auth` keeps its own private one.
+- `src/strata_python/pytest_plugin.py`: the fixture also routes `http.OPENER.open` to the fake.
+- `tests/unit/test_testing.py`: an `Http` call is answered by the fixture.
+- `CHANGELOG.md`: Fixed line.
+
 ## 2026-12-10
 
 **`keyset`: cursor paging under any sort.** Asked for (tubes search filters, jburnhams/tubes#122): sorting a library by views and length while still paging by cursor. Tubes wrote the SQL in `library.videos`; every list app with a sort will need the same, so it lives here.

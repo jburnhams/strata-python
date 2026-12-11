@@ -35,8 +35,8 @@ from typing import Any, cast
 import pytest
 from fastapi import FastAPI
 
+from strata_python import http, testing
 from strata_python import http_server as hs
-from strata_python import testing
 from strata_python.live import live_server
 
 
@@ -127,6 +127,13 @@ def live_app() -> Callable[[FastAPI], contextlib.AbstractContextManager[str]]:
 def fake_urlopen(monkeypatch: pytest.MonkeyPatch) -> testing.FakeUrlopen:
     fake = testing.FakeUrlopen()
     monkeypatch.setattr(urllib.request, "urlopen", fake)
+    # `http.Http` opens through its own redirect-safe opener, not `urllib.request.urlopen` (0.5.x on), so a fake that
+    # only patched urlopen left every `Http` call reaching for the network. Route that opener to the fake as well.
+
+    def through_fake(req: str | urllib.request.Request, data: bytes | None = None, timeout: float | None = None) -> Any:
+        return fake(req, data, timeout)
+
+    monkeypatch.setattr(http.OPENER, "open", through_fake)
     return fake
 
 
