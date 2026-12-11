@@ -41,7 +41,7 @@ src/strata_python/   oslib, settings, web, cli, contracts, client, files, links,
   workflow/          pipeline (stages, gates, keys, MemoryStore) and machine (StateMachine); store (the [db] extra: DbStore, enqueue, move); web (add_workflow routes)
   clients/           one typed, standard-library-only client per strata service: models (strata-models), faces (its face store)
   db/                the [db] extra: config, guard, engine, models, project, migrations, scratch, settings, testserver, testing, web (FastAPI), writes (insert_once, lock_row), vectors (Vector, nearest), cli, pytest_plugin, _alembic/
-  stories/           model (the story, its facts, events and questions, and the pack file; stdlib only); checks (scores, gate, patches, best_of_n); store (the [db] extra: StoryStore, candidates and append-only scores)
+  stories/           model (the story, its facts, events and questions, and the pack file; stdlib only); checks (scores, gate, patches, best_of_n); store (the [db] extra: StoryStore, candidates and append-only scores); build (speak and transcribe a story: clips and word times, imported by name); web (the [db] extra: add_stories review routes); rounds (items derived from a story, the round matrix; stdlib only, imported by name)
   captures/          store (the [db] extra: CaptureStore, rated speech and ink, retention)
   recommend/         model, policy (the decision engine, stdlib only) and store (the [db] extra: DecisionLog, snapshots)
   pages/             model (the page description, plain data) and render (the [pdf] extra: ReportLab writes, pdfium reads back)

@@ -90,12 +90,15 @@ class WordTiming:
 
 @dataclass(frozen=True)
 class Sentence:
-    """One sentence of the text. `paragraph` groups sentences; `words` are filled in by the build step."""
+    """One sentence of the text. `paragraph` groups sentences; `clips` and `words` are filled in by the build step
+    (`stories.build`): the served names of the clips that say it, in order (usually one, two where a line ends in a
+    word of its own), and each word's time on the timeline of those clips played end to end."""
 
     id: str
     text: str
     paragraph: str = "p1"
     words: tuple[WordTiming, ...] = ()
+    clips: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

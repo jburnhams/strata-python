@@ -36,7 +36,15 @@ STORY = {
         q("q1", "detail", "detail", "What colour was the hat?", ["red", "blue"], "red", [1]),
         q("q2", "gap", "missing-word", "The hat blank.", ["jumped", "sat"], "jumped", [2]),
         q("q3", "order", "order", "Which first?", ["Pip ran", "Pip hid"], "Pip ran", [1, 2]),
-        q("q4", "sequence", "sequence", "In order.", ["Pip ran", "Pip hid"], "Pip ran > Pip hid", [1, 2]),
+        q(
+            "q4",
+            "sequence",
+            "sequence",
+            "In order.",
+            ["Pip ran", "Pip hid", "Pip sat"],
+            "Pip ran > Pip hid > Pip sat",
+            [1, 2],
+        ),
     ],
 }
 
@@ -479,3 +487,108 @@ def test_check_settings_can_be_hidden_from_the_models():
     easy = stories.computed_scores(spec, STORY, {"found"})
     hard = stories.computed_scores(dict(SPEC, _word_score_target=1.0), STORY, {"found"})
     assert (easy["word_list"] or 0) > (hard["word_list"] or 0)
+
+
+# ---- best_of_n limits, n-best, concurrency and the per-kind choice counts (#201) ----------------------------------------
+
+WEAK = dict(STORY, paragraphs=["Pip found a red hat. The hat jumped. It was a good day. Pip saw a bird."])
+CUT = {"changes": [{"where": "story", "before": " Pip saw a bird.", "after": "", "because": "off brief"}]}
+CUT_DAY = {"changes": [{"where": "story", "before": " It was a good day.", "after": "", "because": "off brief"}]}
+BLOCKER = [{"where": "story", "severity": "blocker", "type": "x"}]
+LOW = dict(
+    SPEC, required_skills=["cause", "inference", "x"]
+)  # a low computed total, so the loop is not stopped by a good one
+
+
+def flawed_judge(s: dict[str, object]) -> dict[str, object]:
+    return (
+        GOOD_JUDGE if s == STORY else dict(GOOD_JUDGE, scores=dict(GOOD_JUDGE["scores"], narrative=1), issues=BLOCKER)
+    )
+
+
+def test_choice_counts_are_per_question_kind():
+    texts = " | ".join(m for _w, m in stories.code_checks(SPEC, dict(
+        STORY,
+        questions=[
+            q("q1", "detail", "detail", "x", ["red", "blue", "green", "pink"], "red", [1]),
+            q("q2", "sequence", "sequence", "x", ["Pip ran", "Pip hid"], "Pip ran > Pip hid", [1]),
+            q("q3", "gap", "missing-word", "x", ["jumped"], "jumped", [2]),
+        ],
+    )))  # fmt: skip
+    assert "q1: 4 choices (detail questions have 2 to 3)" in texts
+    assert "q2: 2 choices (sequence questions have 3 to 4)" in texts
+    assert "q3: 1 choices (gap questions have 2 to 3)" in texts
+    own = dict(SPEC, limits=dict(SPEC["limits"], choice_counts={"*": [2, 4]}))
+    assert "q1:" not in " ".join(m for _w, m in stories.code_checks(own, dict(
+        STORY, questions=[q("q1", "detail", "detail", "x", ["red", "blue", "green", "pink"], "red", [1])]
+    )))  # fmt: skip
+
+
+def test_the_stop_total_and_the_stall_limit_are_arguments():
+    early = stories.best_of_n(SPEC, WEAK, flawed_judge, lambda s, i, w: CUT, n=3, stop_total=0.0)
+    assert len(early.candidates) == 2  # the edit passes and 0.0 is enough: no third round
+    calls: list[int] = []
+    bad = {"changes": [{"where": "story", "before": "zzz", "after": "x", "because": "b"}]}
+
+    def edit(s: dict[str, object], i: list[dict[str, object]], w: list[str]) -> dict[str, object]:
+        calls.append(1)
+        return bad
+
+    stories.best_of_n(LOW, STORY, lambda s: None, edit, n=9, stall=4)
+    assert len(calls) == 4
+
+
+def test_a_call_budget_and_a_cost_budget_stop_before_the_next_edit():
+    calls: list[str] = []
+
+    def judge(s: dict[str, object]) -> dict[str, object] | None:
+        calls.append("judge")
+        return flawed_judge(s)
+
+    def edit(s: dict[str, object], i: list[dict[str, object]], w: list[str]) -> dict[str, object]:
+        calls.append("edit")
+        return CUT if "bird" in str(s) else CUT_DAY
+
+    run = stories.best_of_n(LOW, WEAK, judge, edit, n=5, max_calls=1)  # the draft is always judged: then no room
+    assert calls == ["judge"]
+    assert len(run.candidates) == 1
+    calls.clear()
+    stories.best_of_n(LOW, WEAK, judge, edit, n=5, max_calls=3)
+    assert calls == ["judge", "edit", "judge"]
+    spent = [0.0]
+
+    def judge_priced(s: dict[str, object]) -> dict[str, object] | None:
+        spent[0] += 0.5
+        return flawed_judge(s)
+
+    run = stories.best_of_n(
+        LOW, WEAK, judge_priced, lambda s, i, w: CUT if "bird" in str(s) else CUT_DAY, n=5, budget=1.0,
+        cost=lambda: spent[0],
+    )  # fmt: skip
+    assert len(run.candidates) == 2  # draft 0.5, the edit judged 1.0 = the budget: no second round
+    assert spent[0] == 1.0
+
+
+def test_an_edit_may_return_several_patches_each_a_candidate():
+    other = {"changes": [{"where": "story", "before": " It was a good day.", "after": "", "because": "x"}]}
+    run = stories.best_of_n(
+        SPEC, WEAK, flawed_judge, lambda s, i, w: [CUT, other, {"changes": []}], n=1, weights_version="v7"
+    )
+    assert [c.source for c in run.candidates] == ["draft", "edit", "edit", "rejected"]
+    assert {c.parent for c in run.candidates[1:]} == {0}  # all from the same parent
+    assert run.winner.story == STORY  # the judge likes the one that cut the bird
+    assert {c.weights_version for c in run.candidates} == {"v7"}
+
+
+def test_concurrent_judges_the_draft_while_the_first_edit_is_asked():
+    seen: list[list[dict[str, object]]] = []
+
+    def edit(s: dict[str, object], issues: list[dict[str, object]], weakest: list[str]) -> dict[str, object]:
+        seen.append(issues)
+        return CUT
+
+    run = stories.best_of_n(SPEC, WEAK, flawed_judge, edit, n=2, concurrent=True)
+    assert all(i["type"] == "code-check" for i in seen[0])  # the first edit did not wait for the judge
+    assert run.candidates[0].judged_ok
+    assert run.winner.story == STORY
+    assert run.winner.parent == 0

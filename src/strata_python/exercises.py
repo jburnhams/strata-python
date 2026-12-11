@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from collections.abc import Hashable, Mapping, Sequence
+from collections.abc import Collection, Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal, cast
 
@@ -56,9 +56,12 @@ __all__ = [
     "check_hotspot",
     "check_labels",
     "check_order",
+    "check_pairs",
     "check_polygon",
     "check_prediction",
+    "check_route",
     "check_run",
+    "check_scene",
     "check_symmetry",
     "floats",
     "in_region",
@@ -174,6 +177,58 @@ def check_labels(placed: Mapping[str, str], key: Mapping[str, str]) -> Verdict:
     if sorted(placed.values()) == sorted(key.values()):
         return Verdict(False, _share(right, len(key)), "swapped")
     return Verdict(False, _share(right, len(key)))
+
+
+# ---------------------------------------------------------------- story rounds: scene, route, pairs
+
+
+def check_scene(moves: Sequence[tuple[str, str]], key: Mapping[str, str]) -> Verdict:
+    """A scene built by dragging objects onto targets. `moves` is every placement as (object, target) in the order they
+    were made; only an object's last placement counts (it may be moved), so the check reads the final pairs and judges
+    them as `check_labels` does. Extra reason `unplaced` for an object never dropped anywhere, which `check_labels` calls
+    `missing`; an object not in the key is `extra`."""
+    final: dict[str, str] = {}
+    for obj, target in moves:
+        final[obj] = target
+    v = check_labels(final, key)
+    if v.correct:
+        return v
+    if any(o not in key for o in final):
+        return Verdict(False, v.score, "extra")
+    return Verdict(False, v.score, "unplaced" if v.reason == "missing" else v.reason)
+
+
+def check_route(visited: Sequence[str], route: Sequence[str]) -> Verdict:
+    """A route drawn through places, as the ordered list of places the learner went through. Tapping the same place
+    twice in a row is one visit. Judged as `check_order` does (slot by slot) with `wrong_start` for a route that begins
+    elsewhere, the usual slip when the direction of travel is misread."""
+    trimmed = [p for i, p in enumerate(visited) if i == 0 or p != visited[i - 1]]
+    v = check_order(trimmed, route)
+    if not v.correct and trimmed and route and trimmed[0] != route[0] and v.reason is None:
+        return Verdict(False, v.score, "wrong_start")
+    return v
+
+
+def check_pairs(chosen: Collection[tuple[str, str]], key: Collection[tuple[str, str]]) -> Verdict:
+    """Matching pairs (cause with effect, a thing with its word): `chosen` and `key` are (left, right) pairs, in any
+    order. The share is the key's pairs that were made. Reasons: `missing` (fewer pairs made than the key has),
+    `extra` (a pair the key does not have, with nothing missing), `crossed` (every left has a partner but two lefts
+    have each other's)."""
+    made, want = set(chosen), set(key)
+    right = len(made & want)
+    if made == want:
+        return _RIGHT
+    share = _share(right, len(want))
+    lefts = {a for a, _ in want}
+    if (
+        {a for a, _ in made} == lefts
+        and len(made) == len(want)
+        and sorted(b for _, b in made) == sorted(b for _, b in want)
+    ):
+        return Verdict(False, share, "crossed")
+    if len(made) < len(want):
+        return Verdict(False, share, "missing")
+    return Verdict(False, share, "extra")
 
 
 # ---------------------------------------------------------------- CycleWheel and ordering

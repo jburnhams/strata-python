@@ -48,7 +48,15 @@ STORY = {
         q("q1", "detail", "detail", "What colour was the hat?", ["red", "blue"], "red", [1]),
         q("q2", "gap", "missing-word", "The hat blank.", ["jumped", "sat"], "jumped", [2]),
         q("q3", "order", "order", "Which first?", ["Pip ran", "Pip hid"], "Pip ran", [1, 2]),
-        q("q4", "sequence", "sequence", "In order.", ["Pip ran", "Pip hid"], "Pip ran > Pip hid", [1, 2]),
+        q(
+            "q4",
+            "sequence",
+            "sequence",
+            "In order.",
+            ["Pip ran", "Pip hid", "Pip sat"],
+            "Pip ran > Pip hid > Pip sat",
+            [1, 2],
+        ),
     ],
 }
 WEAK = dict(STORY, paragraphs=["Pip found a red hat. The hat jumped. It was a good day. Pip saw a bird."])
@@ -299,3 +307,64 @@ def test_a_judged_manual_story_becomes_the_pick(store: StoryStore) -> None:
     assert store.get("s1").auto == b
     store.add_manual("s1", STORY)  # unjudged: never the pick
     assert store.get("s1").auto == b
+
+
+def test_stories_page_by_cursor_with_their_best_score(store: StoryStore) -> None:
+    for i in range(5):
+        store.create(f"s{i}", SPEC, band="reception" if i % 2 == 0 else "year1")
+    store.save_run("s0", run_one(), n=3, weights="v1")  # type: ignore[arg-type]
+    rows, nxt = store.page(limit=2)
+    assert [r.story.id for r in rows] == ["s0", "s1"]
+    assert nxt is not None
+    assert rows[0].candidates == 4
+    assert rows[0].best is not None
+    assert rows[1].candidates == 0
+    assert rows[1].best is None
+    rows, nxt = store.page(limit=2, after=nxt)
+    assert [r.story.id for r in rows] == ["s2", "s3"]
+    store.create("s5", SPEC)  # added while a person pages: neither repeated nor lost
+    assert nxt is not None
+    rows, nxt = store.page(limit=2, after=nxt)
+    assert [r.story.id for r in rows] == ["s4", "s5"]
+    assert nxt is None
+    assert [r.story.id for r in store.page(band="year1")[0]] == ["s1", "s3"]
+    with pytest.raises(ValueError, match="cursor"):
+        store.page(after="nope|x")
+
+
+def test_marks_are_one_per_target_and_cleared(store: StoryStore) -> None:
+    store.create("s1", SPEC)
+    store.set_mark("s1", "round:gap", "flag", "the gap word is too easy")
+    store.set_mark("s1", "round:gap", "ok")
+    store.set_mark("s1", "question:q1", "fix", "two answers fit")
+    assert [(m.target, m.mark, m.note) for m in store.marks("s1")] == [
+        ("round:gap", "ok", ""),
+        ("question:q1", "fix", "two answers fit"),
+    ]
+    assert store.clear_mark("s1", "round:gap")
+    assert not store.clear_mark("s1", "round:gap")
+    with pytest.raises(ValueError, match="mark"):
+        store.set_mark("s1", "round:gap", "great")
+    with pytest.raises(ValueError, match="target"):
+        store.set_mark("s1", " ", "ok")
+    with pytest.raises(KeyError):
+        store.set_mark("nope", "story", "ok")
+
+
+def test_a_deleted_candidate_leaves_view_and_the_picks(store: StoryStore) -> None:
+    store.create("s1", SPEC)
+    ran = store.save_run("s1", run_one(), n=3, weights="v1")  # type: ignore[arg-type]
+    assert ran is not None
+    auto = store.get("s1").auto
+    assert auto is not None
+    store.choose("s1", auto)
+    before = len(store.candidates("s1"))
+    store.delete_candidate("s1", auto)
+    now = store.get("s1")
+    assert len(store.candidates("s1")) == before - 1
+    assert now.chosen is None
+    assert now.auto != auto  # re-picked from the rest
+    with pytest.raises(KeyError):
+        store.choose("s1", auto)
+    with pytest.raises(KeyError):
+        store.delete_candidate("s1", auto)  # already gone

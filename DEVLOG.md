@@ -2,6 +2,38 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-11 (best_of_n follow-ups)
+
+**`best_of_n` limits, n-best, concurrency and choice counts (#201).** The list left over from #195, in the same PR.
+- `src/strata_python/stories/checks.py`: the loop's constants are arguments (`stop_total`, `stall`; `stall` counts rounds with no accepted change in all, as before, not in a row); `max_calls` and `budget`/`cost` are checked before each edit call so one round can finish past them (documented), the draft is always judged; n-best treats a list answer as several patches of one round, each scored from the same parent; `concurrent` runs the draft's judge and the first edit together on two threads (the first edit then only knows code blockers, which is why it is opt-in); `Candidate.weights_version`; `_choice_counts` and `DEFAULT_CHOICE_COUNTS` for the per-kind choice counts.
+- `tests/unit/test_stories.py`, `test_stories_store.py`, `test_stories_web.py`: the fixtures' sequence question has three cards now, since two is a problem by the new rule.
+- Not done: the judge sound-alike prompt conflict (that is in strata-models' `story-judge` presets, #202's repo) and `StoryStore` saving `weights_version` per candidate (scores already carry `weights`).
+
+## 2026-12-11 (round items and matrix)
+
+**`stories.rounds` and three exercise checks (#192).** Asked for with the stories series, built into the same PR.
+- `src/strata_python/stories/rounds.py` **new**: derivations from events, relations, quantities and seeds, a round type table, computed affordance tags and the matrix check. Two events in one sentence count once (a sentence cannot tell them apart), a route needs three places, a cause match needs two cause relations (one is nothing to match), a true/false false statement swaps a fact's first `must_say` phrase for its seed's first wrong answer. `check_matrix` is deliberately two-sided: a tag the code cannot back is as much a bug as a builder the tags do not predict.
+- `src/strata_python/exercises.py`: `check_scene`, `check_route`, `check_pairs`, beside `check_labels` and `check_order`, whose reasons they reuse.
+- `tests/unit/test_stories_rounds.py` **new**: one example story, a test per round type, the matrix and the checks.
+- Not done: the matrix of the 13 trial stories (the packs are in learning-research, not reachable from here), per-level offering data (`levels` is empty for every row: the level names are the app's), and a `tag-story` role.
+
+## 2026-12-11 (stories web)
+
+**`stories.web`: the review routes (#191).** Asked for with the stories series, built into the same PR as `stories.build` at Jonathan's word.
+- `src/strata_python/stories/web.py` **new**: `add_stories`, shaped like `workflow.web.add_workflow` (lazy store and queue, `ApiModel` answers, a `Page` with a cursor, errors through `add_error_handlers`). The edit route only queues the job: running the `edit-story` role needs the app's weights and known words, so the handler stays the app's.
+- `src/strata_python/stories/store.py`: `page`, review marks (`marks` table), soft `delete_candidate` (`deleted` column; candidates stay immutable, they are hidden). The cursor is `at|id`, so stories added while paging neither repeat nor vanish.
+- `tests/unit/test_stories_web.py` **new**: a real uvicorn (`live_app`) over real SQLite, a real queue and real HTTP requests, with an app login guarding the routes; `tests/unit/test_stories_store.py`: page, marks, delete.
+- Not done: a handler for `EDIT_JOB`, and the per-round review marks are free text targets (`round:gap`), not validated against `ROUND_KINDS`, so an app can mark what it likes.
+
+## 2026-12-11 (stories build)
+
+**`stories.build`: say a story and time its words (#190).** Asked for with the stories series: each sentence needs a clip and word times so a word can be highlighted, a clip cut and the reading checked.
+- `src/strata_python/stories/build.py` **new**: `build_story` composes what exists rather than adding a second clip system: `speech.build` makes and keeps the clips (so idempotence, a recording standing over a made clip and per-line failures are its rules), `transcribe` hears each, `wer.word_errors` checks the words, and `_timeline` validates the times (in order, inside the clip, up to 0.1 s of overlap trimmed, more refused). A failing sentence is returned unbuilt and reported, never half kept. `lead_and_last` is the usual `split`; words of the later clip are offset by the earlier clip's length. `build_handler` is the queue handler (a misheard line is in the result, not an exception, so the queue does not retry it).
+- `src/strata_python/stories/model.py`: `Sentence.clips` (default empty).
+- `tests/unit/test_stories_build.py` **new**: real WAVs and a real ClipStore, the roles through `fake_models` over HTTP, the handler on a real SQLite queue.
+- Review (cubic): non-finite word times are refused; `build_handler` saves a failed rebuild too and raises after saving when a call raised (service down), so the queue retries it, while misheard or badly timed lines stay in the result; the docs say `params`/`model` alone are not compared (pass `now`) and no longer claim a web extra (there is none).
+- Not done: a clip-length check against the audio itself (the time check uses the stored clip length, which `ClipStore.put` already read from the WAV).
+
 ## 2026-12-11 (round support)
 
 **`stories.supports`: which rounds a story can feed, and why not (#199).** The model, its slots and its `support` row came with #194; what was missing was the per-kind answer with a reason.
