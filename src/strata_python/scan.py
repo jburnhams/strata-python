@@ -276,8 +276,21 @@ def crop_scanned_photo(img: Image, *, pad_inset: int = 3) -> PhotoCrop:
 
     bgr = sub if sub.ndim == 3 else _u8(cv2.cvtColor(sub, cv2.COLOR_GRAY2BGR))
     strip_w = max(16, int(w * 0.03))
-    bg_l = np.median(bgr[:, :strip_w].reshape(-1, 3), axis=0).astype(np.float32)
-    bg_r = np.median(bgr[:, -strip_w:].reshape(-1, 3), axis=0).astype(np.float32)
+    strip_l = bgr[:, :strip_w].reshape(-1, 3).astype(np.float32)
+    strip_r = bgr[:, -strip_w:].reshape(-1, 3).astype(np.float32)
+    bg_l = np.median(strip_l, axis=0).astype(np.float32)
+    bg_r = np.median(strip_r, axis=0).astype(np.float32)
+    mad_l = float(np.median(np.abs(strip_l - bg_l)))
+    mad_r = float(np.median(np.abs(strip_r - bg_r)))
+    # If one edge is contaminated by photo content touching the scan edge, use the cleaner scanner-bed edge for both.
+    if float(np.sqrt(np.sum((bg_l - bg_r) ** 2))) > 25.0 or max(mad_l, mad_r) >= 15.0:
+        if abs(mad_l - mad_r) >= 6.0:
+            clean = bg_l if mad_l < mad_r else bg_r
+        else:
+            score_l = float(np.max(bg_l) - np.min(bg_l)) + 0.5 * float(np.mean(bg_l))
+            score_r = float(np.max(bg_r) - np.min(bg_r)) + 0.5 * float(np.mean(bg_r))
+            clean = bg_l if score_l <= score_r else bg_r
+        bg_l = bg_r = clean
     bg_med = 0.5 * (bg_l + bg_r)
     t_lin = np.linspace(0.0, 1.0, w, dtype=np.float32)[None, :, None]
     bg_row = (1.0 - t_lin) * bg_l + t_lin * bg_r
@@ -316,8 +329,9 @@ def crop_scanned_photo(img: Image, *, pad_inset: int = 3) -> PhotoCrop:
     fy0 = max(0, round(y0 / scale))
     fx1 = min(w, round(x1 / scale))
     fy1 = min(h, round(y1 / scale))
-    rough = sub[fy0:fy1, fx0:fx1]
-    lx, ty, cw, ch = _trim_shadow_edges(rough, bg_med)
+    # Use 3-channel view so grayscale crops get the same shadow-edge trimming as BGR crops.
+    rough_bgr = bgr[fy0:fy1, fx0:fx1]
+    lx, ty, cw, ch = _trim_shadow_edges(rough_bgr, bg_med)
 
     inset = max(0, pad_inset)
     ox0 = min(w - 1, fx0 + lx + inset)

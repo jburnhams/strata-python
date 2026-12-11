@@ -278,3 +278,26 @@ def test_edge_cases_black_rows_border_streaks_all_shadows_and_fallbacks() -> Non
     res_flat = scan.align_and_merge_scans(flat[:64, :64], m, flat[:64, :64], m, refine_ecc=True, crop_common=False)
     assert res_flat.image.shape == (64, 64, 3)
     assert res_flat.aligned is False
+
+
+def test_crop_grayscale_trims_shadows_and_edge_touching_photo() -> None:
+    # Grayscale crop trims shadow borders the same as 3-channel inputs
+    gray = np.full((320, 380), 100, dtype=np.uint8)
+    gray[40:260, 40:340] = 75
+    gray[50:250, 50:330] = 180
+    cropped_gray = scan.crop_scanned_photo(gray, pad_inset=0)
+    assert cropped_gray.image.ndim == 2
+    assert cropped_gray.image.shape == (200, 280)
+
+    # Photo touching the left scan edge does not contaminate the background estimate
+    edge_img = np.full((100, 100, 3), 100, dtype=np.uint8)
+    edge_img[:, :60] = 180
+    cropped_edge = scan.crop_scanned_photo(edge_img, pad_inset=0)
+    assert cropped_edge.box == (0, 0, 60, 100)
+
+    # Textured photo touching the right scan edge -> uniform left bed wins
+    tex_edge = np.full((120, 160, 3), 105, dtype=np.uint8)
+    tex_edge[:, 60:] = _textured_photo(120, 100, seed=19)
+    cropped_tex = scan.crop_scanned_photo(tex_edge, pad_inset=0)
+    assert cropped_tex.box[0] >= 55
+    assert cropped_tex.box[2] >= 95
