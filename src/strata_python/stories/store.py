@@ -216,8 +216,9 @@ class StoryStore:
                 )
         except IntegrityError:
             have = self.get(id)
-            if (have.spec, have.band, have.status) != (json.loads(_dumps(spec)), band, status):
-                raise Conflict(f"story {id!r} exists with a different brief, band or status") from None
+            # the status moves on (`set_status`), so a retry after it must still get the row: only brief and band identify
+            if (have.spec, have.band) != (json.loads(_dumps(spec)), band):
+                raise Conflict(f"story {id!r} exists with a different brief or band") from None
             return have
         return self.get(id)
 
@@ -504,7 +505,7 @@ class StoryStore:
         ]
 
     def runs(self, story: str) -> list[StoredRun]:
-        """The story's `best_of_n` runs, oldest first."""
+        """The story's `best_of_n` runs, in the order they were saved."""
         t = self.t.runs
         with self.engine.connect() as c:
             self._story(c, story)

@@ -9,7 +9,7 @@ Why each change was made and which files it touched, newest day first. For what 
 - `tests/unit/test_stories_store.py` **new**: on real scratch databases (SQLite here, Postgres with `STRATA_TEST_PG`).
 - Review fixes: `save_run` sets `auto` from the eligible pool (an all-unjudged run leaves it None, not an unjudged candidate), `rescore` materialises `known` once so every candidate gets the same word list, and the tests now fail if rejected or unjudged candidates were allowed to win.
 - Second review round: `rejudge` and a whole-story `rescore` re-pick `auto`; a one-candidate `rescore` leaves it, since totals under different weights are not comparable (documented on `rescore`); a score and the re-pick it causes commit in one transaction under a lock on the story row (an UPDATE that changes nothing, as `recommend.store` does), so concurrent writers re-pick one after the other, and a missing story is a `KeyError` for every write.
-- Third review round (strata-agent): `add_manual` re-picks `auto`; `create` conflicts on a different band or status too; `runs(story)` reads the run rows back; the fixture now runs on SQLite and Postgres like `recommend.store` (28 passed locally against a throwaway Postgres); CHANGELOG corrected on how `save_run` sets `auto`.
+- Third review round (strata-agent): `add_manual` re-picks `auto`; `create` conflicts on a different band too (not status, which `set_status` moves); `runs(story)` reads the run rows back; the fixture now runs on SQLite and Postgres like `recommend.store` (28 passed locally against a throwaway Postgres); CHANGELOG corrected on how `save_run` sets `auto`.
 - Not here: the migrations (the app's, like the captures tables) and moving the app's own store over (#202).
 
 ## 2026-12-11 (story client helpers)

@@ -98,13 +98,12 @@ def test_a_story_is_created_once_and_a_retry_gets_the_first(store: StoryStore) -
         store.create("s1", dict(SPEC, required_skills=[]))
     with pytest.raises(Conflict):
         store.create("s1", SPEC, band="year1")  # the same brief with another band is not a retry
-    with pytest.raises(Conflict):
-        store.create("s1", SPEC, band="reception", status="review")
+    store.set_status("s1", "review")
+    assert store.create("s1", SPEC, band="reception").status == "review"  # a retry after the status moved on
     with pytest.raises(ValueError, match="status"):
         store.create("s2", SPEC, status="nope")
     with pytest.raises(KeyError):
         store.get("missing")
-    store.set_status("s1", "review")
     assert [x.id for x in store.find(status="review")] == ["s1"]
     assert store.find(band="year1") == []
     with pytest.raises(ValueError, match="status"):
