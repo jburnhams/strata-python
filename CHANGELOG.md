@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 0.7.5 (2026-12-11)
+
 ### Added
 
 - `clients.models`: `write_story(spec, app)`, `judge_story(spec, story, app)` and `edit_story(spec, story, issues, weakest, app)` run strata-models' story roles (`write-story`, `judge-story`, `edit-story`, presets `story-write-v1`, `story-judge-v1`, `story-edit-v1`, 3500 tokens) with the contexts `stories` builds (hidden spec fields never sent, the judge blind to the keys) and return the parsed JSON object, or None when the call failed or answered something that is not an object (logged, never a pass). `run_story(spec, app, n=3)` wires them into `stories.best_of_n` and returns the `BestOfN` (None without a draft). All take the priority, model and timeout to use; `STORY_ROLES` names each step's role and preset.
