@@ -254,3 +254,9 @@ def test_big_integers_and_the_schema_version() -> None:
     with pytest.raises(StoryError, match="expected a finite number"):
         pack_from_dict(data)
     assert json_schema()["properties"]["version"] == {"const": 1}
+
+
+def test_a_wrong_type_is_a_problem_not_a_crash() -> None:
+    s = story()
+    wrong = dataclasses.replace(s, entities=(None,))  # type: ignore[arg-type]
+    assert problems(wrong) == ["story.entities[0]: expected an object"]

@@ -368,7 +368,7 @@ def problems(story: Story) -> list[str]:
     try:  # what `dump_pack` would refuse (a kind not in its list, NaN, a wrong type), so `validate` and the file agree
         _decode(Story, _encode(story), "story")
     except StoryError as e:
-        out.append(str(e))
+        return [str(e)]  # the rest reads the story's fields, which a wrong type could make crash rather than report
     sentence_ids = {s.id for s in story.sentences}
     entity_ids = {e.id for e in story.entities}
     event_ids = {e.id for e in story.events}
