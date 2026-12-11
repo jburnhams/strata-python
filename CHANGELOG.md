@@ -6,6 +6,9 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `stories.best_of_n`: `stop_total` (default 0.95) and `stall` (default 2) are arguments; `max_calls` and `budget` (with `cost`, a function returning the caller's running spend) stop before the next edit call; `concurrent=True` judges the draft while the first edit is asked (that edit sees only what code finds wrong, not the judge's blockers); `edit` may return a list of patches (n-best), each a candidate of the round from the same parent, the best leading the next; `weights_version` is stored on every `Candidate` (new field) and `score_candidate` takes it. The defaults behave as before.
+- `stories.code_checks` checks the number of choices per question kind: a sequence has 3 to 4 cards, any other question 2 to 3 choices; a spec's `limits.choice_counts` (`{"sequence": [3, 4], "*": [2, 3]}`) overrides, and `DEFAULT_CHOICE_COUNTS` is the default.
+
 - `strata_python.stories.rounds` (stdlib only, imported by name): round items derived from a story by code, each with the evidence sentence ids and a seedable shuffle: `order_item`, `first_item`, `scene_item`, `route_item`, `count_item`, `compare_item`, `who_item`, `cause_item`, `true_false_item` (a `CannotBuild` says what the story lacks). `ROUND_TYPES` is the round matrix as data (id, family, interaction, needs, levels, skills); `affordances(story)` computes the tags the needs name from the story's events, relations, quantities and seeds, `matrix(story)` gives a `Cell` per round (built, not just tagged), `derive_all(story)` every item the story can feed, and `check_matrix(story, claimed)` lists claimed cells that cannot build and rows whose tags and derivation disagree.
 - `exercises`: `check_scene(moves, key)` (final object-target pairs, an object's last placement counts; reasons `unplaced`, `extra`, `swapped`), `check_route(visited, route)` (an ordered list of places, a repeated tap is one visit; `wrong_start` plus `check_order`'s reasons) and `check_pairs(chosen, key)` (matching pairs in any order; `missing`, `extra`, `crossed`). Ordered cards by id are `check_order`.
 
@@ -19,6 +22,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Changed
 
+- `stories.code_checks` now reports a question with too few or too many choices for its kind (a sequence of two cards, a detail question of four choices). A story that has such a question now has a blocker where it had none: give a spec `limits.choice_counts` to allow others.
 - `stories.support(story)` is now `supports` over every kind, so it is stricter than 0.7.5: a gap or detail question with too few choices or no key among them, a relation whose ends are not in the story (or a position or feeling without its word), and a quantity about no entity of the story no longer count. Check a story with `supports` to see why a kind is off.
 
 ## 0.7.5 (2026-12-11)

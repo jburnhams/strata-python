@@ -92,7 +92,7 @@ def test_order_cards_are_shuffled_and_keyed_in_story_order() -> None:
     assert tuple(c.id for c in item.cards) != item.key
     assert item.evidence == ("s1", "s2", "s3", "s5")
     assert order_item(STORY, seed=3) == item  # the same seed gives the same item
-    assert check_order([c for c in item.key], item.key).correct
+    assert check_order(list(item.key), item.key).correct
     assert next(c for c in item.cards if c.id == "e1").text == "Mia goes to the park"
 
 

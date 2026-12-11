@@ -55,7 +55,15 @@ STORY = {
         q("q1", "detail", "detail", "What colour was the hat?", ["red", "blue"], "red", [1]),
         q("q2", "gap", "missing-word", "The hat blank.", ["jumped", "sat"], "jumped", [2]),
         q("q3", "order", "order", "Which first?", ["Pip ran", "Pip hid"], "Pip ran", [1, 2]),
-        q("q4", "sequence", "sequence", "In order.", ["Pip ran", "Pip hid"], "Pip ran > Pip hid", [1, 2]),
+        q(
+            "q4",
+            "sequence",
+            "sequence",
+            "In order.",
+            ["Pip ran", "Pip hid", "Pip sat"],
+            "Pip ran > Pip hid > Pip sat",
+            [1, 2],
+        ),
     ],
 }
 WEAK = dict(STORY, paragraphs=["Pip found a red hat. The hat jumped. It was a good day. Pip saw a bird."])

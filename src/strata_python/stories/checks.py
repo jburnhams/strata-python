@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import copy
 import re
+from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, cast
@@ -189,6 +190,21 @@ def _has(txt: str, f: Mapping[str, Any]) -> bool:
     )
 
 
+DEFAULT_CHOICE_COUNTS: dict[str, tuple[int, int]] = {"sequence": (3, 4), "*": (2, 3)}
+
+
+def _choice_counts(lim: Mapping[str, Any], kind: str) -> tuple[int, int]:
+    """(fewest, most) choices for a question kind: the spec's `limits.choice_counts` (kind or "*" to [fewest, most]),
+    else `DEFAULT_CHOICE_COUNTS`: a sequence has three or four cards, any other question two or three choices."""
+    given: Mapping[str, Any] = lim.get("choice_counts", {})
+    for table in (given, DEFAULT_CHOICE_COUNTS):
+        for k in (kind, "*"):
+            if k in table:
+                lo, hi = table[k]
+                return int(lo), int(hi)
+    return 0, 10**6
+
+
 def code_checks(spec: Mapping[str, Any], story: Mapping[str, Any]) -> list[tuple[str, str]]:
     """[(where, message)] problems found by code: required wording, limits, key and choices, choice form, sound-alikes, American forms."""
     lim: Mapping[str, Any] = spec.get("limits", {})
@@ -216,6 +232,10 @@ def code_checks(spec: Mapping[str, Any], story: Mapping[str, Any]) -> list[tuple
         for c in ch:
             if lim.get("max_words_per_choice") and len(c.split()) > lim["max_words_per_choice"]:
                 probs.append((qid, f"{qid}: choice too long ({len(c.split())} words): {c}"))
+        lo, hi = _choice_counts(lim, str(q.get("kind", "")))
+        if not lo <= len(ch) <= hi:
+            want = f"{lo}" if lo == hi else f"{lo} to {hi}"
+            probs.append((qid, f"{qid}: {len(ch)} choices ({q.get('kind', 'question')} questions have {want})"))
         if q.get("kind") == "sequence":
             if sorted(norm(x) for x in q.get("key", "").split(">")) != sorted(norm(x) for x in ch):
                 probs.append((qid, f"{qid}: key is not an ordering of its cards"))
@@ -559,6 +579,7 @@ class Candidate:
     parts: dict[str, float]
     issues: list[Json] = field(default_factory=lambda: [])
     source: Source = "edit"  # a "rejected" edit is one whose patch failed or changed nothing: kept, with its parent's story and scores
+    weights_version: str = ""  # which scoring weights made `total` and `parts` (the caller's name for them)
 
     @property
     def judged_ok(self) -> bool:
@@ -592,6 +613,7 @@ def score_candidate(
     known: Iterable[str] | None = None,
     cfg: Mapping[str, Any] | None = None,
     source: Source = "edit",
+    weights_version: str = "",
 ) -> Candidate:
     comp = computed_scores(spec, story, known, cfg)
     jud = judged_scores(story, judge_reading, cfg)
@@ -609,6 +631,7 @@ def score_candidate(
         parts,
         blockers(judge_reading, code_checks(spec, story)),
         source,
+        weights_version,
     )
 
 
@@ -616,70 +639,114 @@ def best_of_n(
     spec: Mapping[str, Any],
     draft: Json,
     judge: Callable[[Json], Json | None],
-    edit: Callable[[Json, list[Json], list[str]], Json | None],
+    edit: Callable[[Json, list[Json], list[str]], Json | Sequence[Json] | None],
     *,
     n: int = 3,
     known: Iterable[str] | None = None,
     cfg: Mapping[str, Any] | None = None,
+    stop_total: float = 0.95,
+    stall: int = 2,
+    max_calls: int | None = None,
+    budget: float | None = None,
+    cost: Callable[[], float] | None = None,
+    concurrent: bool = False,
+    weights_version: str = "",
 ) -> BestOfN:
     """Judge the draft, then up to `n` edit rounds, each from the best candidate so far, told its blockers and its weakest score categories.
-    `judge(story)` returns a judge-story reading (or None on a failed call); `edit(story, issues, weakest)` an edit-story answer (or None).
-    Every candidate is kept with its scores, parent and patch. Stops early when the best passes with a total of at least 0.95 or an edit is
-    rejected or brings no change twice (a candidate whose judge call failed is unjudged: never a pass, never ranked above a judged one). The winner is the highest total (the gate keeps a story missing a key fact below one that has them
-    all); a tie goes to the earlier candidate."""
+    `judge(story)` returns a judge-story reading (or None on a failed call); `edit(story, issues, weakest)` an edit-story answer (or None), or
+    a list of them (n-best): each patch of a round is applied and scored as its own candidate, and the best of them leads the next round.
+    Every candidate is kept with its scores, parent and patch. Stops early when the best passes with a total of at least `stop_total` (0.95) or
+    `stall` rounds (2) in all bring no accepted change (a patch rejected, no change, or no answer); a candidate whose judge call failed is
+    unjudged: never a pass, never ranked above a judged one. The winner is the highest total (the gate keeps a story missing a key fact below
+    one that has them all); a tie goes to the earlier candidate.
+
+    Limits on spend: `max_calls` stops before a judge or edit call would pass that many; `budget` stops once `cost()` (the caller's running
+    total in its own unit) has reached it. Both are checked before each edit call, so a round (its judge calls, and every patch of an n-best answer) may finish past them,
+    and the draft is always judged. `concurrent` runs the draft's judge call and the first round's edit call together: the first edit is then told only what code
+    finds wrong (not the judge's blockers) and the judge's `weakest` is from the code scores alone; use it when both calls are slow and
+    independent. `weights_version` is stored on every candidate to say which weights scored it."""
     known_set = set(known) if known is not None else None
     draft = copy.deepcopy(
         draft
     )  # the callables get copies: one that mutates its argument cannot rewrite a stored candidate
-    cands = [
-        score_candidate(
-            spec, draft, judge(copy.deepcopy(draft)), round=0, parent=None, known=known_set, cfg=cfg, source="draft"
-        )
-    ]
+    calls = 0
+
+    def room() -> bool:
+        return (max_calls is None or calls < max_calls) and (budget is None or cost is None or cost() < budget)
+
+    def scored(story: Json, reading: Json | None, **kw: Any) -> Candidate:
+        return score_candidate(spec, story, reading, known=known_set, cfg=cfg, weights_version=weights_version, **kw)
+
+    first: Json | Sequence[Json] | None = None
+    first_asked = False
+    if concurrent and n >= 1 and (max_calls is None or max_calls >= 2):
+        code_only = scored(draft, None, round=0, parent=None, source="draft")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            reading_f = pool.submit(judge, copy.deepcopy(draft))
+            edit_f = pool.submit(
+                edit,
+                copy.deepcopy(draft),
+                blockers(None, code_checks(spec, draft)),
+                weakest(code_only.computed, None, cfg),
+            )
+            reading, first = reading_f.result(), edit_f.result()
+        calls += 2
+        first_asked = True
+    else:
+        reading = judge(copy.deepcopy(draft))
+        calls += 1
+    cands = [scored(draft, reading, round=0, parent=None, source="draft")]
     best, stalled = 0, 0
     for r in range(1, n + 1):
         cur = cands[best]
-        if cur.passes and cur.total >= 0.95:
+        if cur.passes and cur.total >= stop_total:
             break
-        patch = edit(
-            copy.deepcopy(cur.story),
-            copy.deepcopy(cur.issues),
-            weakest(cur.computed, cur.judged if cur.judge else None, cfg),
-        )
-        if not patch:
-            stalled += 1
-            if stalled >= 2:
+        if first_asked:
+            patches, first_asked = first, False
+        else:
+            if not room():
                 break
-            continue
-        new, errs = apply_patch(spec, cur.story, patch, cur.issues)
-        if errs or new == cur.story:
-            stalled += 1
-            cands.append(
-                Candidate(
-                    cur.story,
-                    r,
-                    best,
-                    patch,
-                    errs or ["no change"],
-                    cur.judge,
-                    cur.computed,
-                    cur.judged,
-                    cur.total,
-                    cur.parts,
-                    cur.issues,
-                    "rejected",
-                )
+            patches = edit(
+                copy.deepcopy(cur.story),
+                copy.deepcopy(cur.issues),
+                weakest(cur.computed, cur.judged if cur.judge else None, cfg),
             )
-            if stalled >= 2:
-                break
-            continue
-        c = score_candidate(
-            spec, new, judge(copy.deepcopy(new)), round=r, parent=best, patch=patch, known=known_set, cfg=cfg
-        )
-        cands.append(c)
-        if (c.judged_ok, c.total) > (
-            cands[best].judged_ok,
-            cands[best].total,
-        ):  # an unjudged reading never outranks a judged one
-            best = len(cands) - 1
+            calls += 1
+        asked: list[Json] = [] if not patches else [patches] if isinstance(patches, Mapping) else list(patches)
+        parent, got_one = best, False
+        for patch in asked:
+            if not patch:
+                continue
+            new, errs = apply_patch(spec, cur.story, patch, cur.issues)
+            if errs or new == cur.story:
+                cands.append(
+                    Candidate(
+                        cur.story,
+                        r,
+                        parent,
+                        patch,
+                        errs or ["no change"],
+                        cur.judge,
+                        cur.computed,
+                        cur.judged,
+                        cur.total,
+                        cur.parts,
+                        cur.issues,
+                        "rejected",
+                        weights_version,
+                    )
+                )
+                continue
+            got_one = True
+            c = scored(new, judge(copy.deepcopy(new)), round=r, parent=parent, patch=patch)
+            calls += 1
+            cands.append(c)
+            if (c.judged_ok, c.total) > (
+                cands[best].judged_ok,
+                cands[best].total,
+            ):  # an unjudged reading never outranks a judged one
+                best = len(cands) - 1
+        stalled += 0 if got_one else 1
+        if stalled >= stall:
+            break
     return BestOfN(cands, best)

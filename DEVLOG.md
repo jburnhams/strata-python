@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-11 (best_of_n follow-ups)
+
+**`best_of_n` limits, n-best, concurrency and choice counts (#201).** The list left over from #195, in the same PR.
+- `src/strata_python/stories/checks.py`: the loop's constants are arguments (`stop_total`, `stall`; `stall` counts rounds with no accepted change in all, as before, not in a row); `max_calls` and `budget`/`cost` are checked before each edit call so one round can finish past them (documented), the draft is always judged; n-best treats a list answer as several patches of one round, each scored from the same parent; `concurrent` runs the draft's judge and the first edit together on two threads (the first edit then only knows code blockers, which is why it is opt-in); `Candidate.weights_version`; `_choice_counts` and `DEFAULT_CHOICE_COUNTS` for the per-kind choice counts.
+- `tests/unit/test_stories.py`, `test_stories_store.py`, `test_stories_web.py`: the fixtures' sequence question has three cards now, since two is a problem by the new rule.
+- Not done: the judge sound-alike prompt conflict (that is in strata-models' `story-judge` presets, #202's repo) and `StoryStore` saving `weights_version` per candidate (scores already carry `weights`).
+
 ## 2026-12-11 (round items and matrix)
 
 **`stories.rounds` and three exercise checks (#192).** Asked for with the stories series, built into the same PR.
