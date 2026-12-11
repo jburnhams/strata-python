@@ -712,7 +712,7 @@ def best_of_n(
                 weakest(cur.computed, cur.judged if cur.judge else None, cfg),
             )
             calls += 1
-        asked: list[Json] = [] if not patches else [patches] if isinstance(patches, Mapping) else list(patches)
+        asked: list[Json] = [] if not patches else [patches] if isinstance(patches, dict) else list(patches)
         parent, got_one = best, False
         for patch in asked:
             if not patch:
