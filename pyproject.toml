@@ -69,6 +69,11 @@ images = [
     "pillow-jxl-plugin>=1.3,<2",
     "rawpy>=0.24,<1",
 ]
+# strata_python.scan: scanner streak detection/repair, photo cropping, rotated-pass pairing and artifact-masked merging.
+vision = [
+    "opencv-python-headless>=4.10,<6",
+    "numpy>=2,<3",
+]
 
 [project.urls]
 Homepage = "https://github.com/jburnhams/strata-python"
@@ -85,7 +90,7 @@ strata_python = "strata_python.pytest_plugin"
 strata_python_db = "strata_python.db.pytest_plugin"   # inert unless the db extra is installed and the project has [tool.strata-db]
 
 [dependency-groups]
-dev = ["strata-python[dev,db,pdf,images]"]   # the same tools the apps get, and the extras so their tests run
+dev = ["strata-python[dev,db,pdf,images,vision]"]   # the same tools the apps get, and the extras so their tests run
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/strata_python"]
