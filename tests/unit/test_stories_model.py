@@ -260,3 +260,19 @@ def test_a_wrong_type_is_a_problem_not_a_crash() -> None:
     s = story()
     wrong = dataclasses.replace(s, entities=(None,))  # type: ignore[arg-type]
     assert problems(wrong) == ["story.entities[0]: expected an object"]
+
+
+def test_package_reexports_the_checks_and_the_model() -> None:
+    """Every 0.7.4 import (`from strata_python.stories import code_checks`) still works beside the model."""
+    import strata_python.stories as pkg
+    from strata_python.stories import checks, model
+
+    old = [
+        n
+        for n in dir(checks)
+        if not n.startswith("_") and getattr(getattr(checks, n), "__module__", "") == checks.__name__
+    ]
+    old += ["DEFAULT_SCORING", "SCAFFOLD", "AMERICAN"]
+    for name in [*old, *model.__all__]:
+        assert getattr(pkg, name) is getattr(checks if hasattr(checks, name) else model, name), name
+        assert name in pkg.__all__, name

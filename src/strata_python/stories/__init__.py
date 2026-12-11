@@ -5,84 +5,72 @@ Both are re-exported here, so `from strata_python.stories import Story, load_pac
 checks were a single module before the model joined them, and keep their names.
 """
 
+# ruff: noqa: I001  (isort splits each `as` re-export into its own statement, which hid names once already)
+
 from strata_python.stories import checks as checks
 from strata_python.stories import model as model
 from strata_python.stories.checks import (
     AMERICAN as AMERICAN,
-)
-from strata_python.stories.model import (
-    PACK_VERSION as PACK_VERSION,
+    BestOfN as BestOfN,
+    Candidate as Candidate,
+    DEFAULT_SCORING as DEFAULT_SCORING,
+    SCAFFOLD as SCAFFOLD,
+    apply_patch as apply_patch,
+    best_of_n as best_of_n,
+    blind_context as blind_context,
+    blockers as blockers,
+    code_checks as code_checks,
+    composite as composite,
+    computed_scores as computed_scores,
+    edit_context as edit_context,
+    exempt_words as exempt_words,
+    judged_scores as judged_scores,
+    norm as norm,
+    normseq as normseq,
+    numbered as numbered,
+    public_spec as public_spec,
+    same_answer as same_answer,
+    score_candidate as score_candidate,
+    sentences as sentences,
+    sounds_alike as sounds_alike,
+    stem_ok as stem_ok,
+    tokens as tokens,
+    weakest as weakest,
+    word_score as word_score,
 )
 from strata_python.stories.model import (
     Choice as Choice,
-)
-from strata_python.stories.model import (
     Entity as Entity,
-)
-from strata_python.stories.model import (
     Event as Event,
-)
-from strata_python.stories.model import (
     Fact as Fact,
-)
-from strata_python.stories.model import (
     Hook as Hook,
-)
-from strata_python.stories.model import (
+    PACK_VERSION as PACK_VERSION,
     Pack as Pack,
-)
-from strata_python.stories.model import (
     Quantity as Quantity,
-)
-from strata_python.stories.model import (
     Question as Question,
-)
-from strata_python.stories.model import (
     Relation as Relation,
-)
-from strata_python.stories.model import (
     Seed as Seed,
-)
-from strata_python.stories.model import (
     Sentence as Sentence,
-)
-from strata_python.stories.model import (
     Story as Story,
-)
-from strata_python.stories.model import (
     StoryError as StoryError,
-)
-from strata_python.stories.model import (
     WordTiming as WordTiming,
-)
-from strata_python.stories.model import (
     dump_pack as dump_pack,
-)
-from strata_python.stories.model import (
     json_schema as json_schema,
-)
-from strata_python.stories.model import (
     load_pack as load_pack,
-)
-from strata_python.stories.model import (
     pack_from_dict as pack_from_dict,
-)
-from strata_python.stories.model import (
     pack_to_dict as pack_to_dict,
-)
-from strata_python.stories.model import (
     problems as problems,
-)
-from strata_python.stories.model import (
     support as support,
-)
-from strata_python.stories.model import (
     validate as validate,
 )
 
 __all__ = [
     "AMERICAN",
+    "DEFAULT_SCORING",
     "PACK_VERSION",
+    "SCAFFOLD",
+    "BestOfN",
+    "Candidate",
     "Choice",
     "Entity",
     "Event",
@@ -97,14 +85,36 @@ __all__ = [
     "Story",
     "StoryError",
     "WordTiming",
+    "apply_patch",
+    "best_of_n",
+    "blind_context",
+    "blockers",
     "checks",
+    "code_checks",
+    "composite",
+    "computed_scores",
     "dump_pack",
+    "edit_context",
+    "exempt_words",
     "json_schema",
+    "judged_scores",
     "load_pack",
     "model",
+    "norm",
+    "normseq",
+    "numbered",
     "pack_from_dict",
     "pack_to_dict",
     "problems",
+    "public_spec",
+    "same_answer",
+    "score_candidate",
+    "sentences",
+    "sounds_alike",
+    "stem_ok",
     "support",
+    "tokens",
     "validate",
+    "weakest",
+    "word_score",
 ]
