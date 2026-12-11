@@ -6,6 +6,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `clients.models`: `write_story(spec, app)`, `judge_story(spec, story, app)` and `edit_story(spec, story, issues, weakest, app)` run strata-models' story roles (`write-story`, `judge-story`, `edit-story`, presets `story-write-v1`, `story-judge-v1`, `story-edit-v1`, 3500 tokens) with the contexts `stories` builds (hidden spec fields never sent, the judge blind to the keys) and return the parsed JSON object, or None when the call failed or answered something that is not an object (logged, never a pass). `run_story(spec, app, n=3)` wires them into `stories.best_of_n` and returns the `BestOfN` (None without a draft). All take the priority, model and timeout to use; `STORY_ROLES` names each step's role and preset.
 - `strata_python.stories.model` (stdlib only): the story model for reading and listening rounds. A `Story` is sentences with ids (and optional word timings) plus the facts, entities, events, quantities, relations, hooks, wrong-answer seeds and questions that point back at them; `load_pack` reads a `.json` or `.toml` pack and refuses one with any problem (`StoryError` names the place), `problems(story)` lists the problems of a story a loop is still editing, `support(story)` gives which round types it can feed, `dump_pack` writes a pack as JSON and `json_schema()` returns the pack file's JSON Schema. Its names are also importable from `strata_python.stories`.
 
 ### Changed
