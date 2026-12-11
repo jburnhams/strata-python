@@ -223,3 +223,15 @@ def test_quantity_position_slot_and_dump_rules(tmp_path: Path) -> None:
     assert any("slot {pet}" in p for p in problems(replaced(questions=(q, s.questions[1]))))
     with pytest.raises(StoryError, match=r"packs are written as \.json"):
         dump_pack(load_pack(EXAMPLE), tmp_path / "p.toml")
+
+
+def test_problems_refuse_non_finite_numbers() -> None:
+    s = story()
+    nan = float("nan")
+    assert problems(replaced(quantities=(dataclasses.replace(s.quantities[0], value=nan),))) == [
+        "quantity 'q1': value is not a finite number"
+    ]
+    bad = Sentence("s1", "x", words=(WordTiming("x", 0.0, float("inf")),))
+    assert problems(replaced(sentences=(bad, *s.sentences[1:]))) == [
+        "sentence 's1': word 'x' has a time that is not a finite number"
+    ]

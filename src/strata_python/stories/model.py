@@ -222,15 +222,15 @@ class Story:
     tags: tuple[str, ...] = ()
 
 
+PACK_VERSION = 1  # the only file format so far; a newer pack is refused rather than half read
+
+
 @dataclass(frozen=True)
 class Pack:
     """A pack file: stories that go together. `version` is the file format's."""
 
     stories: tuple[Story, ...]
-    version: int = 1
-
-
-PACK_VERSION = 1  # the only file format so far; a newer pack is refused rather than half read
+    version: int = PACK_VERSION
 
 
 # --- the codec: one walk over the type hints serves load, dump and schema --------------------------------------------
@@ -385,6 +385,9 @@ def problems(story: Story) -> list[str]:
     for s in story.sentences:
         prev = -1.0
         for w in s.words:
+            if not (math.isfinite(w.start) and math.isfinite(w.end)):
+                out.append(f"sentence {s.id!r}: word {w.word!r} has a time that is not a finite number")
+                break
             if w.start < prev or w.end < w.start:
                 out.append(f"sentence {s.id!r}: word {w.word!r} has times out of order")
                 break
@@ -400,6 +403,8 @@ def problems(story: Story) -> list[str]:
             entity(f"event {e.id!r} {role}", ref)
     for q in story.quantities:
         entity(f"quantity {q.id!r}", q.entity)
+        if not math.isfinite(q.value):
+            out.append(f"quantity {q.id!r}: value is not a finite number")
         entity(f"quantity {q.id!r} of", q.of)
         if q.kind != "count" and q.of is None:
             out.append(f"quantity {q.id!r}: a {q.kind} needs `of`, the thing it is set against")
