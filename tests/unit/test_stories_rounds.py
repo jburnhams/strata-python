@@ -1,0 +1,220 @@
+"""strata_python.stories.rounds: items derived from one example story, one test per round type, the matrix and its
+check, and the answer checks in exercises that judge them."""
+
+from __future__ import annotations
+
+import pytest
+
+from strata_python.exercises import check_order, check_pairs, check_route, check_scene
+from strata_python.stories import (
+    Entity,
+    Event,
+    Fact,
+    Quantity,
+    Relation,
+    Seed,
+    Sentence,
+    Story,
+    problems,
+)
+from strata_python.stories.rounds import (
+    ROUND_TYPES,
+    CannotBuild,
+    RoundType,
+    affordances,
+    cause_item,
+    check_matrix,
+    compare_item,
+    count_item,
+    derive_all,
+    first_item,
+    matrix,
+    order_item,
+    route_item,
+    scene_item,
+    true_false_item,
+    who_item,
+)
+
+TEXT = [
+    "Mia and Tom went to the park.",
+    "Mia put the ball on the bench.",
+    "It rained, so they ran to the cafe.",
+    "Tom had three cakes and Mia had two cakes.",
+    "Then they went home.",
+]
+STORY = Story(
+    "park",
+    "The park",
+    "early",
+    tuple(Sentence(f"s{i}", t) for i, t in enumerate(TEXT, 1)),
+    entities=(
+        Entity("mia", "character", "Mia"),
+        Entity("tom", "character", "Tom"),
+        Entity("ball", "object", "ball", picture="ball.png"),
+        Entity("bench", "place", "bench"),
+        Entity("park", "place", "park"),
+        Entity("cafe", "place", "cafe"),
+        Entity("home", "place", "home"),
+        Entity("cakes", "object", "cakes"),
+        Entity("bag", "object", "bag"),
+    ),
+    events=(
+        Event("e1", "went to", "s1", actor="mia", place="park", caption="Mia goes to the park"),
+        Event("e2", "put", "s2", actor="mia", object="ball", place="park"),
+        Event("e3", "rained", "s3", place="cafe"),
+        Event("e4", "ran", "s3", actor="tom", place="cafe"),  # the same sentence as e3: not a second card
+        Event("e5", "went", "s5", actor="tom", place="home"),
+    ),
+    relations=(
+        Relation("r1", "position", "ball", "bench", detail="on"),
+        Relation("r2", "contains", "cakes", "bag"),
+        Relation("r3", "cause", "e3", "e5"),
+        Relation("r4", "cause", "e1", "e2"),
+    ),
+    quantities=(
+        Quantity("q1", "count", "cakes", 3, sentence="s4"),
+        Quantity("q2", "count", "ball", 2, sentence="s4"),
+    ),
+    facts=(Fact("f1", "where", "The ball is on the bench.", must_say=("bench",), evidence=("s2",)),),
+    seeds=(Seed("f1", ("table",)),),
+)
+
+
+def test_the_example_story_is_a_valid_story() -> None:
+    assert problems(STORY) == []
+
+
+def test_order_cards_are_shuffled_and_keyed_in_story_order() -> None:
+    item = order_item(STORY, seed=3)
+    assert item.key == ("e1", "e2", "e3", "e5")  # e4 shares a sentence with e3
+    assert sorted(c.id for c in item.cards) == sorted(item.key)
+    assert tuple(c.id for c in item.cards) != item.key
+    assert item.evidence == ("s1", "s2", "s3", "s5")
+    assert order_item(STORY, seed=3) == item  # the same seed gives the same item
+    assert check_order(list(item.key), item.key).correct
+    assert next(c for c in item.cards if c.id == "e1").text == "Mia goes to the park"
+
+
+def test_which_first_asks_the_earliest_against_the_latest() -> None:
+    item = first_item(STORY)
+    assert item.key == ("e1",)
+    assert {c.id for c in item.cards} == {"e1", "e5"}
+    assert item.evidence == ("s1", "s5")
+
+
+def test_scene_board_places_things_where_the_story_put_them() -> None:
+    item = scene_item(STORY)
+    assert item.key == {"ball": "bench", "cakes": "bag"}
+    assert {t.id for t in item.targets} == {"bench", "bag"}
+    assert check_scene([("ball", "bag"), ("ball", "bench"), ("cakes", "bag")], item.key).correct  # the last move counts
+
+
+def test_route_visits_the_places_in_order() -> None:
+    item = route_item(STORY)
+    assert item.key == ("park", "cafe", "home")
+    assert check_route(["park", "park", "cafe", "home"], item.key).correct
+
+
+def test_counts_and_comparisons() -> None:
+    counted = count_item(STORY)
+    assert counted.key == 3
+    assert "cakes" in counted.prompt
+    assert {c.text for c in counted.cards} >= {"3"}
+    assert all(int(c.text) >= 0 for c in counted.cards)
+    assert counted.evidence == ("s4",)
+    more = compare_item(STORY)
+    assert more.key == ("cakes",)
+
+
+def test_who_did_it_names_the_actor_among_the_characters() -> None:
+    item = who_item(STORY)
+    assert item.key == ("mia",)
+    assert item.prompt == "Who went to?"
+    assert {c.id for c in item.cards} == {"mia", "tom"}
+
+
+def test_cause_pairs_match_cause_to_effect() -> None:
+    item = cause_item(STORY, seed=1)
+    assert set(item.key) == {("e3", "e5"), ("e1", "e2")}
+    assert check_pairs({("e1", "e2"), ("e3", "e5")}, item.key).correct
+    assert set(item.evidence) == {"s1", "s2", "s3", "s5"}
+
+
+def test_true_false_swaps_the_phrase_for_a_wrong_answer() -> None:
+    assert true_false_item(STORY).prompt == "The ball is on the bench."
+    false = true_false_item(STORY, truth=False)
+    assert false.prompt == "The ball is on the table."
+    assert false.key is False
+    assert false.evidence == ("s2",)
+    with pytest.raises(CannotBuild, match="fact 'zz'"):
+        true_false_item(STORY, fact="zz")
+
+
+def test_a_story_without_the_structure_says_what_it_lacks() -> None:
+    bare = Story("b", "B", "early", (Sentence("s1", "A cat sat."),))
+    for derive, why in [
+        (order_item, "three events"),
+        (first_item, "two events"),
+        (scene_item, "position or contains"),
+        (route_item, "three different places"),
+        (count_item, "count"),
+        (compare_item, "two counts"),
+        (who_item, "character"),
+        (cause_item, "cause relations"),
+        (true_false_item, "wrong answer"),
+    ]:
+        with pytest.raises(CannotBuild, match=why):
+            derive(bare)
+    assert derive_all(bare) == {}
+    assert affordances(bare) == frozenset()
+
+
+def test_the_matrix_builds_every_round_the_example_feeds() -> None:
+    cells = {c.round: c for c in matrix(STORY)}
+    assert all(c.ok for c in cells.values())
+    assert cells["cause"].skills == ("cause",)
+    assert set(derive_all(STORY)) == {r.id for r in ROUND_TYPES}
+    assert check_matrix(STORY, [r.id for r in ROUND_TYPES]) == []
+
+
+def test_a_claimed_cell_that_cannot_build_fails_the_check() -> None:
+    thin = Story("t", "T", "early", STORY.sentences, entities=STORY.entities, events=STORY.events[:2])
+    problems_ = check_matrix(thin, ["order", "nonsense"])
+    assert any(p.startswith("order: claimed but cannot build: needs three events") for p in problems_)
+    assert "nonsense: no such round type" in problems_
+    assert check_matrix(thin) == []  # nothing claimed, and tags and builders agree
+
+
+def test_tags_that_disagree_with_a_derivation_are_reported() -> None:
+    liar = RoundType("route", "place", "order-cards", ("sequence",), route_item)  # tagged by events, builds by places
+    thin = Story("t", "T", "early", STORY.sentences, entities=STORY.entities, events=STORY.events[:3])
+    out = check_matrix(thin, rounds=[liar])
+    assert out
+    assert "its tags" in out[0]
+
+
+def test_levels_say_whether_a_round_is_offered() -> None:
+    late = RoundType("first", "sequence", "pick-one", ("event-pair",), first_item, levels=("late",))
+    (cell,) = matrix(STORY, [late])
+    assert cell.ok
+    assert not cell.offered
+
+
+def test_scene_checks_read_final_pairs() -> None:
+    key = {"ball": "bench", "cakes": "bag"}
+    assert check_scene([("ball", "bench")], key).reason == "unplaced"
+    assert check_scene([("ball", "bench"), ("cakes", "bag"), ("hat", "bag")], key).reason == "extra"
+    swapped = check_scene([("ball", "bag"), ("cakes", "bench")], key)
+    assert (swapped.correct, swapped.reason, swapped.score) == (False, "swapped", 0.0)
+
+
+def test_route_and_pair_checks_name_the_slip() -> None:
+    route = ("park", "cafe", "home")
+    assert check_route(["cafe", "park", "home"], route).reason == "adjacent_swap"
+    assert check_route(["cafe", "home", "park"], route).reason == "wrong_start"
+    assert check_route(["park"], route).reason == "missing"
+    crossed = check_pairs({("a", "y"), ("b", "x")}, {("a", "x"), ("b", "y")})
+    assert (crossed.reason, crossed.score) == ("crossed", 0.0)
+    assert check_pairs({("a", "x")}, {("a", "x"), ("b", "y")}).reason == "missing"
+    assert check_pairs({("a", "x"), ("b", "y"), ("c", "z")}, {("a", "x"), ("b", "y")}).reason == "extra"

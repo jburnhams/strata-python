@@ -32,7 +32,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import Column, Float, Index, Integer, MetaData, String, Table, Text, insert, select, update
+from sqlalchemy import Column, Float, Index, Integer, MetaData, String, Table, Text, delete, insert, select, update
 from sqlalchemy.engine import Connection, Engine, Row
 from sqlalchemy.exc import IntegrityError
 
@@ -40,6 +40,7 @@ from strata_python.stories.checks import BestOfN, Candidate, Json, Source, score
 from strata_python.tasks import Conflict
 
 STATUSES = ("draft", "review", "approved", "retired")
+MARKS = ("ok", "flag", "fix")
 
 
 @dataclass(frozen=True)
@@ -48,6 +49,7 @@ class Tables:
     candidates: Table
     scores: Table
     runs: Table
+    marks: Table
 
 
 def story_tables(metadata: MetaData, prefix: str = "story") -> Tables:
@@ -77,6 +79,7 @@ def story_tables(metadata: MetaData, prefix: str = "story") -> Tables:
         Column("patch", Text, nullable=True),
         Column("patch_errors", Text, nullable=False, default="[]"),
         Column("at", Float, nullable=False),
+        Column("deleted", Float, nullable=True),  # when a person removed it from view (soft: its scores stay)
         Index(f"ix_{prefix}_candidates_story", "story", "round"),
     )
     scores = Table(
@@ -106,7 +109,16 @@ def story_tables(metadata: MetaData, prefix: str = "story") -> Tables:
         Column("at", Float, nullable=False),
         Index(f"ix_{prefix}_runs_story", "story"),
     )
-    return Tables(stories, candidates, scores, runs)
+    marks = Table(
+        f"{prefix}_marks",
+        metadata,
+        Column("story", String(120), primary_key=True),
+        Column("target", String(120), primary_key=True),  # what was reviewed: "round:gap", "question:q1", "story"
+        Column("mark", String(20), nullable=False),
+        Column("note", Text, nullable=False, default=""),
+        Column("at", Float, nullable=False),
+    )
+    return Tables(stories, candidates, scores, runs, marks)
 
 
 @dataclass(frozen=True)
@@ -163,6 +175,27 @@ class StoredStory:
     auto: int | None
     at: float
     updated: float
+
+
+@dataclass(frozen=True)
+class Mark:
+    """A person's review mark on a part of a story (a round kind, a question, the whole): `mark` is one of `MARKS`."""
+
+    story: str
+    target: str
+    mark: str
+    note: str
+    at: float
+
+
+@dataclass(frozen=True)
+class StoryRow:
+    """One line of a story list: the story row, its candidate count and the total of the candidate in force (the
+    person's `chosen`, else `auto`), None when that is not scored."""
+
+    story: StoredStory
+    candidates: int
+    best: float | None
 
 
 def _dumps(v: object) -> str:
@@ -251,6 +284,64 @@ class StoryStore:
             q = q.where(self.t.stories.c.band == band)
         with self.engine.connect() as c:
             return [self._story(c, str(i)) for i in c.execute(q).scalars()]
+
+    def page(
+        self, *, status: str | None = None, band: str | None = None, after: str | None = None, limit: int = 50
+    ) -> tuple[list[StoryRow], str | None]:
+        """A page of stories in the order they were made, a cursor (`after`, the `next` of the last page) so rows added
+        meanwhile neither repeat nor vanish. Returns the rows and the next cursor (None on the last page)."""
+        t = self.t.stories
+        q = select(t.c.id, t.c.at).order_by(t.c.at, t.c.id).limit(limit + 1)
+        if status is not None:
+            q = q.where(t.c.status == status)
+        if band is not None:
+            q = q.where(t.c.band == band)
+        if after is not None:
+            try:
+                at, _, sid = after.partition("|")
+                q = q.where((t.c.at > float(at)) | ((t.c.at == float(at)) & (t.c.id > sid)))
+            except ValueError:
+                raise ValueError("after is not a cursor this list gave") from None
+        with self.engine.connect() as c:
+            got = c.execute(q).all()
+            more = len(got) > limit
+            rows: list[StoryRow] = []
+            for r in got[:limit]:
+                st = self._story(c, str(r.id))
+                cands = self._candidates(c, st.id)
+                force = st.chosen if st.chosen is not None else st.auto
+                best = next((x.score.total for x in cands if x.id == force and x.score), None)
+                rows.append(StoryRow(st, len(cands), best))
+        last = got[limit - 1] if more else None
+        return rows, None if last is None else f"{float(last.at)!r}|{last.id}"
+
+    # ---- review marks -------------------------------------------------------------------------------------------------------------------
+    def set_mark(self, story: str, target: str, mark: str, note: str = "") -> Mark:
+        """Mark `target` of the story (one mark per target; a second replaces the first)."""
+        if mark not in MARKS:
+            raise ValueError(f"a mark is one of {', '.join(MARKS)}")
+        if not target.strip():
+            raise ValueError("a mark needs a target")
+        t = self.t.marks
+        now = self._time()
+        with self.engine.begin() as c:
+            self._hold(c, story)
+            c.execute(delete(t).where(t.c.story == story, t.c.target == target))
+            c.execute(insert(t).values(story=story, target=target, mark=mark, note=note, at=now))
+        return Mark(story, target, mark, note, now)
+
+    def clear_mark(self, story: str, target: str) -> bool:
+        with self.engine.begin() as c:
+            self._hold(c, story)
+            t = self.t.marks
+            return bool(c.execute(delete(t).where(t.c.story == story, t.c.target == target)).rowcount)
+
+    def marks(self, story: str) -> list[Mark]:
+        t = self.t.marks
+        with self.engine.connect() as c:
+            self._story(c, story)
+            rows = c.execute(select(t).where(t.c.story == story).order_by(t.c.at, t.c.target)).all()
+        return [Mark(str(r.story), str(r.target), str(r.mark), str(r.note), float(r.at)) for r in rows]
 
     # ---- candidates and scores ----------------------------------------------------------------------------------------------------------
     def _add_candidate(
@@ -383,7 +474,7 @@ class StoryStore:
 
     def _candidate_row(self, c: Connection, story: str, id: int) -> Row[Any]:
         r = c.execute(select(self.t.candidates).where(self.t.candidates.c.id == id)).first()
-        if r is None or r.story != story:
+        if r is None or r.story != story or r.deleted is not None:
             raise KeyError(f"story {story!r} has no candidate {id}")
         return r
 
@@ -485,7 +576,9 @@ class StoryStore:
 
     def _candidates(self, c: Connection, story: str) -> list[StoredCandidate]:
         rows = c.execute(
-            select(self.t.candidates).where(self.t.candidates.c.story == story).order_by(self.t.candidates.c.id)
+            select(self.t.candidates)
+            .where(self.t.candidates.c.story == story, self.t.candidates.c.deleted.is_(None))
+            .order_by(self.t.candidates.c.id)
         ).all()
         return [
             StoredCandidate(
@@ -503,6 +596,17 @@ class StoryStore:
             )
             for r in rows
         ]
+
+    def delete_candidate(self, story: str, candidate: int) -> None:
+        """Take a candidate out of view (soft: it and its scores stay in the table). A person's pick of it is cleared
+        and `auto` is re-picked from the rest. KeyError when it is not this story's (or already gone)."""
+        with self.engine.begin() as c:
+            self._hold(c, story)
+            self._candidate_row(c, story, candidate)
+            c.execute(update(self.t.candidates).where(self.t.candidates.c.id == candidate).values(deleted=self._time()))
+            t = self.t.stories
+            c.execute(update(t).where(t.c.id == story, t.c.chosen == candidate).values(chosen=None))
+            self._repick(c, story)
 
     def runs(self, story: str) -> list[StoredRun]:
         """The story's `best_of_n` runs, in the order they were saved."""
