@@ -363,7 +363,11 @@ def _dupes(ids: list[str]) -> list[str]:
 
 
 def problems(story: Story) -> list[str]:
-    """Everything wrong with a story, each as a sentence naming where; empty when it is sound."""
+    """Everything wrong with a story, each as a sentence naming where; empty when it is sound.
+
+    A field of the wrong type or a kind outside its list is reported alone (the rest reads those fields, so it could
+    not be trusted); fix it and the structural problems follow.
+    """
     out: list[str] = []
     try:  # what `dump_pack` would refuse (a kind not in its list, NaN, a wrong type), so `validate` and the file agree
         _decode(Story, _encode(story), "story")
