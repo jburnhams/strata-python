@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-11 (stories web)
+
+**`stories.web`: the review routes (#191).** Asked for with the stories series, built into the same PR as `stories.build` at Jonathan's word.
+- `src/strata_python/stories/web.py` **new**: `add_stories`, shaped like `workflow.web.add_workflow` (lazy store and queue, `ApiModel` answers, a `Page` with a cursor, errors through `add_error_handlers`). The edit route only queues the job: running the `edit-story` role needs the app's weights and known words, so the handler stays the app's.
+- `src/strata_python/stories/store.py`: `page`, review marks (`marks` table), soft `delete_candidate` (`deleted` column; candidates stay immutable, they are hidden). The cursor is `at|id`, so stories added while paging neither repeat nor vanish.
+- `tests/unit/test_stories_web.py` **new**: a real uvicorn (`live_app`) over real SQLite, a real queue and real HTTP requests, with an app login guarding the routes; `tests/unit/test_stories_store.py`: page, marks, delete.
+- Not done: a handler for `EDIT_JOB`, and the per-round review marks are free text targets (`round:gap`), not validated against `ROUND_KINDS`, so an app can mark what it likes.
+
 ## 2026-12-11 (stories build)
 
 **`stories.build`: say a story and time its words (#190).** Asked for with the stories series: each sentence needs a clip and word times so a word can be highlighted, a clip cut and the reading checked.
