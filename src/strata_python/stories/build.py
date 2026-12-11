@@ -10,9 +10,10 @@ so the app can highlight a word as it is read, cut a clip at a word, and check w
     done.failed           # sentence id -> why it did not: nothing is kept for those, so none is half-built
 
 How it decides, and why:
-- **Clips are `speech`'s**: one line per clip in a `ClipStore`, named by content, so asking again for the same text,
-  voice and model (and settings, with `now`) makes nothing (`speech.build`'s rule), and a person's recording of a
-  line stands over a made one.
+- **Clips are `speech`'s**: one line per clip in a `ClipStore`, named by content, so asking again for the same text
+  and voice makes nothing (`speech.build`'s rule: pass `now`, the speak role's settings, and a clip from another model
+  or settings is remade too; `params` and `model` alone are not compared), and a person's recording of a line stands
+  over a made one.
 - **A sentence is built when its clips are what the story already holds and it has words**: a second run transcribes
   nothing it has transcribed; `force` redoes all.
 - **Two clips for a line that ends in a word of its own** (a noun a picture is matched to): `split(text)` returns the
@@ -28,6 +29,7 @@ How it decides, and why:
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol
@@ -91,6 +93,9 @@ class BuildResult:
     built: list[str] = field(default_factory=lambda: [])  # sentence ids made or remade, and heard
     kept: list[str] = field(default_factory=lambda: [])  # sentence ids already built from the same clips
     failed: dict[str, str] = field(default_factory=lambda: {})  # sentence id -> why
+    errors: set[str] = field(
+        default_factory=lambda: set()
+    )  # failed ids where a call raised (the service), not the content
 
     @property
     def ok(self) -> bool:
@@ -106,7 +111,7 @@ def _timeline(
     for words, seconds in zip(heard, lengths, strict=True):
         prev = 0.0
         for text, start, end in words:
-            if start < 0 or end < start:
+            if not (math.isfinite(start) and math.isfinite(end)) or start < 0 or end < start:
                 return [], f"word {text!r} has times out of order ({start:g} to {end:g})"
             if start < prev - OVERLAP_S:
                 return [], f"word {text!r} starts at {start:g} s, before the word before it ends ({prev:g} s)"
@@ -166,15 +171,17 @@ def _one(
     out: BuildResult,
     say: Callable[[str], None] | None,
 ) -> Sentence:
-    def fail(why: str) -> Sentence:
+    def fail(why: str, *, error: bool = False) -> Sentence:
         out.failed[s.id] = why
+        if error:
+            out.errors.add(s.id)
         if say is not None:
             say(f"FAILED {s.id}: {why}")
         return replace(s, clips=(), words=())
 
     bad = [f"{ln!r}: {failed[ln]}" for ln in lines if ln in failed]
     if bad:
-        return fail("no clip for " + "; ".join(bad))
+        return fail("no clip for " + "; ".join(bad), error=True)
     clips = [store.clip(ln) for ln in lines]
     if any(c is None for c in clips):
         return fail("a line was not made (the app skipped it)")
@@ -186,7 +193,7 @@ def _one(
     try:
         heard = [list(hear(str(store.root / c.file))) for c in made]
     except Exception as e:  # one sentence's failure must not lose the others: it is reported, not swallowed
-        return fail(f"could not be transcribed: {e or type(e).__name__}")
+        return fail(f"could not be transcribed: {e or type(e).__name__}", error=True)
     words, why = _timeline(heard, [c.seconds for c in made])
     if why is not None:
         return fail(why)
@@ -208,8 +215,9 @@ def build_handler(
 ) -> Callable[[Job], dict[str, Any]]:
     """A `tasks.queue` handler for `JOB_KIND`: the job's options name the story (`{"story": id}`); it is loaded,
     built with `options` (`build_story`'s: `app`, `voice`, ...) and saved with what built, and the result lists the
-    sentences built, kept and failed. A sentence that failed is in the result, not an exception, so the job is not
-    retried for a misheard line; one that raises (the service is down) is retried by the queue's rules.
+    sentences built, kept and failed. A misheard line or bad timing is in the result, so the job is not retried for
+    it; a call that failed (the service is down, a voice refused a line) is saved with what built and then raised, so the
+    queue retries by its rules.
 
         QUEUE.enqueue(JOB_KIND, {"story": "the-cat"}, domain="story:the-cat", dedupe=True, resources=["gpu"])
         Worker(QUEUE, {JOB_KIND: build_handler(load, save, store, app="myapp", voice="bf_emma")})"""
@@ -218,8 +226,11 @@ def build_handler(
         sid = str(job.options["story"])
         story = load(sid)
         done = build_story(story, store, **options)
-        if done.built:
+        if done.built or done.failed:  # a failed rebuild clears the sentence's stale clips and words: keep that too
             save(done.story)
+        if done.errors:  # a call raised (the service is down, a voice refused): what built is saved, the queue retries
+            why = "; ".join(f"{i}: {done.failed[i]}" for i in sorted(done.errors))
+            raise RuntimeError(f"{len(done.errors)} sentence(s) of {sid!r} could not be built: {why}")
         return {"story": sid, "built": done.built, "kept": done.kept, "failed": done.failed}
 
     return handle

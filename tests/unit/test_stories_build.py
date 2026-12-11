@@ -137,6 +137,8 @@ def test_a_misheard_sentence_is_reported_and_left_unbuilt(tmp_path: Path) -> Non
         ([("Mo", 0.5, 0.2)], "out of order"),
         ([("Mo", 0.0, 0.5), ("has", 0.1, 0.6)], "before the word before it ends"),
         ([("Mo", 0.0, 2.0)], "past the end"),
+        ([("Mo", float("nan"), 0.5)], "out of order"),
+        ([("Mo", 0.0, float("inf"))], "out of order"),
     ],
 )
 def test_timings_that_cannot_be_true_are_refused(
@@ -264,3 +266,35 @@ def test_the_queue_handler_builds_one_story_per_job(tmp_path: Path) -> None:
     done = queue.get(again.id)
     assert done is not None
     assert done.result["kept"] == ["s1", "s2"]
+
+
+def test_a_service_error_is_saved_with_what_built_and_then_raised_for_a_retry(tmp_path: Path) -> None:
+    _, store, engine, ear = run(tmp_path)
+    engine_db = create_engine(f"sqlite:///{tmp_path / 'q2.db'}")
+    meta = MetaData()
+    table = jobs_table(meta)
+    meta.create_all(engine_db)
+    kept: dict[str, Story] = {"hat": story()}
+    ear.said[store.clip(TEXT[0]).name] = [("cat", 0.0, 0.5)]  # type: ignore[union-attr]  # misheard: content, not a retry
+    handler = build_handler(kept.__getitem__, lambda s: kept.__setitem__(s.id, s), store,
+                            app="t", voice="v", speak=engine, transcribe=ear)  # fmt: skip
+    queue = Queue(engine_db, table, retries=1)
+    queue.enqueue(JOB_KIND, {"story": "hat"})
+    job = queue.step({JOB_KIND: handler})
+    assert job is not None
+    row = queue.get(job.id)
+    assert row is not None
+    assert row.state == "done"  # s1 misheard (in the result), s2 built
+    assert row.result["failed"].keys() == {"s1"}
+    assert kept["hat"].sentences[1].words
+    assert kept["hat"].sentences[0].words == ()  # the failure is saved too
+    ear.fail = True
+    kept["hat"] = story()
+    queue.enqueue(JOB_KIND, {"story": "hat"})
+    bad = queue.step({JOB_KIND: handler})
+    assert bad is not None
+    again = queue.get(bad.id)
+    assert again is not None
+    assert again.state != "done"  # raised: the queue's retry rules apply
+    assert again.error is not None
+    assert "could not be built" in again.error

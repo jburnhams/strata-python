@@ -31,6 +31,7 @@ Why each change was made and which files it touched, newest day first. For what 
 - `src/strata_python/stories/build.py` **new**: `build_story` composes what exists rather than adding a second clip system: `speech.build` makes and keeps the clips (so idempotence, a recording standing over a made clip and per-line failures are its rules), `transcribe` hears each, `wer.word_errors` checks the words, and `_timeline` validates the times (in order, inside the clip, up to 0.1 s of overlap trimmed, more refused). A failing sentence is returned unbuilt and reported, never half kept. `lead_and_last` is the usual `split`; words of the later clip are offset by the earlier clip's length. `build_handler` is the queue handler (a misheard line is in the result, not an exception, so the queue does not retry it).
 - `src/strata_python/stories/model.py`: `Sentence.clips` (default empty).
 - `tests/unit/test_stories_build.py` **new**: real WAVs and a real ClipStore, the roles through `fake_models` over HTTP, the handler on a real SQLite queue.
+- Review (cubic): non-finite word times are refused; `build_handler` saves a failed rebuild too and raises after saving when a call raised (service down), so the queue retries it, while misheard or badly timed lines stay in the result; the docs say `params`/`model` alone are not compared (pass `now`) and no longer claim a web extra (there is none).
 - Not done: a clip-length check against the audio itself (the time check uses the stored clip length, which `ClipStore.put` already read from the WAV).
 
 ## 2026-12-11 (round support)
