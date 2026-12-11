@@ -470,3 +470,12 @@ def test_evidence_moves_with_a_split_sentence_it_pointed_at():
     new, errs = stories.apply_patch(SPEC, story, split)
     assert errs == []
     assert new["questions"][0]["evidence"] in ([3], [4])  # it follows the half that keeps most of the old words
+
+
+def test_check_settings_can_be_hidden_from_the_models():
+    spec = dict(SPEC, _word_score_target=0.5, _story_words=["pip"], _required_kinds=["detail"])
+    assert "_word_score_target" not in stories.public_spec(spec)
+    assert stories.exempt_words(spec) >= {"pip"}
+    easy = stories.computed_scores(spec, STORY, {"found"})
+    hard = stories.computed_scores(dict(SPEC, _word_score_target=1.0), STORY, {"found"})
+    assert (easy["word_list"] or 0) > (hard["word_list"] or 0)

@@ -124,9 +124,15 @@ def stem_ok(w: str, ok: Iterable[str]) -> bool:
     return any(x in pool for x in c if x)
 
 
+def _hidden(spec: Mapping[str, Any], name: str, default: Any) -> Any:
+    """A setting of the checks that models must not see (the word score's target, the story's own words): `_name` in the spec, which
+    `public_spec` strips; the plain `name` is read too, for a spec that has no reason to hide it."""
+    return spec.get("_" + name, spec.get(name, default))
+
+
 def exempt_words(spec: Mapping[str, Any]) -> set[str]:
     """Words that do not count against the word score: question scaffolding, the spec's own story words and its key facts' words."""
-    out = set(SCAFFOLD) | {str(w).lower() for w in spec.get("story_words", [])}
+    out = set(SCAFFOLD) | {str(w).lower() for w in _hidden(spec, "story_words", [])}
     for f in spec.get("key_facts", []):
         out |= {w.replace("'s", "") for w in tokens(f.get("text", ""))}
     return out
@@ -259,11 +265,11 @@ def computed_scores(
     excess += max(0, len(story.get("paragraphs", [])) - lim["max_paragraphs"]) if lim.get("max_paragraphs") else 0
     length = 1 - (len(over) + len(overc) + excess) / max(1, len(ss) + len(chs))
     ws, _unk = word_score(spec, story, known)
-    target = spec.get("word_score_target", (cfg or DEFAULT_SCORING)["targets"]["reception_word_score"])
+    target = _hidden(spec, "word_score_target", (cfg or DEFAULT_SCORING)["targets"]["reception_word_score"])
     kinds = {q.get("kind") for q in qs} | {q.get("skill") for q in qs}
     need = list(
         dict.fromkeys(
-            list(spec.get("required_kinds", ["detail", "gap", "order", "sequence"]))
+            list(_hidden(spec, "required_kinds", ["detail", "gap", "order", "sequence"]))
             + list(spec.get("required_skills", []))
         )
     )
