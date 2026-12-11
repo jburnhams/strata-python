@@ -192,6 +192,34 @@ def test_align_and_merge_scans_grayscale_and_crop_common() -> None:
     assert res.image.ndim == 2
     assert res.image.shape[1] < clean.shape[1]
 
+    # 10% horizontal shift still crops to the exact overlap (CodeRabbit review)
+    base_sq = np.full((200, 200, 3), 100, dtype=np.uint8)
+    base_sq[:, 50] = 250
+    other_sq = np.full((200, 200, 3), 100, dtype=np.uint8)
+    m_one = scan.streak_mask(base_sq, [(50, 50)], pad=0, strong_pad=0)
+    m_zero = np.zeros((200, 200), dtype=np.uint8)
+    # 1-column excluded streak stays strictly 0 weight after feathering (returns 100, not 150)
+    res_1px = scan.align_and_merge_scans(
+        base_sq,
+        m_one,
+        other_sq,
+        m_zero,
+        affine=np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),
+        refine_ecc=False,
+        crop_common=False,
+    )
+    assert np.all(res_1px.image[:, 50] == 100)
+    res_shift = scan.align_and_merge_scans(
+        other_sq,
+        m_zero,
+        other_sq,
+        m_zero,
+        affine=np.array([[1.0, 0.0, -20.0], [0.0, 1.0, 0.0]]),
+        refine_ecc=False,
+        crop_common=True,
+    )
+    assert res_shift.image.shape[:2] == (200, 180)
+
 
 def test_estimate_affine_rejects_flat_images() -> None:
     a = np.full((100, 100, 3), 128, dtype=np.uint8)

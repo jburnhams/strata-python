@@ -527,8 +527,9 @@ def align_and_merge_scans(
     wa_map[mask_a_out] = 0.0
     wb_map[mask_b_out] = 0.0
 
-    wa_s = _f32(cv2.GaussianBlur(wa_map, (3, 3), 0))
-    wb_s = _f32(cv2.GaussianBlur(wb_map, (3, 3), 0))
+    # Soften transitions on usable neighbours while keeping hard-masked streak/outlier pixels strictly excluded (0.0).
+    wa_s = _f32(cv2.GaussianBlur(wa_map, (3, 3), 0)) * wa_map
+    wb_s = _f32(cv2.GaussianBlur(wb_map, (3, 3), 0)) * wb_map
     wsum = wa_s + wb_s
     both_bad = wsum < 1e-3
     safe_sum = wsum.copy()
@@ -546,12 +547,22 @@ def align_and_merge_scans(
 
     if crop_common:
         vb = valid_b > 0
-        good_c = np.nonzero(vb.mean(axis=0) >= 0.95)[0]
-        good_r = np.nonzero(vb.mean(axis=1) >= 0.95)[0]
-        if good_c.size > 32 and good_r.size > 32:
-            merged = np.ascontiguousarray(
-                merged[int(good_r[0]) : int(good_r[-1]) + 1, int(good_c[0]) : int(good_c[-1]) + 1]
-            )
+        ys, xs = np.nonzero(vb)
+        if xs.size > 0 and ys.size > 0:
+            x0, x1, y0, y1 = int(xs.min()), int(xs.max()) + 1, int(ys.min()), int(ys.max()) + 1
+            for _ in range(3):
+                sub_vb = vb[y0:y1, x0:x1]
+                gc = np.nonzero(sub_vb.mean(axis=0) >= 0.95)[0]
+                gr = np.nonzero(sub_vb.mean(axis=1) >= 0.95)[0]
+                if gc.size == 0 or gr.size == 0:
+                    break
+                nx0, nx1 = x0 + int(gc[0]), x0 + int(gc[-1]) + 1
+                ny0, ny1 = y0 + int(gr[0]), y0 + int(gr[-1]) + 1
+                if (nx0, nx1, ny0, ny1) == (x0, x1, y0, y1):
+                    break
+                x0, x1, y0, y1 = nx0, nx1, ny0, ny1
+            if x1 - x0 > 32 and y1 - y0 > 32:
+                merged = np.ascontiguousarray(merged[y0:y1, x0:x1])
 
     return MergeResult(
         image=merged,
