@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 0.7.8 (2026-12-11)
+
 ### Added
 
 - `scan` (the `[vision]` extra: `opencv-python-headless` and `numpy`): scanner streak detection and repair (`active_scan_rows`, `find_streaks`, `streak_mask`, `remove_streaks`), scanned-photo cropping (`crop_scanned_photo`: trims white ADF padding, linear-falloff scanner-bed margins and edge shadows while keeping an aligned pre-rotation streak mask), rotation-invariant visual pairing of duplicate rotated scans (`estimate_affine`, `pair_rotated_scans`, preserving earliest order so adjacent front/back filenames stay together), and sub-pixel affine registration + artifact-masked merging (`align_and_merge_scans`: SIFT + RANSAC + ECC affine, DIS optical-flow non-rigid refinement, streak masking, single-pass dust/hair local-median outlier rejection, dual-streak intersection inpainting, and common-footprint crop).
