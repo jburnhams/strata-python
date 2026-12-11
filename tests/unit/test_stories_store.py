@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import copy
+import os
 from collections.abc import Iterator
 
 import pytest
 from sqlalchemy import MetaData
 
 import strata_python.db as db
+from strata_python.db import guard, testserver
 from strata_python.db.scratch import scratch_database
 from strata_python.db.testing import scratch_engine
 from strata_python.stories import DEFAULT_SCORING, best_of_n
@@ -65,12 +67,17 @@ POOR = dict(GOOD, scores=dict.fromkeys(GOOD["scores"], 1))  # type: ignore[attr-
 CUT = {"changes": [{"where": "story", "before": " Pip saw a bird.", "after": "", "because": "off brief"}]}
 
 
-@pytest.fixture
-def store() -> Iterator[StoryStore]:
+PG = os.environ.get("STRATA_TEST_PG") == "1" or (os.name != "nt" and os.geteuid() != 0 and testserver.available())
+PG = PG or bool(os.environ.get(guard.TEST_ADMIN_URL))
+BACKENDS = ["sqlite", pytest.param("postgres", marks=pytest.mark.skipif(not PG, reason="no throwaway Postgres"))]
+
+
+@pytest.fixture(params=BACKENDS)
+def store(request: pytest.FixtureRequest) -> Iterator[StoryStore]:
     meta = MetaData(naming_convention=db.NAMING_CONVENTION)
     tables = story_tables(meta)
     ticks = iter(range(1000, 100000))
-    with scratch_database(False) as url:
+    with scratch_database(request.param == "postgres") as url:
         engine = scratch_engine(url)
         meta.create_all(engine)
         try:
@@ -86,9 +93,13 @@ def run_one() -> object:
 def test_a_story_is_created_once_and_a_retry_gets_the_first(store: StoryStore) -> None:
     s = store.create("s1", SPEC, band="reception")
     assert (s.status, s.band, s.chosen, s.auto) == ("draft", "reception", None, None)
-    assert store.create("s1", copy.deepcopy(SPEC)) == s
+    assert store.create("s1", copy.deepcopy(SPEC), band="reception") == s
     with pytest.raises(Conflict):
         store.create("s1", dict(SPEC, required_skills=[]))
+    with pytest.raises(Conflict):
+        store.create("s1", SPEC, band="year1")  # the same brief with another band is not a retry
+    with pytest.raises(Conflict):
+        store.create("s1", SPEC, band="reception", status="review")
     with pytest.raises(ValueError, match="status"):
         store.create("s2", SPEC, status="nope")
     with pytest.raises(KeyError):
@@ -118,6 +129,8 @@ def test_a_run_is_kept_whole_with_parents_as_ids(store: StoryStore) -> None:
     assert sc.total == pytest.approx(result.candidates[1].total)
     assert sc.judge == GOOD
     assert store.get("s1").auto == ids[result.best]
+    (run,) = store.runs("s1")
+    assert (run.story_id, run.n, run.status, run.cost) == ("s1", 3, "done", 0.5)
     with pytest.raises(KeyError):
         store.save_run("nope", result, n=3)
 
@@ -269,3 +282,21 @@ def test_a_missing_story_is_a_key_error_for_every_write(store: StoryStore) -> No
         store.rejudge("nope", 1, GOOD)
     with pytest.raises(KeyError):
         store.refresh_auto("nope")
+    with pytest.raises(KeyError):
+        store.add_manual("nope", STORY)
+    with pytest.raises(KeyError):
+        store.choose("nope", None)
+    with pytest.raises(KeyError):
+        store.set_status("nope", "review")
+    with pytest.raises(KeyError):
+        store.runs("nope")
+
+
+def test_a_judged_manual_story_becomes_the_pick(store: StoryStore) -> None:
+    store.create("s1", SPEC)
+    a = store.add_manual("s1", STORY, judge_reading=POOR)
+    assert store.get("s1").auto == a
+    b = store.add_manual("s1", STORY, judge_reading=GOOD)
+    assert store.get("s1").auto == b
+    store.add_manual("s1", STORY)  # unjudged: never the pick
+    assert store.get("s1").auto == b

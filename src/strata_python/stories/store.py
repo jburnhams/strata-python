@@ -144,6 +144,16 @@ class StoredCandidate:
 
 
 @dataclass(frozen=True)
+class StoredRun:
+    id: int
+    story_id: str
+    n: int
+    status: str
+    cost: float
+    at: float
+
+
+@dataclass(frozen=True)
 class StoredStory:
     id: str
     spec: Json
@@ -206,8 +216,8 @@ class StoryStore:
                 )
         except IntegrityError:
             have = self.get(id)
-            if have.spec != json.loads(_dumps(spec)):
-                raise Conflict(f"story {id!r} exists with a different brief") from None
+            if (have.spec, have.band, have.status) != (json.loads(_dumps(spec)), band, status):
+                raise Conflict(f"story {id!r} exists with a different brief, band or status") from None
             return have
         return self.get(id)
 
@@ -364,9 +374,11 @@ class StoryStore:
                 cfg=cfg,
                 source="manual",
             )
-            return self._add_candidate(
+            cid = self._add_candidate(
                 c, story, cand, run=None, parent=parent, weights=weights, judge_role=judge_role, now=now
             )
+            self._repick(c, story)  # a judged manual story may now be the best
+            return cid
 
     def _candidate_row(self, c: Connection, story: str, id: int) -> Row[Any]:
         r = c.execute(select(self.t.candidates).where(self.t.candidates.c.id == id)).first()
@@ -490,6 +502,14 @@ class StoryStore:
             )
             for r in rows
         ]
+
+    def runs(self, story: str) -> list[StoredRun]:
+        """The story's `best_of_n` runs, oldest first."""
+        t = self.t.runs
+        with self.engine.connect() as c:
+            self._story(c, story)
+            rows = c.execute(select(t).where(t.c.story == story).order_by(t.c.id)).all()
+        return [StoredRun(int(r.id), str(r.story), int(r.n), str(r.status), float(r.cost), float(r.at)) for r in rows]
 
     # ---- picking ------------------------------------------------------------------------------------------------------------------------
     def eligible_best(self, story: str) -> int | None:
