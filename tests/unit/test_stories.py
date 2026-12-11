@@ -299,6 +299,7 @@ def test_best_of_n_keeps_every_candidate_and_picks_the_best():
         return {"changes": [{"where": "story", "before": " Pip saw a bird.", "after": "", "because": "off brief"}]}
 
     run = stories.best_of_n(SPEC, weak, judge, edit, n=3)
+    assert run.candidates[0].source == "draft"
     assert run.candidates[0].parent is None
     assert not run.candidates[0].passes
     assert run.winner.story == STORY
@@ -320,8 +321,19 @@ def test_best_of_n_stops_when_edits_fail_and_keeps_the_draft():
     run = stories.best_of_n(spec, STORY, lambda s: None, lambda s, i, w: bad_patch, n=5)
     assert run.best == 0
     assert len(run.candidates) == 3  # the draft, then two rejected patches
+    assert run.candidates[1].source == "rejected"
     assert run.candidates[1].patch_errors
     assert run.candidates[1].story == STORY
     none = stories.best_of_n(spec, STORY, lambda s: None, lambda s, i, w: None, n=5)
     assert none.best == 0
     assert len(none.candidates) == 1
+
+
+def test_a_manual_change_is_scored_like_any_candidate():
+    c = stories.score_candidate(SPEC, STORY, GOOD_JUDGE, round=2, parent=1, source="manual")
+    assert c.source == "manual"
+    assert c.passes
+    assert (
+        c.total
+        > stories.score_candidate(SPEC, dict(STORY, paragraphs=["Pip found a hat."]), None, round=3, parent=1).total
+    )

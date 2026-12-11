@@ -489,6 +489,7 @@ class Candidate:
     total: float
     parts: dict[str, float]
     issues: list[Json] = field(default_factory=lambda: [])
+    source: str = "edit"  # "draft", "edit", "manual" (a person's change, scored the same way) or "rejected" (an edit whose patch failed: kept, as the parent)
 
     @property
     def passes(self) -> bool:
@@ -512,10 +513,11 @@ def score_candidate(
     *,
     round: int,
     parent: int | None,
-    patch: Json | None,
-    patch_errors: list[str],
-    known: Iterable[str] | None,
-    cfg: Mapping[str, Any] | None,
+    patch: Json | None = None,
+    patch_errors: list[str] | None = None,
+    known: Iterable[str] | None = None,
+    cfg: Mapping[str, Any] | None = None,
+    source: str = "edit",
 ) -> Candidate:
     comp = computed_scores(spec, story, known)
     jud = judged_scores(story, judge_reading, cfg)
@@ -525,13 +527,14 @@ def score_candidate(
         round,
         parent,
         patch,
-        patch_errors,
+        patch_errors or [],
         judge_reading,
         comp,
         jud,
         total,
         parts,
         blockers(judge_reading, code_checks(spec, story)),
+        source,
     )
 
 
@@ -551,11 +554,7 @@ def best_of_n(
     rejected or brings no change twice. The winner is the highest total (the gate keeps a story missing a key fact below one that has them
     all); a tie goes to the earlier candidate."""
     known_set = set(known) if known is not None else None
-    cands = [
-        score_candidate(
-            spec, draft, judge(draft), round=0, parent=None, patch=None, patch_errors=[], known=known_set, cfg=cfg
-        )
-    ]
+    cands = [score_candidate(spec, draft, judge(draft), round=0, parent=None, known=known_set, cfg=cfg, source="draft")]
     best, stalled = 0, 0
     for r in range(1, n + 1):
         cur = cands[best]
@@ -583,14 +582,13 @@ def best_of_n(
                     cur.total,
                     cur.parts,
                     cur.issues,
+                    "rejected",
                 )
             )
             if stalled >= 2:
                 break
             continue
-        c = score_candidate(
-            spec, new, judge(new), round=r, parent=best, patch=patch, patch_errors=[], known=known_set, cfg=cfg
-        )
+        c = score_candidate(spec, new, judge(new), round=r, parent=best, patch=patch, known=known_set, cfg=cfg)
         cands.append(c)
         if c.total > cands[best].total:
             best = len(cands) - 1
