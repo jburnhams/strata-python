@@ -2,6 +2,40 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-11 (round support)
+
+**`stories.supports`: which rounds a story can feed, and why not (#199).** The model, its slots and its `support` row came with #194; what was missing was the per-kind answer with a reason.
+- `src/strata_python/stories/model.py`: `ROUND_KINDS`, `Support`, `supports(story, kind)`; `support(story)` is now defined from it. Structure, not labels: a gap question needs three choices (the word and two wrong ones), order needs three events in different sentences or a three-choice order question, a cause link must join two events the story has, a quantity must be about an entity it has.
+- `tests/unit/test_stories_model.py`: the row agrees with `supports`, each failing case names its reason, an unknown kind raises.
+- `tests/unit/test_stories_store.py`: the module docstring names both backends (a review nit from #205).
+- Not done: level bounds per round kind (the issue asks for them; the source, learning-research's `rounds.json`, is not reachable from here, and inventing numbers would be worse than leaving them out) and the strata-models preset changes (another repo, #202).
+
+## 2026-12-11 (story candidate store)
+
+**`stories.store`: keep stories, candidates and scores (#200, closes the duplicate #189).** Asked for with the stories series: a `best_of_n` run is lost when it ends, a re-judge costs a model call, and a change of weights should not need one.
+- `src/strata_python/stories/store.py` **new**: `story_tables` (stories: the only mutable rows; candidates: immutable; scores: append-only; runs) and `StoryStore`, modelled on `captures.store` (table factory in the app's models, injectable clock, `Conflict` on a changed brief). `rescore` runs `score_candidate` over the stored story and reading, so it cannot drift from a fresh run; `eligible_best` skips unjudged candidates and `rejected` copies and, when any candidate has every key fact, everyone without one. `story.chosen` (a person) and `story.auto` (the machine) are separate, so a new run never overrides a person.
+- `tests/unit/test_stories_store.py` **new**: on real scratch databases (SQLite here, Postgres with `STRATA_TEST_PG`).
+- Review fixes: `save_run` sets `auto` from the eligible pool (an all-unjudged run leaves it None, not an unjudged candidate), `rescore` materialises `known` once so every candidate gets the same word list, and the tests now fail if rejected or unjudged candidates were allowed to win.
+- Second review round: `rejudge` and a whole-story `rescore` re-pick `auto`; a one-candidate `rescore` leaves it, since totals under different weights are not comparable (documented on `rescore`); a score and the re-pick it causes commit in one transaction under a lock on the story row (an UPDATE that changes nothing, as `recommend.store` does), so concurrent writers re-pick one after the other, and a missing story is a `KeyError` for every write.
+- Third review round (strata-agent): `add_manual` re-picks `auto`; `create` conflicts on a different band too (not status, which `set_status` moves); `runs(story)` reads the run rows back; the fixture now runs on SQLite and Postgres like `recommend.store` (28 passed locally against a throwaway Postgres); CHANGELOG corrected on how `save_run` sets `auto`.
+- Not here: the migrations (the app's, like the captures tables) and moving the app's own store over (#202).
+
+## 2026-12-11 (story client helpers)
+
+**`clients.models`: typed helpers for the strata-models story presets (#198).** Asked for with the stories series: the loop takes callables, so the shortcuts that build the contexts, call the role and parse the answer belong beside the other role shortcuts.
+- `src/strata_python/clients/models.py`: `STORY_ROLES`, `write_story`, `judge_story`, `edit_story`, `run_story`; they call `run` with `{"preset", "context", "max_tokens"}` as `ask(None, ..., preset=, context=)` does, take the parsed `json` (or the text when it parses as an object), and return None on `JobFailed`, `Unavailable`, a timeout or a non-object, with a log line.
+- `tests/unit/test_clients_models_stories.py` **new**: against the `fake_models` stand-in over real HTTP: each call's role, preset, app, priority and context, failure cases, and `run_story` improving a weak draft through the real `best_of_n`.
+- Correction to my first version: I had guessed the presets ran on `write` and `judge-text`; strata-models (read after the project added it) has a role per step (`write-story`, `judge-story`, `edit-story`) and presets `story-*-v1`, with the write context being the spec itself (not wrapped) and `max_tokens` 3500 as its evals pass. `STORY_ROLES` and the tests follow it.
+
+## 2026-12-11 (stories model, joined to the checks)
+
+**`stories`: the story model and pack file (#186, first of the stories series in #193).** Asked for: one typed model of a story and everything a round needs from it, shared because stories may serve other apps; the checks, loop, store, build, web routes and rounds (#187 to #192) build on it.
+- `src/strata_python/stories/__init__.py`, `model.py` **new**: frozen dataclasses (`Story`, `Sentence`, `Entity`, `Fact`, `Event`, `Quantity`, `Relation`, `Hook`, `Seed`, `Question`, `Pack`), one codec over the type hints for load, dump and JSON Schema (unknown keys refused), `problems`/`validate` (ids unique and resolving, keys among choices, sequence keys a permutation, slots with an entity, word times in order), `support` (the round-support row), `load_pack` (.json and .toml) and `dump_pack` (JSON).
+- `tests/unit/test_stories_model.py` **new**, `tests/utils/stories/hat-reception.json` **new**: a worked pack with invented names; every check with a failing story; TOML and JSON round trips.
+- Review fixes (strata-agent on #194): `problems` runs the same codec check `dump_pack` does (so a kind outside its list or a wrong type is a problem), refuses negative word times and a question without choices; a whole number too big for a float is a `StoryError`; the schema pins `version`. Earlier (cubic): `problems` also refuses non-finite quantity values and word times, and `Pack.version` defaults to `PACK_VERSION`; `version` other than 1 is refused; NaN and infinities are refused; a share or comparison needs `of`; a position needs its preposition; slots are checked in question prompts and choices too; `dump_pack` refuses a non-`.json` path instead of writing JSON under a `.toml` name.
+- Merge with main (#195 added `stories.py`, the scoring and best-of-N helpers, at the same time): `stories.py` became `stories/checks.py` (`git mv`, so its history stays) and `stories/__init__.py` re-exports both, so every 0.7.4 import still works; `tests/unit/test_stories.py` imports `checks as stories` for its private `_has`.
+- Not done: the example is written fresh, not migrated from learning-research (not reachable from here), so its ids may differ from `hat-reception.json` there. `AGENTS.md` layout line added.
+
 ## 2026-12-11
 
 **`scan`: shared scanner streak removal, photo cropping, rotated-pass pairing, and artifact-masked merging** (asked for: shared code in strata-python for `strata-scan` documents & dual-pass scanned photos, and reusable by `strata-stills`).

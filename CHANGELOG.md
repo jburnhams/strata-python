@@ -7,6 +7,23 @@ What each release adds or changes for an app that depends on strata-python, newe
 ### Added
 
 - `scan` (the `[vision]` extra: `opencv-python-headless` and `numpy`): scanner streak detection and repair (`active_scan_rows`, `find_streaks`, `streak_mask`, `remove_streaks`), scanned-photo cropping (`crop_scanned_photo`: trims white ADF padding, linear-falloff scanner-bed margins and edge shadows while keeping an aligned pre-rotation streak mask), rotation-invariant visual pairing of duplicate rotated scans (`estimate_affine`, `pair_rotated_scans`, preserving earliest order so adjacent front/back filenames stay together), and sub-pixel affine registration + artifact-masked merging (`align_and_merge_scans`: SIFT + RANSAC + ECC affine, streak masking, single-pass dust/hair local-median outlier rejection, dual-streak intersection inpainting, and common-footprint crop).
+- `stories.supports(story, round_kind)` returns a `Support(ok, reason)`: can this story feed that round, decided from structure, with the first missing piece as the reason (`ROUND_KINDS` lists the kinds). A gap round needs a gap question with the right word and two wrong ones, an order round three or more events in different sentences (or an order question with three choices), a cause round a cause relation between two of the story's events, a maths round a quantity about one of its entities.
+- `strata_python.stories.store` (the `[db]` extra): `story_tables(metadata, prefix="story")` declares the tables (stories, candidates, scores, runs) in the app's models so its migrations create them, and `StoryStore(engine, tables)` keeps stories and every candidate: `create`, `save_run` (a `best_of_n` result, rejected edits included, with `auto` re-picked as the eligible best of everything kept, so it is None when nothing is judged), `add_manual` (a person's story scored like any other, then `auto` is re-picked), `rejudge` (a new score from a fresh reading), `rescore` (new weights over the stored readings, no model call), `eligible_best` / `refresh_auto` (judged candidates only, every key fact preferred, ties to the earlier), `choose` (a person's pick, separate from `auto`), `candidates`, `scores`, `runs`, `get`, `find`, `set_status`. Candidates never change and scores are only added.
+
+### Changed
+
+- `stories.support(story)` is now `supports` over every kind, so it is stricter than 0.7.5: a gap or detail question with too few choices or no key among them, a relation whose ends are not in the story (or a position or feeling without its word), and a quantity about no entity of the story no longer count. Check a story with `supports` to see why a kind is off.
+
+## 0.7.5 (2026-12-11)
+
+### Added
+
+- `clients.models`: `write_story(spec, app)`, `judge_story(spec, story, app)` and `edit_story(spec, story, issues, weakest, app)` run strata-models' story roles (`write-story`, `judge-story`, `edit-story`, presets `story-write-v1`, `story-judge-v1`, `story-edit-v1`, 3500 tokens) with the contexts `stories` builds (hidden spec fields never sent, the judge blind to the keys) and return the parsed JSON object, or None when the call failed or answered something that is not an object (logged, never a pass). `run_story(spec, app, n=3)` wires them into `stories.best_of_n` and returns the `BestOfN` (None without a draft). All take the priority, model and timeout to use; `STORY_ROLES` names each step's role and preset.
+- `strata_python.stories.model` (stdlib only): the story model for reading and listening rounds. A `Story` is sentences with ids (and optional word timings) plus the facts, entities, events, quantities, relations, hooks, wrong-answer seeds and questions that point back at them; `load_pack` reads a `.json` or `.toml` pack and refuses one with any problem (`StoryError` names the place), `problems(story)` lists the problems of a story a loop is still editing, `support(story)` gives which round types it can feed, `dump_pack` writes a pack as JSON and `json_schema()` returns the pack file's JSON Schema. Its names are also importable from `strata_python.stories`.
+
+### Changed
+
+- `strata_python.stories` is now a package: the 0.7.4 module became `strata_python.stories.checks`, and every public name it had is still importable from `strata_python.stories`, so no import changes. Only `strata_python.stories._has`-style private names moved (use `stories.checks`).
 
 ## 0.7.4 (2026-12-11)
 

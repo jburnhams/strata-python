@@ -3,7 +3,7 @@ caller's, so the loop is run with plain functions that stand for the judge and e
 
 import pytest
 
-from strata_python import stories
+from strata_python.stories import checks as stories
 
 SPEC = {
     "key_facts": [
