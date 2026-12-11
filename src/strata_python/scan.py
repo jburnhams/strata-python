@@ -757,32 +757,31 @@ def rectify_photo_quad(
 
     scale = min(1.0, 800.0 / max(h, w))
     small = _u8(cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)) if scale < 1.0 else img
-    sh, sw = int(small.shape[0]), int(small.shape[1])
     segs = np.zeros((0, 4), dtype=np.float32)
     if snap_lsd:
         lsd = cv2.createLineSegmentDetector(cv2.LSD_REFINE_STD)
         raw_lines: Any = lsd.detect(_gray(small))[0]
         if raw_lines is not None:
-            segs = _f32(raw_lines.reshape(-1, 4))
+            segs = _f32(raw_lines.reshape(-1, 4) / scale)
 
     def _pt(key: str) -> tuple[float, float]:
         xy = corners_norm[key]
-        x = max(0.0, min(1000.0, float(xy[0]))) / 1000.0 * (sw - 1)
-        y = max(0.0, min(1000.0, float(xy[1]))) / 1000.0 * (sh - 1)
+        x = max(0.0, min(1000.0, float(xy[0]))) / 1000.0 * (w - 1)
+        y = max(0.0, min(1000.0, float(xy[1]))) / 1000.0 * (h - 1)
         return (x, y)
 
     tl0, tr0, br0, bl0 = _pt("tl"), _pt("tr"), _pt("br"), _pt("bl")
-    inset_s = max(0.0, float(pad_inset)) * scale
+    inset = max(0.0, float(pad_inset))
     lines: dict[str, tuple[float, float, float]] = {}
     snapped: list[str] = []
     any_non_frame = False
     for side, (p1, p2) in (("top", (tl0, tr0)), ("right", (tr0, br0)), ("bottom", (br0, bl0)), ("left", (bl0, tl0))):
-        (a, b, c), is_frame, did_snap = _snap_edge_to_lsd(p1, p2, segs, sw, sh, side)
+        (a, b, c), is_frame, did_snap = _snap_edge_to_lsd(p1, p2, segs, w, h, side)
         if not is_frame:
             any_non_frame = True
         if did_snap:
             snapped.append(side)
-        lines[side] = (a, b, c if is_frame else c - inset_s)
+        lines[side] = (a, b, c if is_frame else c - inset)
 
     if not any_non_frame:
         return PhotoRectify(img.copy(), full_corners, ())
@@ -791,12 +790,12 @@ def rectify_photo_quad(
     tr = _intersect_lines(lines["top"], lines["right"]) or tr0
     br = _intersect_lines(lines["bottom"], lines["right"]) or br0
     bl = _intersect_lines(lines["bottom"], lines["left"]) or bl0
-    quad = np.asarray([tl, tr, br, bl], dtype=np.float32) / scale
+    quad = np.asarray([tl, tr, br, bl], dtype=np.float32)
     if float(cv2.contourArea(quad)) < 0.25 * (w * h):
         return PhotoRectify(img.copy(), full_corners, ())
 
     def _dist(a: tuple[float, float], b: tuple[float, float]) -> float:
-        return math.hypot(a[0] - b[0], a[1] - b[1]) / scale
+        return math.hypot(a[0] - b[0], a[1] - b[1])
 
     out_w = max(32, round(max(_dist(tl, tr), _dist(bl, br))))
     out_h = max(32, round(max(_dist(tl, bl), _dist(tr, br))))

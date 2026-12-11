@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-11 (rectify photographed prints)
+
+**`scan.rectify_photo_quad` / `PhotoRectify` (#214).** Phone pictures of physical prints sit at perspective angles on tables or partially extend to the camera frame edge, where pure edge detectors grab interior curtains/banners.
+- `src/strata_python/scan.py`: add `PhotoRectify` and `rectify_photo_quad` taking normalized `0..1000` corners (`tl`, `tr`, `br`, `bl`), snapping non-frame edges to collinear sub-pixel OpenCV LSD segments in original-image coordinates, and warping with `cv2.getPerspectiveTransform` + `INTER_LANCZOS4`.
+- `tests/unit/test_scan.py`: add `test_rectify_photo_quad_warps_keystone_and_handles_full_frame` covering tilted trapezoids, full-frame passthrough, high-res frame-flush preservation, `snap_lsd=False`, and small-area fallback.
+- `CHANGELOG.md`: document `scan.rectify_photo_quad` / `PhotoRectify`.
+
 ## 2026-12-11 (best_of_n follow-ups)
 
 **`best_of_n` limits, n-best, concurrency and choice counts (#201).** The list left over from #195, in the same PR.

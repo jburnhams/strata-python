@@ -348,3 +348,11 @@ def test_rectify_photo_quad_warps_keystone_and_handles_full_frame() -> None:
     # Tiny area quad falls back cleanly to original image
     tiny = scan.rectify_photo_quad(scene, {"tl": [450, 450], "tr": [550, 450], "br": [550, 550], "bl": [450, 550]})
     assert tiny.image.shape == scene.shape
+
+    # High-res image (>800px) preserves exact frame-flush boundaries without downscale rounding drift
+    hi = np.full((1200, 1600, 3), 180, dtype=np.uint8)
+    hi_res = scan.rectify_photo_quad(
+        hi, {"tl": [0, 0], "tr": [900, 0], "br": [900, 1000], "bl": [0, 1000]}, snap_lsd=False, pad_inset=0
+    )
+    assert hi_res.corners[2][1] == pytest.approx(1199.0, abs=1e-3)
+    assert hi_res.corners[3][1] == pytest.approx(1199.0, abs=1e-3)
