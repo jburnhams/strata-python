@@ -274,9 +274,13 @@ def _decode(tp: Any, value: Any, path: str) -> Any:
     if tp is float:
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise _fail(path, "expected a number")
-        if not math.isfinite(value):
+        try:
+            number = float(value)
+        except OverflowError:  # a whole number too big for a float
+            raise _fail(path, "expected a finite number") from None
+        if not math.isfinite(number):
             raise _fail(path, "expected a finite number")  # NaN would also make a JSON file other tools refuse
-        return float(value)
+        return number
     if tp is str:
         if not isinstance(value, str):
             raise _fail(path, "expected text")
@@ -340,7 +344,13 @@ def _schema(tp: Any) -> dict[str, Any]:
 
 def json_schema() -> dict[str, Any]:
     """The pack file as a JSON Schema (draft 2020-12), written from the same type hints the loader reads."""
-    return {"$schema": "https://json-schema.org/draft/2020-12/schema", "title": "Story pack", **_schema(Pack)}
+    schema: dict[str, Any] = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Story pack",
+        **_schema(Pack),
+    }
+    schema["properties"]["version"] = {"const": PACK_VERSION}  # what `pack_from_dict` accepts, so an editor agrees
+    return schema
 
 
 # --- validation -------------------------------------------------------------------------------------------------------
@@ -355,6 +365,10 @@ def _dupes(ids: list[str]) -> list[str]:
 def problems(story: Story) -> list[str]:
     """Everything wrong with a story, each as a sentence naming where; empty when it is sound."""
     out: list[str] = []
+    try:  # what `dump_pack` would refuse (a kind not in its list, NaN, a wrong type), so `validate` and the file agree
+        _decode(Story, _encode(story), "story")
+    except StoryError as e:
+        out.append(str(e))
     sentence_ids = {s.id for s in story.sentences}
     entity_ids = {e.id for e in story.entities}
     event_ids = {e.id for e in story.events}
@@ -383,11 +397,8 @@ def problems(story: Story) -> list[str]:
     unique("question", [q.id for q in story.questions])
 
     for s in story.sentences:
-        prev = -1.0
+        prev = 0.0  # times run from the start of the sentence's clip, so none is before it
         for w in s.words:
-            if not (math.isfinite(w.start) and math.isfinite(w.end)):
-                out.append(f"sentence {s.id!r}: word {w.word!r} has a time that is not a finite number")
-                break
             if w.start < prev or w.end < w.start:
                 out.append(f"sentence {s.id!r}: word {w.word!r} has times out of order")
                 break
@@ -403,8 +414,6 @@ def problems(story: Story) -> list[str]:
             entity(f"event {e.id!r} {role}", ref)
     for q in story.quantities:
         entity(f"quantity {q.id!r}", q.entity)
-        if not math.isfinite(q.value):
-            out.append(f"quantity {q.id!r}: value is not a finite number")
         entity(f"quantity {q.id!r} of", q.of)
         if q.kind != "count" and q.of is None:
             out.append(f"quantity {q.id!r}: a {q.kind} needs `of`, the thing it is set against")
@@ -445,6 +454,8 @@ def problems(story: Story) -> list[str]:
 def _question_problems(q: Question, sentence_ids: set[str]) -> list[str]:
     out: list[str] = []
     ids = [c.id for c in q.choices]
+    if not ids:
+        out.append(f"question {q.id!r}: a question needs choices")
     if _dupes(ids):
         out.append(f"question {q.id!r}: choice id {_dupes(ids)[0]!r} is used more than once")
     unknown = [k for k in q.key if k not in ids]

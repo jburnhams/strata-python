@@ -229,9 +229,28 @@ def test_problems_refuse_non_finite_numbers() -> None:
     s = story()
     nan = float("nan")
     assert problems(replaced(quantities=(dataclasses.replace(s.quantities[0], value=nan),))) == [
-        "quantity 'q1': value is not a finite number"
+        "story.quantities[0].value: expected a finite number"
     ]
     bad = Sentence("s1", "x", words=(WordTiming("x", 0.0, float("inf")),))
     assert problems(replaced(sentences=(bad, *s.sentences[1:]))) == [
-        "sentence 's1': word 'x' has a time that is not a finite number"
+        "story.sentences[0].words[0].end: expected a finite number"
     ]
+
+
+def test_problems_agree_with_dump_and_more_validity_rules() -> None:
+    s = story()
+    bogus = dataclasses.replace(s.relations[0], kind="bogus")  # type: ignore[arg-type]
+    assert any("kind" in p for p in problems(replaced(relations=(bogus, s.relations[1]))))
+    assert any("status" in p for p in problems(replaced(status="done")))  # type: ignore[arg-type]
+    empty = dataclasses.replace(s.questions[1], choices=(), key=())
+    assert problems(replaced(questions=(s.questions[0], empty))) == ["question 'qu2': a question needs choices"]
+    early = Sentence("s1", "x", words=(WordTiming("x", -0.5, 0.1),))
+    assert problems(replaced(sentences=(early, *s.sentences[1:]))) == ["sentence 's1': word 'x' has times out of order"]
+
+
+def test_big_integers_and_the_schema_version() -> None:
+    data = example()
+    data["stories"][0]["quantities"][0]["value"] = 10**400
+    with pytest.raises(StoryError, match="expected a finite number"):
+        pack_from_dict(data)
+    assert json_schema()["properties"]["version"] == {"const": 1}
