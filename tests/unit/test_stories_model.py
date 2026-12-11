@@ -272,7 +272,7 @@ def test_package_reexports_the_checks_and_the_model() -> None:
         for n in dir(checks)
         if not n.startswith("_") and getattr(getattr(checks, n), "__module__", "") == checks.__name__
     ]
-    old += ["DEFAULT_SCORING", "SCAFFOLD", "AMERICAN"]
+    old += ["DEFAULT_SCORING", "SCAFFOLD", "AMERICAN", "Json", "Source"]  # no __module__ of their own
     for name in [*old, *model.__all__]:
         assert getattr(pkg, name) is getattr(checks if hasattr(checks, name) else model, name), name
         assert name in pkg.__all__, name
