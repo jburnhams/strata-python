@@ -385,8 +385,9 @@ class StoryStore:
         judge_role: str = "",
     ) -> StoredScore:
         """Add a new score for a candidate from a fresh judge reading; the earlier scores stay. `auto` is re-picked."""
-        score = self._rescore(story, candidate, judge_reading, True, known, cfg, weights, judge_role)
-        self.refresh_auto(story)
+        with self.engine.begin() as c:  # the score and the re-pick land together or not at all
+            score = self._rescore(c, story, candidate, judge_reading, True, known, cfg, weights, judge_role)
+            self._repick(c, story)
         return score
 
     def rescore(
@@ -402,13 +403,15 @@ class StoryStore:
         different weights are not comparable, so rescore the whole story after changing weights)."""
         ids = [candidate] if candidate is not None else [x.id for x in self.candidates(story)]
         words = None if known is None else list(known)  # an iterator would be spent by the first candidate
-        out = [self._rescore(story, i, None, False, words, cfg, weights, None) for i in ids]
-        if candidate is None:
-            self.refresh_auto(story)  # new weights move every total, so the pick may change
+        with self.engine.begin() as c:
+            out = [self._rescore(c, story, i, None, False, words, cfg, weights, None) for i in ids]
+            if candidate is None:
+                self._repick(c, story)  # new weights move every total, so the pick may change
         return out
 
     def _rescore(
         self,
+        c: Connection,
         story: str,
         candidate: int,
         reading: Json | None,
@@ -419,24 +422,23 @@ class StoryStore:
         judge_role: str | None,
     ) -> StoredScore:
         now = self._time()
-        with self.engine.begin() as c:
-            spec = self._story(c, story).spec
-            row = self._candidate_row(c, story, candidate)
-            last = self._latest(c, candidate)
-            judge = reading if fresh else (None if last is None else last.judge)
-            role = judge_role if judge_role is not None else ("" if last is None else last.judge_role)
-            cand = score_candidate(
-                spec,
-                json.loads(row.data),
-                judge,
-                round=int(row.round),
-                parent=None,
-                known=known,
-                cfg=cfg,
-                source=row.source,
-            )
-            self._add_score(c, candidate, cand, weights=weights, judge_role=role, now=now)
-            latest = self._latest(c, candidate)
+        spec = self._story(c, story).spec
+        row = self._candidate_row(c, story, candidate)
+        last = self._latest(c, candidate)
+        judge = reading if fresh else (None if last is None else last.judge)
+        role = judge_role if judge_role is not None else ("" if last is None else last.judge_role)
+        cand = score_candidate(
+            spec,
+            json.loads(row.data),
+            judge,
+            round=int(row.round),
+            parent=None,
+            known=known,
+            cfg=cfg,
+            source=row.source,
+        )
+        self._add_score(c, candidate, cand, weights=weights, judge_role=role, now=now)
+        latest = self._latest(c, candidate)
         if latest is None:
             raise RuntimeError("the score just added is missing")
         return latest
@@ -507,10 +509,11 @@ class StoryStore:
         """Set the story's `auto` to `eligible_best` (after a rescore or a rejudge) and return it."""
         with self.engine.begin() as c:
             self._story(c, story)
-            pick = self._eligible(c, story)
-            c.execute(
-                update(self.t.stories).where(self.t.stories.c.id == story).values(auto=pick, updated=self._time())
-            )
+            return self._repick(c, story)
+
+    def _repick(self, c: Connection, story: str) -> int | None:
+        pick = self._eligible(c, story)
+        c.execute(update(self.t.stories).where(self.t.stories.c.id == story).values(auto=pick, updated=self._time()))
         return pick
 
     def choose(self, story: str, candidate: int | None) -> None:
