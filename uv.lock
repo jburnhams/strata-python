@@ -1560,6 +1560,10 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+audio = [
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
 db = [
     { name = "alembic" },
     { name = "psycopg", extra = ["binary"] },
@@ -1594,7 +1598,7 @@ vision = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "strata-python", extra = ["db", "dev", "images", "pdf", "vision"] },
+    { name = "strata-python", extra = ["audio", "db", "dev", "images", "pdf", "vision"] },
 ]
 
 [package.metadata]
@@ -1602,6 +1606,7 @@ requires-dist = [
     { name = "alembic", marker = "extra == 'db'", specifier = ">=1.13,<2" },
     { name = "fastapi", specifier = ">=0.115,<1" },
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.27,<1" },
+    { name = "numpy", marker = "extra == 'audio'", specifier = ">=2,<3" },
     { name = "numpy", marker = "extra == 'vision'", specifier = ">=2,<3" },
     { name = "opencv-python-headless", marker = "extra == 'vision'", specifier = ">=4.10,<6" },
     { name = "pillow", marker = "extra == 'images'", specifier = ">=13,<14" },
@@ -1625,10 +1630,10 @@ requires-dist = [
     { name = "tzdata", marker = "sys_platform == 'win32'" },
     { name = "uvicorn", specifier = ">=0.32,<1" },
 ]
-provides-extras = ["dev", "db", "pdf", "images", "vision"]
+provides-extras = ["dev", "db", "pdf", "images", "vision", "audio"]
 
 [package.metadata.requires-dev]
-dev = [{ name = "strata-python", extras = ["dev", "db", "pdf", "images", "vision"] }]
+dev = [{ name = "strata-python", extras = ["dev", "db", "pdf", "images", "vision", "audio"] }]
 
 [[package]]
 name = "ty"

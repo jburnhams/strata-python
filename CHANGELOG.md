@@ -4,6 +4,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `audio_align` (the `[audio]` extra: `numpy`, plus `ffmpeg` via `media.tool`): app-independent multi-signal audio alignment (`align_pair` cascading bandpassed GCC-PHAT, 12-bin Chroma CENS via `chroma_cens`, and word-bigram transcript matching), multi-point clock-drift and piecewise sync-curve measurement (`measure_sync_curve`), and bounded mono PCM decoding (`decode_mono`).
+- `audio_split` (the `[audio]` extra: `numpy`, plus `ffmpeg` via `media.tool`): reference-guided backing-track suppression (`subtract_reference`) and exact additive clean/bleed splitting (`split_reference`, where `clean + bleed == mic`) with optional `sync_points` piecewise frame alignment, plus stereo PCM decoding with optional `atempo` (`decode_stereo`) and atomic stereo FLAC encoding (`encode_flac`).
+
 ## 0.7.9 (2026-12-11)
 
 ## 0.7.8 (2026-12-11)
