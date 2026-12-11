@@ -23,7 +23,7 @@ import cv2
 import numpy as np
 from numpy.typing import NDArray
 
-from strata_python import film_looks
+from strata_python import film_looks, scan
 
 Image = NDArray[np.uint8]
 FloatPlane = NDArray[np.float32]
@@ -113,8 +113,8 @@ def curve_knots(
             dx = xs[i + 1] - xs[i]
             dy = max(slope[0] * dx, min(slope[1] * dx, ys[i + 1] - ys[i]))
             out_y.append(out_y[-1] + dy)
-        if out_y[-1] > 100.0:
-            scale = 100.0 / max(out_y[-1], 1e-6)
+        if out_y[-1] > 1e-6 and abs(out_y[-1] - 100.0) > 1e-6:
+            scale = 100.0 / out_y[-1]
             out_y = [v * scale for v in out_y]
         ys = out_y
     return np.asarray(xs, dtype=np.float64), np.asarray(ys, dtype=np.float64)
@@ -144,7 +144,9 @@ def local_tone(
         h_bell = (t**2.0) * ((1.0 - t) ** 0.3)
         h_max = float(np.max(h_bell))
         h_w = h_bell / h_max if h_max > 1e-6 else h_bell
-        lift = 22.0 * (shadows / 100.0) * s_w + 22.0 * (highlights / 100.0) * h_w
+        s_amp = 22.0 * (shadow_gain / SHADOW_GAIN)
+        h_amp = 22.0 * (highlight_gain / HIGHLIGHT_GAIN)
+        lift = s_amp * (shadows / 100.0) * s_w + h_amp * (highlights / 100.0) * h_w
     else:
         lift = shadow_gain * (shadows / 100.0) * ((1.0 - t) ** 2) + highlight_gain * (highlights / 100.0) * (t**2)
     return _f32(np.minimum(np.maximum(L + lift, 0.0), 100.0))
@@ -379,23 +381,12 @@ def frequency_blend_detail(
     h, w = int(base_bgr.shape[0]), int(base_bgr.shape[1])
     ai_rs = _u8(cv2.resize(detail_bgr, (w, h), interpolation=cv2.INTER_LANCZOS4))
     if align_flow and min(h, w) >= 64:
-        s = min(0.5, 1200.0 / max(h, w))
-        fa = _u8(
-            cv2.cvtColor(_u8(cv2.resize(base_bgr, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)), cv2.COLOR_BGR2GRAY)
-        )
-        fb = _u8(
-            cv2.cvtColor(_u8(cv2.resize(ai_rs, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)), cv2.COLOR_BGR2GRAY)
-        )
-        dis = cv2.DISOpticalFlow.create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
-        flow_buf = np.zeros((fa.shape[0], fa.shape[1], 2), dtype=np.float32)
-        flow_s = _f32(cv2.GaussianBlur(_f32(dis.calc(fa, fb, flow_buf)), (15, 15), 0))
-        flow = _f32(cv2.resize(flow_s, (w, h), interpolation=cv2.INTER_LINEAR)) / s
-        yy, xx = np.mgrid[0:h, 0:w]
+        map_x, map_y = scan.compute_dis_flow_maps(base_bgr, ai_rs, max_dim=1200.0, max_mag=25.0)
         ai_rs = _u8(
             cv2.remap(
                 ai_rs,
-                xx.astype(np.float32) + flow[..., 0],
-                yy.astype(np.float32) + flow[..., 1],
+                map_x,
+                map_y,
                 interpolation=cv2.INTER_LANCZOS4,
                 borderMode=cv2.BORDER_REPLICATE,
             )

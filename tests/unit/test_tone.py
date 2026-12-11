@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import cv2
 import numpy as np
+import pytest
 
 from strata_python import tone
 
@@ -121,12 +122,37 @@ def test_plan_photo_enhance_policies() -> None:
 
 def test_frequency_blend_detail_preserves_colour_and_grain() -> None:
     base = _sample_bgr(128, 160)
-    # Create a sharper, slightly colour-shifted AI stand-in
-    ai = cv2.detailEnhance(base, sigma_s=10, sigma_r=0.15)
+    # Create a heavily smoothed + colour-shifted AI stand-in (strips high-frequency grain)
+    ai = cv2.GaussianBlur(base, (9, 9), 2.5)
     ai = np.clip(ai.astype(np.int16) + np.array([15, -10, 12], dtype=np.int16), 0, 255).astype(np.uint8)
 
     assert tone.frequency_blend_detail(base, ai, mid_alpha=0.0) is base
     blended = tone.frequency_blend_detail(base, ai, mid_alpha=0.35, grain_keep=0.90, align_flow=True)
+    no_grain = tone.frequency_blend_detail(base, ai, mid_alpha=0.35, grain_keep=0.0, align_flow=False)
     assert blended.shape == base.shape
     # Low-frequency colour must stay locked to `base` (mean BGR within ~2 levels despite AI colour shift)
     assert float(np.abs(blended.mean(axis=(0, 1)) - base.mean(axis=(0, 1))).max()) < 3.0
+
+    # High-pass grain energy with grain_keep=0.90 must stay close to base and far above grain_keep=0.0
+    def grain_std(img: np.ndarray) -> float:
+        g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32)
+        return float(np.std(g - cv2.GaussianBlur(g, (0, 0), 1.5)))
+
+    base_g = grain_std(base)
+    assert grain_std(blended) > 0.75 * base_g
+    assert grain_std(blended) > 1.8 * grain_std(no_grain)
+
+
+def test_curve_knots_keeps_white_anchor_and_pinned_local_tone_uses_gains() -> None:
+    # Compressive curve must still map 100 -> 100 (white anchor preserved)
+    xs, ys = tone.curve_knots([5.0, 50.0, 95.0], [2.0, 30.0, 70.0])
+    assert xs[0] == 0.0
+    assert xs[-1] == 100.0
+    assert ys[0] == 0.0
+    assert ys[-1] == pytest.approx(100.0, abs=1e-4)
+
+    # Pinned local_tone scales with shadow_gain
+    plane = np.full((64, 64), 22.0, dtype=np.float32)
+    low_gain = tone.local_tone(plane, 50.0, 0.0, pin_blacks=True, shadow_gain=10.0)
+    high_gain = tone.local_tone(plane, 50.0, 0.0, pin_blacks=True, shadow_gain=40.0)
+    assert float(high_gain.mean()) > float(low_gain.mean()) + 2.0

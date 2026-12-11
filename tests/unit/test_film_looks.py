@@ -36,3 +36,37 @@ def test_every_look_keeps_neutrals_neutral_and_stays_in_gamut(name: str) -> None
     for sample in [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (0.9, 0.7, 0.55)]:
         out = fn(sample)
         assert all(0.0 <= c <= 1.0 for c in out)
+
+
+def test_looks_match_documented_tone_curves_and_hue_shifts() -> None:
+    import math
+
+    # family_film_print lifts black to ~0.03 while reversal stays near 0.005
+    assert film_looks.family_film_print((0.0, 0.0, 0.0))[0] == pytest.approx(0.03, abs=0.005)
+    assert film_looks.family_film_reversal((0.0, 0.0, 0.0))[0] == pytest.approx(0.005, abs=0.005)
+
+    # 40 -> 60 IRE midtone slopes distinguish the looks from identity
+    for fn, expected_slope in (
+        (film_looks.family_film_cinema, 1.25),
+        (film_looks.family_film_reversal, 1.325),
+        (film_looks.family_film_print, 1.05),
+        (film_looks.modern_documentary, 1.10),
+    ):
+        y40 = fn((0.40, 0.40, 0.40))[0]
+        y60 = fn((0.60, 0.60, 0.60))[0]
+        assert (y60 - y40) / 0.20 == pytest.approx(expected_slope, abs=0.06)
+
+    # Reversal rotates foliage negative (toward yellow-green) and cyan-blue positive; documentary leaves both alone
+    def hue(rgb: film_looks.RGB) -> float:
+        _, a, b = film_looks.srgb_to_oklab(rgb)
+        return math.degrees(math.atan2(b, a)) % 360.0
+
+    foliage = (0.25, 0.55, 0.25)
+    cyan_blue = (0.15, 0.45, 0.75)
+    h_f0, h_b0 = hue(foliage), hue(cyan_blue)
+    df_rev = (hue(film_looks.family_film_reversal(foliage)) - h_f0 + 180.0) % 360.0 - 180.0
+    db_rev = (hue(film_looks.family_film_reversal(cyan_blue)) - h_b0 + 180.0) % 360.0 - 180.0
+    assert -12.0 <= df_rev < -1.0
+    assert 1.0 < db_rev <= 8.0
+    df_doc = (hue(film_looks.modern_documentary(foliage)) - h_f0 + 180.0) % 360.0 - 180.0
+    assert abs(df_doc) < 0.5

@@ -457,6 +457,32 @@ def pair_rotated_scans(
     return pairs
 
 
+def compute_dis_flow_maps(
+    ref: Image,
+    mov: Image,
+    *,
+    max_dim: float = 1800.0,
+    max_mag: float = 25.0,
+) -> tuple[NDArray[np.float32], NDArray[np.float32]]:
+    """Compute smoothed DIS optical-flow remap grids `(map_x, map_y)` warping `mov` onto `ref`, clamping outlier vectors."""
+    h, w = int(ref.shape[0]), int(ref.shape[1])
+    flow_scale = min(0.5, max_dim / max(h, w))
+    fa = _gray(_u8(cv2.resize(ref, None, fx=flow_scale, fy=flow_scale, interpolation=cv2.INTER_AREA)))
+    fb = _gray(_u8(cv2.resize(mov, None, fx=flow_scale, fy=flow_scale, interpolation=cv2.INTER_AREA)))
+    dis = cv2.DISOpticalFlow.create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
+    flow_buf = np.zeros((fa.shape[0], fa.shape[1], 2), dtype=np.float32)
+    flow_s = _f32(dis.calc(fa, fb, flow_buf))
+    flow_s = _f32(cv2.GaussianBlur(flow_s, (15, 15), 0))
+    flow = _f32(cv2.resize(flow_s, (w, h), interpolation=cv2.INTER_LINEAR)) / flow_scale
+    if max_mag > 0.0:
+        mag = np.hypot(flow[..., 0], flow[..., 1])
+        over = mag > max_mag
+        if bool(over.any()):
+            flow[over] = 0.0
+    yy, xx = np.mgrid[0:h, 0:w]
+    return xx.astype(np.float32) + flow[..., 0], yy.astype(np.float32) + flow[..., 1]
+
+
 def align_and_merge_scans(
     base: Image,
     base_mask: Image,
@@ -534,21 +560,7 @@ def align_and_merge_scans(
     # Sheet-fed ADF scanners introduce 3-10 px of non-rigid elastic feed jitter that a global affine cannot remove;
     # smoothed DIS optical flow snaps fine textures (e.g. fabric pinstripes) back into sub-pixel phase in ~0.2 s.
     if refine_flow and min(ha, wa) >= 64:
-        flow_scale = min(0.5, 1800.0 / max(ha, wa))
-        fa = _gray(_u8(cv2.resize(base, None, fx=flow_scale, fy=flow_scale, interpolation=cv2.INTER_AREA)))
-        fb = _gray(_u8(cv2.resize(b_al, None, fx=flow_scale, fy=flow_scale, interpolation=cv2.INTER_AREA)))
-        dis = cv2.DISOpticalFlow.create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
-        flow_buf = np.zeros((fa.shape[0], fa.shape[1], 2), dtype=np.float32)
-        flow_s = _f32(dis.calc(fa, fb, flow_buf))
-        flow_s = _f32(cv2.GaussianBlur(flow_s, (15, 15), 0))
-        flow = _f32(cv2.resize(flow_s, (wa, ha), interpolation=cv2.INTER_LINEAR)) / flow_scale
-        mag = np.hypot(flow[..., 0], flow[..., 1])
-        over = mag > 25.0
-        if bool(over.any()):
-            flow[over] = 0.0
-        yy, xx = np.mgrid[0:ha, 0:wa]
-        map_x = xx.astype(np.float32) + flow[..., 0]
-        map_y = yy.astype(np.float32) + flow[..., 1]
+        map_x, map_y = compute_dis_flow_maps(base, b_al, max_dim=1800.0, max_mag=25.0)
         b_al = _u8(cv2.remap(b_al, map_x, map_y, interpolation=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REPLICATE))
         mb_al = _u8(
             cv2.remap(

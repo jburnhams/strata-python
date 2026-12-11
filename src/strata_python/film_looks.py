@@ -23,6 +23,8 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from strata_python._pchip import pchip
+
 RGB = tuple[float, float, float]
 OKLab = tuple[float, float, float]
 LookFn = Callable[[RGB], RGB]
@@ -91,54 +93,6 @@ def oklab_to_srgb(lightness: float, a: float, b: float) -> RGB:
     return (_lin_to_srgb(lin[0]), _lin_to_srgb(lin[1]), _lin_to_srgb(lin[2]))
 
 
-class _PchipCurve:
-    """Monotonic cubic (Fritsch-Carlson PCHIP) tone curve on normalized [0, 1] IRE knots."""
-
-    def __init__(self, xs: tuple[float, ...], ys: tuple[float, ...]) -> None:
-        n = len(xs)
-        h = [xs[i + 1] - xs[i] for i in range(n - 1)]
-        d = [(ys[i + 1] - ys[i]) / h[i] for i in range(n - 1)]
-        m = [0.0] * n
-
-        def end_slope(h0: float, h1: float, d0: float, d1: float) -> float:
-            s = ((2.0 * h0 + h1) * d0 - h0 * d1) / (h0 + h1)
-            if (s > 0) != (d0 > 0) and d0 != 0.0:
-                return 0.0
-            if (d0 > 0) != (d1 > 0) and abs(s) > abs(3.0 * d0):
-                return 3.0 * d0
-            return s
-
-        m[0] = end_slope(h[0], h[1], d[0], d[1])
-        m[-1] = end_slope(h[-1], h[-2], d[-1], d[-2])
-        for i in range(1, n - 1):
-            if d[i - 1] * d[i] > 0.0:
-                w1 = 2.0 * h[i] + h[i - 1]
-                w2 = h[i] + 2.0 * h[i - 1]
-                m[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i])
-        self._xs, self._ys, self._h, self._m = xs, ys, h, m
-
-    def __call__(self, x: float) -> float:
-        x = _clamp(x)
-        xs = self._xs
-        if x <= xs[0]:
-            return self._ys[0]
-        if x >= xs[-1]:
-            return self._ys[-1]
-        i = 0
-        while i < len(xs) - 2 and xs[i + 1] < x:
-            i += 1
-        hi = self._h[i]
-        u = (x - xs[i]) / hi
-        u2 = u * u
-        u3 = u2 * u
-        return _clamp(
-            (2.0 * u3 - 3.0 * u2 + 1.0) * self._ys[i]
-            + (u3 - 2.0 * u2 + u) * hi * self._m[i]
-            + (-2.0 * u3 + 3.0 * u2) * self._ys[i + 1]
-            + (u3 - u2) * hi * self._m[i + 1]
-        )
-
-
 def _hue_weight(hue_deg: float, center_deg: float, sigma_deg: float) -> float:
     diff = (hue_deg - center_deg + 180.0) % 360.0 - 180.0
     return math.exp(-0.5 * (diff / sigma_deg) ** 2)
@@ -163,7 +117,7 @@ class LookSpec:
 
 def make_look(spec: LookSpec) -> LookFn:
     """Build a per-pixel sRGB look transform from a :class:`LookSpec`."""
-    curve = _PchipCurve(_KNOT_X, spec.ys)
+    curve = pchip(_KNOT_X, spec.ys)
 
     def fn(rgb: RGB) -> RGB:
         L, a, b = srgb_to_oklab(rgb)
