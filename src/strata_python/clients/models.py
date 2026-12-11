@@ -17,6 +17,7 @@ One shortcut per role the service runs (`ROLES`), each with its result shape:
     face_tracks      FaceTracks       diarize          Diarization      music_analysis   MusicAnalysis
     ask (vision-language, text, write, judge-text, judge-vision, judge-audio)  Answer
     embed_text (text-embed)  TextEmbeddings
+    write_story / judge_story / edit_story (the story presets on `write` and `judge-text`), run_story (the best-of-N loop over them)
     chat / chat_submit (chat, /v1/chat/completions)  ChatAnswer
 
 The service URL is STRATA_MODELS_URL (default http://127.0.0.1:8366). Inputs are file paths: the service runs on the
@@ -33,6 +34,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import json
+import logging
 import os
 import threading
 import time
@@ -40,13 +42,17 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import warnings
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import Generator, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from strata_python import client
 from strata_python.mix import Analysis
 
+if TYPE_CHECKING:
+    from strata_python.stories import BestOfN
+
+_log = logging.getLogger(__name__)
 Json = dict[str, Any]
 Priority = Literal["high", "normal", "low"]
 POLL_S = 30  # one long-poll request waits this long at most
@@ -565,6 +571,120 @@ def ask(
         params["prompt"] = prompt
     _abs(params, "image", "images", "audio", "audios")
     return run(role, params, app, priority=priority, model=model)
+
+
+# The story roles: which role runs each preset. The presets are kept in strata-models (jburnhams/strata-models#310);
+# `write` and `edit` generate (role `write`), `judge` reads a story as a reader would (role `judge-text`).
+STORY_ROLES: dict[str, tuple[str, str]] = {
+    "write": ("write", "write-story"),
+    "judge": ("judge-text", "judge-story"),
+    "edit": ("write", "edit-story"),
+}
+
+
+def _story_answer(
+    kind: str, context: Json, app: str, priority: Priority, model: str | None, timeout: float | None
+) -> Json | None:
+    """One story-role call: the answer's parsed JSON object, or None when the call failed or the model's reply was
+    not a JSON object (so a loop treats it as a failed call, never a pass). A failure is logged, not hidden."""
+    role, preset = STORY_ROLES[kind]
+    try:
+        answer = Answer.from_json(
+            run(role, {"preset": preset, "context": context}, app, priority=priority, model=model, timeout=timeout)
+        )
+    except (JobFailed, Unavailable, TimeoutError) as e:
+        _log.warning("%s call failed: %s", preset, e)
+        return None
+    parsed = answer.json
+    if parsed is None:
+        with contextlib.suppress(ValueError):
+            parsed = json.loads(answer.text)
+    if not isinstance(parsed, dict):
+        _log.warning("%s answered something that is not a JSON object", preset)
+        return None
+    return cast(Json, parsed)
+
+
+def write_story(
+    spec: Mapping[str, Any],
+    app: str,
+    *,
+    priority: Priority = "normal",
+    model: str | None = None,
+    timeout: float | None = None,
+) -> Json | None:
+    """A first draft from the spec (preset `write-story`): the story as `{title, paragraphs, questions}`, or None
+    when the call failed. Hidden spec fields (names starting with `_`) are not sent. A Claude model at `low` priority
+    runs on the batch queue, which takes minutes."""
+    from strata_python.stories import public_spec
+
+    return _story_answer("write", {"spec": public_spec(spec)}, app, priority, model, timeout)
+
+
+def judge_story(
+    spec: Mapping[str, Any],
+    story: Mapping[str, Any],
+    app: str,
+    *,
+    priority: Priority = "normal",
+    model: str | None = None,
+    timeout: float | None = None,
+) -> Json | None:
+    """A judge's reading of the story (preset `judge-story`), blind: it gets the numbered story and the questions
+    without their keys or evidence. None when the call failed."""
+    from strata_python.stories import blind_context
+
+    return _story_answer("judge", blind_context(spec, story), app, priority, model, timeout)
+
+
+def edit_story(
+    spec: Mapping[str, Any],
+    story: Mapping[str, Any],
+    issues: Sequence[Mapping[str, Any]],
+    weakest: Sequence[str],
+    app: str,
+    *,
+    priority: Priority = "normal",
+    model: str | None = None,
+    timeout: float | None = None,
+) -> Json | None:
+    """An edit (preset `edit-story`): exact replacements that cure `issues` and lift the `weakest` score
+    categories, for `stories.apply_patch`. None when the call failed."""
+    from strata_python.stories import edit_context
+
+    return _story_answer("edit", edit_context(spec, story, issues, weakest), app, priority, model, timeout)
+
+
+def run_story(
+    spec: Mapping[str, Any],
+    app: str,
+    *,
+    n: int = 3,
+    known: Iterable[str] | None = None,
+    cfg: Mapping[str, Any] | None = None,
+    priority: Priority = "normal",
+    model: str | None = None,
+    timeout: float | None = None,
+) -> BestOfN | None:
+    """Write a story and improve it with up to `n` judged edit rounds (`stories.best_of_n` over the three calls
+    above, every candidate kept); a `stories.BestOfN`, or None when there was no draft. A failed judge call leaves
+    that candidate unjudged and a failed edit call ends the loop's progress, as `best_of_n` does for None."""
+    from strata_python.stories import best_of_n
+
+    draft = write_story(spec, app, priority=priority, model=model, timeout=timeout)
+    if draft is None:
+        return None
+    return best_of_n(
+        spec,
+        draft,
+        lambda story: judge_story(spec, story, app, priority=priority, model=model, timeout=timeout),
+        lambda story, issues, weakest: edit_story(
+            spec, story, issues, weakest, app, priority=priority, model=model, timeout=timeout
+        ),
+        n=n,
+        known=known,
+        cfg=cfg,
+    )
 
 
 def generate_image(

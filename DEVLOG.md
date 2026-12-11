@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-11 (story client helpers)
+
+**`clients.models`: typed helpers for the strata-models story presets (#198).** Asked for with the stories series: the loop takes callables, so the shortcuts that build the contexts, call the role and parse the answer belong beside the other role shortcuts.
+- `src/strata_python/clients/models.py`: `STORY_ROLES`, `write_story`, `judge_story`, `edit_story`, `run_story`; they call `run` with `{"preset", "context"}` as `ask(None, ..., preset=, context=)` does, take the parsed `json` (or the text when it parses as an object), and return None on `JobFailed`, `Unavailable`, a timeout or a non-object, with a log line.
+- `tests/unit/test_clients_models_stories.py` **new**: against the `fake_models` stand-in over real HTTP: each call's role, preset, app, priority and context, failure cases, and `run_story` improving a weak draft through the real `best_of_n`.
+- Assumption to confirm: which role each preset runs on (`write` for write-story and edit-story, `judge-text` for judge-story) is read from the roles list and the `ask` docs, not from strata-models' presets, which are not reachable from here; `STORY_ROLES` is the one place to change it.
+
 ## 2026-12-11 (stories model, joined to the checks)
 
 **`stories`: the story model and pack file (#186, first of the stories series in #193).** Asked for: one typed model of a story and everything a round needs from it, shared because stories may serve other apps; the checks, loop, store, build, web routes and rounds (#187 to #192) build on it.
