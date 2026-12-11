@@ -521,28 +521,44 @@ def supports(story: Story, round_kind: str) -> Support:
     event_ids = {e.id for e in story.events}
     entity_ids = {e.id for e in story.entities}
 
+    def keyed(q: Question, minimum: int) -> bool:
+        """Enough choices, and a key that names choices of the question (one for a detail or gap)."""
+        ids = {c.id for c in q.choices}
+        one = q.kind in ("detail", "gap")
+        return len(q.choices) >= minimum and bool(q.key) and (len(q.key) == 1 or not one) and set(q.key) <= ids
+
     def lacks(missing: str) -> Support:
         return Support(False, missing)
 
     match round_kind:
         case "detail":
-            if not any(q.kind == "detail" and len(q.choices) >= 2 for q in qs):
-                return lacks("needs a detail question with two or more choices")
+            if not any(q.kind == "detail" and keyed(q, 2) for q in qs):
+                return lacks("needs a detail question with two or more choices and a key that is one of them")
         case "gap":
-            if not any(q.kind == "gap" and len(q.choices) >= 3 for q in qs):
-                return lacks("needs a gap question with the right word and two wrong ones")
+            if not any(q.kind == "gap" and keyed(q, 3) for q in qs):
+                return lacks("needs a gap question with the right word, marked as the key, and two wrong ones")
         case "order":
             moments = len({e.sentence for e in story.events})
-            if not (moments >= 3 or any(q.kind in ("order", "sequence") and len(q.choices) >= 3 for q in qs)):
+            if not (moments >= 3 or any(q.kind in ("order", "sequence") and keyed(q, 3) for q in qs)):
                 return lacks(
                     "needs three or more events in different sentences, or an order question with three choices"
                 )
         case "scene":
-            if not any(r.kind in ("position", "contains") for r in story.relations):
-                return lacks("needs a position or contains relation")
+            if not any(
+                r.kind in ("position", "contains")
+                and r.a in entity_ids
+                and r.b in entity_ids
+                and (r.kind == "contains" or r.detail)
+                for r in story.relations
+            ):
+                return lacks("needs a position (with its preposition) or contains relation between two of its entities")
         case "feelings":
-            if not any(r.kind == "feeling" for r in story.relations):
-                return lacks("needs a feeling relation")
+            if not any(
+                r.kind == "feeling" and r.a in entity_ids and r.b in event_ids and r.detail for r in story.relations
+            ):
+                return lacks(
+                    "needs a feeling relation (with its feeling word) from one of its entities at one of its events"
+                )
         case "cause":
             if not any(r.kind == "cause" and r.a in event_ids and r.b in event_ids for r in story.relations):
                 return lacks("needs a cause relation between two of its events")

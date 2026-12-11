@@ -11,7 +11,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Changed
 
-- `stories.support(story)` is now `supports` over every kind, so it is stricter than 0.7.5: a gap or detail question with too few choices, a cause relation that names no event of the story, and a quantity about no entity of the story no longer count. Check a story with `supports` to see why a kind is off.
+- `stories.support(story)` is now `supports` over every kind, so it is stricter than 0.7.5: a gap or detail question with too few choices or no key among them, a relation whose ends are not in the story (or a position or feeling without its word), and a quantity about no entity of the story no longer count. Check a story with `supports` to see why a kind is off.
 
 ## 0.7.5 (2026-12-11)
 
