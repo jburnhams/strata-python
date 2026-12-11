@@ -9,7 +9,7 @@ import urllib.request
 
 import pytest
 
-from strata_python import testing
+from strata_python import http, testing
 from strata_python.testing import FakeResponse, http_error, run_cli, run_module
 
 
@@ -275,3 +275,11 @@ def test_fake_face_store_names_people_through_the_real_client(fake_models):
     # set_face_ages on FakeFaceStore
     assert fs.set_face_ages([{"face_id": img.faces[0].id, "age_years": 8.0, "source": "human"}], app="reels") == 1
     assert fake_models.faces.ages[img.faces[0].id][0]["age_years"] == 8.0
+
+
+def test_fake_urlopen_also_stands_in_for_the_http_client(fake_urlopen):
+    """`http.Http` opens through its own redirect-safe opener; the fixture must reach it, or an app's tests hit the network."""
+    fake_urlopen.reply({"ok": 1})
+    reply = http.Http("tests (fake urlopen)", min_interval=0).get("https://example.test/a")
+    assert reply.status == 200
+    assert [c.url for c in fake_urlopen.calls] == ["https://example.test/a"]
