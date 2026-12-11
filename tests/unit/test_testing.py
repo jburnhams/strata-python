@@ -282,4 +282,6 @@ def test_fake_urlopen_also_stands_in_for_the_http_client(fake_urlopen):
     fake_urlopen.reply({"ok": 1})
     reply = http.Http("tests (fake urlopen)", min_interval=0).get("https://example.test/a")
     assert reply.status == 200
-    assert [c.url for c in fake_urlopen.calls] == ["https://example.test/a"]
+    [call] = fake_urlopen.calls
+    assert (call.url, call.method, call.timeout) == ("https://example.test/a", "GET", 30.0)
+    assert call.headers["user-agent"] == "tests (fake urlopen)"
