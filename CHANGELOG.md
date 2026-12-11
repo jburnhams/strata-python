@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 0.7.6 (2026-12-11)
+
 ### Added
 
 - `stories.supports(story, round_kind)` returns a `Support(ok, reason)`: can this story feed that round, decided from structure, with the first missing piece as the reason (`ROUND_KINDS` lists the kinds). A gap round needs a gap question with the right word and two wrong ones, an order round three or more events in different sentences (or an order question with three choices), a cause round a cause relation between two of the story's events, a maths round a quantity about one of its entities.
