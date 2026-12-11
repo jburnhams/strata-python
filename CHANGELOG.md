@@ -6,7 +6,17 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
-- `strata_python.stories` (stdlib only): the story model for reading and listening rounds. A `Story` is sentences with ids (and optional word timings) plus the facts, entities, events, quantities, relations, hooks, wrong-answer seeds and questions that point back at them; `load_pack` reads a `.json` or `.toml` pack and refuses one with any problem (`StoryError` names the place), `problems(story)` lists every problem of a story a loop is still editing, `support(story)` gives which round types it can feed, `dump_pack` writes a pack as JSON and `json_schema()` returns the pack file's JSON Schema. Checks, loop, store and rounds follow in later releases (#193).
+- `strata_python.stories.model` (stdlib only): the story model for reading and listening rounds. A `Story` is sentences with ids (and optional word timings) plus the facts, entities, events, quantities, relations, hooks, wrong-answer seeds and questions that point back at them; `load_pack` reads a `.json` or `.toml` pack and refuses one with any problem (`StoryError` names the place), `problems(story)` lists the problems of a story a loop is still editing, `support(story)` gives which round types it can feed, `dump_pack` writes a pack as JSON and `json_schema()` returns the pack file's JSON Schema. Its names are also importable from `strata_python.stories`.
+
+### Changed
+
+- `strata_python.stories` is now a package: the 0.7.4 module became `strata_python.stories.checks`, and every public name it had is still importable from `strata_python.stories`, so no import changes. Only `strata_python.stories._has`-style private names moved (use `stories.checks`).
+
+## 0.7.4 (2026-12-11)
+
+### Added
+
+- `stories`: what an app needs around the strata-models roles `write-story`, `judge-story` and `edit-story` for short read-aloud stories with listening questions, with no model call in it: `code_checks` and `computed_scores` (key-fact wording, limits, word list as a score only, required skills, choice form and sound-alikes, British English), `judged_scores` and `composite` (half computed, half the judge's reading; `DEFAULT_SCORING` holds the weights; a story missing a key fact takes a penalty), `apply_patch` (validates an edit's exact replacements and remaps evidence), `blind_context` and `edit_context` (what the models are shown), and `best_of_n(spec, draft, judge, edit)`, which edits up to N times from the best candidate so far, tells the editor its weakest categories, and keeps every candidate with its scores, parent and patch (`Candidate.source` says draft, edit, manual or rejected; `score_candidate` scores a person's own change the same way).
 
 ## 0.7.3 (2026-12-11)
 
