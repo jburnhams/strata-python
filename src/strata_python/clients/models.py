@@ -608,8 +608,8 @@ def _story_answer(
     if parsed is None:
         with contextlib.suppress(ValueError):
             parsed = json.loads(answer.text)
-    if not isinstance(parsed, dict):
-        _log.warning("%s answered something that is not a JSON object", preset)
+    if not isinstance(parsed, dict) or not parsed:  # an empty object would read as a judged pass, so it is no answer
+        _log.warning("%s answered something that is not a non-empty JSON object", preset)
         return None
     return cast(Json, parsed)
 
@@ -623,8 +623,7 @@ def write_story(
     timeout: float | None = None,
 ) -> Json | None:
     """A first draft from the spec (preset `write-story`): the story as `{title, paragraphs, questions}`, or None
-    when the call failed. The spec itself is the context (hidden fields, names starting with `_`, are not sent). A Claude model at `low` priority
-    runs on the batch queue, which takes minutes."""
+    when the call failed. The spec itself is the context (hidden fields, names starting with `_`, are not sent)."""
     from strata_python.stories import public_spec
 
     return _story_answer("write", public_spec(spec), app, priority, model, timeout)
@@ -677,7 +676,7 @@ def run_story(
 ) -> BestOfN | None:
     """Write a story and improve it with up to `n` judged edit rounds (`stories.best_of_n` over the three calls
     above, every candidate kept); a `stories.BestOfN`, or None when there was no draft. A failed judge call leaves
-    that candidate unjudged and a failed edit call ends the loop's progress, as `best_of_n` does for None."""
+    that candidate unjudged and a failed edit call costs its round (no candidate), as `best_of_n` does for None."""
     from strata_python.stories import best_of_n
 
     draft = write_story(spec, app, priority=priority, model=model, timeout=timeout)

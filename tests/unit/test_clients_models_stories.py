@@ -62,6 +62,8 @@ def test_a_failed_or_unusable_call_is_none_and_logged(service: FakeModels, caplo
     assert sm.write_story(SPEC, "x") is None
     service.results["write-story"] = {"text": '{"title": "From text"}'}  # no schema, so only the text came back
     assert sm.write_story(SPEC, "x") == {"title": "From text"}
+    service.results["write-story"] = {"text": "{}", "json": {}}
+    assert sm.write_story(SPEC, "x") is None  # an empty object is no draft and no judge reading
     service.results["write-story"] = {"text": "[1, 2]", "json": [1, 2]}
     assert sm.write_story(SPEC, "x") is None  # a list is not a story
     service.down = True
@@ -87,3 +89,17 @@ def test_the_timeout_is_passed_to_the_wait(service: FakeModels, caplog: pytest.L
     with caplog.at_level(logging.WARNING):
         assert sm.write_story(SPEC, "x", timeout=0.2) is None
     assert "story-write-v1 call failed" in caplog.text
+
+
+def test_run_story_with_a_failed_judge_or_edit_and_with_known_words(service: FakeModels) -> None:
+    service.fail("out of memory", role="judge-story")  # the draft's judge call fails: unjudged, never a pass
+    run = sm.run_story(SPEC, "flashtap", n=1, known={"pip", "found", "a", "red", "hat", "the", "jumped", "it", "was"})
+    assert run is not None
+    assert not run.candidates[0].passes
+    assert run.candidates[0].judge is None
+    assert run.candidates[0].computed["word_list"] is not None  # `known` reached the scoring
+    service.fail("no edit", role="edit-story")
+    run = sm.run_story(SPEC, "flashtap", n=2)
+    assert run is not None
+    assert [c.source for c in run.candidates] == ["draft", "edit"]
+    assert run.candidates[1].round == 2  # the failed edit call cost round 1 and made no candidate
