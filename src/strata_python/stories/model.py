@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import math
 import re
 import tomllib
 import types
@@ -38,6 +39,7 @@ from pathlib import Path
 from typing import Any, Literal, TypeVar, cast, get_args, get_origin, get_type_hints
 
 __all__ = [
+    "PACK_VERSION",
     "Choice",
     "Entity",
     "Event",
@@ -228,6 +230,9 @@ class Pack:
     version: int = 1
 
 
+PACK_VERSION = 1  # the only file format so far; a newer pack is refused rather than half read
+
+
 # --- the codec: one walk over the type hints serves load, dump and schema --------------------------------------------
 
 _T = TypeVar("_T")
@@ -269,6 +274,8 @@ def _decode(tp: Any, value: Any, path: str) -> Any:
     if tp is float:
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise _fail(path, "expected a number")
+        if not math.isfinite(value):
+            raise _fail(path, "expected a finite number")  # NaN would also make a JSON file other tools refuse
         return float(value)
     if tp is str:
         if not isinstance(value, str):
@@ -394,6 +401,8 @@ def problems(story: Story) -> list[str]:
     for q in story.quantities:
         entity(f"quantity {q.id!r}", q.entity)
         entity(f"quantity {q.id!r} of", q.of)
+        if q.kind != "count" and q.of is None:
+            out.append(f"quantity {q.id!r}: a {q.kind} needs `of`, the thing it is set against")
         sentence(f"quantity {q.id!r}", q.sentence)
     for r in story.relations:
         if r.kind == "cause":
@@ -409,6 +418,8 @@ def problems(story: Story) -> list[str]:
         else:
             entity(f"relation {r.id!r} a", r.a)
             entity(f"relation {r.id!r} b", r.b)
+            if r.kind == "position" and not r.detail:
+                out.append(f"relation {r.id!r}: a position needs its preposition in detail")
     fact_ids = {f.id for f in story.facts}
     for sd in story.seeds:
         if sd.fact not in fact_ids:
@@ -418,6 +429,7 @@ def problems(story: Story) -> list[str]:
 
     texts = [s.text for s in story.sentences] + [f.text for f in story.facts]
     texts += [e.caption for e in story.events if e.caption]
+    texts += [q.prompt for q in story.questions] + [c.text for q in story.questions for c in q.choices]
     for text in texts:
         out.extend(
             f"slot {{{n}}} in {text!r} has no entity with that slot" for n in _SLOT.findall(text) if n not in slots
@@ -474,6 +486,8 @@ def support(story: Story) -> dict[str, bool]:
 def pack_from_dict(data: Mapping[str, Any]) -> Pack:
     """Build and check a pack from plain data (what JSON or TOML gave); `StoryError` names the first problem."""
     pack = _decode(Pack, data, "pack")
+    if pack.version != PACK_VERSION:
+        raise StoryError(f"pack.version: {pack.version} is not a version this code reads ({PACK_VERSION})")
     ids = [s.id for s in pack.stories]
     if _dupes(ids):
         raise StoryError(f"pack: story id {_dupes(ids)[0]!r} is used more than once")
@@ -503,6 +517,8 @@ def load_pack(path: str | Path) -> Pack:
 
 
 def dump_pack(pack: Pack, path: str | Path) -> None:
-    """Write the pack as JSON (checked first, so a file on disk always loads)."""
+    """Write the pack as JSON (checked first, so a file on disk always loads); a `.toml` path is refused."""
+    if Path(path).suffix != ".json":
+        raise StoryError(f"{path}: packs are written as .json (TOML can be read, not written)")
     pack_from_dict(pack_to_dict(pack))
     Path(path).write_text(json.dumps(pack_to_dict(pack), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

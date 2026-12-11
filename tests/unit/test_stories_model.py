@@ -83,6 +83,8 @@ def test_bad_files(tmp_path: Path) -> None:
         (lambda d: d["stories"][0]["quantities"][0].update(value=True), "expected a number"),
         (lambda d: d.update(version=1.5), "expected a whole number"),
         (lambda d: d.update(version=True), "expected a whole number"),
+        (lambda d: d.update(version=2), "pack.version: 2 is not a version"),
+        (lambda d: d["stories"][0]["quantities"][0].update(value=float("nan")), "expected a finite number"),
         (lambda d: d["stories"][0]["seeds"][0].update(sounds_checked="yes"), "expected true or false"),
         (lambda d: d["stories"].append(d["stories"][0]), "story id 'hat-reception' is used more than once"),
     ],
@@ -209,3 +211,15 @@ def test_null_reads_as_the_missing_optional() -> None:
     data = example()
     data["stories"][0]["theme"] = None
     assert pack_from_dict(data).stories[0].theme is None
+
+
+def test_quantity_position_slot_and_dump_rules(tmp_path: Path) -> None:
+    s = story()
+    share = dataclasses.replace(s.quantities[0], kind="share")
+    assert problems(replaced(quantities=(share,))) == ["quantity 'q1': a share needs `of`, the thing it is set against"]
+    pos = dataclasses.replace(s.relations[0], id="r3", kind="position", a="hat", b="mo")
+    assert problems(replaced(relations=(pos,))) == ["relation 'r3': a position needs its preposition in detail"]
+    q = dataclasses.replace(s.questions[0], prompt="Where is {pet}?")
+    assert any("slot {pet}" in p for p in problems(replaced(questions=(q, s.questions[1]))))
+    with pytest.raises(StoryError, match=r"packs are written as \.json"):
+        dump_pack(load_pack(EXAMPLE), tmp_path / "p.toml")
