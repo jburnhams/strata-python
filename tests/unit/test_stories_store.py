@@ -1,4 +1,4 @@
-"""The story store on real SQLite files: runs kept whole, scores appended, rescored with no model call, the automatic pick."""
+"""The story store on real SQLite files and a real throwaway Postgres: runs kept whole, scores appended, rescored with no model call, the automatic pick."""
 
 from __future__ import annotations
 

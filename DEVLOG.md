@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-11 (round support)
+
+**`stories.supports`: which rounds a story can feed, and why not (#199).** The model, its slots and its `support` row came with #194; what was missing was the per-kind answer with a reason.
+- `src/strata_python/stories/model.py`: `ROUND_KINDS`, `Support`, `supports(story, kind)`; `support(story)` is now defined from it. Structure, not labels: a gap question needs three choices (the word and two wrong ones), order needs three events in different sentences or a three-choice order question, a cause link must join two events the story has, a quantity must be about an entity it has.
+- `tests/unit/test_stories_model.py`: the row agrees with `supports`, each failing case names its reason, an unknown kind raises.
+- `tests/unit/test_stories_store.py`: the module docstring names both backends (a review nit from #205).
+- Not done: level bounds per round kind (the issue asks for them; the source, learning-research's `rounds.json`, is not reachable from here, and inventing numbers would be worse than leaving them out) and the strata-models preset changes (another repo, #202).
+
 ## 2026-12-11 (story candidate store)
 
 **`stories.store`: keep stories, candidates and scores (#200, closes the duplicate #189).** Asked for with the stories series: a `best_of_n` run is lost when it ends, a re-judge costs a model call, and a change of weights should not need one.

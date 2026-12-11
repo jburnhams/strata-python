@@ -6,7 +6,12 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `stories.supports(story, round_kind)` returns a `Support(ok, reason)`: can this story feed that round, decided from structure, with the first missing piece as the reason (`ROUND_KINDS` lists the kinds). A gap round needs a gap question with the right word and two wrong ones, an order round three or more events in different sentences (or an order question with three choices), a cause round a cause relation between two of the story's events, a maths round a quantity about one of its entities.
 - `strata_python.stories.store` (the `[db]` extra): `story_tables(metadata, prefix="story")` declares the tables (stories, candidates, scores, runs) in the app's models so its migrations create them, and `StoryStore(engine, tables)` keeps stories and every candidate: `create`, `save_run` (a `best_of_n` result, rejected edits included, with `auto` re-picked as the eligible best of everything kept, so it is None when nothing is judged), `add_manual` (a person's story scored like any other, then `auto` is re-picked), `rejudge` (a new score from a fresh reading), `rescore` (new weights over the stored readings, no model call), `eligible_best` / `refresh_auto` (judged candidates only, every key fact preferred, ties to the earlier), `choose` (a person's pick, separate from `auto`), `candidates`, `scores`, `runs`, `get`, `find`, `set_status`. Candidates never change and scores are only added.
+
+### Changed
+
+- `stories.support(story)` is now `supports` over every kind, so it is stricter than 0.7.5: a gap or detail question with too few choices, a cause relation that names no event of the story, and a quantity about no entity of the story no longer count. Check a story with `supports` to see why a kind is off.
 
 ## 0.7.5 (2026-12-11)
 

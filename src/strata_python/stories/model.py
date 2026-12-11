@@ -40,6 +40,7 @@ from typing import Any, Literal, TypeVar, cast, get_args, get_origin, get_type_h
 
 __all__ = [
     "PACK_VERSION",
+    "ROUND_KINDS",
     "Choice",
     "Entity",
     "Event",
@@ -53,6 +54,7 @@ __all__ = [
     "Sentence",
     "Story",
     "StoryError",
+    "Support",
     "WordTiming",
     "dump_pack",
     "json_schema",
@@ -61,6 +63,7 @@ __all__ = [
     "pack_to_dict",
     "problems",
     "support",
+    "supports",
     "validate",
 ]
 
@@ -483,21 +486,84 @@ def validate(story: Story) -> Story:
     return story
 
 
+ROUND_KINDS: tuple[str, ...] = (
+    "detail",
+    "gap",
+    "order",
+    "scene",
+    "feelings",
+    "cause",
+    "maths",
+    "retell",
+    "timed",
+    "reskin",
+)
+
+
+@dataclass(frozen=True)
+class Support:
+    """Whether a story can feed a round kind and, when it cannot, the one thing it lacks (a sentence a person can act on)."""
+
+    ok: bool
+    reason: str = ""
+
+
+def supports(story: Story, round_kind: str) -> Support:
+    """Can `story` feed `round_kind`? Decided from structure alone, with the first missing piece as the reason.
+
+    A round is only offered when it can be made well: a gap round needs a gap question with the key and two wrong
+    answers, an order round needs three or more distinct moments to put in sequence (events in different sentences, or
+    an order question with three choices), a cause round needs a cause link between two events of the story, a maths
+    round needs a quantity about an entity the story has."""
+    if round_kind not in ROUND_KINDS:
+        raise ValueError(f"unknown round kind {round_kind!r}; one of {', '.join(ROUND_KINDS)}")
+    qs = story.questions
+    event_ids = {e.id for e in story.events}
+    entity_ids = {e.id for e in story.entities}
+
+    def lacks(missing: str) -> Support:
+        return Support(False, missing)
+
+    match round_kind:
+        case "detail":
+            if not any(q.kind == "detail" and len(q.choices) >= 2 for q in qs):
+                return lacks("needs a detail question with two or more choices")
+        case "gap":
+            if not any(q.kind == "gap" and len(q.choices) >= 3 for q in qs):
+                return lacks("needs a gap question with the right word and two wrong ones")
+        case "order":
+            moments = len({e.sentence for e in story.events})
+            if not (moments >= 3 or any(q.kind in ("order", "sequence") and len(q.choices) >= 3 for q in qs)):
+                return lacks(
+                    "needs three or more events in different sentences, or an order question with three choices"
+                )
+        case "scene":
+            if not any(r.kind in ("position", "contains") for r in story.relations):
+                return lacks("needs a position or contains relation")
+        case "feelings":
+            if not any(r.kind == "feeling" for r in story.relations):
+                return lacks("needs a feeling relation")
+        case "cause":
+            if not any(r.kind == "cause" and r.a in event_ids and r.b in event_ids for r in story.relations):
+                return lacks("needs a cause relation between two of its events")
+        case "maths":
+            if not any(x.entity in entity_ids for x in story.quantities):
+                return lacks("needs a quantity about one of its entities")
+        case "retell":
+            if not any(f.must_say for f in story.facts):
+                return lacks("needs a fact with words a retelling must say")
+        case "timed":
+            if not (story.sentences and all(s.words for s in story.sentences)):
+                return lacks("needs word timings on every sentence")
+        case _:  # reskin
+            if not any(e.slot for e in story.entities):
+                return lacks("needs an entity with a slot to re-skin")
+    return Support(True)
+
+
 def support(story: Story) -> dict[str, bool]:
-    """Which round types the story can feed, computed from what it has (the round-support row)."""
-    kinds = {q.kind for q in story.questions}
-    return {
-        "detail": "detail" in kinds,
-        "gap": "gap" in kinds,
-        "order": "order" in kinds or "sequence" in kinds or len(story.events) >= 3,
-        "scene": any(r.kind in ("position", "contains") for r in story.relations),
-        "feelings": any(r.kind == "feeling" for r in story.relations),
-        "cause": any(r.kind == "cause" for r in story.relations),
-        "maths": bool(story.quantities),
-        "retell": any(f.must_say for f in story.facts),
-        "timed": bool(story.sentences) and all(s.words for s in story.sentences),
-        "reskin": any(e.slot for e in story.entities),
-    }
+    """Which round kinds the story can feed: `supports` for every kind (the round-support row)."""
+    return {k: supports(story, k).ok for k in ROUND_KINDS}
 
 
 # --- pack files -------------------------------------------------------------------------------------------------------
