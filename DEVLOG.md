@@ -2,6 +2,15 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-11 (stories model, joined to the checks)
+
+**`stories`: the story model and pack file (#186, first of the stories series in #193).** Asked for: one typed model of a story and everything a round needs from it, shared because stories may serve other apps; the checks, loop, store, build, web routes and rounds (#187 to #192) build on it.
+- `src/strata_python/stories/__init__.py`, `model.py` **new**: frozen dataclasses (`Story`, `Sentence`, `Entity`, `Fact`, `Event`, `Quantity`, `Relation`, `Hook`, `Seed`, `Question`, `Pack`), one codec over the type hints for load, dump and JSON Schema (unknown keys refused), `problems`/`validate` (ids unique and resolving, keys among choices, sequence keys a permutation, slots with an entity, word times in order), `support` (the round-support row), `load_pack` (.json and .toml) and `dump_pack` (JSON).
+- `tests/unit/test_stories_model.py` **new**, `tests/utils/stories/hat-reception.json` **new**: a worked pack with invented names; every check with a failing story; TOML and JSON round trips.
+- Review fixes (strata-agent on #194): `problems` runs the same codec check `dump_pack` does (so a kind outside its list or a wrong type is a problem), refuses negative word times and a question without choices; a whole number too big for a float is a `StoryError`; the schema pins `version`. Earlier (cubic): `problems` also refuses non-finite quantity values and word times, and `Pack.version` defaults to `PACK_VERSION`; `version` other than 1 is refused; NaN and infinities are refused; a share or comparison needs `of`; a position needs its preposition; slots are checked in question prompts and choices too; `dump_pack` refuses a non-`.json` path instead of writing JSON under a `.toml` name.
+- Merge with main (#195 added `stories.py`, the scoring and best-of-N helpers, at the same time): `stories.py` became `stories/checks.py` (`git mv`, so its history stays) and `stories/__init__.py` re-exports both, so every 0.7.4 import still works; `tests/unit/test_stories.py` imports `checks as stories` for its private `_has`.
+- Not done: the example is written fresh, not migrated from learning-research (not reachable from here), so its ids may differ from `hat-reception.json` there. `AGENTS.md` layout line added.
+
 ## 2026-12-11
 
 **`stories`: the story scoring and best-of-N loop, shared** (asked for: common code in strata-python, used by strata-models and the apps).

@@ -4,6 +4,14 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.stories.model` (stdlib only): the story model for reading and listening rounds. A `Story` is sentences with ids (and optional word timings) plus the facts, entities, events, quantities, relations, hooks, wrong-answer seeds and questions that point back at them; `load_pack` reads a `.json` or `.toml` pack and refuses one with any problem (`StoryError` names the place), `problems(story)` lists the problems of a story a loop is still editing, `support(story)` gives which round types it can feed, `dump_pack` writes a pack as JSON and `json_schema()` returns the pack file's JSON Schema. Its names are also importable from `strata_python.stories`.
+
+### Changed
+
+- `strata_python.stories` is now a package: the 0.7.4 module became `strata_python.stories.checks`, and every public name it had is still importable from `strata_python.stories`, so no import changes. Only `strata_python.stories._has`-style private names moved (use `stories.checks`).
+
 ## 0.7.4 (2026-12-11)
 
 ### Added
