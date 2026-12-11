@@ -17,7 +17,7 @@ One shortcut per role the service runs (`ROLES`), each with its result shape:
     face_tracks      FaceTracks       diarize          Diarization      music_analysis   MusicAnalysis
     ask (vision-language, text, write, judge-text, judge-vision, judge-audio)  Answer
     embed_text (text-embed)  TextEmbeddings
-    write_story / judge_story / edit_story (the story presets on `write` and `judge-text`), run_story (the best-of-N loop over them)
+    write_story / judge_story / edit_story (the roles write-story, judge-story, edit-story), run_story (the best-of-N loop over them)
     chat / chat_submit (chat, /v1/chat/completions)  ChatAnswer
 
 The service URL is STRATA_MODELS_URL (default http://127.0.0.1:8366). Inputs are file paths: the service runs on the
@@ -573,13 +573,15 @@ def ask(
     return run(role, params, app, priority=priority, model=model)
 
 
-# The story roles: which role runs each preset. The presets are kept in strata-models (jburnhams/strata-models#310);
-# `write` and `edit` generate (role `write`), `judge` reads a story as a reader would (role `judge-text`).
+# The story roles and the preset each runs: strata-models has a role per step (`write-story`, `judge-story`,
+# `edit-story`), and a preset names the prompt and the JSON schema of the answer (v1 is the version its evals kept; see
+# its docs/stories.md). The three calls take 3500 tokens, as its evals do.
 STORY_ROLES: dict[str, tuple[str, str]] = {
-    "write": ("write", "write-story"),
-    "judge": ("judge-text", "judge-story"),
-    "edit": ("write", "edit-story"),
+    "write": ("write-story", "story-write-v1"),
+    "judge": ("judge-story", "story-judge-v1"),
+    "edit": ("edit-story", "story-edit-v1"),
 }
+STORY_MAX_TOKENS = 3500
 
 
 def _story_answer(
@@ -590,7 +592,14 @@ def _story_answer(
     role, preset = STORY_ROLES[kind]
     try:
         answer = Answer.from_json(
-            run(role, {"preset": preset, "context": context}, app, priority=priority, model=model, timeout=timeout)
+            run(
+                role,
+                {"preset": preset, "context": context, "max_tokens": STORY_MAX_TOKENS},
+                app,
+                priority=priority,
+                model=model,
+                timeout=timeout,
+            )
         )
     except (JobFailed, Unavailable, TimeoutError) as e:
         _log.warning("%s call failed: %s", preset, e)
@@ -614,11 +623,11 @@ def write_story(
     timeout: float | None = None,
 ) -> Json | None:
     """A first draft from the spec (preset `write-story`): the story as `{title, paragraphs, questions}`, or None
-    when the call failed. Hidden spec fields (names starting with `_`) are not sent. A Claude model at `low` priority
+    when the call failed. The spec itself is the context (hidden fields, names starting with `_`, are not sent). A Claude model at `low` priority
     runs on the batch queue, which takes minutes."""
     from strata_python.stories import public_spec
 
-    return _story_answer("write", {"spec": public_spec(spec)}, app, priority, model, timeout)
+    return _story_answer("write", public_spec(spec), app, priority, model, timeout)
 
 
 def judge_story(

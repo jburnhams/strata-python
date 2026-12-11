@@ -16,18 +16,18 @@ PATCH = {"changes": [{"where": "story", "before": " Pip saw a bird.", "after": "
 @pytest.fixture
 def service(fake_models: FakeModels) -> FakeModels:
     def by_preset(params: dict) -> dict:  # type: ignore[type-arg]
-        if params["preset"] == "judge-story" and "bird" in str(params["context"]["story"]):
+        if params["preset"] == "story-judge-v1" and "bird" in str(params["context"]["story"]):
             weak_reading = dict(
                 GOOD_JUDGE,
                 scores=dict(GOOD_JUDGE["scores"], narrative=1),
                 issues=[{"where": "story", "severity": "blocker", "type": "off-brief"}],
             )
             return {"text": "", "json": weak_reading}  # the judge objects to the extra sentence
-        answers = {"write-story": WEAK, "judge-story": GOOD_JUDGE, "edit-story": PATCH}
+        answers = {"story-write-v1": WEAK, "story-judge-v1": GOOD_JUDGE, "story-edit-v1": PATCH}
         return {"text": "", "json": answers[params["preset"]]}
 
-    fake_models.results["write"] = by_preset
-    fake_models.results["judge-text"] = by_preset
+    for role in ("write-story", "judge-story", "edit-story"):  # the roles strata-models runs for stories
+        fake_models.results[role] = by_preset
     return fake_models
 
 
@@ -39,12 +39,13 @@ def test_each_call_sends_its_preset_and_context(service: FakeModels) -> None:
     assert sm.edit_story(SPEC, STORY, issues, ["narrative"], "flashtap", model="m") == PATCH
     write, judge, edit = service.jobs
     assert [(j["role"], j["params"]["preset"], j["app"]) for j in service.jobs] == [
-        ("write", "write-story", "flashtap"),
-        ("judge-text", "judge-story", "flashtap"),
-        ("write", "edit-story", "flashtap"),
+        ("write-story", "story-write-v1", "flashtap"),
+        ("judge-story", "story-judge-v1", "flashtap"),
+        ("edit-story", "story-edit-v1", "flashtap"),
     ]
     assert write["priority"] == "low"
-    assert "_hidden" not in write["params"]["context"]["spec"]  # hidden fields never reach a model
+    assert write["params"]["context"] == SPEC  # the spec is the write context, without its hidden fields
+    assert write["params"]["max_tokens"] == 3500
     assert "key" not in judge["params"]["context"]["questions"][0]  # the judge is blind to the keys
     assert edit["params"]["context"]["issues"] == issues
     assert edit["params"]["context"]["weakest"] == ["narrative"]
@@ -53,15 +54,15 @@ def test_each_call_sends_its_preset_and_context(service: FakeModels) -> None:
 
 
 def test_a_failed_or_unusable_call_is_none_and_logged(service: FakeModels, caplog: pytest.LogCaptureFixture) -> None:
-    service.fail("out of memory", role="write")
+    service.fail("out of memory", role="write-story")
     with caplog.at_level(logging.WARNING):
         assert sm.write_story(SPEC, "x") is None
-    assert "write-story call failed" in caplog.text
-    service.results["write"] = {"text": "not json at all"}
+    assert "story-write-v1 call failed" in caplog.text
+    service.results["write-story"] = {"text": "not json at all"}
     assert sm.write_story(SPEC, "x") is None
-    service.results["write"] = {"text": '{"title": "From text"}'}  # no schema, so only the text came back
+    service.results["write-story"] = {"text": '{"title": "From text"}'}  # no schema, so only the text came back
     assert sm.write_story(SPEC, "x") == {"title": "From text"}
-    service.results["write"] = {"text": "[1, 2]", "json": [1, 2]}
+    service.results["write-story"] = {"text": "[1, 2]", "json": [1, 2]}
     assert sm.write_story(SPEC, "x") is None  # a list is not a story
     service.down = True
     assert sm.judge_story(SPEC, STORY, "x") is None
@@ -73,11 +74,11 @@ def test_run_story_writes_judges_and_edits(service: FakeModels) -> None:
     assert run.candidates[0].source == "draft"
     assert run.candidates[0].story == WEAK
     assert run.winner.story == STORY  # the edit removed the extra sentence
-    assert [j["params"]["preset"] for j in service.jobs][:3] == ["write-story", "judge-story", "edit-story"]
+    assert [j["params"]["preset"] for j in service.jobs][:3] == ["story-write-v1", "story-judge-v1", "story-edit-v1"]
 
 
 def test_run_story_without_a_draft_is_none(service: FakeModels) -> None:
-    service.fail("no model", role="write")
+    service.fail("no model", role="write-story")
     assert sm.run_story(SPEC, "flashtap") is None
 
 
@@ -85,4 +86,4 @@ def test_the_timeout_is_passed_to_the_wait(service: FakeModels, caplog: pytest.L
     service.running_polls = 10_000  # the job never finishes within the caller's time
     with caplog.at_level(logging.WARNING):
         assert sm.write_story(SPEC, "x", timeout=0.2) is None
-    assert "write-story call failed" in caplog.text
+    assert "story-write-v1 call failed" in caplog.text
