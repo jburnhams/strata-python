@@ -70,6 +70,12 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-11
 
+**`scan`: shared scanner streak removal, photo cropping, rotated-pass pairing, and artifact-masked merging** (asked for: shared code in strata-python for `strata-scan` documents & dual-pass scanned photos, and reusable by `strata-stills`).
+- `pyproject.toml`, `uv.lock`: new optional extra `vision` (`opencv-python-headless>=4.10,<6`, `numpy>=2,<3`), included in `dev` so the test gate checks it.
+- `src/strata_python/scan.py` **new**: `active_scan_rows`, `find_streaks` (bright stuck-pixel and mid-grey/dark glass-dust vertical streaks on the active scan strip before rotation, ignoring pure-white ADF bottom padding and step edges), `streak_mask`, `remove_streaks`, `crop_scanned_photo` (linear lamp-falloff bed model + shadow edge trim), `estimate_affine`, `pair_rotated_scans` (rotation-invariant SIFT + RANSAC pairing keeping original front/back adjacency), and `align_and_merge_scans` (ECC affine refinement for anisotropic ADF feed stretch, streak + local-median dust/hair outlier masking, feathered merge, Telea intersection inpainting, and common-footprint crop).
+- `tests/unit/test_scan.py` **new**: synthetic ADF pages, bright + dust streaks, shadow trimming, 90°-rotated pairing, dual-pass streak/dust removal, grayscale and edge-case coverage.
+- `AGENTS.md`, `CHANGELOG.md`: layout line and release note.
+
 **`stories`: the story scoring and best-of-N loop, shared** (asked for: common code in strata-python, used by strata-models and the apps).
 - `src/strata_python/stories.py` **new**: the typed, standard-library-only port of strata-models' `stratamodels/stories.py` (jburnhams/strata-models#310) plus `weakest`, `blockers`, `Candidate`/`BestOfN` and `best_of_n`. The word list and the weights are arguments, not files: no path and no config file here (`DEFAULT_SCORING` is replaceable as a whole). The eval-only parts (planted faults, `[score]` params) stay in strata-models.
 - `tests/unit/test_stories.py` **new**: checks, score and gate, patches, the loop with plain functions for the judge and editor.
