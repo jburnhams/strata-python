@@ -70,6 +70,12 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-11
 
+**`film_looks` and `tone`: shared OKLab film looks, black-pinned tonal shaping, and frequency-separated AI detail blending** (asked for: shared code across `strata-stills`, `strata-reels`, and `strata-scan` for period-faithful scanned-photo enhancement).
+- `src/strata_python/film_looks.py` **new**: pure-Python OKLab/OKLCh analytic looks moved from `strata-reels/src/app/film_looks.py`, plus `LOOKS` registry.
+- `src/strata_python/tone.py` **new**: edge-preserving tonal operators extracted from `strata-stills/src/stratastills/look/apply.py` (`guided_base`, `local_tone`, `curve_knots`, `clarity`, `vignette`, `skin_rotation`), black-pinned shadow recovery (`pin_blacks=True`, `anchor_black_white`), `plan_photo_enhance` policy for `photo-context-v1` + `colour-estimate`, fast 3D LUT `apply_film_look`, and `frequency_blend_detail` (DIS optical-flow alignment + 3-band Lab pyramid keeping real film grain & low-frequency colour while blending mid-frequency detail).
+- `tests/unit/test_film_looks.py`, `tests/unit/test_tone.py` **new**: unit tests with 96–98% coverage.
+- `AGENTS.md`, `CHANGELOG.md`: layout line and release notes.
+
 **`scan`: shared scanner streak removal, photo cropping, rotated-pass pairing, and artifact-masked merging** (asked for: shared code in strata-python for `strata-scan` documents & dual-pass scanned photos, and reusable by `strata-stills`).
 - `pyproject.toml`, `uv.lock`: new optional extra `vision` (`opencv-python-headless>=4.10,<6`, `numpy>=2,<3`), included in `dev` so the test gate checks it.
 - `src/strata_python/scan.py` **new**: `active_scan_rows`, `find_streaks` (bright stuck-pixel and mid-grey/dark glass-dust vertical streaks on the active scan strip before rotation, ignoring pure-white ADF bottom padding and step edges), `streak_mask`, `remove_streaks`, `crop_scanned_photo` (linear lamp-falloff bed model + shadow edge trim), `estimate_affine`, `pair_rotated_scans` (rotation-invariant SIFT + RANSAC pairing keeping original front/back adjacency), and `align_and_merge_scans` (ECC affine refinement for anisotropic ADF feed stretch, streak + local-median dust/hair outlier masking, feathered merge, Telea intersection inpainting, and common-footprint crop).
