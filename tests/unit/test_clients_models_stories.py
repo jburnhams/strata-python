@@ -48,6 +48,8 @@ def test_each_call_sends_its_preset_and_context(service: FakeModels) -> None:
     assert "key" not in judge["params"]["context"]["questions"][0]  # the judge is blind to the keys
     assert edit["params"]["context"]["issues"] == issues
     assert edit["params"]["context"]["weakest"] == ["narrative"]
+    assert edit["model"] == "m"  # the model the caller chose goes with the job
+    assert write["model"] != "m"  # a call without a model gets the role's own
 
 
 def test_a_failed_or_unusable_call_is_none_and_logged(service: FakeModels, caplog: pytest.LogCaptureFixture) -> None:
@@ -77,3 +79,10 @@ def test_run_story_writes_judges_and_edits(service: FakeModels) -> None:
 def test_run_story_without_a_draft_is_none(service: FakeModels) -> None:
     service.fail("no model", role="write")
     assert sm.run_story(SPEC, "flashtap") is None
+
+
+def test_the_timeout_is_passed_to_the_wait(service: FakeModels, caplog: pytest.LogCaptureFixture) -> None:
+    service.running_polls = 10_000  # the job never finishes within the caller's time
+    with caplog.at_level(logging.WARNING):
+        assert sm.write_story(SPEC, "x", timeout=0.2) is None
+    assert "write-story call failed" in caplog.text
