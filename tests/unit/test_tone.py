@@ -144,12 +144,23 @@ def test_frequency_blend_detail_preserves_colour_and_grain() -> None:
 
 
 def test_curve_knots_keeps_white_anchor_and_pinned_local_tone_uses_gains() -> None:
-    # Compressive curve must still map 100 -> 100 (white anchor preserved)
+    # Compressive curve must still map 100 -> 100 (white anchor preserved) and obey slope limits
     xs, ys = tone.curve_knots([5.0, 50.0, 95.0], [2.0, 30.0, 70.0])
     assert xs[0] == 0.0
     assert xs[-1] == 100.0
     assert ys[0] == 0.0
     assert ys[-1] == pytest.approx(100.0, abs=1e-4)
+
+    # Steep single knot preserves both max slope (4.0) and (100, 100) endpoint
+    xs2, ys2 = tone.curve_knots([10.0] * 9, [90.0] * 9)
+    assert ys2[-1] == pytest.approx(100.0, abs=1e-4)
+    slopes2 = np.diff(ys2) / np.diff(xs2)
+    assert float(slopes2.max()) <= 4.0 + 1e-6
+    assert float(slopes2.min()) >= 0.25 - 1e-6
+
+    # 1x1 vignette matches positive-dimension normalization (amount=-100 -> 0.0)
+    one = np.array([[50.0]], dtype=np.float32)
+    assert float(tone.vignette(one, -100.0)[0, 0]) == pytest.approx(0.0, abs=1e-4)
 
     # Pinned local_tone scales with shadow_gain
     plane = np.full((64, 64), 22.0, dtype=np.float32)

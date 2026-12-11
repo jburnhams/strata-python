@@ -107,17 +107,27 @@ def curve_knots(
             last = sv
     xs.append(100.0)
     ys.append(100.0)
-    for _ in range(3):
-        out_y = [0.0]
-        for i in range(len(xs) - 1):
-            dx = xs[i + 1] - xs[i]
-            dy = max(slope[0] * dx, min(slope[1] * dx, ys[i + 1] - ys[i]))
-            out_y.append(out_y[-1] + dy)
-        if out_y[-1] > 1e-6 and abs(out_y[-1] - 100.0) > 1e-6:
-            scale = 100.0 / out_y[-1]
-            out_y = [v * scale for v in out_y]
-        ys = out_y
-    return np.asarray(xs, dtype=np.float64), np.asarray(ys, dtype=np.float64)
+    dxs = [xs[i + 1] - xs[i] for i in range(len(xs) - 1)]
+    dys = [max(slope[0] * dx, min(slope[1] * dx, ys[i + 1] - ys[i])) for i, dx in enumerate(dxs)]
+    # Water-fill any deficit/surplus only across segments with slope headroom so BOTH endpoints (0, 100) and slope limits hold.
+    for _ in range(len(dxs)):
+        rem = 100.0 - sum(dys)
+        if abs(rem) <= 1e-9:
+            break
+        free = [
+            i
+            for i, (dx, dy) in enumerate(zip(dxs, dys, strict=True))
+            if (rem > 0.0 and dy < slope[1] * dx - 1e-9) or (rem < 0.0 and dy > slope[0] * dx + 1e-9)
+        ]
+        if not free:
+            break
+        span = sum(dxs[i] for i in free)
+        for i in free:
+            dys[i] = max(slope[0] * dxs[i], min(slope[1] * dxs[i], dys[i] + rem * (dxs[i] / span)))
+    out_y = [0.0]
+    for dy in dys:
+        out_y.append(out_y[-1] + dy)
+    return np.asarray(xs, dtype=np.float64), np.asarray(out_y, dtype=np.float64)
 
 
 def local_tone(
@@ -184,10 +194,11 @@ def vignette(L: FloatPlane, amount: float, *, gain: float = VIGNETTE_GAIN) -> Fl
     if abs(amount) < 1.0:
         return L
     h, w = int(L.shape[0]), int(L.shape[1])
+    if h == 0 or w == 0:
+        return L
     yy, xx = np.mgrid[0:h, 0:w]
     r2 = (
-        ((xx.astype(np.float32) - w / 2.0) / max(1.0, w / 2.0)) ** 2
-        + ((yy.astype(np.float32) - h / 2.0) / max(1.0, h / 2.0)) ** 2
+        ((xx.astype(np.float32) - w / 2.0) / (w / 2.0)) ** 2 + ((yy.astype(np.float32) - h / 2.0) / (h / 2.0)) ** 2
     ) / 2.0
     return _f32(L * (1.0 + gain * (amount / 100.0) * r2))
 

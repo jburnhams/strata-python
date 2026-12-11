@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `scan.rectify_photo_quad` / `PhotoRectify`: perspective-rectify phone/camera photographs of physical prints from normalized `0..1000` corners (`tl`, `tr`, `br`, `bl`), snapping non-frame edges to collinear sub-pixel OpenCV LSD segments before Lanczos4 homography warping and border-sliver inset.
+
 ## 0.7.9 (2026-12-11)
 
 ## 0.7.8 (2026-12-11)
