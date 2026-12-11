@@ -442,9 +442,10 @@ def align_and_merge_scans(
     *,
     affine: NDArray[np.float64] | None = None,
     refine_ecc: bool = True,
+    refine_flow: bool = True,
     crop_common: bool = True,
-    disagree_thresh: float = 18.0,
-    outlier_margin: float = 8.0,
+    disagree_thresh: float = 22.0,
+    outlier_margin: float = 12.0,
 ) -> MergeResult:
     """Align `other` onto `base` and merge both scans with streak masking, dust/hair outlier rejection, and intersection inpainting."""
     ha, wa = int(base.shape[0]), int(base.shape[1])
@@ -507,6 +508,36 @@ def align_and_merge_scans(
         )
     )
 
+    # Sheet-fed ADF scanners introduce 3-10 px of non-rigid elastic feed jitter that a global affine cannot remove;
+    # smoothed DIS optical flow snaps fine textures (e.g. fabric pinstripes) back into sub-pixel phase in ~0.2 s.
+    if refine_flow and min(ha, wa) >= 64:
+        flow_scale = min(0.5, 1800.0 / max(ha, wa))
+        fa = _gray(_u8(cv2.resize(base, None, fx=flow_scale, fy=flow_scale, interpolation=cv2.INTER_AREA)))
+        fb = _gray(_u8(cv2.resize(b_al, None, fx=flow_scale, fy=flow_scale, interpolation=cv2.INTER_AREA)))
+        dis = cv2.DISOpticalFlow.create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
+        flow_buf = np.zeros((fa.shape[0], fa.shape[1], 2), dtype=np.float32)
+        flow_s = _f32(dis.calc(fa, fb, flow_buf))
+        flow_s = _f32(cv2.GaussianBlur(flow_s, (15, 15), 0))
+        flow = _f32(cv2.resize(flow_s, (wa, ha), interpolation=cv2.INTER_LINEAR)) / flow_scale
+        mag = np.hypot(flow[..., 0], flow[..., 1])
+        over = mag > 25.0
+        if bool(over.any()):
+            flow[over] = 0.0
+        yy, xx = np.mgrid[0:ha, 0:wa]
+        map_x = xx.astype(np.float32) + flow[..., 0]
+        map_y = yy.astype(np.float32) + flow[..., 1]
+        b_al = _u8(cv2.remap(b_al, map_x, map_y, interpolation=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REPLICATE))
+        mb_al = _u8(
+            cv2.remap(
+                mb_al, map_x, map_y, interpolation=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=255
+            )
+        )
+        valid_b = _u8(
+            cv2.remap(
+                valid_b, map_x, map_y, interpolation=cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0
+            )
+        )
+
     af = base.astype(np.float32)
     bf = b_al.astype(np.float32)
     diff = np.abs(af - bf).max(axis=2) if base.ndim == 3 else np.abs(af - bf)
@@ -520,8 +551,9 @@ def align_and_merge_scans(
 
     disagree = (diff > disagree_thresh) & (wa_map > 0) & (wb_map > 0)
     k3 = np.ones((3, 3), dtype=np.uint8)
-    a_out = cv2.dilate(_u8(disagree & (dev_a > dev_b + outlier_margin)), k3) > 0
-    b_out = cv2.dilate(_u8(disagree & (dev_b > dev_a + outlier_margin)), k3) > 0
+    # Require the clean pass to be locally smooth (dev < 14) so genuine high-contrast photo edges never trigger hard switching.
+    a_out = cv2.dilate(_u8(disagree & (dev_a > dev_b + outlier_margin) & (dev_b < 14.0)), k3) > 0
+    b_out = cv2.dilate(_u8(disagree & (dev_b > dev_a + outlier_margin) & (dev_a < 14.0)), k3) > 0
     mask_a_out = a_out & ~b_out
     mask_b_out = b_out & ~a_out
     wa_map[mask_a_out] = 0.0
