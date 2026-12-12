@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -122,12 +121,14 @@ def test_transcript_and_chroma_edge_cases() -> None:
     b_segs = [{"words": [{"word": "gamma", "start": 1.0}, {"word": "delta", "start": 2.0}]}]
     assert audio_align._align_transcript(a_segs, b_segs) == (None, 0)
 
-    # Short audio for GCC-PHAT and chroma returns empty / zero defaults.
+    # Short audio for GCC-PHAT and chroma returns empty / zero defaults, and 1-12 frame audio returns (12, T).
     tiny = np.zeros(100, dtype=np.float32)
     assert audio_align._gcc_phat(tiny, tiny) == (0.0, 0.0, 0.0)
-    empty_chroma = audio_align._chroma_cens(tiny)
+    empty_chroma = audio_align.chroma_cens(tiny)
     assert empty_chroma.shape == (12, 0)
     assert audio_align._align_chroma(empty_chroma, empty_chroma) == (0.0, 0.0, 0.0)
+    short_5 = np.zeros(4096 + 4 * audio_align.HOP, dtype=np.float32)
+    assert audio_align.chroma_cens(short_5).shape == (12, 5)
 
 
 def test_measure_sync_curve_detects_global_drift_and_sync_points() -> None:
@@ -194,28 +195,26 @@ def test_measure_sync_curve_no_drift_short_silent_and_envelope_fallback() -> Non
 
 
 def test_decode_mono_ffmpeg_invocation(monkeypatch) -> None:
-    cmds: list[list[str]] = []
+    calls: list[list[str]] = []
 
-    def fake_out(cmd: list[str], **_k: object) -> bytes:
-        cmds.append(cmd)
+    def fake_ffmpeg(args: list[str], **_k: object) -> bytes:
+        calls.append(list(args))
         return np.array([0.25, -0.5], dtype=np.float32).tobytes()
 
-    monkeypatch.setattr(media, "tool", lambda name: f"/bin/{name}")
-    monkeypatch.setattr(subprocess, "check_output", fake_out)
+    monkeypatch.setattr(media, "ffmpeg", fake_ffmpeg)
 
     pcm = audio_align.decode_mono(Path("/tmp/sample.mp4"), start=2.0, duration=10.0)
     assert pcm.shape == (2,)
     assert np.allclose(pcm, [0.25, -0.5])
-    assert cmds[-1][0] == "/bin/ffmpeg"
-    assert "-ss" in cmds[-1]
-    assert "-t" in cmds[-1]
-    assert "10.0000" in cmds[-1]
+    assert "-ss" in calls[-1]
+    assert "-t" in calls[-1]
+    assert "10.0000" in calls[-1]
 
     # Duration exceeding max_duration is capped to max_duration.
     audio_align.decode_mono("/tmp/long.mp4", duration=900.0, max_duration=120.0)
-    assert "-ss" not in cmds[-1]
-    assert "120.0000" in cmds[-1]
+    assert "-ss" not in calls[-1]
+    assert "120.0000" in calls[-1]
 
     # No duration and no max_duration omits -t.
     audio_align.decode_mono("/tmp/raw.mp4", duration=None, max_duration=None)
-    assert "-t" not in cmds[-1]
+    assert "-t" not in calls[-1]

@@ -11,15 +11,14 @@ This module decomposes an overlapping recording once into two exact additive hal
 - `clean`: the recording with the matched backing-track bleed removed (`strength=1.0`), and
 - `bleed`: the exact complement (`mic - clean`), so `clean + bleed == mic`.
 
-Because the split does not depend on a user's subtraction percentage `amount` in `[0.0, 1.0]`, live preview and
-final renders can mix `clean + (1 - amount) * bleed` in real time with zero reprocessing.
+Because the split does not depend on the subtraction `strength` in `[0.0, 1.0]`, live preview and final renders can
+mix `clean + (1 - strength) * bleed` in real time with zero reprocessing.
 """
 
 from __future__ import annotations
 
 import itertools
 import os
-import subprocess
 import uuid
 from collections.abc import Sequence
 
@@ -239,15 +238,15 @@ def decode_stereo(
     speed: float = 1.0,
     timeout: float = SUBTRACT_TIMEOUT_S,
 ) -> NDArray[np.float32]:
-    """Decode stereo float32 PCM `(2, N)` from `path` via ffmpeg, optionally applying `atempo=speed`."""
-    cmd: list[str] = [media.tool("ffmpeg"), "-nostdin", "-v", "error"]
+    """Decode stereo float32 PCM `(2, N)` from `path` via `media.ffmpeg`, optionally applying `atempo=speed`."""
+    args: list[str] = []
     if start > 0:
-        cmd += ["-ss", f"{start:.6f}"]
-    cmd += ["-t", f"{max(0.01, duration):.6f}", "-i", os.fspath(path), "-vn"]
+        args += ["-ss", f"{start:.6f}"]
+    args += ["-t", f"{max(0.01, duration):.6f}", "-i", os.fspath(path), "-vn"]
     if abs(speed - 1.0) >= 1e-5:
-        cmd += ["-af", f"atempo={speed:.6f}"]
-    cmd += ["-ac", "2", "-ar", str(sr), "-f", "f32le", "pipe:1"]
-    raw = subprocess.check_output(cmd, timeout=timeout)  # noqa: S603 - fixed ffmpeg argv
+        args += ["-af", f"atempo={speed:.6f}"]
+    args += ["-ac", "2", "-ar", str(sr), "-f", "f32le", "pipe:1"]
+    raw = media.ffmpeg(args, timeout=timeout)
     interleaved = np.frombuffer(raw, dtype=np.float32)
     n_frames = len(interleaved) // 2
     if n_frames == 0:
@@ -262,19 +261,16 @@ def encode_flac(
     sr: int = SR,
     timeout: float = SUBTRACT_TIMEOUT_S,
 ) -> None:
-    """Atomically encode stereo float32 PCM `(2, N)` to a FLAC file at `dest`."""
+    """Atomically encode stereo float32 PCM `(2, N)` to a FLAC file at `dest` via `media.ffmpeg`."""
+    if audio.ndim != 2 or audio.shape[0] != 2:
+        raise ValueError(f"encode_flac expects stereo (2, N) audio, got shape {audio.shape}")
     dest_path = os.fspath(dest)
     parent = os.path.dirname(dest_path)
     if parent:
         os.makedirs(parent, exist_ok=True)
     tmp = f"{dest_path}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}.flac"
     clipped = np.clip(audio, -1.0, 1.0).T.astype(np.float32, copy=False)
-    cmd = [
-        media.tool("ffmpeg"),
-        "-nostdin",
-        "-v",
-        "error",
-        "-y",
+    args = [
         "-f",
         "f32le",
         "-ar",
@@ -288,7 +284,7 @@ def encode_flac(
         tmp,
     ]
     try:
-        subprocess.run(cmd, input=clipped.tobytes(), check=True, timeout=timeout)  # noqa: S603 - fixed ffmpeg argv
+        media.ffmpeg(args, input=clipped.tobytes(), timeout=timeout)
         os.replace(tmp, dest_path)
     except BaseException:
         if os.path.exists(tmp):

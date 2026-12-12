@@ -19,7 +19,6 @@ global crystal-clock drift (`speed`, `drift_ppm`) and produce piecewise `sync_po
 from __future__ import annotations
 
 import os
-import subprocess
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
@@ -72,18 +71,18 @@ def decode_mono(
     timeout: float = DECODE_TIMEOUT_S,
     max_duration: float | None = MAX_ANALYSE_S,
 ) -> NDArray[np.float32]:
-    """Decode mono float32 PCM from `path` using ffmpeg (bounded to `max_duration` seconds and `timeout`)."""
-    cmd: list[str] = [media.tool("ffmpeg"), "-nostdin", "-v", "error"]
+    """Decode mono float32 PCM from `path` using `media.ffmpeg` (bounded to `max_duration` seconds and `timeout`)."""
+    args: list[str] = []
     if start > 0:
-        cmd += ["-ss", f"{start:.4f}"]
-    cmd += ["-i", os.fspath(path)]
+        args += ["-ss", f"{start:.4f}"]
+    args += ["-i", os.fspath(path)]
     limit = duration
     if max_duration is not None and max_duration > 0:
         limit = max_duration if limit is None or limit <= 0 else min(limit, max_duration)
     if limit is not None and limit > 0:
-        cmd += ["-t", f"{limit:.4f}"]
-    cmd += ["-vn", "-ac", "1", "-ar", str(sr), "-f", "f32le", "pipe:1"]
-    raw = subprocess.check_output(cmd, timeout=timeout)  # noqa: S603 - fixed ffmpeg argv with source path
+        args += ["-t", f"{limit:.4f}"]
+    args += ["-vn", "-ac", "1", "-ar", str(sr), "-f", "f32le", "pipe:1"]
+    raw = media.ffmpeg(args, timeout=timeout)
     return np.frombuffer(raw, dtype=np.float32).copy()
 
 
@@ -286,14 +285,12 @@ def chroma_cens(x: NDArray[np.float32], *, sr: int = SR, n_fft: int = 4096, hop:
     chroma = np.log1p(10.0 * chroma / scale)
     smooth = np.hanning(13)
     smooth /= smooth.sum()
-    for b in range(12):
-        chroma[b] = np.convolve(chroma[b], smooth, mode="same")
+    if chroma.shape[1] >= len(smooth):
+        for b in range(12):
+            chroma[b] = np.convolve(chroma[b], smooth, mode="same")
     chroma -= chroma.mean(axis=0, keepdims=True)
     norms = np.linalg.norm(chroma, axis=0, keepdims=True) + 1e-8
     return chroma / norms
-
-
-_chroma_cens = chroma_cens
 
 
 def _align_chroma(
@@ -364,11 +361,16 @@ def _align_transcript(
                 deltas.append(rt - cw[i][1])
     if not deltas:
         return None, 0
-    best_cluster: list[float] = []
-    for d in deltas:
-        cl = [x for x in deltas if abs(x - d) <= 1.5]
-        if len(cl) > len(best_cluster):
-            best_cluster = cl
+    deltas.sort()
+    best_lo = 0
+    best_hi = 0
+    j = 0
+    for i, d in enumerate(deltas):
+        while j < len(deltas) and deltas[j] - d <= 3.0:
+            j += 1
+        if j - i > best_hi - best_lo:
+            best_lo, best_hi = i, j
+    best_cluster = deltas[best_lo:best_hi]
     return float(np.median(best_cluster)), len(best_cluster)
 
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -95,41 +94,42 @@ def test_subtract_and_split_reference_mono_stereo_lags_and_sync_points() -> None
 
 
 def test_decode_stereo_and_encode_flac_and_cleanup(tmp_path: Path, monkeypatch) -> None:
-    cmds: list[list[str]] = []
+    calls: list[list[str]] = []
 
-    def fake_out(cmd: list[str], **_k: object) -> bytes:
-        cmds.append(cmd)
+    def fake_decode(args: list[str], **_k: object) -> bytes:
+        calls.append(list(args))
         return np.array([0.1, -0.1, 0.2, -0.2], dtype=np.float32).tobytes()
 
-    monkeypatch.setattr(media, "tool", lambda name: name)
-    monkeypatch.setattr(subprocess, "check_output", fake_out)
+    monkeypatch.setattr(media, "ffmpeg", fake_decode)
 
     pcm = audio_split.decode_stereo(Path("/tmp/a.mp4"), start=1.5, duration=2.0, speed=0.998)
     assert pcm.shape == (2, 2)
     assert np.allclose(pcm[0], [0.1, 0.2])
     assert np.allclose(pcm[1], [-0.1, -0.2])
-    assert "-ss" in cmds[-1]
-    assert "atempo=0.998000" in cmds[-1]
+    assert "-ss" in calls[-1]
+    assert "atempo=0.998000" in calls[-1]
 
     # Default start=0.0 and speed=1.0 omit -ss and -af.
     audio_split.decode_stereo("/tmp/b.mp4", duration=1.0)
-    assert "-ss" not in cmds[-1]
-    assert "-af" not in cmds[-1]
+    assert "-ss" not in calls[-1]
+    assert "-af" not in calls[-1]
 
     # Empty output returns (2, 0).
-    monkeypatch.setattr(subprocess, "check_output", lambda *_a, **_k: b"")
+    monkeypatch.setattr(media, "ffmpeg", lambda *_a, **_k: b"")
     assert audio_split.decode_stereo("/tmp/empty.mp4", start=0.0, duration=1.0).shape == (2, 0)
 
-    def fake_run(
-        cmd: list[str], *, input: bytes = b"", check: bool = False, **_k: object
-    ) -> subprocess.CompletedProcess[bytes]:
-        assert check is True
-        assert len(input) > 0
-        with open(cmd[-1], "wb") as f:
-            f.write(b"fLaC-mock")
-        return subprocess.CompletedProcess(cmd, 0)
+    # Mono input to encode_flac is rejected with ValueError.
+    with pytest.raises(ValueError, match="stereo"):
+        audio_split.encode_flac(np.zeros(10, dtype=np.float32), tmp_path / "mono.flac")
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    def fake_encode(args: list[str], *, input: bytes | None = None, **_k: object) -> bytes:
+        assert input is not None
+        assert len(input) > 0
+        with open(args[-1], "wb") as f:
+            f.write(b"fLaC-mock")
+        return b""
+
+    monkeypatch.setattr(media, "ffmpeg", fake_encode)
     dest = tmp_path / "sub" / "out.flac"
     audio_split.encode_flac(pcm, dest)
     assert dest.read_bytes() == b"fLaC-mock"
@@ -139,13 +139,13 @@ def test_decode_stereo_and_encode_flac_and_cleanup(tmp_path: Path, monkeypatch) 
     audio_split.encode_flac(pcm, "relative.flac")
     assert (tmp_path / "relative.flac").read_bytes() == b"fLaC-mock"
 
-    # Failure cleans up temporary file and re-raises.
-    def fail_run(cmd: list[str], **_k: object) -> subprocess.CompletedProcess[bytes]:
-        with open(cmd[-1], "wb") as f:
+    # Failure cleans up temporary file and re-raises MediaError.
+    def fail_encode(args: list[str], **_k: object) -> bytes:
+        with open(args[-1], "wb") as f:
             f.write(b"partial")
-        raise subprocess.CalledProcessError(1, cmd)
+        raise media.MediaError("ffmpeg failed")
 
-    monkeypatch.setattr(subprocess, "run", fail_run)
-    with pytest.raises(subprocess.CalledProcessError):
+    monkeypatch.setattr(media, "ffmpeg", fail_encode)
+    with pytest.raises(media.MediaError):
         audio_split.encode_flac(pcm, tmp_path / "sub" / "fail.flac")
     assert not list((tmp_path / "sub").glob("*.tmp.*.flac"))
