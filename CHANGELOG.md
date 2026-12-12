@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 0.7.16 (2026-12-12)
+
 ### Added
 
 - `render`: added `frame_step(probe)` (exact `Fraction` frame duration from a `media.Probe`, defaulting to `1/30` s) and `render_still(cuts, output, *, offset_s=0.0, timeout_s=120.0)` (renders at full display resolution in square pixels with lossless software H.264 through `render()` and extracts one lossless PNG frame).
