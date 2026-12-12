@@ -356,3 +356,11 @@ def test_rectify_photo_quad_warps_keystone_and_handles_full_frame() -> None:
     )
     assert hi_res.corners[2][1] == pytest.approx(1199.0, abs=1e-3)
     assert hi_res.corners[3][1] == pytest.approx(1199.0, abs=1e-3)
+    assert hi_res.confidence == 1.0
+
+    # Extreme unsnapped skewed edge (e.g. hallucinated dark chair) is rejected and lowers confidence
+    bogus = scan.rectify_photo_quad(
+        hi, {"tl": [0, 0], "tr": [1000, 0], "br": [650, 1000], "bl": [0, 1000]}, snap_lsd=True, pad_inset=0
+    )
+    assert bogus.confidence < 0.75
+    assert bogus.image.shape == hi.shape

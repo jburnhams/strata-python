@@ -648,6 +648,7 @@ class PhotoRectify:
     image: Image
     corners: tuple[tuple[float, float], tuple[float, float], tuple[float, float], tuple[float, float]]
     snapped_sides: tuple[str, ...]
+    confidence: float = 1.0
 
 
 def _line_from_pts(p1: tuple[float, float], p2: tuple[float, float]) -> tuple[float, float, float]:
@@ -772,27 +773,64 @@ def rectify_photo_quad(
 
     tl0, tr0, br0, bl0 = _pt("tl"), _pt("tr"), _pt("br"), _pt("bl")
     inset = max(0.0, float(pad_inset))
+    frame_lines: dict[str, tuple[float, float, float]] = {
+        "top": (0.0, 1.0, 0.0),
+        "bottom": (0.0, -1.0, float(h - 1)),
+        "left": (1.0, 0.0, 0.0),
+        "right": (-1.0, 0.0, float(w - 1)),
+    }
     lines: dict[str, tuple[float, float, float]] = {}
     snapped: list[str] = []
+    non_frame_proposed = 0
+    rejected_unsnapped = 0
     any_non_frame = False
     for side, (p1, p2) in (("top", (tl0, tr0)), ("right", (tr0, br0)), ("bottom", (br0, bl0)), ("left", (bl0, tl0))):
         (a, b, c), is_frame, did_snap = _snap_edge_to_lsd(p1, p2, segs, w, h, side)
         if not is_frame:
+            non_frame_proposed += 1
+            ang = abs(math.degrees(math.atan2(p2[1] - p1[1], p2[0] - p1[0])))
+            dev = min(ang, 180.0 - ang) if side in ("top", "bottom") else abs(90.0 - ang)
+            # Reject an extreme skewed edge (>12 deg) that has zero LSD line support (typically a hallucinated interior object).
+            if snap_lsd and not did_snap and dev > 12.0:
+                lines[side] = frame_lines[side]
+                rejected_unsnapped += 1
+                continue
             any_non_frame = True
         if did_snap:
             snapped.append(side)
         lines[side] = (a, b, c if is_frame else c - inset)
 
     if not any_non_frame:
-        return PhotoRectify(img.copy(), full_corners, ())
+        conf = 1.0 if rejected_unsnapped == 0 else max(0.2, 1.0 - 0.35 * rejected_unsnapped)
+        return PhotoRectify(img.copy(), full_corners, (), confidence=round(conf, 3))
 
     tl = _intersect_lines(lines["top"], lines["left"]) or tl0
     tr = _intersect_lines(lines["top"], lines["right"]) or tr0
     br = _intersect_lines(lines["bottom"], lines["right"]) or br0
     bl = _intersect_lines(lines["bottom"], lines["left"]) or bl0
     quad = np.asarray([tl, tr, br, bl], dtype=np.float32)
-    if float(cv2.contourArea(quad)) < 0.25 * (w * h):
-        return PhotoRectify(img.copy(), full_corners, ())
+    margin = float(max(w, h)) * 0.25
+    out_of_bounds = any(
+        px < -margin or px > w + margin or py < -margin or py > h + margin for px, py in (tl, tr, br, bl)
+    )
+    if out_of_bounds or not cv2.isContourConvex(quad) or float(cv2.contourArea(quad)) < 0.25 * (w * h):
+        return PhotoRectify(img.copy(), full_corners, (), confidence=0.1)
+
+    pts_q = (tl, tr, br, bl)
+    max_corner_dev = 0.0
+    for i in range(4):
+        prev_p, cur_p, next_p = pts_q[(i - 1) % 4], pts_q[i], pts_q[(i + 1) % 4]
+        v1 = (prev_p[0] - cur_p[0], prev_p[1] - cur_p[1])
+        v2 = (next_p[0] - cur_p[0], next_p[1] - cur_p[1])
+        n1, n2 = math.hypot(*v1), math.hypot(*v2)
+        if n1 > 1e-6 and n2 > 1e-6:
+            cos_a = max(-1.0, min(1.0, (v1[0] * v2[0] + v1[1] * v2[1]) / (n1 * n2)))
+            max_corner_dev = max(max_corner_dev, abs(math.degrees(math.acos(cos_a)) - 90.0))
+
+    rect_score = max(0.0, 1.0 - max(0.0, max_corner_dev - 10.0) / 25.0)
+    lsd_score = (len(snapped) / non_frame_proposed) if (snap_lsd and non_frame_proposed > 0) else 1.0
+    penalty = max(0.2, 1.0 - 0.30 * rejected_unsnapped)
+    confidence = round(max(0.0, min(1.0, rect_score * (0.45 + 0.55 * lsd_score) * penalty)), 3)
 
     def _dist(a: tuple[float, float], b: tuple[float, float]) -> float:
         return math.hypot(a[0] - b[0], a[1] - b[1])
@@ -810,4 +848,4 @@ def rectify_photo_quad(
         (float(quad[2, 0]), float(quad[2, 1])),
         (float(quad[3, 0]), float(quad[3, 1])),
     )
-    return PhotoRectify(warped, out_corners, tuple(snapped))
+    return PhotoRectify(warped, out_corners, tuple(snapped), confidence=confidence)

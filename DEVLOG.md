@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-12 (tone v3 ink-deep blacks, rectification confidence & `photo_meta`)
+
+**`tone`, `scan`, and `photo_meta` updates (#217).** Visual review showed `t^0.7` still lifted deep blacks (`L=3..12`) slightly grey and reduced chroma in lifted shadows, while wide-band AI detail blending (`low_sigma=16`) darkened lips and introduced slight shoulder pixel-stepping; camera rectification needed a geometric confidence score for low-confidence fallback retries; and scanned photo backs needed shared normalization, adjacent paired filename formatting, and lossless PNG/ExifIFD metadata embedding.
+- `src/strata_python/tone.py`: steeper black toe `t^1.6 * (1-t)^2.8` in `local_tone(pin_blacks=True)`, chroma compensation in `apply_tone` where shadows lift, updated `plan_photo_enhance` defaults (`black_target=0.0`, `vibrance=20`, `look_strength=0.22`), and edge-gated hybrid `frequency_blend_detail` (`sharp_alpha=0.75` on `1.4..6 px` clamped ±8 L, `mid_alpha=0.30` on `6..14 px` clamped ±5 L, edge-gated `grain_keep=0.80`).
+- `src/strata_python/scan.py`: add `PhotoRectify.confidence` (`0..1`), reject unsnapped extreme-skew (>12°) edges, and validate convexity/bounds before `warpPerspective`.
+- `src/strata_python/photo_meta.py` (**new**), `tests/unit/test_photo_meta.py` (**new**): `PhotoDate`, `PhotoBackMeta`, `normalize_back_meta`, `format_date_slug`, `format_photo_filename`, `build_png_text`, `write_photo_with_metadata`, `read_photo_metadata`.
+- `tests/unit/test_tone.py`, `tests/unit/test_scan.py`, `CHANGELOG.md`: updated unit tests and changelog.
+
 ## 2026-12-11 (audio_align and audio_split)
 
 **`audio_align` and `audio_split` under the `[audio]` extra (#215).** Extracted the app-independent multi-clip audio alignment and backing-track splitting DSP from `strata-reels` so any app can align recordings to a reference track and decompose bleed without duplicating numpy/ffmpeg code.
