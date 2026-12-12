@@ -193,32 +193,56 @@ def validate_partial_date(value: str, precision: str | None = None) -> tuple[str
     return raw, precision
 
 
-def validate_identity_fields(fields: Mapping[str, Any]) -> Json:
-    """Validate the shared profile keys in an identity's `fields` (`birth_date`, `birth_precision`, `birth_source`,
-    `relatives`, `consent`), leaving any other keys untouched. Returns a cleaned copy."""
-    out: Json = dict(fields)
-    raw_birth = out.get("birth_date")
-    raw_prec = out.get("birth_precision")
-    if raw_birth is None or raw_birth == "":
-        if raw_prec is not None and raw_prec != "":
-            raise ValueError("birth_precision requires birth_date")
-        out.pop("birth_date", None)
-        out.pop("birth_precision", None)
-    else:
-        if not isinstance(raw_birth, str):
-            raise ValueError("birth_date must be a string")
-        if raw_prec is not None and not isinstance(raw_prec, str):
-            raise ValueError("birth_precision must be a string")
-        bd, bp = validate_partial_date(raw_birth, raw_prec)
-        out["birth_date"] = bd
-        out["birth_precision"] = bp
+def _partial_date_bounds(raw: str) -> tuple[datetime.date, datetime.date]:
+    parts = [int(p) for p in raw.split("-")]
+    if len(parts) == 1:
+        return datetime.date(parts[0], 1, 1), datetime.date(parts[0], 12, 31)
+    if len(parts) == 2:
+        return datetime.date(parts[0], parts[1], 1), datetime.date(
+            parts[0], parts[1], calendar.monthrange(parts[0], parts[1])[1]
+        )
+    d = datetime.date(parts[0], parts[1], parts[2])
+    return d, d
 
-    raw_src = out.get("birth_source")
+
+def _validate_dated_field(out: Json, prefix: str) -> str | None:
+    date_key, prec_key, src_key = f"{prefix}_date", f"{prefix}_precision", f"{prefix}_source"
+    raw_date = out.get(date_key)
+    raw_prec = out.get(prec_key)
+    cleaned_date: str | None = None
+    if raw_date is None or raw_date == "":
+        if raw_prec is not None and raw_prec != "":
+            raise ValueError(f"{prec_key} requires {date_key}")
+        out.pop(date_key, None)
+        out.pop(prec_key, None)
+    else:
+        if not isinstance(raw_date, str):
+            raise ValueError(f"{date_key} must be a string")
+        if raw_prec is not None and not isinstance(raw_prec, str):
+            raise ValueError(f"{prec_key} must be a string")
+        d, p = validate_partial_date(raw_date, raw_prec)
+        out[date_key] = d
+        out[prec_key] = p
+        cleaned_date = d
+
+    raw_src = out.get(src_key)
     if raw_src is None or raw_src == "":
-        out.pop("birth_source", None)
+        out.pop(src_key, None)
     else:
         if not isinstance(raw_src, str) or raw_src not in DATE_SOURCES:
-            raise ValueError(f"invalid birth_source {raw_src!r}: expected one of {DATE_SOURCES}")
+            raise ValueError(f"invalid {src_key} {raw_src!r}: expected one of {DATE_SOURCES}")
+    return cleaned_date
+
+
+def validate_identity_fields(fields: Mapping[str, Any]) -> Json:
+    """Validate the shared profile keys in an identity's `fields` (`birth_date`, `birth_precision`, `birth_source`,
+    `death_date`, `death_precision`, `death_source`, `relatives`, `consent`), leaving any other keys untouched.
+    Returns a cleaned copy."""
+    out: Json = dict(fields)
+    birth = _validate_dated_field(out, "birth")
+    death = _validate_dated_field(out, "death")
+    if birth is not None and death is not None and _partial_date_bounds(birth)[0] > _partial_date_bounds(death)[1]:
+        raise ValueError(f"death_date {death!r} cannot be before birth_date {birth!r}")
 
     if "relatives" in out:
         rels = out["relatives"]

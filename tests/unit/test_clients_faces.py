@@ -309,6 +309,8 @@ def test_validate_identity_fields():
         {
             "birth_date": "1985-06",
             "birth_source": "human",
+            "death_date": "2024-03-15",
+            "death_source": "human",
             "relatives": [
                 {"identity_id": 2, "relation": "sibling"},
                 {"identity_id": 2, "relation": "sibling"},
@@ -322,17 +324,58 @@ def test_validate_identity_fields():
         "birth_date": "1985-06",
         "birth_precision": "month",
         "birth_source": "human",
+        "death_date": "2024-03-15",
+        "death_precision": "day",
+        "death_source": "human",
         "relatives": [{"identity_id": 2, "relation": "sibling"}, {"identity_id": 3, "relation": "parent"}],
         "consent": {"allow_compose": True},
         "custom": "kept",
     }
-    # Clearing birth_date removes both keys; None clears optional fields.
-    assert fs.validate_identity_fields({"birth_date": "", "birth_source": "", "relatives": None, "consent": None}) == {}
+    # Partial dates in the same year/month/day are allowed when their intervals overlap.
+    assert fs.validate_identity_fields({"birth_date": "1950-06-15", "death_date": "1950"}) == {
+        "birth_date": "1950-06-15",
+        "birth_precision": "day",
+        "death_date": "1950",
+        "death_precision": "year",
+    }
+    assert fs.validate_identity_fields({"birth_date": "1950-06-15", "death_date": "1950-06"}) == {
+        "birth_date": "1950-06-15",
+        "birth_precision": "day",
+        "death_date": "1950-06",
+        "death_precision": "month",
+    }
+    assert fs.validate_identity_fields({"birth_date": "1950-06-15", "death_date": "1950-06-15"}) == {
+        "birth_date": "1950-06-15",
+        "birth_precision": "day",
+        "death_date": "1950-06-15",
+        "death_precision": "day",
+    }
+    # Clearing birth_date or death_date removes precision too; None clears optional fields.
+    assert (
+        fs.validate_identity_fields(
+            {
+                "birth_date": "",
+                "birth_source": "",
+                "death_date": "",
+                "death_source": "",
+                "relatives": None,
+                "consent": None,
+            }
+        )
+        == {}
+    )
     for bad in [
         {"birth_precision": "year"},
         {"birth_date": 1985},
         {"birth_date": "1985", "birth_precision": 1},
         {"birth_source": "guess"},
+        {"death_precision": "year"},
+        {"death_date": 2020},
+        {"death_date": "2020", "death_precision": 1},
+        {"death_source": "guess"},
+        {"birth_date": "1950", "death_date": "1949"},
+        {"birth_date": "1950-06", "death_date": "1950-05"},
+        {"birth_date": "1950-06-15", "death_date": "1950-06-14"},
         {"relatives": "bad"},
         {"relatives": ["bad"]},
         {"relatives": [{"identity_id": 0, "relation": "sibling"}]},
@@ -341,7 +384,7 @@ def test_validate_identity_fields():
         {"consent": "yes"},
         {"consent": {"allow_compose": "yes"}},
     ]:
-        with pytest.raises(ValueError, match=r"invalid|must be|requires"):
+        with pytest.raises(ValueError, match=r"invalid|must be|requires|cannot be before"):
             fs.validate_identity_fields(bad)
 
 

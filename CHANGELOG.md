@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `clients.faces.validate_identity_fields`: supports optional `death_date`, `death_precision` (`day`, `month`, `year`, `circa`), and `death_source` (`exif`, `human`, `inferred`) alongside `birth_*`, rejecting a `death_date` strictly earlier than `birth_date`.
+
 ## 0.7.17 (2026-12-12)
 
 ### Changed
