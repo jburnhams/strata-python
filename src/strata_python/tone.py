@@ -474,7 +474,7 @@ def upscale_base_if_small(
 ) -> tuple[Image, float]:
     """Upscale a low-resolution photo base toward `target_long_side` (default 4K) with `INTER_LANCZOS4` to preserve grain.
 
-    Only upscales when `target_long_side / max(h, w) >= min_ratio` so already high-resolution scans (e.g. 600 DPI prints
+    Only upscales when `target_long_side / max(h, w) > min_ratio` so already high-resolution scans (e.g. 600 DPI prints
     at 2400-3600 px) stay untouched at native resolution (`scale_ratio == 1.0`).
     """
     if bgr.ndim < 2:
@@ -484,7 +484,7 @@ def upscale_base_if_small(
     if long_side <= 0 or target_long_side <= 0:
         return bgr, 1.0
     ratio = float(target_long_side) / float(long_side)
-    if ratio < max(1.0, float(min_ratio)):
+    if ratio <= max(1.0, float(min_ratio)):
         return bgr, 1.0
     tw = max(1, round(w * ratio))
     th = max(1, round(h * ratio))
