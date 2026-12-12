@@ -484,6 +484,42 @@ def compute_dis_flow_maps(
     return xx.astype(np.float32) + flow[..., 0], yy.astype(np.float32) + flow[..., 1]
 
 
+def _diff_col_profile(
+    diff_s: NDArray[np.float32],
+    valid: NDArray[np.bool_],
+    *,
+    window: int = 61,
+    min_valid: int | None = None,
+) -> NDArray[np.float32]:
+    """Compute a 1D high-pass per-column signed median residual along the scanner's native vertical axis.
+
+    True scene details cancel out in `diff_s = scan - other_aligned`, leaving only 1D column-locked
+    scanner artifacts (subtle stuck sensor pixels, glass smudges, and fixed-pattern banding).
+    """
+    is_color = diff_s.ndim == 3
+    arr = diff_s.astype(np.float32, copy=True) if is_color else diff_s.astype(np.float32, copy=True)[..., None]
+    h, w = int(arr.shape[0]), int(arr.shape[1])
+    req_valid = max(24, h // 4) if min_valid is None else min_valid
+    arr[~valid] = np.nan
+    counts = valid.sum(axis=0)
+    med = np.zeros((w, int(arr.shape[2])), dtype=np.float32)
+    good = counts >= req_valid
+    if bool(good.any()):
+        med[good] = np.nanmedian(arr[:, good, :], axis=0).astype(np.float32)
+    k = min(window, w)
+    if k % 2 == 0:
+        k -= 1
+    if k < 3:
+        hp = np.zeros_like(med, dtype=np.float32)
+    else:
+        pad = k // 2
+        padded = _f32(cv2.copyMakeBorder(med, pad, pad, 0, 0, cv2.BORDER_REPLICATE))
+        win = cast("Any", np.lib.stride_tricks).sliding_window_view(padded, k, axis=0)
+        hp = _f32(med - np.median(win, axis=-1))
+        hp[~good] = 0.0
+    return hp if is_color else hp[:, 0]
+
+
 def align_and_merge_scans(
     base: Image,
     base_mask: Image,
@@ -496,6 +532,9 @@ def align_and_merge_scans(
     crop_common: bool = True,
     disagree_thresh: float = 22.0,
     outlier_margin: float = 12.0,
+    diff_destripe: bool = True,
+    diff_streak_thresh: float = 2.2,
+    diff_profile_window: int = 61,
 ) -> MergeResult:
     """Align `other` onto `base` and merge both scans with streak masking, dust/hair outlier rejection, and intersection inpainting."""
     ha, wa = int(base.shape[0]), int(base.shape[1])
@@ -560,8 +599,10 @@ def align_and_merge_scans(
 
     # Sheet-fed ADF scanners introduce 3-10 px of non-rigid elastic feed jitter that a global affine cannot remove;
     # smoothed DIS optical flow snaps fine textures (e.g. fabric pinstripes) back into sub-pixel phase in ~0.2 s.
+    flow_maps: tuple[NDArray[np.float32], NDArray[np.float32]] | None = None
     if refine_flow and min(ha, wa) >= 64:
         map_x, map_y = compute_dis_flow_maps(base, b_al, max_dim=1800.0, max_mag=25.0)
+        flow_maps = (map_x, map_y)
         b_al = _u8(cv2.remap(b_al, map_x, map_y, interpolation=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REPLICATE))
         mb_al = _u8(
             cv2.remap(
@@ -576,13 +617,121 @@ def align_and_merge_scans(
 
     af = base.astype(np.float32)
     bf = b_al.astype(np.float32)
+    base_mask_eff = base_mask
+
+    # Dual-scan native-axis differential destriping: when the two passes are rotated relative to each other
+    # (so their vertical scanner axes are distinct), true scene detail cancels out in `scan - aligned_other`,
+    # exposing subtle 1D column-locked scanner sensor streaks and glass-smudge bands along each scan's native axis.
+    is_rotated = abs(float(aff[0, 1])) > 0.25 or abs(float(aff[1, 0])) > 0.25
+    if diff_destripe and is_rotated and diff_streak_thresh > 0.0 and min(ha, wa, hb, wb) >= 32:
+        k5x1 = np.ones((1, 5), dtype=np.uint8)
+        dead_zone = 0.6
+        valid_b_bool = (valid_b > 0) & (mb_al <= 10)
+        hp_a = _diff_col_profile(af - bf, valid_b_bool, window=diff_profile_window)
+        mag_a = np.max(np.abs(hp_a), axis=1) if hp_a.ndim == 2 else np.abs(hp_a)
+        bad_a = cv2.dilate(_u8((mag_a >= diff_streak_thresh).astype(np.uint8).reshape(1, -1)), k5x1).ravel() > 0
+        if bad_a.any():
+            base_mask_eff = base_mask.copy()
+            # Only hard-mask where the orthogonal pass actually covers so sole-source borders are never Telea-inpainted.
+            base_mask_eff[valid_b_bool & bad_a[None, :]] = 255
+        sub_a = _f32(
+            np.sign(hp_a)
+            * np.minimum(np.maximum(np.abs(hp_a) - dead_zone, 0.0), max(0.0, diff_streak_thresh - dead_zone))
+        )
+        af = _f32(np.minimum(np.maximum(af - (sub_a[None, :, :] if af.ndim == 3 else sub_a[None, :]), 0.0), 255.0))
+
+        aff_inv = np.asarray(cv2.invertAffineTransform(aff), dtype=np.float64)
+        a_in_b = _u8(cv2.warpAffine(base, aff_inv, (wb, hb), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REPLICATE))
+        ma_in_b = _u8(
+            cv2.warpAffine(
+                base_mask_eff,
+                aff_inv,
+                (wb, hb),
+                flags=cv2.INTER_LINEAR,
+                borderMode=cv2.BORDER_CONSTANT,
+                borderValue=255,
+            )
+        )
+        va_in_b = _u8(
+            cv2.warpAffine(
+                np.full((ha, wa), 255, dtype=np.uint8),
+                aff_inv,
+                (wb, hb),
+                flags=cv2.INTER_NEAREST,
+                borderMode=cv2.BORDER_CONSTANT,
+                borderValue=0,
+            )
+        )
+        if flow_maps is not None and min(hb, wb) >= 64:
+            inv_mx, inv_my = compute_dis_flow_maps(other, a_in_b, max_dim=1800.0, max_mag=25.0)
+            a_in_b = _u8(
+                cv2.remap(a_in_b, inv_mx, inv_my, interpolation=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REPLICATE)
+            )
+            ma_in_b = _u8(
+                cv2.remap(
+                    ma_in_b,
+                    inv_mx,
+                    inv_my,
+                    interpolation=cv2.INTER_LINEAR,
+                    borderMode=cv2.BORDER_CONSTANT,
+                    borderValue=255,
+                )
+            )
+            va_in_b = _u8(
+                cv2.remap(
+                    va_in_b,
+                    inv_mx,
+                    inv_my,
+                    interpolation=cv2.INTER_NEAREST,
+                    borderMode=cv2.BORDER_CONSTANT,
+                    borderValue=0,
+                )
+            )
+        valid_a_in_b = (va_in_b > 0) & (ma_in_b <= 10)
+        hp_b = _diff_col_profile(
+            other.astype(np.float32) - a_in_b.astype(np.float32), valid_a_in_b, window=diff_profile_window
+        )
+        mag_b = np.max(np.abs(hp_b), axis=1) if hp_b.ndim == 2 else np.abs(hp_b)
+        bad_b = cv2.dilate(_u8((mag_b >= diff_streak_thresh).astype(np.uint8).reshape(1, -1)), k5x1).ravel() > 0
+        sub_b = _f32(
+            np.sign(hp_b)
+            * np.minimum(np.maximum(np.abs(hp_b) - dead_zone, 0.0), max(0.0, diff_streak_thresh - dead_zone))
+        )
+        other_clean = _u8(
+            np.minimum(
+                np.maximum(other.astype(np.float32) - (sub_b[None, :, :] if other.ndim == 3 else sub_b[None, :]), 0.0),
+                255.0,
+            )
+        )
+        other_mask_eff = other_mask
+        if bad_b.any():
+            other_mask_eff = other_mask.copy()
+            other_mask_eff[valid_a_in_b & bad_b[None, :]] = 255
+        b_al = _u8(
+            cv2.warpAffine(other_clean, aff, (wa, ha), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REPLICATE)
+        )
+        mb_al = _u8(
+            cv2.warpAffine(
+                other_mask_eff, aff, (wa, ha), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=255
+            )
+        )
+        if flow_maps is not None:
+            map_x, map_y = flow_maps
+            b_al = _u8(cv2.remap(b_al, map_x, map_y, interpolation=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REPLICATE))
+            mb_al = _u8(
+                cv2.remap(
+                    mb_al, map_x, map_y, interpolation=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=255
+                )
+            )
+        bf = b_al.astype(np.float32)
+
     diff = np.abs(af - bf).max(axis=2) if base.ndim == 3 else np.abs(af - bf)
     med_a = cv2.medianBlur(base, 7).astype(np.float32)
     med_b = cv2.medianBlur(b_al, 7).astype(np.float32)
     dev_a = np.abs(af - med_a).max(axis=2) if base.ndim == 3 else np.abs(af - med_a)
     dev_b = np.abs(bf - med_b).max(axis=2) if base.ndim == 3 else np.abs(bf - med_b)
 
-    wa_map = (base_mask == 0).astype(np.float32)
+    wa_map = (base_mask_eff == 0).astype(np.float32)
     wb_map = ((mb_al <= 10) & (valid_b > 0)).astype(np.float32)
 
     disagree = (diff > disagree_thresh) & (wa_map > 0) & (wb_map > 0)
@@ -648,6 +797,7 @@ class PhotoRectify:
     image: Image
     corners: tuple[tuple[float, float], tuple[float, float], tuple[float, float], tuple[float, float]]
     snapped_sides: tuple[str, ...]
+    confidence: float = 1.0
 
 
 def _line_from_pts(p1: tuple[float, float], p2: tuple[float, float]) -> tuple[float, float, float]:
@@ -772,27 +922,64 @@ def rectify_photo_quad(
 
     tl0, tr0, br0, bl0 = _pt("tl"), _pt("tr"), _pt("br"), _pt("bl")
     inset = max(0.0, float(pad_inset))
+    frame_lines: dict[str, tuple[float, float, float]] = {
+        "top": (0.0, 1.0, 0.0),
+        "bottom": (0.0, -1.0, float(h - 1)),
+        "left": (1.0, 0.0, 0.0),
+        "right": (-1.0, 0.0, float(w - 1)),
+    }
     lines: dict[str, tuple[float, float, float]] = {}
     snapped: list[str] = []
+    non_frame_proposed = 0
+    rejected_unsnapped = 0
     any_non_frame = False
     for side, (p1, p2) in (("top", (tl0, tr0)), ("right", (tr0, br0)), ("bottom", (br0, bl0)), ("left", (bl0, tl0))):
         (a, b, c), is_frame, did_snap = _snap_edge_to_lsd(p1, p2, segs, w, h, side)
         if not is_frame:
+            non_frame_proposed += 1
+            ang = abs(math.degrees(math.atan2(p2[1] - p1[1], p2[0] - p1[0])))
+            dev = min(ang, 180.0 - ang) if side in ("top", "bottom") else abs(90.0 - ang)
+            # Reject an extreme skewed edge (>12 deg) that has zero LSD line support (typically a hallucinated interior object).
+            if snap_lsd and not did_snap and dev > 12.0:
+                lines[side] = frame_lines[side]
+                rejected_unsnapped += 1
+                continue
             any_non_frame = True
         if did_snap:
             snapped.append(side)
         lines[side] = (a, b, c if is_frame else c - inset)
 
     if not any_non_frame:
-        return PhotoRectify(img.copy(), full_corners, ())
+        conf = 1.0 if rejected_unsnapped == 0 else max(0.2, 1.0 - 0.35 * rejected_unsnapped)
+        return PhotoRectify(img.copy(), full_corners, (), confidence=round(conf, 3))
 
     tl = _intersect_lines(lines["top"], lines["left"]) or tl0
     tr = _intersect_lines(lines["top"], lines["right"]) or tr0
     br = _intersect_lines(lines["bottom"], lines["right"]) or br0
     bl = _intersect_lines(lines["bottom"], lines["left"]) or bl0
     quad = np.asarray([tl, tr, br, bl], dtype=np.float32)
-    if float(cv2.contourArea(quad)) < 0.25 * (w * h):
-        return PhotoRectify(img.copy(), full_corners, ())
+    margin = float(max(w, h)) * 0.25
+    out_of_bounds = any(
+        px < -margin or px > w + margin or py < -margin or py > h + margin for px, py in (tl, tr, br, bl)
+    )
+    if out_of_bounds or not cv2.isContourConvex(quad) or float(cv2.contourArea(quad)) < 0.25 * (w * h):
+        return PhotoRectify(img.copy(), full_corners, (), confidence=0.1)
+
+    pts_q = (tl, tr, br, bl)
+    max_corner_dev = 0.0
+    for i in range(4):
+        prev_p, cur_p, next_p = pts_q[(i - 1) % 4], pts_q[i], pts_q[(i + 1) % 4]
+        v1 = (prev_p[0] - cur_p[0], prev_p[1] - cur_p[1])
+        v2 = (next_p[0] - cur_p[0], next_p[1] - cur_p[1])
+        n1, n2 = math.hypot(*v1), math.hypot(*v2)
+        if n1 > 1e-6 and n2 > 1e-6:
+            cos_a = max(-1.0, min(1.0, (v1[0] * v2[0] + v1[1] * v2[1]) / (n1 * n2)))
+            max_corner_dev = max(max_corner_dev, abs(math.degrees(math.acos(cos_a)) - 90.0))
+
+    rect_score = max(0.0, 1.0 - max(0.0, max_corner_dev - 10.0) / 25.0)
+    lsd_score = (len(snapped) / non_frame_proposed) if (snap_lsd and non_frame_proposed > 0) else 1.0
+    penalty = max(0.2, 1.0 - 0.30 * rejected_unsnapped)
+    confidence = round(max(0.0, min(1.0, rect_score * (0.45 + 0.55 * lsd_score) * penalty)), 3)
 
     def _dist(a: tuple[float, float], b: tuple[float, float]) -> float:
         return math.hypot(a[0] - b[0], a[1] - b[1])
@@ -810,4 +997,4 @@ def rectify_photo_quad(
         (float(quad[2, 0]), float(quad[2, 1])),
         (float(quad[3, 0]), float(quad[3, 1])),
     )
-    return PhotoRectify(warped, out_corners, tuple(snapped))
+    return PhotoRectify(warped, out_corners, tuple(snapped), confidence=confidence)

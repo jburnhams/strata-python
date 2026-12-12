@@ -8,6 +8,37 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 - `strata_python.db.keyset` (the `[db]` extra): cursor paging under any sort for SQLAlchemy, the ORM twin of `strata_python.keyset` (same cursor: the id of the last row, whatever the sort). `page(db, select(...), key=, id_col=, descending=, cursor=, limit=, make=, id_of=)` returns a `contracts.Page` (`next` only when another row follows, `total` when the app counted); `order_by` and `after` are the two parts for an app that builds its own query. The cursor row's key is read by a scalar subquery, so a key read through a join says where from with `source=`; NULL keys are wrapped by the app so unknown values sort last. Found building strata-agent's Reviews page (sorts by date, repository, status, findings, cost). Tests on SQLite and Postgres: every row once and in order for each page size and way, a key read through a join, a row added or gone while paging.
 
+## 0.7.14 (2026-12-12)
+
+### Changed
+
+- `scan.align_and_merge_scans`: add native-axis dual-scan differential destriping (`diff_destripe=True`, `diff_streak_thresh=2.2`, `diff_profile_window=61`) to eliminate subtle vertical/horizontal scanner sensor streaks, wide glass-smudge bands, and sub-threshold fixed-pattern banding using the orthogonal second pass.
+
+## 0.7.13 (2026-12-12)
+
+### Added
+
+- `tone`: added `upscale_base_if_small` (Lanczos4 upscale toward 4K only when below `min_ratio`, leaving 600 DPI scans native), `estimate_flat_grain` (MAD flat-area L* grain sigma), and `restore_upscale_grain` (restores organic luminance-weighted film grain proportionally to `upscale_ratio` up to `max_target_sigma=1.4`, leaving un-upscaled scans untouched).
+
+### Changed
+
+- `tone.frequency_blend_detail`: scale DIS optical-flow `max_mag` proportionally with image size (`max(25.0, max(h, w) * 0.015)`) for clean 4K alignment.
+
+## 0.7.12 (2026-12-12)
+
+## 0.7.11 (2026-12-12)
+
+### Added
+
+- `photo_meta`: normalize handwritten photo-back metadata (`PhotoDate`, `PhotoBackMeta`, `normalize_back_meta`) without guessing missing date parts, format adjacent paired filenames (`format_date_slug`, `format_photo_filename`), and embed/read lossless PNG text chunks + ExifIFD metadata (`build_png_text`, `write_photo_with_metadata`, `read_photo_metadata`).
+- `audio_align` (the `[audio]` extra: `numpy`, plus `ffmpeg` via `media.ffmpeg`): app-independent multi-signal audio alignment (`align_pair` cascading bandpassed GCC-PHAT, 12-bin Chroma CENS via `chroma_cens`, and word-bigram transcript matching), multi-point clock-drift and piecewise sync-curve measurement (`measure_sync_curve`), and bounded mono PCM decoding (`decode_mono`).
+- `audio_split` (the `[audio]` extra: `numpy`, plus `ffmpeg` via `media.ffmpeg`): reference-guided backing-track suppression (`subtract_reference`) and exact additive clean/bleed splitting (`split_reference`, where `clean + bleed == mic`) with optional `sync_points` piecewise frame alignment, plus stereo PCM decoding with optional `atempo` (`decode_stereo`) and atomic stereo FLAC encoding (`encode_flac`).
+
+### Changed
+
+- `tone`: tightened `local_tone(pin_blacks=True)` black toe (`t^1.6 * (1-t)^2.8`), added chroma compensation on lifted shadows in `apply_tone` (`black_target=0.0`, `vibrance=20.0`, `look_strength=0.22` in `plan_photo_enhance`), and upgraded `frequency_blend_detail` to edge-gated hybrid sharpness (`1.4..6 px` @ `sharp_alpha=0.75`, ±8 L) + gentle mid-band structure (`6..14 px` @ `mid_alpha=0.30`, ±5 L) with edge-gated grain blending (`grain_keep=0.80`) so smooth skin/flat areas stay artifact-free.
+- `scan.rectify_photo_quad` / `PhotoRectify`: added geometric `confidence` (`0..1`), rejected extreme (>12°) unsnapped skew edges, and guarded against divergent/self-crossing quad intersections so callers can trigger automatic corner-detection retries.
+
 ## 0.7.10 (2026-12-12)
 
 ### Added

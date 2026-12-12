@@ -9,6 +9,34 @@ Why each change was made and which files it touched, newest day first. For what 
 - `tests/unit/test_db_keyset.py`: SQLite and Postgres, both directions, ties on the key, NULLs, a bad cursor, a replaced ORDER BY.
 - `CHANGELOG.md`, `AGENTS.md`: the release note and the layout line.
 
+## 2026-12-12 (dual-scan native-axis differential destriping)
+
+**`scan.align_and_merge_scans` aggressive orthogonal streak/band removal.** Single-pass `find_streaks` intentionally uses conservative thresholds so real photo edges are not inpainted, leaving subtle 2–10 DN vertical/horizontal sensor lines and 10–15 px scanner glass-smudge bands in merged rotated scans. Because true scene detail cancels out in the signed residual between aligned passes, evaluating a wide 1D high-pass column median (`window=61`) along each scan's own native vertical axis catches both narrow stuck-pixel lines and wide glass bands down to `2.2 DN` (hard-switching to the clean orthogonal scan) while subtracting sub-threshold fixed-pattern banding cleanly.
+- `src/strata_python/scan.py`: add `_diff_col_profile` and wire native-axis dual-scan differential destriping into `align_and_merge_scans`.
+- `tests/unit/test_scan.py`, `CHANGELOG.md`, `pyproject.toml`: add unit test and bump to `0.7.14`.
+
+## 2026-12-12 (auto-4K base upscale & upscale-proportional film grain restore)
+
+**`tone` low-res photo upscaling and grain restoration.** Visual A/B on low-res phone photos (`Scans3`) showed Lanczos4 is the only base upscaler that preserves real grain (every AI upscaler denoises the base), while stretching a ~1575 px photo 2.4× to 4K halves its flat-area grain sigma compared to a native 600 DPI scan.
+- `src/strata_python/tone.py`: add `upscale_base_if_small` (`target_long_side=3840`, `min_ratio=1.6`), `estimate_flat_grain`, and `restore_upscale_grain` (`max_target_sigma=1.4`, no-op for `upscale_ratio <= 1.1`); scale DIS `max_mag` with resolution in `frequency_blend_detail`.
+- `tests/unit/test_tone.py`, `CHANGELOG.md`: add unit tests and changelog entry.
+
+## 2026-12-12 (tone v3 ink-deep blacks, rectification confidence & `photo_meta`)
+
+**`tone`, `scan`, and `photo_meta` updates (#217).** Visual review showed `t^0.7` still lifted deep blacks (`L=3..12`) slightly grey and reduced chroma in lifted shadows, while wide-band AI detail blending (`low_sigma=16`) darkened lips and introduced slight shoulder pixel-stepping; camera rectification needed a geometric confidence score for low-confidence fallback retries; and scanned photo backs needed shared normalization, adjacent paired filename formatting, and lossless PNG/ExifIFD metadata embedding.
+- `src/strata_python/tone.py`: steeper black toe `t^1.6 * (1-t)^2.8` in `local_tone(pin_blacks=True)`, chroma compensation in `apply_tone` where shadows lift, updated `plan_photo_enhance` defaults (`black_target=0.0`, `vibrance=20`, `look_strength=0.22`), and edge-gated hybrid `frequency_blend_detail` (`sharp_alpha=0.75` on `1.4..6 px` clamped ±8 L, `mid_alpha=0.30` on `6..14 px` clamped ±5 L, edge-gated `grain_keep=0.80`).
+- `src/strata_python/scan.py`: add `PhotoRectify.confidence` (`0..1`), reject unsnapped extreme-skew (>12°) edges, and validate convexity/bounds before `warpPerspective`.
+- `src/strata_python/photo_meta.py` (**new**), `tests/unit/test_photo_meta.py` (**new**): `PhotoDate`, `PhotoBackMeta`, `normalize_back_meta`, `format_date_slug`, `format_photo_filename`, `build_png_text`, `write_photo_with_metadata`, `read_photo_metadata`.
+- `tests/unit/test_tone.py`, `tests/unit/test_scan.py`, `CHANGELOG.md`: updated unit tests and changelog.
+
+## 2026-12-11 (audio_align and audio_split)
+
+**`audio_align` and `audio_split` under the `[audio]` extra (#215).** Extracted the app-independent multi-clip audio alignment and backing-track splitting DSP from `strata-reels` so any app can align recordings to a reference track and decompose bleed without duplicating numpy/ffmpeg code.
+- `src/strata_python/audio_align.py` **new**: `align_pair` (GCC-PHAT, Chroma CENS, transcript word-bigram fallback with O(D log D) sliding-window clustering), `measure_sync_curve` (sliding-window drift ppm, Theil-Sen global speed ratio, and piecewise `sync_points`), `chroma_cens`, and `decode_mono` via `media.ffmpeg`.
+- `src/strata_python/audio_split.py` **new**: `subtract_reference` and `split_reference` (exact additive `clean + bleed == mic` with `sync_points` + fine-lag alignment, 90 ms reverb envelope, and critical-band Wiener gain), plus `decode_stereo` and stereo-validated atomic `encode_flac` via `media.ffmpeg`.
+- `pyproject.toml`, `uv.lock`, `README.md`, `AGENTS.md`, `CHANGELOG.md`, `tests/unit/test_audio_align.py`, `tests/unit/test_audio_split.py`: added the `[audio]` extra (`numpy>=2,<3`) and full unit coverage.
+- Left in `strata-reels`: DB-backed timeline alignment orchestration, FLAC disk caching (`ensure_split` / `precompute_all`), and timeline document mutations.
+
 ## 2026-12-11 (rectify photographed prints)
 
 **`scan.rectify_photo_quad` / `PhotoRectify` (#214).** Phone pictures of physical prints sit at perspective angles on tables or partially extend to the camera frame edge, where pure edge detectors grab interior curtains/banners.
