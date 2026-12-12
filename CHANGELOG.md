@@ -7,6 +7,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 ### Added
 
 - `photo_meta`: normalize handwritten photo-back metadata (`PhotoDate`, `PhotoBackMeta`, `normalize_back_meta`) without guessing missing date parts, format adjacent paired filenames (`format_date_slug`, `format_photo_filename`), and embed/read lossless PNG text chunks + ExifIFD metadata (`build_png_text`, `write_photo_with_metadata`, `read_photo_metadata`).
+- `audio_align` (the `[audio]` extra: `numpy`, plus `ffmpeg` via `media.ffmpeg`): app-independent multi-signal audio alignment (`align_pair` cascading bandpassed GCC-PHAT, 12-bin Chroma CENS via `chroma_cens`, and word-bigram transcript matching), multi-point clock-drift and piecewise sync-curve measurement (`measure_sync_curve`), and bounded mono PCM decoding (`decode_mono`).
+- `audio_split` (the `[audio]` extra: `numpy`, plus `ffmpeg` via `media.ffmpeg`): reference-guided backing-track suppression (`subtract_reference`) and exact additive clean/bleed splitting (`split_reference`, where `clean + bleed == mic`) with optional `sync_points` piecewise frame alignment, plus stereo PCM decoding with optional `atempo` (`decode_stereo`) and atomic stereo FLAC encoding (`encode_flac`).
 
 ### Changed
 
