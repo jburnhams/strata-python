@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Changed
+
+- `tone`: tightened `local_tone(pin_blacks=True)` black toe (`t^1.6 * (1-t)^2.8`), added chroma compensation on lifted shadows in `apply_tone` (`black_target=0.0`, `vibrance=20.0`, `look_strength=0.22` in `plan_photo_enhance`), and upgraded `frequency_blend_detail` to edge-gated hybrid sharpness (`1.4..6 px` @ `sharp_alpha=0.75`, ±8 L) + gentle mid-band structure (`6..14 px` @ `mid_alpha=0.30`, ±5 L) with `grain_keep=0.80` so smooth skin/flat areas stay artifact-free.
+
 ## 0.7.10 (2026-12-12)
 
 ### Added

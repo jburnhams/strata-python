@@ -126,7 +126,7 @@ def test_frequency_blend_detail_preserves_colour_and_grain() -> None:
     ai = cv2.GaussianBlur(base, (9, 9), 2.5)
     ai = np.clip(ai.astype(np.int16) + np.array([15, -10, 12], dtype=np.int16), 0, 255).astype(np.uint8)
 
-    assert tone.frequency_blend_detail(base, ai, mid_alpha=0.0) is base
+    assert tone.frequency_blend_detail(base, ai, mid_alpha=0.0, sharp_alpha=0.0) is base
     blended = tone.frequency_blend_detail(base, ai, mid_alpha=0.35, grain_keep=0.90, align_flow=True)
     no_grain = tone.frequency_blend_detail(base, ai, mid_alpha=0.35, grain_keep=0.0, align_flow=False)
     assert blended.shape == base.shape
