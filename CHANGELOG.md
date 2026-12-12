@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 0.7.15 (2026-12-12)
+
 ### Added
 
 - `strata_python.db.keyset` (the `[db]` extra): cursor paging under any sort for SQLAlchemy, the ORM twin of `strata_python.keyset` (same cursor: the id of the last row, whatever the sort). `page(db, select(...), key=, id_col=, descending=, cursor=, limit=, make=, id_of=)` returns a `contracts.Page` (`next` only when another row follows, `total` when the app counted); `order_by` and `after` are the two parts for an app that builds its own query. The cursor row's key is read by a scalar subquery, so a key read through a join says where from with `source=`; NULL keys are wrapped by the app so unknown values sort last. Found building strata-agent's Reviews page (sorts by date, repository, status, findings, cost). Tests on SQLite and Postgres: every row once and in order for each page size and way, a key read through a join, a row added or gone while paging.
