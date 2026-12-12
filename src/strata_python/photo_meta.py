@@ -25,7 +25,7 @@ import tempfile
 import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 SEASONS = frozenset({"spring", "summer", "autumn", "winter"})
 _SEASON_ALIASES: dict[str, str] = {
@@ -157,7 +157,7 @@ def normalize_back_meta(raw: Mapping[str, Any] | PhotoBackMeta | None) -> PhotoB
         transcription = ""
 
     raw_date = raw.get("date")
-    d: Mapping[str, Any] = raw_date if isinstance(raw_date, Mapping) else {}
+    d: Mapping[str, Any] = cast("Mapping[str, Any]", raw_date) if isinstance(raw_date, Mapping) else {}
     year = _opt_int(d.get("year"), 1800, 2100)
     month = _opt_int(d.get("month"), 1, 12)
     day = _opt_int(d.get("day"), 1, 31)
@@ -185,7 +185,7 @@ def normalize_back_meta(raw: Mapping[str, Any] | PhotoBackMeta | None) -> PhotoB
     seen: set[str] = set()
     raw_people = raw.get("people")
     if isinstance(raw_people, (list, tuple)):
-        for item in raw_people:
+        for item in cast("list[Any] | tuple[Any, ...]", raw_people):
             name = _opt_str(item)
             if name and name.lower() not in seen:
                 seen.add(name.lower())
