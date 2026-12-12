@@ -4,7 +4,7 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-12 (story judge preset v5)
 
-**`clients.models` judges stories with `story-judge-v5`.** Jonathan chose v5 as the default judge after strata-models' evals (it caught more faults than v1 on Ember, Iceman and Haiku, and was never worse on clean stories); the preset a caller sends lives here, so the strata-models change alone left every app on v1.
+**`clients.models` judges stories with `story-judge-v5`.** The owner chose v5 as the default judge after strata-models' evals (it caught more faults than v1 on Ember, Iceman and Haiku, and was never worse on clean stories); the preset a caller sends lives here, so the strata-models change alone left every app on v1.
 - `src/strata_python/clients/models.py`: `STORY_ROLES["judge"]` names `story-judge-v5`; write and edit stay v1.
 - `tests/unit/test_clients_models_stories.py`: the fake service answers the v5 name.
 - `CHANGELOG.md`: a `### Changed` line under Unreleased.
