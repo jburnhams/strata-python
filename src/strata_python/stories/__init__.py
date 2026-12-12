@@ -40,6 +40,15 @@ from strata_python.stories.checks import (
     weakest as weakest,
     word_score as word_score,
 )
+from strata_python.stories.structure import (
+    STRUCTURE_ROUNDS as STRUCTURE_ROUNDS,
+    describe_context as describe_context,
+    structure_checks as structure_checks,
+    structure_score as structure_score,
+    structure_sentences as structure_sentences,
+    structure_story as structure_story,
+    structure_supports as structure_supports,
+)
 from strata_python.stories.model import (
     Choice as Choice,
     Entity as Entity,
@@ -75,6 +84,7 @@ __all__ = [
     "PACK_VERSION",
     "ROUND_KINDS",
     "SCAFFOLD",
+    "STRUCTURE_ROUNDS",
     "BestOfN",
     "Candidate",
     "Choice",
@@ -102,6 +112,7 @@ __all__ = [
     "code_checks",
     "composite",
     "computed_scores",
+    "describe_context",
     "dump_pack",
     "edit_context",
     "exempt_words",
@@ -121,6 +132,11 @@ __all__ = [
     "sentences",
     "sounds_alike",
     "stem_ok",
+    "structure_checks",
+    "structure_score",
+    "structure_sentences",
+    "structure_story",
+    "structure_supports",
     "support",
     "supports",
     "tokens",

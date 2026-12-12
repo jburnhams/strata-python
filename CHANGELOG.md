@@ -4,6 +4,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `clients.models.describe_story(story, app)`: a reading of a finished story's structure from strata-models' `describe-story` role (preset `story-structure-v2`, 6000 tokens): `{entities, events, facts, quantities, relations, seeds}` over the numbered sentences the program sends, or None when the call failed.
+- `stories`: `structure_sentences` and `describe_context` (what the role is sent), `structure_checks` and `structure_score` (hold a reading to the story's text: references declared, events in order, numbers equal to those said, cause links forward and stated, wrong answers distinct), `structure_supports` (which of order, scene, feelings, cause, maths and retell a reading can feed) and `structure_story` (the reading with the text as a `Story` for `stories.rounds`). A reading is a draft until a person has looked: the score measures consistency with the text, not correctness.
+
 ## 0.7.18 (2026-12-12)
 
 ### Added

@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-12 (story structure readings)
+
+**`describe_story` and the structure checks, so an app can have stories read into rounds.** Asked for by an app that wants gap, order and cause rounds from stories already stored: strata-models' `describe-story` role (preset `story-structure-v2`) was live, and the checks that hold its reading to the text only existed in that repository's eval code, so they moved here.
+- `src/strata_python/stories/structure.py` (**new**): `structure_sentences`, `describe_context`, `structure_checks`, `structure_score`, `structure_supports`, `structure_story` (a reading plus the text as a `model.Story`; a reading that cannot load raises `StoryError`); re-exported from `stories`.
+- `src/strata_python/clients/models.py`: the `describe` role in `STORY_ROLES`, `STORY_DESCRIBE_MAX_TOKENS` (6000), `describe_story`; `_story_answer` takes `max_tokens`.
+- `tests/unit/test_stories_structure.py` (**new**): every check passing and failing, malformed readings never raising, round support, the `Story` made from a reading, and the call against the stand-in service.
+- `CHANGELOG.md`, `AGENTS.md`: the entries and the layout line.
+
 ## 2026-12-12 (optional death date on face identities)
 
 **`clients.faces.validate_identity_fields` validates optional `death_date`, `death_precision`, and `death_source`.** Added symmetric date-of-death profile fields alongside `birth_*` for `strata-models` people, with an interval-overlap check rejecting a `death_date` strictly before `birth_date`.
