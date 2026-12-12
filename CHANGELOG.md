@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 0.7.14 (2026-12-12)
+
 ### Changed
 
 - `scan.align_and_merge_scans`: add native-axis dual-scan differential destriping (`diff_destripe=True`, `diff_streak_thresh=2.2`, `diff_profile_window=61`) to eliminate subtle vertical/horizontal scanner sensor streaks, wide glass-smudge bands, and sub-threshold fixed-pattern banding using the orthogonal second pass.

@@ -489,7 +489,7 @@ def _diff_col_profile(
     valid: NDArray[np.bool_],
     *,
     window: int = 61,
-    min_valid: int = 24,
+    min_valid: int | None = None,
 ) -> NDArray[np.float32]:
     """Compute a 1D high-pass per-column signed median residual along the scanner's native vertical axis.
 
@@ -498,14 +498,17 @@ def _diff_col_profile(
     """
     is_color = diff_s.ndim == 3
     arr = diff_s.astype(np.float32, copy=True) if is_color else diff_s.astype(np.float32, copy=True)[..., None]
-    w = int(arr.shape[1])
+    h, w = int(arr.shape[0]), int(arr.shape[1])
+    req_valid = max(24, h // 4) if min_valid is None else min_valid
     arr[~valid] = np.nan
     counts = valid.sum(axis=0)
     med = np.zeros((w, int(arr.shape[2])), dtype=np.float32)
-    good = counts >= min_valid
+    good = counts >= req_valid
     if bool(good.any()):
         med[good] = np.nanmedian(arr[:, good, :], axis=0).astype(np.float32)
-    k = min(window, w if w % 2 == 1 else max(1, w - 1))
+    k = min(window, w)
+    if k % 2 == 0:
+        k -= 1
     if k < 3:
         hp = np.zeros_like(med, dtype=np.float32)
     else:
@@ -622,14 +625,19 @@ def align_and_merge_scans(
     is_rotated = abs(float(aff[0, 1])) > 0.25 or abs(float(aff[1, 0])) > 0.25
     if diff_destripe and is_rotated and diff_streak_thresh > 0.0 and min(ha, wa, hb, wb) >= 32:
         k5x1 = np.ones((1, 5), dtype=np.uint8)
+        dead_zone = 0.6
         valid_b_bool = (valid_b > 0) & (mb_al <= 10)
         hp_a = _diff_col_profile(af - bf, valid_b_bool, window=diff_profile_window)
         mag_a = np.max(np.abs(hp_a), axis=1) if hp_a.ndim == 2 else np.abs(hp_a)
         bad_a = cv2.dilate(_u8((mag_a >= diff_streak_thresh).astype(np.uint8).reshape(1, -1)), k5x1).ravel() > 0
         if bad_a.any():
             base_mask_eff = base_mask.copy()
-            base_mask_eff[:, bad_a] = 255
-        sub_a = _f32(np.minimum(np.maximum(hp_a, -diff_streak_thresh), diff_streak_thresh))
+            # Only hard-mask where the orthogonal pass actually covers so sole-source borders are never Telea-inpainted.
+            base_mask_eff[valid_b_bool & bad_a[None, :]] = 255
+        sub_a = _f32(
+            np.sign(hp_a)
+            * np.minimum(np.maximum(np.abs(hp_a) - dead_zone, 0.0), max(0.0, diff_streak_thresh - dead_zone))
+        )
         af = _f32(np.minimum(np.maximum(af - (sub_a[None, :, :] if af.ndim == 3 else sub_a[None, :]), 0.0), 255.0))
 
         aff_inv = np.asarray(cv2.invertAffineTransform(aff), dtype=np.float64)
@@ -644,7 +652,7 @@ def align_and_merge_scans(
                 borderValue=255,
             )
         )
-        valid_a_in_b = (
+        va_in_b = _u8(
             cv2.warpAffine(
                 np.full((ha, wa), 255, dtype=np.uint8),
                 aff_inv,
@@ -653,14 +661,42 @@ def align_and_merge_scans(
                 borderMode=cv2.BORDER_CONSTANT,
                 borderValue=0,
             )
-            > 0
-        ) & (ma_in_b <= 10)
+        )
+        if flow_maps is not None and min(hb, wb) >= 64:
+            inv_mx, inv_my = compute_dis_flow_maps(other, a_in_b, max_dim=1800.0, max_mag=25.0)
+            a_in_b = _u8(
+                cv2.remap(a_in_b, inv_mx, inv_my, interpolation=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REPLICATE)
+            )
+            ma_in_b = _u8(
+                cv2.remap(
+                    ma_in_b,
+                    inv_mx,
+                    inv_my,
+                    interpolation=cv2.INTER_LINEAR,
+                    borderMode=cv2.BORDER_CONSTANT,
+                    borderValue=255,
+                )
+            )
+            va_in_b = _u8(
+                cv2.remap(
+                    va_in_b,
+                    inv_mx,
+                    inv_my,
+                    interpolation=cv2.INTER_NEAREST,
+                    borderMode=cv2.BORDER_CONSTANT,
+                    borderValue=0,
+                )
+            )
+        valid_a_in_b = (va_in_b > 0) & (ma_in_b <= 10)
         hp_b = _diff_col_profile(
             other.astype(np.float32) - a_in_b.astype(np.float32), valid_a_in_b, window=diff_profile_window
         )
         mag_b = np.max(np.abs(hp_b), axis=1) if hp_b.ndim == 2 else np.abs(hp_b)
         bad_b = cv2.dilate(_u8((mag_b >= diff_streak_thresh).astype(np.uint8).reshape(1, -1)), k5x1).ravel() > 0
-        sub_b = _f32(np.minimum(np.maximum(hp_b, -diff_streak_thresh), diff_streak_thresh))
+        sub_b = _f32(
+            np.sign(hp_b)
+            * np.minimum(np.maximum(np.abs(hp_b) - dead_zone, 0.0), max(0.0, diff_streak_thresh - dead_zone))
+        )
         other_clean = _u8(
             np.minimum(
                 np.maximum(other.astype(np.float32) - (sub_b[None, :, :] if other.ndim == 3 else sub_b[None, :]), 0.0),
@@ -670,7 +706,7 @@ def align_and_merge_scans(
         other_mask_eff = other_mask
         if bad_b.any():
             other_mask_eff = other_mask.copy()
-            other_mask_eff[:, bad_b] = 255
+            other_mask_eff[valid_a_in_b & bad_b[None, :]] = 255
         b_al = _u8(
             cv2.warpAffine(other_clean, aff, (wa, ha), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REPLICATE)
         )

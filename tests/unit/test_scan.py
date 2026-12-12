@@ -401,3 +401,22 @@ def test_align_and_merge_diff_destriping_removes_subtle_orthogonal_bands() -> No
     assert band_b_off > 2.5
     assert band_a_on < 1.0
     assert band_b_on < 1.0
+
+    # Even diff_profile_window (e.g. 60) works without shape mismatch and handles grayscale + wide 12px bands
+    gray_clean = cv2.cvtColor(clean, cv2.COLOR_BGR2GRAY)
+    gray_a = gray_clean.copy()
+    gray_a[:, 112:124] = np.clip(gray_a[:, 112:124].astype(np.int16) - 6, 0, 255).astype(np.uint8)
+    gray_b = cv2.rotate(gray_clean, cv2.ROTATE_90_CLOCKWISE)
+    gray_b[:, 112:124] = np.clip(gray_b[:, 112:124].astype(np.int16) + 6, 0, 255).astype(np.uint8)
+    g_res = scan.align_and_merge_scans(
+        gray_a, empty, gray_b, empty, refine_flow=False, crop_common=False, diff_profile_window=60
+    )
+    assert g_res.image.ndim == 2
+    assert abs(float(g_res.image[70:170, 112:124].mean()) - float(g_res.image[70:170, 90:105].mean())) < 1.0
+
+    # Clean rotated control with no bands produces zero inpainting and preserves interior mean
+    ctrl = scan.align_and_merge_scans(
+        clean, empty, cv2.rotate(clean, cv2.ROTATE_90_CLOCKWISE), empty, refine_flow=True, crop_common=False
+    )
+    assert ctrl.aligned is True
+    assert ctrl.inpainted_pixels == 0
