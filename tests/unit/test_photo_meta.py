@@ -130,8 +130,16 @@ def test_write_and_read_png_metadata_round_trip(tmp_path: Path) -> None:
     assert got["photo_back"]["date"]["season"] == "summer"
     assert got["photo_back"]["date"]["day"] is None
 
-    # Verify EXIF chunk was written and does NOT fabricate DateTimeOriginal for partial dates
+    # Verify EXIF chunk was written (ExifIFD UserComment, no fabricated DateTimeOriginal, Orientation preserved)
     with Image.open(dst) as im:
         exif = im.getexif()
         assert "Alice" in str(exif.get(0x010E, ""))
-        assert 0x9003 not in exif
+        exif_ifd = exif.get_ifd(0x8769)
+        assert 0x9003 not in exif_ifd
+        assert 0x9286 in exif_ifd
+        assert bytes(exif_ifd[0x9286]).startswith(b"ASCII\x00\x00\x00")
+
+    # Superscript digits must not raise ValueError
+    assert normalize_back_meta({"date": {"day": "²"}}).date.day is None
+    # Batch padding keeps >=1000 positions sorted
+    assert format_photo_filename(999, None, pad=4) < format_photo_filename(1000, None, pad=4)

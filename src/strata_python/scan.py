@@ -809,7 +809,11 @@ def rectify_photo_quad(
     br = _intersect_lines(lines["bottom"], lines["right"]) or br0
     bl = _intersect_lines(lines["bottom"], lines["left"]) or bl0
     quad = np.asarray([tl, tr, br, bl], dtype=np.float32)
-    if float(cv2.contourArea(quad)) < 0.25 * (w * h):
+    margin = float(max(w, h)) * 0.25
+    out_of_bounds = any(
+        px < -margin or px > w + margin or py < -margin or py > h + margin for px, py in (tl, tr, br, bl)
+    )
+    if out_of_bounds or not cv2.isContourConvex(quad) or float(cv2.contourArea(quad)) < 0.25 * (w * h):
         return PhotoRectify(img.copy(), full_corners, (), confidence=0.1)
 
     pts_q = (tl, tr, br, bl)

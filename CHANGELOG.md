@@ -4,9 +4,14 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `photo_meta`: normalize handwritten photo-back metadata (`PhotoDate`, `PhotoBackMeta`, `normalize_back_meta`) without guessing missing date parts, format adjacent paired filenames (`format_date_slug`, `format_photo_filename`), and embed/read lossless PNG text chunks + ExifIFD metadata (`build_png_text`, `write_photo_with_metadata`, `read_photo_metadata`).
+
 ### Changed
 
-- `tone`: tightened `local_tone(pin_blacks=True)` black toe (`t^1.6 * (1-t)^2.8`), added chroma compensation on lifted shadows in `apply_tone` (`black_target=0.0`, `vibrance=20.0`, `look_strength=0.22` in `plan_photo_enhance`), and upgraded `frequency_blend_detail` to edge-gated hybrid sharpness (`1.4..6 px` @ `sharp_alpha=0.75`, ±8 L) + gentle mid-band structure (`6..14 px` @ `mid_alpha=0.30`, ±5 L) with `grain_keep=0.80` so smooth skin/flat areas stay artifact-free.
+- `tone`: tightened `local_tone(pin_blacks=True)` black toe (`t^1.6 * (1-t)^2.8`), added chroma compensation on lifted shadows in `apply_tone` (`black_target=0.0`, `vibrance=20.0`, `look_strength=0.22` in `plan_photo_enhance`), and upgraded `frequency_blend_detail` to edge-gated hybrid sharpness (`1.4..6 px` @ `sharp_alpha=0.75`, ±8 L) + gentle mid-band structure (`6..14 px` @ `mid_alpha=0.30`, ±5 L) with edge-gated grain blending (`grain_keep=0.80`) so smooth skin/flat areas stay artifact-free.
+- `scan.rectify_photo_quad` / `PhotoRectify`: added geometric `confidence` (`0..1`), rejected extreme (>12°) unsnapped skew edges, and guarded against divergent/self-crossing quad intersections so callers can trigger automatic corner-detection retries.
 
 ## 0.7.10 (2026-12-12)
 

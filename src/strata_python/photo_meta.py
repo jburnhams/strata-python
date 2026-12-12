@@ -125,7 +125,7 @@ def _opt_int(val: Any, lo: int, hi: int) -> int | None:
         return val if lo <= val <= hi else None
     if isinstance(val, str):
         s = val.strip()
-        if s.isdigit():
+        if s.isascii() and s.isdigit():
             n = int(s)
             return n if lo <= n <= hi else None
     return None
@@ -239,8 +239,12 @@ def format_photo_filename(
     side: str | None = None,
     ext: str = ".png",
     max_len: int = 120,
+    pad: int = 3,
 ) -> str:
     """Build a safe, descriptive, position-prefixed filename keeping paired fronts and backs adjacent.
+
+    Pass a consistent `pad` across a batch (e.g. `max(3, len(str(max_position)))`) so multi-digit positions sort in
+    numeric order. Raises `ValueError` if `max_len` cannot fit the required prefix and suffix.
 
     Examples:
         `001_1989-08_Alice_Meadow-Park_front.png`
@@ -248,10 +252,12 @@ def format_photo_filename(
         `003.png` (when no metadata and no side label are supplied)
     """
     norm = normalize_back_meta(meta)
-    prefix = f"{position:03d}"
+    prefix = f"{position:0{max(1, pad)}d}"
     ext_clean = ext if ext.startswith(".") else f".{ext}"
     side_clean = slugify_segment(side.lower(), max_len=12) if side else ""
     suffix = f"_{side_clean}{ext_clean}" if side_clean else ext_clean
+    if len(prefix) + len(suffix) > max_len:
+        raise ValueError(f"max_len={max_len} too small for required filename {prefix}{suffix!r}")
 
     parts: list[str] = []
     date_slug = format_date_slug(norm.date)
@@ -273,7 +279,9 @@ def format_photo_filename(
     if not parts:
         return f"{prefix}{suffix}"
 
-    budget = max(16, max_len - len(prefix) - len(suffix) - 1)
+    budget = max_len - len(prefix) - len(suffix) - 1
+    if budget <= 0:
+        return f"{prefix}{suffix}"
     middle = "_".join(parts)
     if len(middle) > budget:
         middle = middle[:budget].rstrip("_-")
@@ -360,14 +368,12 @@ def write_photo_with_metadata(
         except UnicodeEncodeError:
             pnginfo.add_itxt(k, v)
 
-    exif = Image.Exif()
-    if desc := text_chunks.get("Description"):
-        exif[0x010E] = desc  # ImageDescription
-    if dt := norm.date.exif_datetime():
-        exif[0x0132] = dt  # DateTime
-        exif[0x9003] = dt  # DateTimeOriginal
-    if payload := text_chunks.get("strata:photo_back"):
-        exif[0x9286] = b"ASCII\x00\x00\x00" + payload.encode("utf-8")  # UserComment
+    payload_ascii: str | None = None
+    if norm.has_content() or side:
+        payload_dict: dict[str, Any] = norm.to_dict()
+        if side:
+            payload_dict["side"] = side
+        payload_ascii = json.dumps(payload_dict, ensure_ascii=True, separators=(",", ":"))
 
     out_dir = os.path.dirname(os.path.abspath(dst_path))
     os.makedirs(out_dir, exist_ok=True)
@@ -376,6 +382,21 @@ def write_photo_with_metadata(
     try:
         with Image.open(src_path) as im:
             im.load()
+            exif = Image.Exif()
+            src_exif = im.getexif()
+            if 0x0112 in src_exif:
+                exif[0x0112] = src_exif[0x0112]  # preserve Orientation
+            if desc := text_chunks.get("Description"):
+                exif[0x010E] = desc  # ImageDescription (IFD0)
+            dt = norm.date.exif_datetime()
+            if dt:
+                exif[0x0132] = dt  # DateTime (IFD0)
+            if dt or payload_ascii:
+                exif_ifd = exif.get_ifd(0x8769)  # ExifIFD
+                if dt:
+                    exif_ifd[0x9003] = dt  # DateTimeOriginal
+                if payload_ascii:
+                    exif_ifd[0x9286] = b"ASCII\x00\x00\x00" + payload_ascii.encode("ascii")  # UserComment
             save_kwargs: dict[str, Any] = {"pnginfo": pnginfo}
             if len(exif) > 0:
                 save_kwargs["exif"] = exif.tobytes()
@@ -392,6 +413,7 @@ def read_photo_metadata(path: str) -> dict[str, Any]:
     from PIL import Image
 
     with Image.open(path) as im:
+        im.load()
         info = dict(im.info)
     out: dict[str, Any] = {}
     for k in ("Description", "Creation Time", "Keywords", "Comment"):

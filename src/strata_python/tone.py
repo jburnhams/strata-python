@@ -384,7 +384,7 @@ def frequency_blend_detail(
     detail_bgr: Image,
     *,
     mid_alpha: float = 0.30,
-    sharp_alpha: float = 0.75,
+    sharp_alpha: float | None = None,
     grain_keep: float = 0.80,
     align_flow: bool = True,
     low_sigma: float = 14.0,
@@ -394,9 +394,11 @@ def frequency_blend_detail(
     """Edge-gated hybrid frequency-separated detail blend of an AI-enhanced image (`detail_bgr`) onto a real scan (`base_bgr`).
 
     Keeps 100% of low-frequency colour/tone and `grain_keep` of real scanned film grain from `base_bgr` while transferring
-    edge-gated tight sharpness (`grain_sigma..sharp_sigma`, clamped ±8 L) at `sharp_alpha` and gentle mid-band structure
-    (`sharp_sigma..low_sigma`, clamped ±5 L) at `mid_alpha`, keeping smooth skin and flat areas untouched."""
-    if (mid_alpha <= 0.005 and sharp_alpha <= 0.005) or base_bgr.ndim != 3:
+    edge-gated tight sharpness (`grain_sigma..sharp_sigma`, clamped ±8 L) at `sharp_alpha` (defaults to `0.75`, or `0.0`
+    when `mid_alpha == 0.0`) and gentle mid-band structure (`sharp_sigma..low_sigma`, clamped ±5 L) at `mid_alpha`, keeping
+    smooth skin and flat areas untouched."""
+    eff_sharp = (0.0 if mid_alpha <= 0.005 else 0.75) if sharp_alpha is None else sharp_alpha
+    if (mid_alpha <= 0.005 and eff_sharp <= 0.005) or base_bgr.ndim != 3:
         return base_bgr
     h, w = int(base_bgr.shape[0]), int(base_bgr.shape[1])
     ai_rs = _u8(cv2.resize(detail_bgr, (w, h), interpolation=cv2.INTER_LANCZOS4))
@@ -438,12 +440,19 @@ def frequency_blend_detail(
     d_sharp = _f32(np.minimum(np.maximum(a_sharp - b_sharp, -8.0), 8.0))
     d_mid = _f32(np.minimum(np.maximum(a_mid - b_mid, -5.0), 5.0))
     ma = max(0.0, min(1.0, float(mid_alpha)))
-    sa = max(0.0, min(1.0, float(sharp_alpha)))
+    sa = max(0.0, min(1.0, float(eff_sharp)))
     gk = max(0.0, min(1.0, float(grain_keep)))
+    grain_mix = _f32((1.0 - gk) * gate)
     l_out = _f32(
         np.minimum(
             np.maximum(
-                b_low + b_mid + ma * gate * d_mid + b_sharp + sa * gate * d_sharp + gk * b_grain + (1.0 - gk) * a_grain,
+                b_low
+                + b_mid
+                + ma * gate * d_mid
+                + b_sharp
+                + sa * gate * d_sharp
+                + (1.0 - grain_mix) * b_grain
+                + grain_mix * a_grain,
                 0.0,
             ),
             100.0,
