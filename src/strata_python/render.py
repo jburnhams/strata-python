@@ -1002,11 +1002,17 @@ def _stop(proc: subprocess.Popen[bytes]) -> None:
 
 
 def frame_step(probe: media.Probe) -> Fraction:
-    """Duration of one video frame from `probe`, defaulting to `1/30` s when the video stream has no positive fps."""
-    if probe.video is not None and probe.video.fps and math.isfinite(probe.video.fps) and probe.video.fps > 0:
-        rate = mediatime.rational(f"{probe.video.fps:.6f}")
-        if rate > 0:
-            return Fraction(1, 1) / rate
+    """Duration of one video frame from `probe`, using the exact rational stream rate when present (e.g.
+    `Fraction(1001, 30000)` for `30000/1001`), else `probe.video.fps`, defaulting to `1/30` s."""
+    if probe.video is not None:
+        try:
+            return _rate_of(probe).frame_s
+        except (media.MediaError, ValueError):
+            pass
+        if probe.video.fps and math.isfinite(probe.video.fps) and probe.video.fps > 0:
+            rate = mediatime.rational(f"{probe.video.fps:.6f}")
+            if rate > 0:
+                return Fraction(1, 1) / rate
     return Fraction(1, 30)
 
 
@@ -1017,9 +1023,12 @@ def render_still(
     offset_s: float = 0.0,
     timeout_s: float = 120.0,
 ) -> bytes:
-    """Render `cuts` at full resolution (`crf=0`, lossless software H.264) through `render()` and extract one lossless
-    PNG frame at `offset_s` seconds (seeking with `-ss` when `offset_s > 0.0005`). Raises `ValueError` if no frame can
-    be extracted."""
+    """Render `cuts` at full display resolution (square pixels, `crf=0` lossless software H.264) through `render()`
+    and extract one lossless PNG frame at `offset_s` seconds (seeking with `-ss` when `offset_s > 0.0005`).
+
+    `cuts` is rendered in full to a temporary lossless file before seeking, so callers should pass a short window
+    around the target frame (e.g. a couple of frames) rather than an entire programme. Raises `ValueError` if no frame
+    can be extracted."""
     lossless_out = dataclasses.replace(output, height=None, crf=0, preset="ultrafast", encoder="software")
     with tempfile.TemporaryDirectory(prefix="strata-still-") as tmp_dir:
         tmp_mp4 = os.path.join(tmp_dir, "still.mp4")

@@ -57,11 +57,24 @@ def _png_yavg(png: bytes, tmp_path: Path, name: str) -> float:
     return values[0]
 
 
-def _probe(fps: float | None, *, has_video: bool = True) -> media.Probe:
+def _probe(
+    fps: float | None,
+    *,
+    has_video: bool = True,
+    raw: dict[str, object] | None = None,
+) -> media.Probe:
     streams = (
         (
             media.Stream(
-                index=0, kind="video", codec="h264", duration=2.0, bit_rate=None, width=320, height=240, fps=fps
+                index=0,
+                kind="video",
+                codec="h264",
+                duration=2.0,
+                bit_rate=None,
+                width=320,
+                height=240,
+                fps=fps,
+                raw=raw or {},
             ),
         )
         if has_video
@@ -82,7 +95,13 @@ def _probe(fps: float | None, *, has_video: bool = True) -> media.Probe:
 
 
 def test_frame_step() -> None:
+    # Exact rational frame rate from ffprobe stream metadata (matches render._rate_of).
+    assert render.frame_step(_probe(30000 / 1001, raw={"r_frame_rate": "30000/1001"})) == Fraction(1001, 30000)
+    assert render.frame_step(_probe(None, raw={"avg_frame_rate": "24000/1001"})) == Fraction(1001, 24000)
+
+    # Falls back to probe.video.fps when raw stream rates are absent or invalid.
     assert render.frame_step(_probe(25.0)) == Fraction(1, 25)
+    assert render.frame_step(_probe(25.0, raw={"r_frame_rate": "not-a-rate"})) == Fraction(1, 25)
     assert render.frame_step(_probe(30000 / 1001)) == Fraction(1, 1) / mediatime.rational(f"{30000 / 1001:.6f}")
 
     # Missing video stream or non-positive / non-finite fps falls back to 1/30 s.
@@ -135,13 +154,22 @@ def test_render_still_full_res_offset_gap_and_empty_error(tmp_path: Path) -> Non
     assert _png_dimensions(png_later) == (320, 240)
     assert _png_yavg(png_later, tmp_path, "later.png") > _png_yavg(png_start, tmp_path, "start.png") + 20.0
 
-    # Supports Cut + Gap sequences.
+    # Supports Cut + Gap sequences: a frame inside the Cut is bright (frame 20 -> Y ~ 56), while seeking into the
+    # trailing Gap yields a black frame (Y ~ 16 in studio-swing BT.709) distinct from the Cut.
     with_gap: list[render.Cut | render.Gap] = [
-        render.Cut(str(src), Span.of("0", "2/25"), interlace="progressive"),
-        render.Gap(Fraction(2, 25)),
+        render.Cut(str(src), Span.of("20/25", "24/25"), interlace="progressive"),
+        render.Gap(Fraction(10, 25)),
     ]
-    png_gap = render.render_still(with_gap)
-    assert _png_dimensions(png_gap) == (320, 240)
+    png_in_cut = render.render_still(with_gap, offset_s=0.0)
+    png_in_gap = render.render_still(with_gap, offset_s=0.30)
+    assert _png_dimensions(png_in_cut) == (320, 240)
+    assert _png_dimensions(png_in_gap) == (320, 240)
+    assert png_in_gap != png_in_cut
+    cut_y = _png_yavg(png_in_cut, tmp_path, "in_cut.png")
+    gap_y = _png_yavg(png_in_gap, tmp_path, "in_gap.png")
+    assert abs(cut_y - 56.0) <= 2.0
+    assert gap_y <= 18.0
+    assert cut_y - gap_y > 30.0
 
     # Seeking past the end yields no frame and raises ValueError.
     with pytest.raises(ValueError, match="could not extract a video frame"):
