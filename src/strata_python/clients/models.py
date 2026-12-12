@@ -580,12 +580,22 @@ STORY_ROLES: dict[str, tuple[str, str]] = {
     "write": ("write-story", "story-write-v1"),
     "judge": ("judge-story", "story-judge-v5"),
     "edit": ("edit-story", "story-edit-v1"),
+    "describe": ("describe-story", "story-structure-v2"),
 }
 STORY_MAX_TOKENS = 3500
+STORY_DESCRIBE_MAX_TOKENS = (
+    6000  # a reading lists every entity, event and fact, so it is longer than any other story answer
+)
 
 
 def _story_answer(
-    kind: str, context: Json, app: str, priority: Priority, model: str | None, timeout: float | None
+    kind: str,
+    context: Json,
+    app: str,
+    priority: Priority,
+    model: str | None,
+    timeout: float | None,
+    max_tokens: int = STORY_MAX_TOKENS,
 ) -> Json | None:
     """One story-role call: the answer's parsed JSON object, or None when the call failed or the model's reply was
     not a JSON object (so a loop treats it as a failed call, never a pass). A failure is logged, not hidden."""
@@ -594,7 +604,7 @@ def _story_answer(
         answer = Answer.from_json(
             run(
                 role,
-                {"preset": preset, "context": context, "max_tokens": STORY_MAX_TOKENS},
+                {"preset": preset, "context": context, "max_tokens": max_tokens},
                 app,
                 priority=priority,
                 model=model,
@@ -661,6 +671,25 @@ def edit_story(
     from strata_python.stories import edit_context
 
     return _story_answer("edit", edit_context(spec, story, issues, weakest), app, priority, model, timeout)
+
+
+def describe_story(
+    story: Mapping[str, Any],
+    app: str,
+    *,
+    priority: Priority = "normal",
+    model: str | None = None,
+    timeout: float | None = None,
+) -> Json | None:
+    """A reading of a finished story's structure (preset `story-structure-v2`, role `describe-story`): `{entities, events,
+    facts, quantities, relations, seeds}` over the numbered sentences the program sends (`stories.describe_context`), or
+    None when the call failed. Hold it to the text with `stories.structure_checks` and put it with the text in
+    `stories.structure_story`; it is a draft until a person has looked."""
+    from strata_python.stories import describe_context
+
+    return _story_answer(
+        "describe", describe_context(story), app, priority, model, timeout, max_tokens=STORY_DESCRIBE_MAX_TOKENS
+    )
 
 
 def run_story(
