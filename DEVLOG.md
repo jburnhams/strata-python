@@ -2,6 +2,12 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-12 (auto-4K base upscale & upscale-proportional film grain restore)
+
+**`tone` low-res photo upscaling and grain restoration.** Visual A/B on low-res phone photos (`Scans3`) showed Lanczos4 is the only base upscaler that preserves real grain (every AI upscaler denoises the base), while stretching a ~1575 px photo 2.4× to 4K halves its flat-area grain sigma compared to a native 600 DPI scan.
+- `src/strata_python/tone.py`: add `upscale_base_if_small` (`target_long_side=3840`, `min_ratio=1.6`), `estimate_flat_grain`, and `restore_upscale_grain` (`max_target_sigma=1.4`, no-op for `upscale_ratio <= 1.1`); scale DIS `max_mag` with resolution in `frequency_blend_detail`.
+- `tests/unit/test_tone.py`, `CHANGELOG.md`: add unit tests and changelog entry.
+
 ## 2026-12-12 (tone v3 ink-deep blacks, rectification confidence & `photo_meta`)
 
 **`tone`, `scan`, and `photo_meta` updates (#217).** Visual review showed `t^0.7` still lifted deep blacks (`L=3..12`) slightly grey and reduced chroma in lifted shadows, while wide-band AI detail blending (`low_sigma=16`) darkened lips and introduced slight shoulder pixel-stepping; camera rectification needed a geometric confidence score for low-confidence fallback retries; and scanned photo backs needed shared normalization, adjacent paired filename formatting, and lossless PNG/ExifIFD metadata embedding.

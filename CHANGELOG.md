@@ -4,6 +4,14 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `tone`: added `upscale_base_if_small` (Lanczos4 upscale toward 4K only when below `min_ratio`, leaving 600 DPI scans native), `estimate_flat_grain` (MAD flat-area L* grain sigma), and `restore_upscale_grain` (restores organic luminance-weighted film grain proportionally to `upscale_ratio` up to `max_target_sigma=1.4`, leaving un-upscaled scans untouched).
+
+### Changed
+
+- `tone.frequency_blend_detail`: scale DIS optical-flow `max_mag` proportionally with image size (`max(25.0, max(h, w) * 0.015)`) for clean 4K alignment.
+
 ## 0.7.12 (2026-12-12)
 
 ## 0.7.11 (2026-12-12)

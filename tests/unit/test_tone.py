@@ -167,3 +167,28 @@ def test_curve_knots_keeps_white_anchor_and_pinned_local_tone_uses_gains() -> No
     low_gain = tone.local_tone(plane, 50.0, 0.0, pin_blacks=True, shadow_gain=10.0)
     high_gain = tone.local_tone(plane, 50.0, 0.0, pin_blacks=True, shadow_gain=40.0)
     assert float(high_gain.mean()) > float(low_gain.mean()) + 2.0
+
+
+def test_upscale_base_if_small_and_restore_upscale_grain() -> None:
+    small = np.full((100, 160, 3), 120, dtype=np.uint8)
+    up, ratio = tone.upscale_base_if_small(small, target_long_side=320, min_ratio=1.6)
+    assert up.shape == (200, 320, 3)
+    assert ratio == pytest.approx(2.0, abs=1e-4)
+
+    # Already large enough relative to target -> untouched
+    large = np.full((240, 300, 3), 120, dtype=np.uint8)
+    same, same_ratio = tone.upscale_base_if_small(large, target_long_side=320, min_ratio=1.6)
+    assert same is large
+    assert same_ratio == 1.0
+
+    # Native scan (upscale_ratio <= 1.1) gets zero synthetic grain
+    smooth = np.full((128, 128, 3), 128, dtype=np.uint8)
+    assert tone.estimate_flat_grain(smooth) == pytest.approx(0.0, abs=1e-4)
+    assert tone.restore_upscale_grain(smooth, 1.0, max_target_sigma=1.4) is smooth
+
+    # Upscaled low-res photo gets organic grain proportional to upscale_ratio
+    grained = tone.restore_upscale_grain(smooth, 2.4, max_target_sigma=1.4, seed=42)
+    sigma = tone.estimate_flat_grain(grained)
+    assert 0.8 <= sigma <= 1.8
+    # Deterministic with same seed
+    assert np.array_equal(grained, tone.restore_upscale_grain(smooth, 2.4, max_target_sigma=1.4, seed=42))
