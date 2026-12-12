@@ -4,6 +4,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `render`: added `frame_step(probe)` (exact `Fraction` frame duration from a `media.Probe`, defaulting to `1/30` s) and `render_still(cuts, output, *, offset_s=0.0, timeout_s=120.0)` (renders at full resolution with lossless software H.264 through `render()` and extracts one lossless PNG frame).
+- `loudness`: pure ITU-R BS.1770 integrated loudness (LUFS) measurement and normalization math (`DEFAULT_TARGET_LUFS`, `MAX_NORMALIZE_BOOST_DB`, `MIN_NORMALIZE_CUT_DB`, `measure_lufs` via ffmpeg `ebur128`, `normalize_gain_db`, and `post_subtract_lufs`).
+
 ## 0.7.15 (2026-12-12)
 
 ### Added
