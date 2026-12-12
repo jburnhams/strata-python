@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 0.7.19 (2026-12-12)
+
 ### Added
 
 - `clients.models.describe_story(story, app)`: a reading of a finished story's structure from strata-models' `describe-story` role (preset `story-structure-v2`, 6000 tokens): `{entities, events, facts, quantities, relations, seeds}` over the numbered sentences the program sends, or None when the call failed.
