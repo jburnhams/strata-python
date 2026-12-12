@@ -2,6 +2,12 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-12 (dual-scan native-axis differential destriping)
+
+**`scan.align_and_merge_scans` aggressive orthogonal streak/band removal.** Single-pass `find_streaks` intentionally uses conservative thresholds so real photo edges are not inpainted, leaving subtle 2–10 DN vertical/horizontal sensor lines and 10–15 px scanner glass-smudge bands in merged rotated scans. Because true scene detail cancels out in the signed residual between aligned passes, evaluating a wide 1D high-pass column median (`window=61`) along each scan's own native vertical axis catches both narrow stuck-pixel lines and wide glass bands down to `2.2 DN` (hard-switching to the clean orthogonal scan) while subtracting sub-threshold fixed-pattern banding cleanly.
+- `src/strata_python/scan.py`: add `_diff_col_profile` and wire native-axis dual-scan differential destriping into `align_and_merge_scans`.
+- `tests/unit/test_scan.py`, `CHANGELOG.md`, `pyproject.toml`: add unit test and bump to `0.7.14`.
+
 ## 2026-12-12 (auto-4K base upscale & upscale-proportional film grain restore)
 
 **`tone` low-res photo upscaling and grain restoration.** Visual A/B on low-res phone photos (`Scans3`) showed Lanczos4 is the only base upscaler that preserves real grain (every AI upscaler denoises the base), while stretching a ~1575 px photo 2.4× to 4K halves its flat-area grain sigma compared to a native 600 DPI scan.

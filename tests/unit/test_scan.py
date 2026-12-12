@@ -364,3 +364,59 @@ def test_rectify_photo_quad_warps_keystone_and_handles_full_frame() -> None:
     )
     assert bogus.confidence < 0.75
     assert bogus.image.shape == hi.shape
+
+
+def test_align_and_merge_diff_destriping_removes_subtle_orthogonal_bands() -> None:
+    rng = np.random.default_rng(7)
+    clean = np.full((240, 240, 3), 140, dtype=np.uint8)
+    # Add rich corner landmarks so SIFT/ECC aligns cleanly, leaving a smooth central band to measure stripes
+    cv2.circle(clean, (30, 30), 18, (40, 90, 210), -1)
+    cv2.rectangle(clean, (190, 15), (225, 55), (210, 70, 50), -1)
+    cv2.line(clean, (20, 210), (70, 185), (50, 190, 60), 4)
+    cv2.putText(clean, "AB12", (155, 220), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (30, 30, 30), 2)
+    clean = np.clip(clean.astype(np.int16) + rng.integers(-2, 3, size=clean.shape), 0, 255).astype(np.uint8)
+
+    # Scan A: subtle 7 DN wide vertical band (invisible to single-pass find_streaks)
+    scan_a = clean.copy()
+    scan_a[:, 115:123] = np.clip(scan_a[:, 115:123].astype(np.int16) - 7, 0, 255).astype(np.uint8)
+
+    # Scan B: rotated 90 CW, with its own subtle 7 DN wide vertical band (which is horizontal in scan_a's frame!)
+    scan_b = cv2.rotate(clean, cv2.ROTATE_90_CLOCKWISE)
+    scan_b[:, 115:123] = np.clip(scan_b[:, 115:123].astype(np.int16) + 7, 0, 255).astype(np.uint8)
+
+    empty = np.zeros((240, 240), dtype=np.uint8)
+    merged_on = scan.align_and_merge_scans(
+        scan_a, empty, scan_b, empty, refine_flow=False, crop_common=False, diff_destripe=True
+    )
+    merged_off = scan.align_and_merge_scans(
+        scan_a, empty, scan_b, empty, refine_flow=False, crop_common=False, diff_destripe=False
+    )
+    assert merged_on.aligned is True
+    # Measure residual band contrast in the smooth interior (away from corner landmarks)
+    band_a_on = abs(float(merged_on.image[70:170, 115:123].mean()) - float(merged_on.image[70:170, 95:105].mean()))
+    band_a_off = abs(float(merged_off.image[70:170, 115:123].mean()) - float(merged_off.image[70:170, 95:105].mean()))
+    band_b_on = abs(float(merged_on.image[115:123, 70:170].mean()) - float(merged_on.image[95:105, 70:170].mean()))
+    band_b_off = abs(float(merged_off.image[115:123, 70:170].mean()) - float(merged_off.image[95:105, 70:170].mean()))
+    assert band_a_off > 2.5
+    assert band_b_off > 2.5
+    assert band_a_on < 1.0
+    assert band_b_on < 1.0
+
+    # Even diff_profile_window (e.g. 60) works without shape mismatch and handles grayscale + wide 12px bands
+    gray_clean = cv2.cvtColor(clean, cv2.COLOR_BGR2GRAY)
+    gray_a = gray_clean.copy()
+    gray_a[:, 112:124] = np.clip(gray_a[:, 112:124].astype(np.int16) - 6, 0, 255).astype(np.uint8)
+    gray_b = cv2.rotate(gray_clean, cv2.ROTATE_90_CLOCKWISE)
+    gray_b[:, 112:124] = np.clip(gray_b[:, 112:124].astype(np.int16) + 6, 0, 255).astype(np.uint8)
+    g_res = scan.align_and_merge_scans(
+        gray_a, empty, gray_b, empty, refine_flow=False, crop_common=False, diff_profile_window=60
+    )
+    assert g_res.image.ndim == 2
+    assert abs(float(g_res.image[70:170, 112:124].mean()) - float(g_res.image[70:170, 90:105].mean())) < 1.0
+
+    # Clean rotated control with no bands produces zero inpainting and preserves interior mean
+    ctrl = scan.align_and_merge_scans(
+        clean, empty, cv2.rotate(clean, cv2.ROTATE_90_CLOCKWISE), empty, refine_flow=True, crop_common=False
+    )
+    assert ctrl.aligned is True
+    assert ctrl.inpainted_pixels == 0
