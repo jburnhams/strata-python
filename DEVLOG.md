@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-11 (audio_align and audio_split)
+
+**`audio_align` and `audio_split` under the `[audio]` extra (#215).** Extracted the app-independent multi-clip audio alignment and backing-track splitting DSP from `strata-reels` so any app can align recordings to a reference track and decompose bleed without duplicating numpy/ffmpeg code.
+- `src/strata_python/audio_align.py` **new**: `align_pair` (GCC-PHAT, Chroma CENS, transcript word-bigram fallback with O(D log D) sliding-window clustering), `measure_sync_curve` (sliding-window drift ppm, Theil-Sen global speed ratio, and piecewise `sync_points`), `chroma_cens`, and `decode_mono` via `media.ffmpeg`.
+- `src/strata_python/audio_split.py` **new**: `subtract_reference` and `split_reference` (exact additive `clean + bleed == mic` with `sync_points` + fine-lag alignment, 90 ms reverb envelope, and critical-band Wiener gain), plus `decode_stereo` and stereo-validated atomic `encode_flac` via `media.ffmpeg`.
+- `pyproject.toml`, `uv.lock`, `README.md`, `AGENTS.md`, `CHANGELOG.md`, `tests/unit/test_audio_align.py`, `tests/unit/test_audio_split.py`: added the `[audio]` extra (`numpy>=2,<3`) and full unit coverage.
+- Left in `strata-reels`: DB-backed timeline alignment orchestration, FLAC disk caching (`ensure_split` / `precompute_all`), and timeline document mutations.
+
 ## 2026-12-11 (rectify photographed prints)
 
 **`scan.rectify_photo_quad` / `PhotoRectify` (#214).** Phone pictures of physical prints sit at perspective angles on tables or partially extend to the camera frame edge, where pure edge detectors grab interior curtains/banners.
