@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-12 (optional death date on face identities)
+
+**`clients.faces.validate_identity_fields` validates optional `death_date`, `death_precision`, and `death_source`.** Added symmetric date-of-death profile fields alongside `birth_*` for `strata-models` people, with an interval-overlap check rejecting a `death_date` strictly before `birth_date`.
+- `src/strata_python/clients/faces.py`: extracted `_validate_dated_field` and `_partial_date_bounds` and wired `death_date`/`death_precision`/`death_source` plus cross-date ordering into `validate_identity_fields`.
+- `tests/unit/test_clients_faces.py`: covered `death_*` normalisation, partial-date overlap, clearing, and invalid/reversed dates.
+- `CHANGELOG.md`: added an `### Added` entry under Unreleased.
+
 ## 2026-12-12 (story judge preset v5)
 
 **`clients.models` judges stories with `story-judge-v5`.** The owner chose v5 as the default judge after strata-models' evals (it caught more faults than v1 on Ember, Iceman and Haiku, and was never worse on clean stories); the preset a caller sends lives here, so the strata-models change alone left every app on v1.
