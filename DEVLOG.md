@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-12 (keyset paging for SQLAlchemy)
+
+**`db.keyset`: keyset paging for SQLAlchemy selects (#218).** strata-agent's Reviews page needed a sort-by-any-column list with a stable cursor; `keyset.py` is raw SQL only and the cursor of an app's own copy would differ from the library's.
+- `src/strata_python/db/keyset.py`: `order_by`, `after` and `page` (`(key, id)` order, id-only cursor, `source=` for a key from a join, `parse_id` for non-int ids); `page` replaces any ORDER BY already on the query.
+- `tests/unit/test_db_keyset.py`: SQLite and Postgres, both directions, ties on the key, NULLs, a bad cursor, a replaced ORDER BY.
+- `CHANGELOG.md`, `AGENTS.md`: the release note and the layout line.
+
 ## 2026-12-11 (rectify photographed prints)
 
 **`scan.rectify_photo_quad` / `PhotoRectify` (#214).** Phone pictures of physical prints sit at perspective angles on tables or partially extend to the camera frame edge, where pure edge detectors grab interior curtains/banners.

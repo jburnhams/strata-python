@@ -202,3 +202,12 @@ def test_the_page_carries_the_cursor_only_when_another_row_follows_and_the_total
                 make=lambda r: r[0],
                 id_of=lambda i: i,
             )
+
+
+def test_an_existing_order_by_is_replaced(engine: Engine) -> None:
+    with Session(engine) as s:
+        query = select(Video.title, Video.id).order_by(Video.title.desc())  # would otherwise sort first
+        got = keyset.page(
+            s, query, key=KEY, id_col=Video.id, descending=True, limit=2, make=lambda r: r[0], id_of=lambda it: 0
+        )
+        assert got.items == ["b", "e"]  # the keyset order (views, then id), not title descending

@@ -80,10 +80,12 @@ def page(
 
     `make` turns a result row into an item and `id_of` reads its id back for the next cursor, which is set only when another row
     follows (one extra row is read to know). `parse_id` turns the cursor text into the id's type (int by default); a cursor that does
-    not parse raises `ValueError`, for the route to answer 400. `total`, when the app counted, goes into the page."""
+    not parse raises `ValueError`, for the route to answer 400. Any ORDER BY already on `query` is replaced by the keyset order. `total`, when the app counted, goes into the page."""
     if cursor is not None:
         query = query.where(after(key, id_col, parse_id(cursor), descending=descending, source=source))
-    rows = list(s.execute(query.order_by(*order_by(key, id_col, descending=descending)).limit(limit + 1)).all())
+    rows = list(
+        s.execute(query.order_by(None).order_by(*order_by(key, id_col, descending=descending)).limit(limit + 1)).all()
+    )
     items = [make(r) for r in rows[:limit]]
     nxt = str(id_of(items[-1])) if len(rows) > limit and items else None
     return Page(items=items, next=nxt, total=total)
