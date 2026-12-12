@@ -15,6 +15,7 @@ and combines them with `strata_python.film_looks` for scanned-photo restoration:
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -403,7 +404,8 @@ def frequency_blend_detail(
     h, w = int(base_bgr.shape[0]), int(base_bgr.shape[1])
     ai_rs = _u8(cv2.resize(detail_bgr, (w, h), interpolation=cv2.INTER_LANCZOS4))
     if align_flow and min(h, w) >= 64:
-        map_x, map_y = scan.compute_dis_flow_maps(base_bgr, ai_rs, max_dim=1200.0, max_mag=25.0)
+        max_mag = max(25.0, float(max(h, w)) * 0.015)
+        map_x, map_y = scan.compute_dis_flow_maps(base_bgr, ai_rs, max_dim=1200.0, max_mag=max_mag)
         ai_rs = _u8(
             cv2.remap(
                 ai_rs,
@@ -461,4 +463,96 @@ def frequency_blend_detail(
     out_lab = lab_b.copy()
     out_lab[..., 0] = l_out
     out_f = _f32(cv2.cvtColor(out_lab, cv2.COLOR_LAB2BGR)) * 255.0
+    return np.minimum(np.maximum(np.rint(out_f), 0.0), 255.0).astype(np.uint8)
+
+
+def upscale_base_if_small(
+    bgr: Image,
+    *,
+    target_long_side: int = 3840,
+    min_ratio: float = 1.6,
+) -> tuple[Image, float]:
+    """Upscale a low-resolution photo base toward `target_long_side` (default 4K) with `INTER_LANCZOS4` to preserve grain.
+
+    Only upscales when `target_long_side / max(h, w) >= min_ratio` so already high-resolution scans (e.g. 600 DPI prints
+    at 2400-3600 px) stay untouched at native resolution (`scale_ratio == 1.0`).
+    """
+    if bgr.ndim < 2:
+        return bgr, 1.0
+    h, w = int(bgr.shape[0]), int(bgr.shape[1])
+    long_side = max(h, w)
+    if long_side <= 0 or target_long_side <= 0:
+        return bgr, 1.0
+    ratio = float(target_long_side) / float(long_side)
+    if ratio < max(1.0, float(min_ratio)):
+        return bgr, 1.0
+    tw = max(1, round(w * ratio))
+    th = max(1, round(h * ratio))
+    return _u8(cv2.resize(bgr, (tw, th), interpolation=cv2.INTER_LANCZOS4)), float(max(tw, th)) / float(long_side)
+
+
+def estimate_flat_grain(bgr: Image, *, grain_sigma: float = 1.4) -> float:
+    """Estimate fine-scale film grain sigma (in CIE L* units) using robust MAD on low-gradient midtone regions."""
+    if bgr.ndim != 3:
+        return 0.0
+    lab = _f32(cv2.cvtColor(bgr.astype(np.float32) / 255.0, cv2.COLOR_BGR2LAB))
+    L = _f32(lab[..., 0])
+    fine = _f32(cv2.GaussianBlur(L, (0, 0), grain_sigma))
+    g = L - fine
+    gx = _f32(cv2.Sobel(fine, cv2.CV_32F, 1, 0, ksize=3))
+    gy = _f32(cv2.Sobel(fine, cv2.CV_32F, 0, 1, ksize=3))
+    grad = _f32(np.hypot(gx, gy))
+    mask = (grad < 4.0) & (fine > 10.0) & (fine < 92.0)
+    vals = g[mask] if int(mask.sum()) > 100 else g.ravel()
+    med = float(np.median(vals))
+    return float(1.4826 * np.median(np.abs(vals - med)))
+
+
+def restore_upscale_grain(
+    bgr: Image,
+    upscale_ratio: float,
+    *,
+    max_target_sigma: float = 1.4,
+    grain_sigma: float = 1.4,
+    cloud_sigma: float = 0.7,
+    seed: int | None = None,
+) -> Image:
+    """Restore luminance-weighted organic film grain proportionally to `upscale_ratio` so upscaled low-res photos match
+    the natural print texture of native high-DPI scans while leaving un-upscaled scans (`upscale_ratio <= 1.1`) untouched.
+
+    Measures the image's own flat-area grain (`estimate_flat_grain`) and adds only the quadratic deficit up to
+    `target = max_target_sigma * clamp((upscale_ratio - 1.0) / 1.2, 0, 1)`.
+    """
+    if upscale_ratio <= 1.1 or max_target_sigma <= 0.0 or bgr.ndim != 3:
+        return bgr
+    ramp = max(0.0, min(1.0, (float(upscale_ratio) - 1.0) / 1.2))
+    target = float(max_target_sigma) * ramp
+    cur = estimate_flat_grain(bgr, grain_sigma=grain_sigma)
+    if cur >= target:
+        return bgr
+    deficit = float(math.sqrt(max(0.0, target * target - cur * cur)))
+    if deficit <= 0.05:
+        return bgr
+
+    lab = _f32(cv2.cvtColor(bgr.astype(np.float32) / 255.0, cv2.COLOR_BGR2LAB))
+    L = _f32(lab[..., 0])
+    fine = _f32(cv2.GaussianBlur(L, (0, 0), grain_sigma))
+    h, w = int(L.shape[0]), int(L.shape[1])
+    eff_seed = (
+        seed if seed is not None else ((h * 73856093) ^ (w * 19349663) ^ round(float(L.mean()) * 1000)) & 0xFFFFFFFF
+    )
+    rng = np.random.default_rng(eff_seed)
+    raw_n = rng.standard_normal((h, w), dtype=np.float32)
+    org = _f32(cv2.GaussianBlur(raw_n, (0, 0), cloud_sigma))
+    org_std = float(np.std(org))
+    if org_std > 1e-6:
+        org = org / org_std
+    t = _f32(np.minimum(np.maximum(fine / 100.0, 0.0), 1.0))
+    weight = _f32(np.minimum(np.maximum(4.0 * t * (1.0 - t), 0.15), 1.0))
+    w_rms = float(math.sqrt(float(np.mean(weight * weight))))
+    if w_rms > 1e-6:
+        weight = weight / w_rms
+
+    lab[..., 0] = _f32(np.minimum(np.maximum(L + deficit * weight * org, 0.0), 100.0))
+    out_f = _f32(cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)) * 255.0
     return np.minimum(np.maximum(np.rint(out_f), 0.0), 255.0).astype(np.uint8)
