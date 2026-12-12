@@ -14,7 +14,8 @@ A duplex or sheet-fed scanner has two recurring artefacts:
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -638,3 +639,175 @@ def align_and_merge_scans(
         outlier_pixels_b=int(mask_b_out.sum()),
         ecc_correlation=ecc_cc,
     )
+
+
+@dataclass(frozen=True)
+class PhotoRectify:
+    """Result of rectifying a photographed physical print from normalized 0..1000 corners."""
+
+    image: Image
+    corners: tuple[tuple[float, float], tuple[float, float], tuple[float, float], tuple[float, float]]
+    snapped_sides: tuple[str, ...]
+
+
+def _line_from_pts(p1: tuple[float, float], p2: tuple[float, float]) -> tuple[float, float, float]:
+    x1, y1 = p1
+    x2, y2 = p2
+    a = y1 - y2
+    b = x2 - x1
+    norm = math.hypot(a, b)
+    if norm < 1e-9:
+        return (0.0, 1.0, -y1)
+    a, b = a / norm, b / norm
+    return (a, b, -(a * x1 + b * y1))
+
+
+def _intersect_lines(l1: tuple[float, float, float], l2: tuple[float, float, float]) -> tuple[float, float] | None:
+    a1, b1, c1 = l1
+    a2, b2, c2 = l2
+    det = a1 * b2 - a2 * b1
+    if abs(det) < 1e-6:
+        return None
+    return ((b1 * c2 - b2 * c1) / det, (c1 * a2 - c2 * a1) / det)
+
+
+def _snap_edge_to_lsd(
+    p1: tuple[float, float],
+    p2: tuple[float, float],
+    segs: NDArray[np.float32],
+    w: int,
+    h: int,
+    side: str,
+) -> tuple[tuple[float, float, float], bool, bool]:
+    """Snap a proposed edge `(p1 -> p2)` to collinear LSD segments; returns `(line, is_frame, snapped)`."""
+    margin = 6.0
+    if side == "top" and p1[1] <= margin and p2[1] <= margin:
+        return ((0.0, 1.0, 0.0), True, False)
+    if side == "bottom" and p1[1] >= h - 1 - margin and p2[1] >= h - 1 - margin:
+        return ((0.0, -1.0, float(h - 1)), True, False)
+    if side == "left" and p1[0] <= margin and p2[0] <= margin:
+        return ((1.0, 0.0, 0.0), True, False)
+    if side == "right" and p1[0] >= w - 1 - margin and p2[0] >= w - 1 - margin:
+        return ((-1.0, 0.0, float(w - 1)), True, False)
+
+    a0, b0, c0 = _line_from_pts(p1, p2)
+    if (
+        (side == "top" and b0 < 0.0)
+        or (side == "bottom" and b0 > 0.0)
+        or (side == "left" and a0 < 0.0)
+        or (side == "right" and a0 > 0.0)
+    ):
+        a0, b0, c0 = -a0, -b0, -c0
+
+    ang0 = math.atan2(p2[1] - p1[1], p2[0] - p1[0]) % math.pi
+    tol_dist = 0.045 * min(w, h)
+    tol_ang = math.radians(7.0)
+    span = math.hypot(p2[0] - p1[0], p2[1] - p1[1])
+
+    pts: list[tuple[float, float]] = []
+    wts: list[float] = []
+    total_len = 0.0
+    for row in segs:
+        x1, y1, x2, y2 = (float(row[0]), float(row[1]), float(row[2]), float(row[3]))
+        length = math.hypot(x2 - x1, y2 - y1)
+        if length < 12.0:
+            continue
+        ang = math.atan2(y2 - y1, x2 - x1) % math.pi
+        if min(abs(ang - ang0), math.pi - abs(ang - ang0)) > tol_ang:
+            continue
+        if max(abs(a0 * x1 + b0 * y1 + c0), abs(a0 * x2 + b0 * y2 + c0)) > tol_dist:
+            continue
+        pts.extend([(x1, y1), (x2, y2)])
+        wts.extend([length, length])
+        total_len += length
+
+    if total_len < 0.18 * span or len(pts) < 2:
+        return ((a0, b0, c0), False, False)
+
+    pts_arr = np.asarray(pts, dtype=np.float64)
+    w_arr = np.asarray(wts, dtype=np.float64)
+    mean_p = np.average(pts_arr, axis=0, weights=w_arr)
+    diff = pts_arr - mean_p
+    cov = (diff.T * w_arr) @ diff
+    _, eigvecs = np.linalg.eigh(cov)
+    direction = eigvecs[:, 1]
+    a, b = -float(direction[1]), float(direction[0])
+    c = -(a * float(mean_p[0]) + b * float(mean_p[1]))
+    if a * a0 + b * b0 < 0.0:
+        a, b, c = -a, -b, -c
+    return ((a, b, c), False, True)
+
+
+def rectify_photo_quad(
+    img: Image,
+    corners_norm: Mapping[str, Sequence[float]],
+    *,
+    snap_lsd: bool = True,
+    pad_inset: int = 3,
+) -> PhotoRectify:
+    """Perspective-rectify a phone/camera photograph of a physical print using normalized `0..1000` corners.
+
+    `corners_norm` maps `'tl'`, `'tr'`, `'br'`, `'bl'` to `[x, y]` in `0..1000` (where an edge flush with the camera
+    frame sits at `0` or `1000`). Non-frame edges are optionally refined to sub-pixel collinear OpenCV LSD line
+    segments before homography warping (`cv2.INTER_LANCZOS4`), trimming `pad_inset` px along detected print borders."""
+    h, w = int(img.shape[0]), int(img.shape[1])
+    full_corners = ((0.0, 0.0), (float(w - 1), 0.0), (float(w - 1), float(h - 1)), (0.0, float(h - 1)))
+    if h < 40 or w < 40:
+        return PhotoRectify(img.copy(), full_corners, ())
+
+    scale = min(1.0, 800.0 / max(h, w))
+    small = _u8(cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)) if scale < 1.0 else img
+    segs = np.zeros((0, 4), dtype=np.float32)
+    if snap_lsd:
+        lsd = cv2.createLineSegmentDetector(cv2.LSD_REFINE_STD)
+        raw_lines: Any = lsd.detect(_gray(small))[0]
+        if raw_lines is not None:
+            segs = _f32(raw_lines.reshape(-1, 4) / scale)
+
+    def _pt(key: str) -> tuple[float, float]:
+        xy = corners_norm[key]
+        x = max(0.0, min(1000.0, float(xy[0]))) / 1000.0 * (w - 1)
+        y = max(0.0, min(1000.0, float(xy[1]))) / 1000.0 * (h - 1)
+        return (x, y)
+
+    tl0, tr0, br0, bl0 = _pt("tl"), _pt("tr"), _pt("br"), _pt("bl")
+    inset = max(0.0, float(pad_inset))
+    lines: dict[str, tuple[float, float, float]] = {}
+    snapped: list[str] = []
+    any_non_frame = False
+    for side, (p1, p2) in (("top", (tl0, tr0)), ("right", (tr0, br0)), ("bottom", (br0, bl0)), ("left", (bl0, tl0))):
+        (a, b, c), is_frame, did_snap = _snap_edge_to_lsd(p1, p2, segs, w, h, side)
+        if not is_frame:
+            any_non_frame = True
+        if did_snap:
+            snapped.append(side)
+        lines[side] = (a, b, c if is_frame else c - inset)
+
+    if not any_non_frame:
+        return PhotoRectify(img.copy(), full_corners, ())
+
+    tl = _intersect_lines(lines["top"], lines["left"]) or tl0
+    tr = _intersect_lines(lines["top"], lines["right"]) or tr0
+    br = _intersect_lines(lines["bottom"], lines["right"]) or br0
+    bl = _intersect_lines(lines["bottom"], lines["left"]) or bl0
+    quad = np.asarray([tl, tr, br, bl], dtype=np.float32)
+    if float(cv2.contourArea(quad)) < 0.25 * (w * h):
+        return PhotoRectify(img.copy(), full_corners, ())
+
+    def _dist(a: tuple[float, float], b: tuple[float, float]) -> float:
+        return math.hypot(a[0] - b[0], a[1] - b[1])
+
+    out_w = max(32, round(max(_dist(tl, tr), _dist(bl, br))))
+    out_h = max(32, round(max(_dist(tl, bl), _dist(tr, br))))
+    dst = np.asarray([[0.0, 0.0], [out_w - 1, 0.0], [out_w - 1, out_h - 1], [0.0, out_h - 1]], dtype=np.float32)
+    mat = cv2.getPerspectiveTransform(quad, dst)
+    warped = _u8(
+        cv2.warpPerspective(img, mat, (out_w, out_h), flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REPLICATE)
+    )
+    out_corners = (
+        (float(quad[0, 0]), float(quad[0, 1])),
+        (float(quad[1, 0]), float(quad[1, 1])),
+        (float(quad[2, 0]), float(quad[2, 1])),
+        (float(quad[3, 0]), float(quad[3, 1])),
+    )
+    return PhotoRectify(warped, out_corners, tuple(snapped))

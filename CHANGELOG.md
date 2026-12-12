@@ -6,8 +6,14 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
-- `audio_align` (the `[audio]` extra: `numpy`, plus `ffmpeg` via `media.tool`): app-independent multi-signal audio alignment (`align_pair` cascading bandpassed GCC-PHAT, 12-bin Chroma CENS via `chroma_cens`, and word-bigram transcript matching), multi-point clock-drift and piecewise sync-curve measurement (`measure_sync_curve`), and bounded mono PCM decoding (`decode_mono`).
-- `audio_split` (the `[audio]` extra: `numpy`, plus `ffmpeg` via `media.tool`): reference-guided backing-track suppression (`subtract_reference`) and exact additive clean/bleed splitting (`split_reference`, where `clean + bleed == mic`) with optional `sync_points` piecewise frame alignment, plus stereo PCM decoding with optional `atempo` (`decode_stereo`) and atomic stereo FLAC encoding (`encode_flac`).
+- `audio_align` (the `[audio]` extra: `numpy`, plus `ffmpeg` via `media.ffmpeg`): app-independent multi-signal audio alignment (`align_pair` cascading bandpassed GCC-PHAT, 12-bin Chroma CENS via `chroma_cens`, and word-bigram transcript matching), multi-point clock-drift and piecewise sync-curve measurement (`measure_sync_curve`), and bounded mono PCM decoding (`decode_mono`).
+- `audio_split` (the `[audio]` extra: `numpy`, plus `ffmpeg` via `media.ffmpeg`): reference-guided backing-track suppression (`subtract_reference`) and exact additive clean/bleed splitting (`split_reference`, where `clean + bleed == mic`) with optional `sync_points` piecewise frame alignment, plus stereo PCM decoding with optional `atempo` (`decode_stereo`) and atomic stereo FLAC encoding (`encode_flac`).
+
+## 0.7.10 (2026-12-12)
+
+### Added
+
+- `scan.rectify_photo_quad` / `PhotoRectify`: perspective-rectify phone/camera photographs of physical prints from normalized `0..1000` corners (`tl`, `tr`, `br`, `bl`), snapping non-frame edges to collinear sub-pixel OpenCV LSD segments before Lanczos4 homography warping and border-sliver inset.
 
 ## 0.7.9 (2026-12-11)
 
