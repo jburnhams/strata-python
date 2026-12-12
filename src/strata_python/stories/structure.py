@@ -122,9 +122,16 @@ def structure_checks(
     for q in _rows(st, "quantities"):
         sid = _s(q.get("sentence"))
         check(_s(q.get("entity")) in ents, f"reference: quantity {q.get('id')!r} entity is not an entity")
-        if sid is not None and sid in text:
+        if q.get("of") is not None:
+            check(_s(q.get("of")) in ents, f"reference: quantity {q.get('id')!r} of {q.get('of')!r} is not an entity")
+        if sid is None:
+            continue
+        check(sid in text, f"count: quantity {q.get('id')!r} is in no sentence {sid!r}")
+        if sid in text:
             v = q.get("value")
-            said = str(v) in re.findall(r"\d+", text[sid]) or any(
+            # Numbers are compared as numbers: "2" in the text is the value 2 and 2.0 alike.
+            digits = [float(d) for d in re.findall(r"\d+(?:\.\d+)?", text[sid])]
+            said = (isinstance(v, int | float) and not isinstance(v, bool) and float(v) in digits) or any(
                 _NUMBER_WORDS.get(w) == v for w in re.findall(r"[a-z]+", text[sid].lower())
             )
             check(said, f"count: sentence {sid} does not say the number {v}")
@@ -151,8 +158,14 @@ def structure_checks(
         wrong = [str(w).strip().lower() for w in (cast("list[Any]", raw) if isinstance(raw, list) else [])]
         fact = facts.get(_s(sd.get("fact")) or "")
         check(fact is not None, f"seed: no fact {sd.get('fact')!r}")
+        # A wrong answer must not be the fact, nor one of the phrases a retelling has to say (that would be right too).
+        right: set[str] = set()
+        if fact is not None:
+            right.add(str(fact.get("text", "")).strip().lower())
+            must = fact.get("must_say")
+            right.update(str(w).strip().lower() for w in (cast("list[Any]", must) if isinstance(must, list) else []))
         check(
-            len(set(wrong)) >= 2 and (fact is None or str(fact.get("text", "")).strip().lower() not in wrong),
+            len(set(wrong)) >= 2 and not right & set(wrong),
             f"seed: the wrong answers for {sd.get('fact')!r} are not two different answers that differ from the fact",
         )
     return checks, problems

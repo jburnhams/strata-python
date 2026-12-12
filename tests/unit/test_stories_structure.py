@@ -125,6 +125,29 @@ def test_each_way_a_reading_can_disagree_with_the_text_is_named() -> None:
     assert 0 < structure_score(STORY, bad) < 1
 
 
+def test_quantity_and_seed_edge_cases() -> None:
+    def problems_of(**change: Any) -> str:
+        reading = {**READING, **change}
+        return "\n".join(structure_checks(STORY, reading)[1])
+
+    assert "'ghost' is not an entity" in problems_of(
+        quantities=[{"id": "n1", "kind": "count", "entity": "egg", "value": 2, "of": "ghost", "sentence": "s1"}]
+    )
+    assert "in no sentence 's99'" in problems_of(
+        quantities=[{"id": "n1", "kind": "count", "entity": "egg", "value": 2, "sentence": "s99"}]
+    )
+    digits = {**STORY, "paragraphs": ["Hen had 2 eggs."]}
+    two = {
+        **READING,
+        "events": [],
+        "quantities": [{"id": "n", "kind": "count", "entity": "egg", "value": 2.0, "sentence": "s1"}],
+    }
+    assert not [p for p in structure_checks(digits, two)[1] if p.startswith("count")]  # 2.0 is the 2 the text says
+    assert "two different answers" in problems_of(
+        seeds=[{"fact": "f1", "wrong": ["two eggs", "one egg"]}]
+    )  # the fact itself
+
+
 def test_an_empty_or_malformed_reading_scores_nothing_and_never_raises() -> None:
     assert structure_score(STORY, None) == 0.0
     assert structure_score(STORY, {}) == 0.0
