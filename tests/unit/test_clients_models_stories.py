@@ -16,14 +16,14 @@ PATCH = {"changes": [{"where": "story", "before": " Pip saw a bird.", "after": "
 @pytest.fixture
 def service(fake_models: FakeModels) -> FakeModels:
     def by_preset(params: dict) -> dict:  # type: ignore[type-arg]
-        if params["preset"] == "story-judge-v1" and "bird" in str(params["context"]["story"]):
+        if params["preset"] == "story-judge-v5" and "bird" in str(params["context"]["story"]):
             weak_reading = dict(
                 GOOD_JUDGE,
                 scores=dict(GOOD_JUDGE["scores"], narrative=1),
                 issues=[{"where": "story", "severity": "blocker", "type": "off-brief"}],
             )
             return {"text": "", "json": weak_reading}  # the judge objects to the extra sentence
-        answers = {"story-write-v1": WEAK, "story-judge-v1": GOOD_JUDGE, "story-edit-v1": PATCH}
+        answers = {"story-write-v1": WEAK, "story-judge-v5": GOOD_JUDGE, "story-edit-v1": PATCH}
         return {"text": "", "json": answers[params["preset"]]}
 
     for role in ("write-story", "judge-story", "edit-story"):  # the roles strata-models runs for stories
@@ -40,7 +40,7 @@ def test_each_call_sends_its_preset_and_context(service: FakeModels) -> None:
     write, judge, edit = service.jobs
     assert [(j["role"], j["params"]["preset"], j["app"]) for j in service.jobs] == [
         ("write-story", "story-write-v1", "flashtap"),
-        ("judge-story", "story-judge-v1", "flashtap"),
+        ("judge-story", "story-judge-v5", "flashtap"),
         ("edit-story", "story-edit-v1", "flashtap"),
     ]
     assert write["priority"] == "low"
@@ -76,7 +76,7 @@ def test_run_story_writes_judges_and_edits(service: FakeModels) -> None:
     assert run.candidates[0].source == "draft"
     assert run.candidates[0].story == WEAK
     assert run.winner.story == STORY  # the edit removed the extra sentence
-    assert [j["params"]["preset"] for j in service.jobs][:3] == ["story-write-v1", "story-judge-v1", "story-edit-v1"]
+    assert [j["params"]["preset"] for j in service.jobs][:3] == ["story-write-v1", "story-judge-v5", "story-edit-v1"]
 
 
 def test_run_story_without_a_draft_is_none(service: FakeModels) -> None:

@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Changed
+
+- `clients.models`: `judge_story` (and so `run_story`) now sends the `story-judge-v5` preset of strata-models' `judge-story` role instead of `story-judge-v1`; v5 caught more faults than v1 on three judge models in strata-models' evals. strata-models must be on the release that has v5 (its v1 to v4 presets stay, so a caller that needs one passes `STORY_ROLES` its own).
+
 ## 0.7.16 (2026-12-12)
 
 ### Added

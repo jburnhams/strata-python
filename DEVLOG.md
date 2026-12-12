@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-12 (story judge preset v5)
+
+**`clients.models` judges stories with `story-judge-v5`.** Jonathan chose v5 as the default judge after strata-models' evals (it caught more faults than v1 on Ember, Iceman and Haiku, and was never worse on clean stories); the preset a caller sends lives here, so the strata-models change alone left every app on v1.
+- `src/strata_python/clients/models.py`: `STORY_ROLES["judge"]` names `story-judge-v5`; write and edit stay v1.
+- `tests/unit/test_clients_models_stories.py`: the fake service answers the v5 name.
+- `CHANGELOG.md`: a `### Changed` line under Unreleased.
+
 ## 2026-12-12 (full-pipeline still export and ITU-R BS.1770 loudness)
 
 **`render.frame_step` / `render.render_still` and `loudness`.** Extracted the reusable full-pipeline lossless PNG still rendering helper and pure ITU-R BS.1770 integrated LUFS measurement and normalization math from `strata-reels` so any app can export full-resolution stills through `render()` and share consistent loudness measurement/normalization across preview and export without duplicating ffmpeg `ebur128` wrappers or gain formulas.

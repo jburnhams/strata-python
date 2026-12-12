@@ -574,11 +574,11 @@ def ask(
 
 
 # The story roles and the preset each runs: strata-models has a role per step (`write-story`, `judge-story`,
-# `edit-story`), and a preset names the prompt and the JSON schema of the answer (v1 is the version its evals kept; see
+# `edit-story`), and a preset names the prompt and the JSON schema of the answer (the judge runs v5, which beat v1 on three models in its evals; write and edit stay v1; see
 # its docs/stories.md). The three calls take 3500 tokens, as its evals do.
 STORY_ROLES: dict[str, tuple[str, str]] = {
     "write": ("write-story", "story-write-v1"),
-    "judge": ("judge-story", "story-judge-v1"),
+    "judge": ("judge-story", "story-judge-v5"),
     "edit": ("edit-story", "story-edit-v1"),
 }
 STORY_MAX_TOKENS = 3500
