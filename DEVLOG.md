@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-12 (full-pipeline still export and ITU-R BS.1770 loudness)
+
+**`render.frame_step` / `render.render_still` and `loudness`.** Extracted the reusable full-pipeline lossless PNG still rendering helper and pure ITU-R BS.1770 integrated LUFS measurement and normalization math from `strata-reels` so any app can export full-resolution stills through `render()` and share consistent loudness measurement/normalization across preview and export without duplicating ffmpeg `ebur128` wrappers or gain formulas.
+- `src/strata_python/render.py`: add `frame_step(probe)` and `render_still(cuts, output, *, offset_s=0.0, timeout_s=120.0)`.
+- `src/strata_python/loudness.py` (**new**): add `DEFAULT_TARGET_LUFS`, `MAX_NORMALIZE_BOOST_DB`, `MIN_NORMALIZE_CUT_DB`, `measure_lufs`, `normalize_gain_db`, and `post_subtract_lufs`.
+- `tests/unit/test_render_still.py` (**new**), `tests/unit/test_loudness.py` (**new**): unit and real-ffmpeg tests covering full-resolution lossless PNG extraction, `offset_s` seeking, `Gap` handling, empty-frame `ValueError`, `frame_step` edge cases, `ebur128` windowed/silent/unreadable audio measurement, gain clamping, and post-subtraction power interpolation.
+- `README.md`, `AGENTS.md`, `CHANGELOG.md`: document the new helpers and module.
+
 ## 2026-12-12 (keyset paging for SQLAlchemy)
 
 **`db.keyset`: keyset paging for SQLAlchemy selects (#218).** strata-agent's Reviews page needed a sort-by-any-column list with a stable cursor; `keyset.py` is raw SQL only and the cursor of an app's own copy would differ from the library's.
