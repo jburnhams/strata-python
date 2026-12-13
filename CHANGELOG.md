@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `stories.rounds`: four more round types an app can build from a read story, each with its item function and a row in `ROUND_TYPES` (so `matrix`, `derive_all` and `check_matrix` cover them): `gap_item` (a sentence with the word a wrong answer changes taken out, said as `BLANK`), `fix_item` (the story told with one sentence changed, tap the wrong one), `clue_item` (which sentence states a fact) and `ordinal_item` (what happened second or third). New tags `swaps`, `spare-sentence`, `clues` and `ordinal` in `affordances`; `ORDINALS` and `BLANK` exported by the module.
+
 ## 0.7.20 (2026-12-13)
 
 ### Added

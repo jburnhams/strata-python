@@ -23,12 +23,14 @@ propose tags for a story (a `tag-story` role); only a tag code can verify counts
 
 from __future__ import annotations
 
+import difflib
 import random
+import re
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
-from strata_python.stories.model import Entity, Event, Quantity, Relation, Story
+from strata_python.stories.model import Entity, Event, Fact, Quantity, Relation, Sentence, Story
 
 __all__ = [
     "ROUND_TYPES",
@@ -40,12 +42,16 @@ __all__ = [
     "affordances",
     "cause_item",
     "check_matrix",
+    "clue_item",
     "compare_item",
     "count_item",
     "derive_all",
     "first_item",
+    "fix_item",
+    "gap_item",
     "matrix",
     "order_item",
+    "ordinal_item",
     "route_item",
     "scene_item",
     "true_false_item",
@@ -167,6 +173,83 @@ def _swappable(story: Story) -> list[tuple[str, str, str]]:
     return out
 
 
+ORDINALS = ("first", "second", "third", "fourth", "fifth")
+BLANK = "beep"  # what a gap says for the missing word: a short sound that is not a word of any story
+
+
+@dataclass(frozen=True)
+class Swap:
+    """A fact and one wrong answer that differ in one short stretch the fact's evidence sentence holds, so that
+    sentence can be blanked (`gap_item`) or changed (`fix_item`) without guessing. `right` and `wrong` are the two
+    stretches in lower case, `sentence` the id of the sentence `right` is found in."""
+
+    fact: str
+    right: str
+    wrong: str
+    sentence: str
+
+
+def _bare(word: str) -> str:
+    return re.sub(r"[^\w']", "", word).lower()
+
+
+def _word_in(phrase: str, text: str) -> bool:
+    return re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", text, re.IGNORECASE) is not None
+
+
+def _swap_word(text: str, old: str, new: str) -> str:
+    return re.sub(rf"(?<!\w){re.escape(old)}(?!\w)", new, text, count=1, flags=re.IGNORECASE)
+
+
+def _swaps(story: Story) -> list[Swap]:
+    """Each (fact, wrong answer) pair whose difference is at most two words, found by comparing the fact's text with
+    the wrong answer (a whole wrong sentence) or, when the wrong answer is only the words that change, by replacing
+    the fact's first `must_say` phrase with it, and that the evidence sentence says in the right words."""
+    text_of = {s.id: s.text for s in story.sentences}
+    seeds = {x.fact: x for x in story.seeds}
+    out: list[Swap] = []
+    for f in story.facts:
+        seed = seeds.get(f.id)
+        if not (seed and seed.wrong):
+            continue
+        a = f.text.split()
+        for w in seed.wrong:
+            b = w.split()
+            ops = [
+                op
+                for op in difflib.SequenceMatcher(None, [_bare(x) for x in a], [_bare(x) for x in b]).get_opcodes()
+                if op[0] != "equal"
+            ]
+            if len(ops) == 1 and ops[0][0] == "replace" and ops[0][2] - ops[0][1] <= 2 and ops[0][4] - ops[0][3] <= 2:
+                right = " ".join(_bare(x) for x in a[ops[0][1] : ops[0][2]])
+                wrong = " ".join(_bare(x) for x in b[ops[0][3] : ops[0][4]])
+            elif f.must_say and f.must_say[0] in f.text and len(b) <= 2 and len(f.must_say[0].split()) <= 2:
+                right = " ".join(_bare(x) for x in f.must_say[0].split())
+                wrong = " ".join(_bare(x) for x in b)
+            else:
+                continue
+            sid = next((e for e in f.evidence if right and wrong and _word_in(right, text_of.get(e, ""))), None)
+            if sid is not None:
+                out.append(Swap(f.id, right, wrong, sid))
+    return out
+
+
+def _clue_facts(story: Story) -> list[Fact]:
+    """Facts one sentence of three or more words states, in a story with two other sentences to tap instead."""
+    text_of = {s.id: s.text for s in story.sentences}
+    if len(story.sentences) < 3:
+        return []
+    return [
+        f
+        for f in story.facts
+        if f.kind != "order" and len(f.evidence) == 1 and len(text_of.get(f.evidence[0], "").split()) >= 3
+    ]
+
+
+def _long_sentences(story: Story, besides: str) -> list[Sentence]:
+    return [s for s in story.sentences if s.id != besides and len(s.text.split()) >= 3]
+
+
 # ---- the derivations ------------------------------------------------------------------------------------------------
 
 
@@ -274,6 +357,73 @@ def cause_item(story: Story, *, seed: int = 0) -> Item:
                 _ev([by_id[r.a] for r in rels] + [by_id[r.b] for r in rels]), effects)  # fmt: skip
 
 
+def gap_item(story: Story, *, seed: int = 0) -> Item:
+    """Fill the gap: a sentence with the word a wrong answer changes taken out (said as `BLANK`); the key is that
+    word among the wrong answers' words for the same place."""
+    options = _swaps(story)
+    if not options:
+        raise CannotBuild("needs a fact with a wrong answer one or two words from it, in its evidence sentence")
+    pick = random.Random(seed).choice(options)  # noqa: S311 - a seeded pick of a sentence, not a secret
+    text = next(s.text for s in story.sentences if s.id == pick.sentence)
+    wrong = list(dict.fromkeys(o.wrong for o in options if o.fact == pick.fact and o.right == pick.right))
+    cards = (Card("right", pick.right), *(Card(f"w{i}", w) for i, w in enumerate(wrong[:3])))
+    prompt = f"Which word was missing? {_swap_word(text, pick.right, BLANK)}"
+    return Item("gap", prompt, cards, ("right",), (pick.sentence,))
+
+
+def fix_item(story: Story, *, seed: int = 0) -> Item:
+    """Fix the story: the whole story as told with one sentence changed to a wrong answer's words (the prompt is that
+    telling and the question); the key is the changed sentence among up to two true ones."""
+    options = _swaps(story)
+    if not options:
+        raise CannotBuild("needs a fact with a wrong answer one or two words from it, in its evidence sentence")
+    rng = random.Random(seed)  # noqa: S311 - a seeded pick of a sentence, not a secret
+    pick = rng.choice(options)
+    others = _long_sentences(story, pick.sentence)
+    if not others:
+        raise CannotBuild("needs another sentence of three words to tap instead")
+    told = " ".join(
+        _swap_word(s.text, pick.right, pick.wrong) if s.id == pick.sentence else s.text for s in story.sentences
+    )
+    changed = next(_swap_word(s.text, pick.right, pick.wrong) for s in story.sentences if s.id == pick.sentence)
+    rng.shuffle(others)
+    cards = (Card("wrong", changed), *(Card(f"s{i}", s.text) for i, s in enumerate(others[:2])))
+    return Item(
+        "fix", f"{told} One sentence was changed. Which sentence is wrong?", cards, ("wrong",), (pick.sentence,)
+    )
+
+
+def clue_item(story: Story, *, seed: int = 0) -> Item:
+    """Which sentence said it: a fact, and the sentence that states it among two others; the key is the fact's own."""
+    facts = _clue_facts(story)
+    if not facts:
+        raise CannotBuild("needs a fact one sentence of three words states, and two other sentences")
+    rng = random.Random(seed)  # noqa: S311 - a seeded pick of a fact, not a secret
+    f = rng.choice(facts)
+    others = _long_sentences(story, f.evidence[0])
+    if len(others) < 2:
+        raise CannotBuild("needs two other sentences of three words")
+    rng.shuffle(others)
+    right = next(s.text for s in story.sentences if s.id == f.evidence[0])
+    cards = (Card("right", right), *(Card(f"s{i}", s.text) for i, s in enumerate(others[:2])))
+    fact = f.text[:1].lower() + f.text[1:].rstrip(".")
+    return Item("clue", f"Which sentence said this: {fact}?", cards, ("right",), (f.evidence[0],))
+
+
+def ordinal_item(story: Story, *, seed: int = 0) -> Item:
+    """What happened second or third (first is `first_item`): events in turn, the key the one at that place among up to
+    three others."""
+    evs = _in_turn(story)
+    if len(evs) < 4:
+        raise CannotBuild("needs four events in different sentences")
+    rng = random.Random(seed)  # noqa: S311 - a seeded pick of a place, not a secret
+    k = rng.randrange(1, 3)
+    right = _card(story, evs[k])
+    near = [_card(story, e) for e in evs if e.id != evs[k].id and _say(story, e) != right.text]
+    rng.shuffle(near)
+    return Item("ordinal", f"What happened {ORDINALS[k]}?", (right, *near[:3]), (evs[k].id,), _ev([evs[k]]))
+
+
 def true_false_item(story: Story, *, fact: str | None = None, truth: bool = True) -> Item:
     """True or false: a fact as written, or with its `must_say` phrase swapped for the seed's first wrong answer."""
     options = _swappable(story)
@@ -323,6 +473,10 @@ ROUND_TYPES: tuple[RoundType, ...] = (
     RoundType("who", "detail", "pick-one", ("actors",), who_item, skills=("detail",)),
     RoundType("cause", "cause", "match-pairs", ("causes",), cause_item, skills=("cause",)),
     RoundType("truefalse", "detail", "pick-one", ("swappable",), true_false_item, skills=("detail",)),
+    RoundType("gap", "words", "pick-one", ("swaps",), gap_item, skills=("detail",)),
+    RoundType("fix", "detail", "pick-one", ("swaps", "spare-sentence"), fix_item, skills=("detail",)),
+    RoundType("clue", "detail", "pick-one", ("clues",), clue_item, skills=("detail",)),
+    RoundType("ordinal", "maths", "pick-one", ("ordinal",), ordinal_item, skills=("sequence", "number")),
 )
 
 
@@ -349,6 +503,15 @@ def affordances(story: Story) -> frozenset[str]:
         tags.add("causes")
     if _swappable(story):
         tags.add("swappable")
+    swaps = _swaps(story)
+    if swaps:
+        tags.add("swaps")
+        if any(_long_sentences(story, w.sentence) for w in swaps):
+            tags.add("spare-sentence")
+    if any(len(_long_sentences(story, f.evidence[0])) >= 2 for f in _clue_facts(story)):
+        tags.add("clues")
+    if len(turns) >= 4:
+        tags.add("ordinal")
     return frozenset(tags)
 
 
