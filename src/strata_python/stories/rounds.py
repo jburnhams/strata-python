@@ -34,6 +34,8 @@ from typing import Any, TypeVar
 from strata_python.stories.model import Entity, Event, Fact, Quantity, Relation, Sentence, Story
 
 __all__ = [
+    "BLANK",
+    "ORDINALS",
     "ROUND_TYPES",
     "CannotBuild",
     "Card",
