@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-13 (story sum round and hook skills)
+
+**A sum round type and `hook_skills`, for Flashtap's subject hooks.** The owner asked for the hooks and round types to be built so stories can be written in bulk later; a hook (`Hook`) was already in the model but nothing read it.
+- `src/strata_python/stories/rounds.py`: `sum_item`, `_sum_pair`, the `sums` affordance and a `sum` row in `ROUND_TYPES`; `hook_skills`.
+- `tests/unit/test_stories_rounds.py`: tests for both; the example story gets a second count of cakes so the matrix builds `sum` too.
+- `CHANGELOG.md`: Added entry under Unreleased.
+
 ## 2026-12-13 (frame-exact smart-cut)
 
 **`render.smart_cut` and `render.stream_smart_cut` for frame-exact clip downloads without re-encoding the body.** Stream-copying (`-c copy`) snaps to GOP keyframes (and FFV1 defaults to GOP 12), leaking adjacent frames into downloaded chapters, scenes, and shots. Probing packet keyframe flags with `ffprobe`, stream-copying complete middle GOPs with `-frames:v`, and re-encoding only partial leading/trailing GOPs keeps downloads frame-exact with minimal quality loss.

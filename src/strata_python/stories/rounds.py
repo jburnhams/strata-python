@@ -52,11 +52,13 @@ __all__ = [
     "first_item",
     "fix_item",
     "gap_item",
+    "hook_skills",
     "matrix",
     "order_item",
     "ordinal_item",
     "route_item",
     "scene_item",
+    "sum_item",
     "true_false_item",
     "who_item",
 ]
@@ -323,6 +325,53 @@ def count_item(story: Story, *, seed: int = 0) -> Item:
     return Item("count", f"How many {_name(story, q.entity)}?", cards, value, (q.sentence,) if q.sentence else ())
 
 
+def hook_skills(story: Story, subject: str | None = None) -> tuple[str, ...]:
+    """The curriculum node ids the story's subject hooks give evidence on (those of `subject` only, when named), each
+    once, in the order the hooks list them. A pool for a maths or science round asks for these, so a story woven into
+    a subject is chosen for it rather than any story that happens to have a number in it."""
+    out: list[str] = []
+    for h in story.hooks:
+        if subject is None or h.subject == subject:
+            out.extend(sk for sk in h.skills if sk not in out)
+    return tuple(out)
+
+
+def _sum_pair(story: Story) -> tuple[Quantity, Quantity] | None:
+    """Two counts of the same thing, each at least one, that add to twenty or fewer (small enough to hold in mind)."""
+    qs = _counts(story)
+    return next(
+        (
+            (a, b)
+            for i, a in enumerate(qs)
+            for b in qs[i + 1 :]
+            if a.entity == b.entity and a.value >= 1 and b.value >= 1 and a.value + b.value <= 20
+        ),
+        None,
+    )
+
+
+def sum_item(story: Story, *, seed: int = 0) -> Item:
+    """How many altogether: two counts of the same thing added, with wrong answers one or two away, plus the larger
+    of the two alone (what a child who stops after one count says). Never below zero or equal to the key."""
+    pair = _sum_pair(story)
+    if pair is None:
+        raise CannotBuild("needs two counts of the same thing that add to twenty or fewer")
+    a, b = pair
+    total = int(a.value) + int(b.value)
+    wrong: list[int] = []
+    for v in (max(int(a.value), int(b.value)), total + 1, total - 1, total + 2, total - 2):
+        if v >= 0 and v != total and v not in wrong:
+            wrong.append(v)
+    cards = tuple(Card(str(v), str(v)) for v in _shuffled([total, *wrong[:3]], seed))
+    return Item(
+        "sum",
+        f"How many {_name(story, a.entity)} altogether?",
+        cards,
+        total,
+        tuple(q.sentence for q in pair if q.sentence),
+    )
+
+
 def compare_item(story: Story) -> Item:
     """More or fewer: two counted things with different numbers; the key is the one there are more of."""
     qs = _counts(story)
@@ -497,6 +546,7 @@ ROUND_TYPES: tuple[RoundType, ...] = (
     RoundType("scene", "place", "drag-to-target", ("positions",), scene_item, skills=("position",)),
     RoundType("route", "place", "order-cards", ("route",), route_item, skills=("sequence", "place")),
     RoundType("count", "maths", "pick-one", ("counts",), count_item, skills=("number",)),
+    RoundType("sum", "maths", "pick-one", ("sums",), sum_item, skills=("number", "add")),
     RoundType("compare", "maths", "pick-one", ("compare",), compare_item, skills=("number", "compare")),
     RoundType("who", "detail", "pick-one", ("actors",), who_item, skills=("detail",)),
     RoundType("cause", "cause", "match-pairs", ("causes",), cause_item, skills=("cause",)),
@@ -523,6 +573,8 @@ def affordances(story: Story) -> frozenset[str]:
     counts = _counts(story)
     if counts:
         tags.add("counts")
+    if _sum_pair(story):
+        tags.add("sums")
     if any(a.value != b.value and a.entity != b.entity for i, a in enumerate(counts) for b in counts[i + 1 :]):
         tags.add("compare")
     if _actors(story) and len([e for e in story.entities if e.kind == "character"]) >= 2:

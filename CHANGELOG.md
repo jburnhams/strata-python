@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `stories.rounds`: `sum_item` and a `sum` round type (how many altogether: two counts of the same thing, up to twenty in all, with the larger count alone as a wrong answer; the affordance tag is `sums`), and `hook_skills(story, subject=None)`, the curriculum node ids a story's subject hooks give evidence on, so an app's pool for a maths or science round can ask for stories woven into that subject.
+
 ## 0.7.21 (2026-12-13)
 
 ### Added
