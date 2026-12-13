@@ -105,6 +105,12 @@ def _name(story: Story, id: str | None) -> str:
     return e.name if e else ""
 
 
+def _plural(story: Story, id: str | None) -> str:
+    """What a count asks about: the entity's plural when it has one (biscuit, biscuits), else its name as written."""
+    e = _entity(story, id)
+    return (e.plural or e.name) if e else ""
+
+
 def _say(story: Story, ev: Event) -> str:
     """The words on an event's card: its caption, else actor, action and object."""
     if ev.caption:
@@ -344,7 +350,12 @@ def _sum_pair(story: Story) -> tuple[Quantity, Quantity] | None:
             (a, b)
             for i, a in enumerate(qs)
             for b in qs[i + 1 :]
-            if a.entity == b.entity and a.value >= 1 and b.value >= 1 and a.value + b.value <= 20
+            if a.entity == b.entity
+            and float(a.value).is_integer()
+            and float(b.value).is_integer()
+            and a.value >= 1
+            and b.value >= 1
+            and a.value + b.value <= 20
         ),
         None,
     )
@@ -365,7 +376,7 @@ def sum_item(story: Story, *, seed: int = 0) -> Item:
     cards = tuple(Card(str(v), str(v)) for v in _shuffled([total, *wrong[:3]], seed))
     return Item(
         "sum",
-        f"How many {_name(story, a.entity)} altogether?",
+        f"How many {_plural(story, a.entity)} altogether?",
         cards,
         total,
         tuple(q.sentence for q in pair if q.sentence),

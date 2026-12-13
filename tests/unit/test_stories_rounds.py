@@ -399,3 +399,12 @@ def test_hook_skills_are_the_nodes_of_a_subjects_hooks_once_each() -> None:
     assert hook_skills(story, "maths") == ("maths.calculation.add", "maths.numerals.recognise")
     assert hook_skills(story) == ("maths.calculation.add", "maths.numerals.recognise", "science.materials")
     assert hook_skills(STORY, "maths") == ()
+
+
+def test_sum_asks_in_the_plural_and_refuses_fractions() -> None:
+    biscuits = tuple(replace(e, name="biscuit", plural="biscuits") if e.id == "cakes" else e for e in STORY.entities)
+    assert "biscuits altogether" in sum_item(replace(STORY, entities=biscuits)).prompt
+    half = replace(STORY, quantities=(Quantity("q1", "count", "cakes", 1.5), Quantity("q3", "count", "cakes", 1)))
+    with pytest.raises(CannotBuild):
+        sum_item(half)
+    assert "sums" not in affordances(half)
