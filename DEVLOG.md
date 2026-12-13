@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-13 (hooks kept by structure_story)
+
+**A reading's hooks reach the `Story`.** Flashtap wanted to check every hook's skill ids against its content graph while loading a pack's readings, and found `structure_story` copied every key of a reading but `hooks`.
+- `src/strata_python/stories/structure.py`: `hooks` joins the copied keys.
+- `tests/unit/test_stories_structure.py`: a reading with a hook loads with it.
+- `CHANGELOG.md`: Fixed entry under Unreleased.
+
 ## 2026-12-13 (story sum round and hook skills)
 
 **A sum round type and `hook_skills`, for Flashtap's subject hooks.** The owner asked for the hooks and round types to be built so stories can be written in bulk later; a hook (`Hook`) was already in the model but nothing read it.
