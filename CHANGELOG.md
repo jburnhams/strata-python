@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `render.smart_cut`, `render.stream_smart_cut`, `render.plan_smart_cut`, `render.probe_keyframe_frames`, and `render.SmartCutPlan`: frame-exact clip cutting by source frame range `[start_frame, end_frame)` that stream-copies all complete middle GOPs and re-encodes only partial leading/trailing GOPs (for H.264, HEVC, and FFV1), falling back to a full frame-exact re-encode when no complete GOP lies inside or concat fails.
+
 ## 0.7.19 (2026-12-12)
 
 ### Added
