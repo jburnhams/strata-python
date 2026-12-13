@@ -379,7 +379,7 @@ def sum_item(story: Story, *, seed: int = 0) -> Item:
         f"How many {_plural(story, a.entity)} altogether?",
         cards,
         total,
-        tuple(q.sentence for q in pair if q.sentence),
+        tuple(dict.fromkeys(q.sentence for q in pair if q.sentence)),  # one sentence once, as `_ev` does
     )
 
 

@@ -408,3 +408,7 @@ def test_sum_asks_in_the_plural_and_refuses_fractions() -> None:
     with pytest.raises(CannotBuild):
         sum_item(half)
     assert "sums" not in affordances(half)
+
+
+def test_sum_names_a_shared_sentence_once() -> None:
+    assert sum_item(STORY).evidence == ("s4",)  # both cake counts come from the one sentence
