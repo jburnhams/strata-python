@@ -8,6 +8,7 @@ Why each change was made and which files it touched, newest day first. For what 
 - `src/strata_python/stories/structure.py`: `hooks` joins the copied keys.
 - `tests/unit/test_stories_structure.py`: a reading with a hook loads with it.
 - `CHANGELOG.md`: Fixed entry under Unreleased.
+- `DEVLOG.md`: this entry.
 
 ## 2026-12-13 (story sum round and hook skills)
 
