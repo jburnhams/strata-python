@@ -26,6 +26,7 @@ from __future__ import annotations
 import difflib
 import random
 import re
+from collections import Counter
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
@@ -189,8 +190,14 @@ class Swap:
     sentence: str
 
 
+def _edge(word: str) -> str:
+    """A word as written, without the punctuation around it (a hyphen or apostrophe inside it, or a minus before it,
+    stays): the spelling a card shows and a sentence is changed to."""
+    return word.strip(".,;:!?\"'()\u2018\u2019\u201c\u201d")
+
+
 def _bare(word: str) -> str:
-    return re.sub(r"[^\w']", "", word).lower()
+    return _edge(word).lower()
 
 
 def _word_in(phrase: str, text: str) -> bool:
@@ -221,14 +228,16 @@ def _swaps(story: Story) -> list[Swap]:
                 if op[0] != "equal"
             ]
             if len(ops) == 1 and ops[0][0] == "replace" and ops[0][2] - ops[0][1] <= 2 and ops[0][4] - ops[0][3] <= 2:
-                right = " ".join(_bare(x) for x in a[ops[0][1] : ops[0][2]])
-                wrong = " ".join(_bare(x) for x in b[ops[0][3] : ops[0][4]])
+                right = " ".join(_edge(x) for x in a[ops[0][1] : ops[0][2]])
+                wrong = " ".join(_edge(x) for x in b[ops[0][3] : ops[0][4]])
             elif f.must_say and f.must_say[0] in f.text and len(b) <= 2 and len(f.must_say[0].split()) <= 2:
-                right = " ".join(_bare(x) for x in f.must_say[0].split())
-                wrong = " ".join(_bare(x) for x in b)
+                right = " ".join(_edge(x) for x in f.must_say[0].split())
+                wrong = " ".join(_edge(x) for x in b)
             else:
                 continue
-            sid = next((e for e in f.evidence if right and wrong and _word_in(right, text_of.get(e, ""))), None)
+            if not right or not wrong or right.lower() == wrong.lower():
+                continue
+            sid = next((e for e in f.evidence if _word_in(right, text_of.get(e, ""))), None)
             if sid is not None:
                 out.append(Swap(f.id, right, wrong, sid))
     return out
@@ -377,11 +386,12 @@ def fix_item(story: Story, *, seed: int = 0) -> Item:
     options = _swaps(story)
     if not options:
         raise CannotBuild("needs a fact with a wrong answer one or two words from it, in its evidence sentence")
+    options = [o for o in options if _long_sentences(story, o.sentence)]
+    if not options:
+        raise CannotBuild("needs another sentence of three words to tap instead")
     rng = random.Random(seed)  # noqa: S311 - a seeded pick of a sentence, not a secret
     pick = rng.choice(options)
     others = _long_sentences(story, pick.sentence)
-    if not others:
-        raise CannotBuild("needs another sentence of three words to tap instead")
     told = " ".join(
         _swap_word(s.text, pick.right, pick.wrong) if s.id == pick.sentence else s.text for s in story.sentences
     )
@@ -406,18 +416,34 @@ def clue_item(story: Story, *, seed: int = 0) -> Item:
     rng.shuffle(others)
     right = next(s.text for s in story.sentences if s.id == f.evidence[0])
     cards = (Card("right", right), *(Card(f"s{i}", s.text) for i, s in enumerate(others[:2])))
-    fact = f.text[:1].lower() + f.text[1:].rstrip(".")
+    fact = f.text.rstrip(".!? ")
     return Item("clue", f"Which sentence said this: {fact}?", cards, ("right",), (f.evidence[0],))
+
+
+def _ordinal_places(story: Story) -> list[int]:
+    """The places (1 second, 2 third) a question can ask about: each event up to and including it is alone in its
+    sentence, so its place in the telling is its place in `_in_turn`, and an event with another caption is there to
+    be a wrong answer."""
+    turns = _in_turn(story)
+    per_sentence = Counter(e.sentence for e in story.events)
+    out: list[int] = []
+    for k in (1, 2):
+        if len(turns) > k and all(per_sentence[e.sentence] == 1 for e in turns[: k + 1]):
+            text = _say(story, turns[k])
+            if any(_say(story, e) != text for e in turns if e.id != turns[k].id):
+                out.append(k)
+    return out
 
 
 def ordinal_item(story: Story, *, seed: int = 0) -> Item:
     """What happened second or third (first is `first_item`): events in turn, the key the one at that place among up to
     three others."""
     evs = _in_turn(story)
-    if len(evs) < 4:
-        raise CannotBuild("needs four events in different sentences")
+    places = _ordinal_places(story) if len(evs) >= 4 else []
+    if not places:
+        raise CannotBuild("needs four events in different sentences, the first ones alone in theirs")
     rng = random.Random(seed)  # noqa: S311 - a seeded pick of a place, not a secret
-    k = rng.randrange(1, 3)
+    k = rng.choice(places)
     right = _card(story, evs[k])
     near = [_card(story, e) for e in evs if e.id != evs[k].id and _say(story, e) != right.text]
     rng.shuffle(near)
@@ -510,7 +536,7 @@ def affordances(story: Story) -> frozenset[str]:
             tags.add("spare-sentence")
     if any(len(_long_sentences(story, f.evidence[0])) >= 2 for f in _clue_facts(story)):
         tags.add("clues")
-    if len(turns) >= 4:
+    if len(turns) >= 4 and _ordinal_places(story):
         tags.add("ordinal")
     return frozenset(tags)
 
