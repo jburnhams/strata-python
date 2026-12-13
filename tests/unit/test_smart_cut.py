@@ -205,3 +205,41 @@ def test_smart_cut_ntsc_and_ffv1_and_streaming(tmp_path: Path):
     chunks2.close()  # type: ignore[attr-defined]
     assert not tmp_dir_path2.exists()
     assert list(chunks2) == []
+
+    # Nonpositive chunk_size is rejected before rendering.
+    with pytest.raises(ValueError, match="chunk_size"):
+        render.stream_smart_cut(ntsc, 50, 58, chunk_size=0)
+
+
+def test_smart_cut_fallback_and_nonzero_start_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    src = tmp_path / "src.mp4"
+    _make_colour_video(src, fps="25/1", codec="libx264", audio=True, keyint=60, seg_frames=(50, 100, 50))
+
+    # Forced failure during smart-cut mux falls back cleanly to full frame-exact re-encode.
+    real_run = render._run_ffmpeg  # pyright: ignore[reportPrivateUsage]
+
+    def fail_on_mux(cmd: list[str], label: str, *, timeout: float = 600.0) -> None:
+        if label == "smart-cut mux":
+            raise media.MediaError("simulated concat failure")
+        real_run(cmd, label, timeout=timeout)
+
+    monkeypatch.setattr(render, "_run_ffmpeg", fail_on_mux)
+    fb_out = tmp_path / "fallback.mp4"
+    fb_plan = render.smart_cut(src, 50, 150, fb_out)
+    assert fb_plan.mode == "reencode"
+    fb_pixels = _decode_rgb_frames(fb_out)
+    assert len(fb_pixels) == 100
+    assert all(g > r + 50 and g > b + 50 for r, g, b in fb_pixels)
+    monkeypatch.undo()
+
+    # Source with a non-zero container start_time (-itsoffset 2): cutting [50, 150) still extracts exact GREEN frames.
+    shifted = tmp_path / "shifted.mkv"
+    subprocess.run(
+        [media.tool("ffmpeg"), "-v", "error", "-y", "-itsoffset", "2", "-i", str(src), "-c", "copy", str(shifted)],
+        check=True,
+    )
+    shifted_out = tmp_path / "shifted_green.mkv"
+    render.smart_cut(shifted, 50, 150, shifted_out)
+    shifted_pixels = _decode_rgb_frames(shifted_out)
+    assert len(shifted_pixels) == 100
+    assert all(g > r + 50 and g > b + 50 for r, g, b in shifted_pixels)

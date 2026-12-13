@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-13 (frame-exact smart-cut)
+
+**`render.smart_cut` and `render.stream_smart_cut` for frame-exact clip downloads without re-encoding the body.** Stream-copying (`-c copy`) snaps to GOP keyframes (and FFV1 defaults to GOP 12), leaking adjacent frames into downloaded chapters, scenes, and shots. Probing packet keyframe flags with `ffprobe`, stream-copying complete middle GOPs with `-frames:v`, and re-encoding only partial leading/trailing GOPs keeps downloads frame-exact with minimal quality loss.
+- `src/strata_python/render.py`: added `SmartCutPlan`, `probe_keyframe_frames`, `plan_smart_cut`, `smart_cut`, and `stream_smart_cut` (with container `start_time` seek normalization, subprocess timeouts, `chunk_size` validation, and automatic fallback to full frame-exact re-encode).
+- `tests/unit/test_smart_cut.py` (**new**): planner mode tests and real-ffmpeg tests on 25fps H.264, 30000/1001 NTSC H.264, FFV1 MKV, non-zero container `start_time`, mux-failure fallback, and streaming cleanup.
+- `CHANGELOG.md`: added `### Added` entry under Unreleased.
+
 ## 2026-12-12 (story structure readings)
 
 **`describe_story` and the structure checks, so an app can have stories read into rounds.** Asked for by an app that wants gap, order and cause rounds from stories already stored: strata-models' `describe-story` role (preset `story-structure-v2`) was live, and the checks that hold its reading to the text only existed in that repository's eval code, so they moved here.
