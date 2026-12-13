@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 0.7.23 (2026-12-13)
+
 ### Fixed
 
 - `stories.structure_story` keeps a reading's `hooks` (they were dropped, so `hook_skills` and the Hook checks saw none on a story loaded from a reading).
