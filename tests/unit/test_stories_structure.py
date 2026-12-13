@@ -181,6 +181,10 @@ def test_a_reading_with_the_text_is_a_story_the_rounds_can_use() -> None:
     assert story.entities[0].name == "Hen"
     assert support(story)["cause"]
     assert support(story)["order"]
+    hooked = structure_story(
+        STORY, {**READING, "hooks": [{"id": "h1", "subject": "maths", "skills": ["maths.add"]}]}, id="h"
+    )
+    assert [(h.id, h.skills) for h in hooked.hooks] == [("h1", ("maths.add",))]
     with pytest.raises(StoryError):
         structure_story(STORY, {"events": [{"id": "e1", "action": "x", "sentence": "s99"}]}, id="bad")
     with pytest.raises(StoryError):

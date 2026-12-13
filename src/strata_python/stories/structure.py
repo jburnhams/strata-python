@@ -221,7 +221,7 @@ def structure_story(story: Mapping[str, Any], structure: Mapping[str, Any], *, i
         "level": level or "unset",
         "sentences": seen,
     }
-    for key in ("entities", "events", "facts", "quantities", "relations", "seeds"):
+    for key in ("entities", "events", "facts", "quantities", "relations", "seeds", "hooks"):
         if key in structure:
             body[key] = structure[key]
     try:
