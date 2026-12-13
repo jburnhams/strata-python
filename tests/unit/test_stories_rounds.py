@@ -3,6 +3,8 @@ check, and the answer checks in exercises that judge them."""
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from strata_python.exercises import check_order, check_pairs, check_route, check_scene
@@ -10,6 +12,7 @@ from strata_python.stories import (
     Entity,
     Event,
     Fact,
+    Hook,
     Quantity,
     Relation,
     Seed,
@@ -31,11 +34,13 @@ from strata_python.stories.rounds import (
     first_item,
     fix_item,
     gap_item,
+    hook_skills,
     matrix,
     order_item,
     ordinal_item,
     route_item,
     scene_item,
+    sum_item,
     true_false_item,
     who_item,
 )
@@ -79,6 +84,7 @@ STORY = Story(
     quantities=(
         Quantity("q1", "count", "cakes", 3, sentence="s4"),
         Quantity("q2", "count", "ball", 2, sentence="s4"),
+        Quantity("q3", "count", "cakes", 2, sentence="s4"),
     ),
     facts=(Fact("f1", "where", "The ball is on the bench.", must_say=("bench",), evidence=("s2",)),),
     seeds=(Seed("f1", ("table",)),),
@@ -352,3 +358,57 @@ def test_ordinal_leaves_out_places_crowded_by_a_two_event_sentence() -> None:
     )  # fmt: skip
     with pytest.raises(CannotBuild):
         ordinal_item(same)
+
+
+def test_sum_adds_two_counts_of_the_same_thing() -> None:
+    story = replace(
+        STORY,
+        quantities=(
+            Quantity("q1", "count", "cakes", 3, sentence="s4"),
+            Quantity("q3", "count", "cakes", 2, sentence="s5"),
+        ),
+    )
+    item = sum_item(story, seed=1)
+    assert item.key == 5
+    assert "cakes" in item.prompt
+    assert len({c.text for c in item.cards}) == len(item.cards) >= 3  # no card twice
+    assert {"3"} <= {c.text for c in item.cards}  # the larger count alone: what stopping after one count says
+    assert item.evidence == ("s4", "s5")
+    assert "sums" in affordances(story)
+    assert check_matrix(story, claimed=["sum"]) == []
+
+
+def test_sum_refuses_counts_of_different_things_or_too_many() -> None:
+    with pytest.raises(CannotBuild, match="same thing"):
+        sum_item(replace(STORY, quantities=STORY.quantities[:2]))  # a count of cakes and a count of balls
+    big = replace(STORY, quantities=(Quantity("q1", "count", "cakes", 12), Quantity("q3", "count", "cakes", 9)))
+    with pytest.raises(CannotBuild):
+        sum_item(big)
+    assert "sums" not in affordances(big)
+
+
+def test_hook_skills_are_the_nodes_of_a_subjects_hooks_once_each() -> None:
+    story = replace(
+        STORY,
+        hooks=(
+            Hook("h1", "maths", ("maths.calculation.add", "maths.numerals.recognise")),
+            Hook("h2", "science", ("science.materials",)),
+            Hook("h3", "maths", ("maths.calculation.add",)),
+        ),
+    )
+    assert hook_skills(story, "maths") == ("maths.calculation.add", "maths.numerals.recognise")
+    assert hook_skills(story) == ("maths.calculation.add", "maths.numerals.recognise", "science.materials")
+    assert hook_skills(STORY, "maths") == ()
+
+
+def test_sum_asks_in_the_plural_and_refuses_fractions() -> None:
+    biscuits = tuple(replace(e, name="biscuit", plural="biscuits") if e.id == "cakes" else e for e in STORY.entities)
+    assert "biscuits altogether" in sum_item(replace(STORY, entities=biscuits)).prompt
+    half = replace(STORY, quantities=(Quantity("q1", "count", "cakes", 1.5), Quantity("q3", "count", "cakes", 1)))
+    with pytest.raises(CannotBuild):
+        sum_item(half)
+    assert "sums" not in affordances(half)
+
+
+def test_sum_names_a_shared_sentence_once() -> None:
+    assert sum_item(STORY).evidence == ("s4",)  # both cake counts come from the one sentence
