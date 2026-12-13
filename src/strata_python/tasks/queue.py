@@ -164,6 +164,7 @@ class Job:
     cancel_requested: bool
     token: str | None = None
     stop_event: threading.Event = field(default_factory=threading.Event, repr=False)
+    timed_out: bool = field(default=False, repr=False)
 
     @classmethod
     def from_row(cls, r: Row[Any]) -> Job:
@@ -524,17 +525,21 @@ class Queue:
             with reporting(ProgressReporter(lambda p: self.report(job, p))):
                 result = handler(job)
         except Exception as e:
-            # `check` raises JobCancelled when the worker stops. That is a shutdown, not a failure: the job runs again
-            # next start, with no attempt counted, as a handler that returned early would be released.
+            # `check` raises JobCancelled when the worker stops or the job times out. A timeout is a failure; a worker
+            # shutdown is not, so the job runs again next start with no attempt counted.
             if isinstance(e, JobCancelled) and job.stop_event.is_set() and not job.cancel_requested:
-                self.release(job)
+                if job.timed_out or (job.timeout_s is not None and time.monotonic() - started > job.timeout_s):
+                    now = job.progress.done if job.progress is not None else 0.0
+                    self.fail(job, TimeoutError(f"took longer than {job.timeout_s:g} s"), progressed=now > before)
+                else:
+                    self.release(job)
                 return job
             now = job.progress.done if job.progress is not None else 0.0
             self.fail(job, e, progressed=now > before)
             return job
         if job.cancel_requested:
             self.finish(job, result)  # stopped because it was asked to: cancelled, with what it had done
-        elif job.timeout_s is not None and time.monotonic() - started > job.timeout_s:
+        elif job.timed_out or (job.timeout_s is not None and time.monotonic() - started > job.timeout_s):
             now = job.progress.done if job.progress is not None else 0.0
             self.fail(job, TimeoutError(f"took longer than {job.timeout_s:g} s"), progressed=now > before)
         elif job.stop_event.is_set():
@@ -679,6 +684,7 @@ class Worker:
                     and job.started_at is not None
                     and self.queue.clock() - job.started_at > job.timeout_s
                 ):
+                    job.timed_out = True
                     job.stop_event.set()
 
     def _process_spec(self) -> Json:
@@ -699,7 +705,7 @@ class Worker:
         def should_stop() -> str:
             if job.cancel_requested:
                 return "cancel"
-            if job.timeout_s is not None and time.monotonic() - started > job.timeout_s:
+            if job.timed_out or (job.timeout_s is not None and time.monotonic() - started > job.timeout_s):
                 return "timeout"
             return "stop" if job.stop_event.is_set() else ""
 
