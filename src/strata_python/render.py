@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import array
 import dataclasses
+import json
 import math
 import os
 import re
@@ -41,7 +42,7 @@ import tempfile
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
-from typing import IO, Any
+from typing import IO, Any, Literal
 
 from strata_python import derive, effects, files, hwenc, media, mediatime
 from strata_python import grade as colour  # not `grade`: `Cut.grade` is a field of that name
@@ -1041,3 +1042,494 @@ def render_still(
         if not png:
             raise ValueError("could not extract a video frame at that timestamp")
         return png
+
+
+INTRA_ONLY_VIDEO = frozenset({"prores", "mjpeg", "dnxhd", "utvideo", "huffyuv", "rawvideo", "v210", "png"})
+SMART_CUT_ENCODERS: dict[str, str] = {"h264": "libx264", "ffv1": "ffv1"}
+_PROFILE_MAP: dict[str, str] = {
+    "constrained baseline": "baseline",
+    "baseline": "baseline",
+    "main": "main",
+    "high": "high",
+    "high 10": "high10",
+    "high 4:2:2": "high422",
+    "high 4:4:4 predictive": "high444",
+}
+
+
+@dataclass(frozen=True)
+class SmartCutPlan:
+    """How `[start_frame, end_frame)` will be cut: pure stream copy, smart-cut (re-encoded edges + copied middle),
+    or full frame-exact re-encode."""
+
+    mode: Literal["copy", "smart", "reencode"]
+    start_frame: int
+    end_frame: int
+    rate: mediatime.Rate
+    head: tuple[int, int] | None = None
+    middle: tuple[int, int] | None = None
+    tail: tuple[int, int] | None = None
+
+
+def _probe_keyframes(
+    path: str | os.PathLike[str],
+    rate: mediatime.Rate,
+    *,
+    start_time: Fraction = Fraction(0),
+    timeout: float = 120.0,
+) -> dict[int, Fraction]:
+    """Return `{frame_index: min(pts, dts)}` for all video keyframes in `path` without decoding video frames."""
+    cmd = [
+        media.tool("ffprobe"),
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "packet=pts_time,dts_time,flags",
+        "-of",
+        "json",
+        os.fspath(path),
+    ]
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=timeout)  # noqa: S603
+    except subprocess.TimeoutExpired as e:
+        raise media.MediaError(f"ffprobe timed out reading keyframes of {os.path.basename(os.fspath(path))}") from e
+    if res.returncode != 0:
+        raise media.MediaError(
+            f"ffprobe could not read keyframes of {os.path.basename(os.fspath(path))}: {res.stderr.strip()}"
+        )
+    data: dict[str, Any] = json.loads(res.stdout or "{}")
+    packets: list[dict[str, Any]] = data.get("packets") or []
+    keyframes: dict[int, Fraction] = {}
+    for pkt in packets:
+        if "K" not in str(pkt.get("flags") or ""):
+            continue
+        raw_pts = pkt.get("pts_time")
+        raw_dts = pkt.get("dts_time")
+        pts = mediatime.rational(str(raw_pts)) if raw_pts is not None and raw_pts != "N/A" else None
+        dts = mediatime.rational(str(raw_dts)) if raw_dts is not None and raw_dts != "N/A" else None
+        ref = pts if pts is not None else dts
+        if ref is None:
+            continue
+        idx = round((ref - start_time) * rate.fps)
+        if idx >= 0 and idx not in keyframes:
+            keyframes[idx] = min(pts, dts) if (pts is not None and dts is not None) else ref
+    return keyframes
+
+
+def probe_keyframe_frames(
+    path: str | os.PathLike[str],
+    rate: mediatime.Rate,
+    *,
+    start_time: Fraction = Fraction(0),
+    timeout: float = 120.0,
+) -> list[int]:
+    """Return sorted zero-based frame indices of all video keyframes in `path` without decoding video frames."""
+    return sorted(_probe_keyframes(path, rate, start_time=start_time, timeout=timeout))
+
+
+def plan_smart_cut(
+    start_frame: int,
+    end_frame: int,
+    *,
+    keyframe_frames: Sequence[int],
+    total_frames: int | None,
+    codec: str | None,
+    rate: mediatime.Rate,
+) -> SmartCutPlan:
+    """Plan a frame-exact cut of `[start_frame, end_frame)`: stream-copy whole GOPs where possible and re-encode
+    only the partial leading/trailing GOPs."""
+    if start_frame < 0 or end_frame <= start_frame:
+        raise ValueError(f"frame range must be non-empty with start >= 0, got [{start_frame}, {end_frame})")
+    if codec in INTRA_ONLY_VIDEO:
+        return SmartCutPlan(
+            mode="copy", start_frame=start_frame, end_frame=end_frame, rate=rate, middle=(start_frame, end_frame)
+        )
+    if codec not in SMART_CUT_ENCODERS:
+        return SmartCutPlan(
+            mode="reencode", start_frame=start_frame, end_frame=end_frame, rate=rate, head=(start_frame, end_frame)
+        )
+    at_eof = total_frames is not None and end_frame >= total_frames
+    k_in = next((k for k in keyframe_frames if start_frame <= k <= end_frame), None)
+    k_out = end_frame if at_eof else next((k for k in reversed(keyframe_frames) if start_frame <= k <= end_frame), None)
+    if k_in is None or k_out is None or k_in >= k_out:
+        return SmartCutPlan(
+            mode="reencode", start_frame=start_frame, end_frame=end_frame, rate=rate, head=(start_frame, end_frame)
+        )
+    if k_in == start_frame and (at_eof or k_out == end_frame):
+        return SmartCutPlan(
+            mode="copy", start_frame=start_frame, end_frame=end_frame, rate=rate, middle=(start_frame, end_frame)
+        )
+    head = (start_frame, k_in) if start_frame < k_in else None
+    tail = (k_out, end_frame) if k_out < end_frame else None
+    return SmartCutPlan(
+        mode="smart",
+        start_frame=start_frame,
+        end_frame=end_frame,
+        rate=rate,
+        head=head,
+        middle=(k_in, k_out),
+        tail=tail,
+    )
+
+
+def _stream_start_time(video: media.Stream) -> Fraction:
+    raw = video.raw.get("start_time")
+    if raw is None or raw == "N/A":
+        return Fraction(0)
+    try:
+        val = mediatime.rational(str(raw))
+        return val if val > 0 else Fraction(0)
+    except ValueError:
+        return Fraction(0)
+
+
+def _format_start_time(info: media.Probe) -> Fraction:
+    fmt: dict[str, Any] = info.raw.get("format") or {}
+    raw: Any = fmt.get("start_time")
+    if raw is None or raw == "N/A":
+        return Fraction(0)
+    try:
+        val = mediatime.rational(str(raw))
+        return val if val > 0 else Fraction(0)
+    except ValueError:
+        return Fraction(0)
+
+
+def _timescale_of(video: media.Stream) -> int | None:
+    tb = str(video.raw.get("time_base") or "")
+    if "/" in tb:
+        num_s, den_s = tb.split("/", 1)
+        if num_s == "1" and den_s.isdigit() and int(den_s) > 0:
+            return int(den_s)
+    return None
+
+
+def _encode_args(video: media.Stream, codec: str, crf: int, *, mp4: bool) -> list[str]:
+    encoder = SMART_CUT_ENCODERS.get(codec, "libx264")
+    pix_fmt = str(video.raw.get("pix_fmt") or "yuv420p")
+    if encoder == "ffv1":
+        return ["-c:v", "ffv1", "-g", "1", "-pix_fmt", pix_fmt]
+    args = ["-c:v", encoder, "-crf", str(crf), "-preset", "fast", "-pix_fmt", pix_fmt]
+    if encoder == "libx264":
+        prof = _PROFILE_MAP.get(str(video.raw.get("profile") or "").lower())
+        if prof and pix_fmt == "yuv420p":
+            args += ["-profile:v", prof]
+    if mp4:
+        ts = _timescale_of(video)
+        if ts is not None:
+            args += ["-video_track_timescale", str(ts)]
+    return args
+
+
+def _run_ffmpeg(cmd: list[str], label: str, *, timeout: float = 600.0) -> None:
+    try:
+        res = subprocess.run(  # noqa: S603
+            cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False, timeout=timeout
+        )
+    except subprocess.TimeoutExpired as e:
+        raise media.MediaError(f"ffmpeg timed out during {label}") from e
+    if res.returncode != 0:
+        tail = " | ".join(res.stderr.strip().splitlines()[-4:]) or f"exit {res.returncode}"
+        raise media.MediaError(f"ffmpeg failed during {label}: {tail}")
+
+
+def _encode_video_segment(
+    src: str,
+    out: str,
+    start_frame: int,
+    end_frame: int,
+    rate: mediatime.Rate,
+    start_time: Fraction,
+    video: media.Stream,
+    codec: str,
+    crf: int,
+    *,
+    mp4: bool,
+) -> None:
+    seek_t = start_time + (rate.time_of(start_frame) - rate.frame_s / 2 if start_frame > 0 else Fraction(0))
+    cmd = [media.tool("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y"]
+    if seek_t > 0:
+        cmd += ["-ss", f"{float(seek_t):.6f}"]
+    cmd += [
+        "-i",
+        src,
+        "-map",
+        "0:v:0",
+        "-vf",
+        "setpts=PTS-STARTPTS",
+        "-an",
+        "-frames:v",
+        str(end_frame - start_frame),
+        *_encode_args(video, codec, crf, mp4=mp4),
+        out,
+    ]
+    _run_ffmpeg(cmd, "smart-cut edge encode")
+
+
+def _copy_video_segment(
+    src: str,
+    out: str,
+    start_frame: int,
+    end_frame: int,
+    rate: mediatime.Rate,
+    start_time: Fraction,
+    *,
+    keyframe_time: Fraction | None = None,
+    timescale: int | None = None,
+) -> None:
+    cmd = [media.tool("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y"]
+    if start_frame > 0:
+        # Coarse input-side `-ss` jumps near `start_frame` via the container index, and output-side `-ss` skips packets
+        # without decoding up to `start_frame`'s exact keyframe (handling both Matroska cluster granularity and B-frame
+        # DTS < PTS reorder delay). `-frames:v` stops on the exact packet count with zero B-frame bleed.
+        base = keyframe_time if keyframe_time is not None else start_time + rate.time_of(start_frame)
+        target = max(Fraction(0), base - rate.frame_s / 2)
+        coarse = max(Fraction(0), target - Fraction(2))
+        if coarse > 0:
+            cmd += ["-ss", f"{float(coarse):.6f}"]
+        cmd += ["-i", src]
+        if target > coarse:
+            cmd += ["-ss", f"{float(target - coarse):.6f}"]
+    else:
+        cmd += ["-i", src]
+    cmd += [
+        "-map",
+        "0:v:0",
+        "-an",
+        "-frames:v",
+        str(end_frame - start_frame),
+        "-c:v",
+        "copy",
+        "-avoid_negative_ts",
+        "make_zero",
+    ]
+    if timescale is not None:
+        cmd += ["-video_track_timescale", str(timescale)]
+    cmd.append(out)
+    _run_ffmpeg(cmd, "smart-cut middle copy")
+
+
+def _full_reencode(
+    src: str,
+    out: str,
+    start_frame: int,
+    end_frame: int,
+    rate: mediatime.Rate,
+    start_time: Fraction,
+    probe: media.Probe,
+    video: media.Stream,
+    codec: str,
+    crf: int,
+    container: StreamContainer,
+) -> None:
+    mp4 = container.format == "mp4"
+    v_seek = start_time + (rate.time_of(start_frame) - rate.frame_s / 2 if start_frame > 0 else Fraction(0))
+    a_seek = start_time + rate.time_of(start_frame)
+    a_dur = rate.time_of(end_frame - start_frame)
+    cmd = [media.tool("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y"]
+    if v_seek > 0:
+        cmd += ["-ss", f"{float(v_seek):.6f}"]
+    cmd += ["-i", src]
+    has_audio = probe.audio is not None
+    if has_audio:
+        if a_seek > 0:
+            cmd += ["-ss", f"{float(a_seek):.6f}"]
+        cmd += ["-t", f"{float(a_dur):.6f}", "-i", src]
+    cmd += [
+        "-map",
+        "0:v:0",
+        "-vf",
+        "setpts=PTS-STARTPTS",
+        "-frames:v",
+        str(end_frame - start_frame),
+        *_encode_args(video, codec, crf, mp4=mp4),
+    ]
+    if has_audio:
+        cmd += ["-map", "1:a?", "-c:a", "aac" if mp4 else "flac", *(["-b:a", "192k"] if mp4 else [])]
+    else:
+        cmd += ["-an"]
+    if mp4:
+        cmd += ["-movflags", "+faststart"]
+    cmd += ["-f", container.format, out]
+    _run_ffmpeg(cmd, "frame-exact clip encode")
+
+
+def smart_cut(
+    path: str | os.PathLike[str],
+    start_frame: int,
+    end_frame: int,
+    out_path: str | os.PathLike[str],
+    *,
+    rate: mediatime.Rate | None = None,
+    probe: media.Probe | None = None,
+    container: StreamContainer | None = None,
+    crf: int = 16,
+) -> SmartCutPlan:
+    """Cut `[start_frame, end_frame)` of `path` frame-exactly to `out_path`, stream-copying all complete middle GOPs
+    and re-encoding only partial leading/trailing GOPs (falling back to a full frame-exact re-encode if needed)."""
+    src = os.fspath(path)
+    dst = os.fspath(out_path)
+    info = probe if probe is not None else media.probe(src)
+    video = info.video
+    if video is None:
+        raise ValueError(f"{os.path.basename(src)} has no video stream")
+    fps_rate = rate if rate is not None else _rate_of(info)
+    chosen = container or stream_container(info)
+    mp4 = chosen.format == "mp4"
+    codec = video.codec or ""
+    video_start = _stream_start_time(video)
+    fmt_start = _format_start_time(info)
+    # Input-side `-ss` in ffmpeg is relative to the container's `format.start_time` (not 0), so normalize seeks against
+    # `format.start_time` while still subtracting `video_start` when indexing packet timestamps.
+    seek_origin = max(Fraction(0), video_start - fmt_start)
+
+    kf_times = _probe_keyframes(src, fps_rate, start_time=video_start) if codec in SMART_CUT_ENCODERS else {}
+    plan = plan_smart_cut(
+        start_frame,
+        end_frame,
+        keyframe_frames=sorted(kf_times),
+        total_frames=video.frames,
+        codec=codec,
+        rate=fps_rate,
+    )
+
+    if plan.mode == "reencode":
+        _full_reencode(src, dst, start_frame, end_frame, fps_rate, seek_origin, info, video, codec, crf, chosen)
+        return plan
+
+    ext = chosen.ext
+    a_seek = seek_origin + fps_rate.time_of(start_frame)
+    a_dur = fps_rate.time_of(end_frame - start_frame)
+    has_audio = info.audio is not None
+
+    with tempfile.TemporaryDirectory(prefix="strata-smartcut-") as tmp:
+        segments: list[str] = []
+        try:
+            if plan.head is not None:
+                seg = os.path.join(tmp, f"head.{ext}")
+                _encode_video_segment(
+                    src, seg, plan.head[0], plan.head[1], fps_rate, seek_origin, video, codec, crf, mp4=mp4
+                )
+                segments.append(seg)
+            if plan.middle is not None:
+                seg = os.path.join(tmp, f"mid.{ext}")
+                abs_kf = kf_times.get(plan.middle[0])
+                rel_kf = max(Fraction(0), abs_kf - fmt_start) if abs_kf is not None else None
+                _copy_video_segment(
+                    src,
+                    seg,
+                    plan.middle[0],
+                    plan.middle[1],
+                    fps_rate,
+                    seek_origin,
+                    keyframe_time=rel_kf,
+                    timescale=_timescale_of(video) if mp4 else None,
+                )
+                segments.append(seg)
+            if plan.tail is not None:
+                seg = os.path.join(tmp, f"tail.{ext}")
+                _encode_video_segment(
+                    src, seg, plan.tail[0], plan.tail[1], fps_rate, seek_origin, video, codec, crf, mp4=mp4
+                )
+                segments.append(seg)
+
+            cmd = [media.tool("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", "-y"]
+            if len(segments) == 1:
+                cmd += ["-i", segments[0]]
+            else:
+                list_path = os.path.join(tmp, "concat.txt")
+                with open(list_path, "w", encoding="utf-8") as f:
+                    for seg in segments:
+                        escaped = seg.replace("'", "'\\''")
+                        f.write(f"file '{escaped}'\n")
+                cmd += ["-f", "concat", "-safe", "0", "-i", list_path]
+
+            if has_audio:
+                if a_seek > 0:
+                    cmd += ["-ss", f"{float(a_seek):.6f}"]
+                cmd += ["-t", f"{float(a_dur):.6f}", "-i", src]
+                cmd += ["-map", "0:v:0", "-map", "1:a?", "-c:v", "copy"]
+                if mp4:
+                    cmd += ["-c:a", "aac", "-b:a", "192k"]
+                else:
+                    cmd += ["-c:a", "flac"]
+            else:
+                cmd += ["-map", "0:v:0", "-an", "-c:v", "copy"]
+            if mp4:
+                cmd += ["-movflags", "+faststart"]
+            cmd += ["-f", chosen.format, dst]
+            _run_ffmpeg(cmd, "smart-cut mux")
+        except media.MediaError:
+            _full_reencode(src, dst, start_frame, end_frame, fps_rate, seek_origin, info, video, codec, crf, chosen)
+            return SmartCutPlan(
+                mode="reencode",
+                start_frame=start_frame,
+                end_frame=end_frame,
+                rate=fps_rate,
+                head=(start_frame, end_frame),
+            )
+    return plan
+
+
+class _TempFileChunks(Iterator[bytes]):
+    """Streams a temporary file in chunks and removes its parent temp directory on EOF or `close()`."""
+
+    def __init__(self, tmp_dir: tempfile.TemporaryDirectory[str], file_path: str, chunk_size: int) -> None:
+        self._closed = True
+        self._tmp = tmp_dir
+        self._chunk_size = chunk_size
+        self._fp = open(file_path, "rb")  # noqa: SIM115 - closed on EOF or close()
+        self._closed = False
+
+    def __iter__(self) -> _TempFileChunks:
+        return self
+
+    def __next__(self) -> bytes:
+        if self._closed:
+            raise StopIteration
+        chunk = self._fp.read(self._chunk_size)
+        if chunk:
+            return chunk
+        self.close()
+        raise StopIteration
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self._fp.close()
+        finally:
+            self._tmp.cleanup()
+
+    def __del__(self) -> None:
+        self.close()
+
+
+def stream_smart_cut(
+    path: str | os.PathLike[str],
+    start_frame: int,
+    end_frame: int,
+    *,
+    rate: mediatime.Rate | None = None,
+    probe: media.Probe | None = None,
+    container: StreamContainer | None = None,
+    crf: int = 16,
+    chunk_size: int = STREAM_CHUNK_BYTES,
+) -> tuple[StreamContainer, Iterator[bytes]]:
+    """Produce a frame-exact smart-cut of `[start_frame, end_frame)` and stream its bytes, cleaning up the temporary
+    file when the iterator completes or is closed."""
+    if chunk_size <= 0:
+        raise ValueError(f"chunk_size must be positive, got {chunk_size}")
+    info = probe if probe is not None else media.probe(path)
+    chosen = container or stream_container(info)
+    tmp_dir = tempfile.TemporaryDirectory(prefix="strata-smartcut-stream-")
+    out_path = os.path.join(tmp_dir.name, f"clip.{chosen.ext}")
+    try:
+        smart_cut(path, start_frame, end_frame, out_path, rate=rate, probe=info, container=chosen, crf=crf)
+        return chosen, _TempFileChunks(tmp_dir, out_path, chunk_size)
+    except Exception:
+        tmp_dir.cleanup()
+        raise
