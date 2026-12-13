@@ -9,6 +9,13 @@ Why each change was made and which files it touched, newest day first. For what 
 - `tests/unit/test_smart_cut.py` (**new**): planner mode tests and real-ffmpeg tests on 25fps H.264, 30000/1001 NTSC H.264, FFV1 MKV, non-zero container `start_time`, mux-failure fallback, and streaming cleanup.
 - `CHANGELOG.md`: added `### Added` entry under Unreleased.
 
+## 2026-12-13 (story round types: gap, fix, clue, ordinal)
+
+**Four more round types derived from a story's reading, so Flashtap and the next app share them.** Asked for by an app that wants many mechanics from the same stories: fill the gap, fix the story, which sentence said it, and what happened second or third, all from facts, seeds, evidence sentences and events already in `Story`, so no new fields and no model change.
+- `src/strata_python/stories/rounds.py`: `gap_item`, `fix_item`, `clue_item`, `ordinal_item`, the shared `_swaps` (a wrong answer's difference from its fact, by comparing the texts or by replacing the first `must_say`), four `ROUND_TYPES` rows and their tags in `affordances`.
+- `tests/unit/test_stories_rounds.py`: each item, whole-sentence and word-only seeds, the refusals, the matrix with the new rows.
+- `CHANGELOG.md`: the Added entry.
+
 ## 2026-12-12 (story structure readings)
 
 **`describe_story` and the structure checks, so an app can have stories read into rounds.** Asked for by an app that wants gap, order and cause rounds from stories already stored: strata-models' `describe-story` role (preset `story-structure-v2`) was live, and the checks that hold its reading to the text only existed in that repository's eval code, so they moved here.

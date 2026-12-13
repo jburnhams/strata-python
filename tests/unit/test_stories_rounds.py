@@ -24,12 +24,16 @@ from strata_python.stories.rounds import (
     affordances,
     cause_item,
     check_matrix,
+    clue_item,
     compare_item,
     count_item,
     derive_all,
     first_item,
+    fix_item,
+    gap_item,
     matrix,
     order_item,
+    ordinal_item,
     route_item,
     scene_item,
     true_false_item,
@@ -163,6 +167,10 @@ def test_a_story_without_the_structure_says_what_it_lacks() -> None:
         (who_item, "character"),
         (cause_item, "cause relations"),
         (true_false_item, "wrong answer"),
+        (gap_item, "wrong answer"),
+        (fix_item, "wrong answer"),
+        (clue_item, "three words states"),
+        (ordinal_item, "four events"),
     ]:
         with pytest.raises(CannotBuild, match=why):
             derive(bare)
@@ -218,3 +226,129 @@ def test_route_and_pair_checks_name_the_slip() -> None:
     assert (crossed.reason, crossed.score) == ("crossed", 0.0)
     assert check_pairs({("a", "x")}, {("a", "x"), ("b", "y")}).reason == "missing"
     assert check_pairs({("a", "x"), ("b", "y"), ("c", "z")}, {("a", "x"), ("b", "y")}).reason == "extra"
+
+
+def test_gap_takes_the_changed_word_out_of_the_evidence_sentence() -> None:
+    item = gap_item(STORY)
+    assert item.prompt == "Which word was missing? Mia put the ball on the beep."
+    assert [c.text for c in item.cards] == ["bench", "table"]
+    assert item.key == ("right",)
+    assert item.evidence == ("s2",)
+
+
+def test_gap_and_fix_read_a_wrong_sentence_by_what_differs() -> None:
+    """A seed that is a whole sentence differs from the fact by one word; one that is only the word replaces the phrase."""
+    story = Story(
+        "p",
+        "P",
+        "early",
+        tuple(
+            Sentence(f"s{i}", t) for i, t in enumerate(["Pip is a fox.", "The hat is red.", "It sat by the pond."], 1)
+        ),
+        facts=(Fact("f1", "colour", "The hat is red.", must_say=("red hat",), evidence=("s2",)),),
+        seeds=(Seed("f1", ("The hat is blue.", "The hat is green.", "A hat in a box on the floor")),),
+    )
+    gap = gap_item(story)
+    assert gap.prompt.endswith("The hat is beep.")
+    assert {c.text for c in gap.cards} == {"red", "blue", "green"}
+    fixed = fix_item(story)
+    assert fixed.prompt.startswith("Pip is a fox. The hat is ")
+    assert fixed.prompt.endswith("It sat by the pond. One sentence was changed. Which sentence is wrong?")
+    assert "red" not in fixed.prompt
+    assert fixed.cards[0].id == "wrong"
+    assert fixed.cards[0].text in ("The hat is blue.", "The hat is green.")
+    assert {c.text for c in fixed.cards[1:]} <= {"Pip is a fox.", "It sat by the pond."}
+
+
+def test_a_wrong_answer_that_is_not_one_stretch_cannot_make_a_gap() -> None:
+    story = Story(
+        "p", "P", "early", tuple(Sentence(f"s{i}", t) for i, t in enumerate(["One two three.", "Four five six."], 1)),
+        facts=(Fact("f1", "what", "Four five six.", must_say=("five",), evidence=("s2",)),),
+        seeds=(Seed("f1", ("Seven eight nine ten.", "a long wrong answer indeed")),),
+    )  # fmt: skip
+    with pytest.raises(CannotBuild, match="wrong answer"):
+        gap_item(story)
+
+
+def test_fix_needs_a_true_sentence_to_stand_beside() -> None:
+    lone = Story(
+        "p", "P", "early", (Sentence("s1", "The ball is on the bench."), Sentence("s2", "Hi.")),
+        facts=(Fact("f1", "where", "The ball is on the bench.", must_say=("bench",), evidence=("s1",)),),
+        seeds=STORY.seeds,
+    )  # fmt: skip
+    with pytest.raises(CannotBuild, match="another sentence"):
+        fix_item(lone)
+
+
+def test_clue_gives_the_stating_sentence_among_two_others() -> None:
+    item = clue_item(STORY)
+    assert item.prompt == "Which sentence said this: The ball is on the bench?"
+    assert item.cards[0].text == "Mia put the ball on the bench."
+    assert len(item.cards) == 3
+    assert item.evidence == ("s2",)
+    short = Story("s", "S", "early", STORY.sentences[:2], facts=STORY.facts)
+    with pytest.raises(CannotBuild, match="three words states"):
+        clue_item(short)
+
+
+def test_ordinal_asks_for_second_or_third_among_other_events() -> None:
+    # e3 and e4 share a sentence, so "third" would count two events as one: only "second" is asked of this story
+    assert {ordinal_item(STORY, seed=n).prompt for n in range(12)} == {"What happened second?"}
+    item = ordinal_item(STORY, seed=1)
+    assert item.key[0] in {c.id for c in item.cards}
+    assert len(item.cards) == 4
+    assert len({c.text for c in item.cards}) == 4
+
+
+def test_swaps_keep_the_spelling_and_inner_punctuation_of_the_words() -> None:
+    story = Story(
+        "r", "R", "early", tuple(Sentence(f"s{i}", t) for i, t in enumerate(["He went to Rome today.", "It was a well-known town."], 1)),
+        facts=(
+            Fact("f1", "where", "He went to Rome today.", must_say=("Rome",), evidence=("s1",)),
+            Fact("f2", "what", "It was a well-known town.", must_say=("well-known",), evidence=("s2",)),
+            Fact("f3", "what", "The score was 2.", must_say=("2",), evidence=("s1",)),
+        ),
+        seeds=(Seed("f1", ("Paris",)), Seed("f2", ("quiet",)), Seed("f3", ("-2",))),
+    )  # fmt: skip
+    seen = {(gap_item(story, seed=n).prompt, tuple(c.text for c in gap_item(story, seed=n).cards)) for n in range(20)}
+    assert ("Which word was missing? He went to beep today.", ("Rome", "Paris")) in seen
+    assert ("Which word was missing? It was a beep town.", ("well-known", "quiet")) in seen
+    fixed = fix_item(story, seed=0)
+    assert "Paris" in fixed.prompt or "quiet" in fixed.prompt
+    same = Story("s", "S", "early", story.sentences, facts=(story.facts[2],), seeds=(Seed("f3", ("2.",)),))
+    with pytest.raises(CannotBuild):
+        gap_item(same)
+
+
+def test_fix_picks_a_swap_that_has_a_sentence_to_stand_beside() -> None:
+    story = Story(
+        "r", "R", "early", (Sentence("s1", "The hat is red."), Sentence("s2", "Hi.")),
+        facts=(
+            Fact("f1", "colour", "The hat is red.", must_say=("red",), evidence=("s1",)),
+            Fact("f2", "what", "Hi.", must_say=("Hi",), evidence=("s2",)),
+        ),
+        seeds=(Seed("f1", ("The hat is blue.",)), Seed("f2", ("Bye",))),
+    )  # fmt: skip
+    for n in range(8):  # the hat sentence has no long sentence beside it, but "Hi" has the hat one: never a failure
+        item = fix_item(story, seed=n)
+        assert item.cards[0].text == "Bye."
+        assert [c.text for c in item.cards[1:]] == ["The hat is red."]
+
+
+def test_ordinal_leaves_out_places_crowded_by_a_two_event_sentence() -> None:
+    crowded = Story(
+        "c", "C", "early", tuple(Sentence(f"s{i}", f"Sentence number {i}.") for i in range(1, 5)),
+        events=(
+            Event("e1", "a", "s1", caption="one"), Event("e2", "b", "s1", caption="two"),
+            Event("e3", "c", "s2", caption="three"), Event("e4", "d", "s3", caption="four"), Event("e5", "e", "s4", caption="five"),
+        ),
+    )  # fmt: skip
+    with pytest.raises(CannotBuild, match="alone"):
+        ordinal_item(crowded)
+    assert "ordinal" not in affordances(crowded)
+    same = Story(
+        "s", "S", "early", tuple(Sentence(f"s{i}", f"Sentence number {i}.") for i in range(1, 5)),
+        events=tuple(Event(f"e{i}", "a", f"s{i}", caption="same") for i in range(1, 5)),
+    )  # fmt: skip
+    with pytest.raises(CannotBuild):
+        ordinal_item(same)
