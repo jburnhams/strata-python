@@ -129,13 +129,11 @@ def test_items_are_the_story_rounds_items_derived_from_claims() -> None:
     assert [c.text for c in g.cards] == ["needs water", "light"]
 
     t = transfer_item(LESSON, "c1")
-    assert t.prompt == "A bean needs water too. Is this true: A seed needs water."
-    assert t.key is True
-    f = transfer_item(LESSON, "c1", truth=False)  # always saying True cannot pass
-    assert f.prompt == "A bean needs water too. Is this true: A seed needs sweets."
-    assert f.key is False
-    with pytest.raises(CannotBuild, match="wrong version"):
-        transfer_item(replace(LESSON, contrasts=()), "c1", truth=False)
+    assert t.prompt == "A bean needs water too. Which did the lesson say that shows?"
+    assert t.key == ("right",)
+    assert next(c for c in t.cards if c.id == "right").text == "A seed needs water."  # the answer follows the example
+    with pytest.raises(CannotBuild, match="tell the example from"):
+        transfer_item(replace(LESSON, claims=LESSON.claims[:1], contrasts=()), "c1")
 
     steps = order_item(_steps_lesson(), seed=3)
     assert steps.key == ("b1", "b2", "b3")
@@ -149,7 +147,7 @@ def test_derive_all_builds_every_item_a_lesson_can_make() -> None:
     made = derive_all(LESSON)
     assert sorted(made) == ["detail", "gap", "transfer", "truefalse"]
     assert [i.evidence for i in made["gap"]] == [("s1",), ("s2",)]
-    assert [i.key for i in made["transfer"]] == [True, False]
+    assert [i.key for i in made["transfer"]] == [("right",)]
     assert [i.key for i in made["truefalse"]] == [True, False]
     assert "order" in derive_all(_steps_lesson())
     assert derive_all(replace(LESSON, claims=())) == {}
@@ -265,3 +263,9 @@ def test_only_the_steps_an_order_item_keeps_count_as_tested_in_order() -> None:
     by = {c.claim: c.rounds for c in coverage(lesson)}
     assert "order" in by["b4"]
     assert "order" not in by["b5"]
+
+
+def test_a_wrong_version_that_is_another_claim_is_never_keyed_false() -> None:
+    clash = replace(LESSON, contrasts=(Contrast("c1", ("A seed needs light.",)),))
+    with pytest.raises(CannotBuild, match="wrong version"):
+        true_false_item(clash, "c1", truth=False)
