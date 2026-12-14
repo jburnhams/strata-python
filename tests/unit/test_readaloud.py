@@ -110,6 +110,27 @@ def test_a_pack_file_whose_top_level_is_not_an_object_is_refused(tmp_path: Path)
         readaloud.read_pack_file(f)
 
 
+@dataclass
+class _Box:
+    v: int
+
+
+def test_a_toml_path_is_refused_before_the_pack_is_checked(tmp_path: Path):
+    """A bad path is reported even when the pack also has problems, so the checks run in the documented order."""
+    seen: list[object] = []
+
+    def reload(data: object) -> None:
+        seen.append(data)
+        raise ReadAloudError("the pack has problems")
+
+    with pytest.raises(ReadAloudError, match=r"\.json"):
+        readaloud.dump_pack_checked(_Box(1), tmp_path / "p.toml", reload=reload)
+    assert seen == []
+    with pytest.raises(ReadAloudError, match="the pack has problems"):
+        readaloud.dump_pack_checked(_Box(1), tmp_path / "p.json", reload=reload)
+    assert not (tmp_path / "p.json").exists()
+
+
 def test_a_union_schema_allows_null_only_when_the_union_does():
     assert readaloud.type_schema(int | str) == {"anyOf": [{"type": "integer"}, {"type": "string"}]}
     assert {"type": "null"} in readaloud.type_schema(int | str | None)["anyOf"]

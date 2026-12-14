@@ -27,7 +27,7 @@ import math
 import tomllib
 import types
 import typing
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, TypeVar, cast, get_args, get_origin, get_type_hints
@@ -39,8 +39,11 @@ __all__ = [
     "Status",
     "WordTiming",
     "decode",
+    "dump_pack_checked",
     "dupes",
     "encode",
+    "pack_from_data",
+    "pack_schema",
     "read_pack_file",
     "text_problems",
     "type_schema",
@@ -257,3 +260,46 @@ def write_pack_file(data: Mapping[str, Any], path: str | Path) -> None:
     if Path(path).suffix != ".json":
         raise ReadAloudError(f"{path}: packs are written as .json (TOML can be read, not written)")
     Path(path).write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+# --- the pack around a kind of text: one set of rules for stories and lessons ----------------------------------------
+
+
+def pack_schema(pack_type: Any, title: str, version: int) -> dict[str, Any]:
+    """A pack file as a JSON Schema (draft 2020-12), written from the same type hints the loader reads. `version` is
+    what `pack_from_data` accepts, so an editor agrees with the loader."""
+    schema: dict[str, Any] = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": title,
+        **type_schema(pack_type),
+    }
+    schema["properties"]["version"] = {"const": version}
+    return schema
+
+
+def pack_from_data(
+    pack_type: type[_T], data: Mapping[str, Any], *, items: str, noun: str, version: int, check: Callable[[Any], object]
+) -> _T:
+    """Build and check a pack from plain data (what JSON or TOML gave). `items` names the pack's tuple of texts, `noun`
+    is what one is called in messages, `check` raises `ReadAloudError` for a text that has problems; the first problem
+    found is the one raised, naming where."""
+    pack: Any = decode(pack_type, data, "pack")  # the pack types all name `version` and their tuple of texts
+    if pack.version != version:
+        raise ReadAloudError(f"pack.version: {pack.version} is not a version this code reads ({version})")
+    texts = cast("tuple[Any, ...]", getattr(pack, items))
+    ids = [t.id for t in texts]
+    if dupes(ids):
+        raise ReadAloudError(f"pack: {noun} id {dupes(ids)[0]!r} is used more than once")
+    for t in texts:
+        check(t)
+    return cast("_T", pack)
+
+
+def dump_pack_checked(pack: Any, path: str | Path, *, reload: Callable[[Mapping[str, Any]], Any]) -> None:
+    """Write a pack as JSON, checked first by loading it back through `reload`, so a file on disk always loads. A
+    `.toml` path is refused before the check, so a refused path says so even for a pack that has problems."""
+    if Path(path).suffix != ".json":
+        write_pack_file({}, path)
+    data = encode(pack)
+    reload(data)
+    write_pack_file(data, path)

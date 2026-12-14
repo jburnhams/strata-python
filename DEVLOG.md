@@ -2,6 +2,12 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-14 (shared pack rules)
+
+**One set of pack rules for stories and lessons.** Asked for: share code between the two as far as their similarity allows (follow-up to the lessons module review).
+- `src/strata_python/readaloud.py`: `pack_schema`, `pack_from_data` (version, duplicate ids, each text checked), `dump_pack_checked` (checked write, `.toml` refused first).
+- `src/strata_python/stories/model.py`, `src/strata_python/lessons.py`: `json_schema`, `pack_from_dict` and `dump_pack` now call them with their own names; messages and behaviour are unchanged.
+
 ## 2026-12-14 (lessons module)
 
 **`recommend`: a discount for what was shown lately.** Asked for: balancing in the engine so Tubes does not always recommend the same, most popular, videos. A video suggested yesterday and again today should give way to the rest.

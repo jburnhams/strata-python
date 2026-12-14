@@ -16,7 +16,7 @@ Why it is shaped this way:
 
 - **Same base, own content.** The header, sentences, codec and pack file reading and writing are
   `strata_python.readaloud`'s, shared with stories, so a lesson loads, dumps and describes itself the same way. The
-  pack-level wrappers below mirror `stories.model`'s; folding both into one generic helper is a follow-up.
+  pack rules (version, duplicate ids, checked write, schema) are `readaloud`'s too, called with this module's names.
 - **A source on every claim.** A lesson is checked against sources, never against a model's memory: a claim with no
   source is a problem, and `status` stays `draft` until a person has checked each claim against its source.
 - **Wording is checked by code.** Each `must_say` phrase has to appear in the sentences that state the claim, and every
@@ -38,12 +38,13 @@ from strata_python.readaloud import (
     ReadAloudError,
     ReadAloudText,
     decode,
+    dump_pack_checked,
     dupes,
     encode,
+    pack_from_data,
+    pack_schema,
     read_pack_file,
     text_problems,
-    type_schema,
-    write_pack_file,
 )
 
 __all__ = [
@@ -134,13 +135,7 @@ class Pack:
 
 def json_schema() -> dict[str, Any]:
     """The pack file as a JSON Schema (draft 2020-12), written from the same type hints the loader reads."""
-    schema: dict[str, Any] = {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "Lesson pack",
-        **type_schema(Pack),
-    }
-    schema["properties"]["version"] = {"const": PACK_VERSION}
-    return schema
+    return pack_schema(Pack, "Lesson pack", PACK_VERSION)
 
 
 # --- validation -------------------------------------------------------------------------------------------------------
@@ -299,15 +294,7 @@ def coverage(lesson: Lesson) -> tuple[ClaimCover, ...]:
 
 def pack_from_dict(data: Mapping[str, Any]) -> Pack:
     """Build and check a pack from plain data (what JSON or TOML gave); `ReadAloudError` names the first problem."""
-    pack = decode(Pack, data, "pack")
-    if pack.version != PACK_VERSION:
-        raise ReadAloudError(f"pack.version: {pack.version} is not a version this code reads ({PACK_VERSION})")
-    ids = [x.id for x in pack.lessons]
-    if dupes(ids):
-        raise ReadAloudError(f"pack: lesson id {dupes(ids)[0]!r} is used more than once")
-    for lesson in pack.lessons:
-        validate(lesson)
-    return pack
+    return pack_from_data(Pack, data, items="lessons", noun="lesson", version=PACK_VERSION, check=validate)
 
 
 def pack_to_dict(pack: Pack) -> dict[str, Any]:
@@ -322,7 +309,4 @@ def load_pack(path: str | Path) -> Pack:
 
 def dump_pack(pack: Pack, path: str | Path) -> None:
     """Write the pack as JSON (checked first, so a file on disk always loads); a `.toml` path is refused."""
-    if Path(path).suffix != ".json":
-        write_pack_file({}, path)
-    pack_from_dict(pack_to_dict(pack))
-    write_pack_file(pack_to_dict(pack), path)
+    dump_pack_checked(pack, path, reload=pack_from_dict)
