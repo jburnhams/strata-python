@@ -106,10 +106,10 @@ class Considered:
     rest: bool
     features: Mapping[str, Any]
     group: str | None = None
-    exposure: float | None = None
     # The chance this activity was among those offered, given the candidates (for a single pick, of being the one):
     # the whole distribution, so a later policy can be compared with what was done. None when it could not be offered.
     chance: float | None = None
+    exposure: float | None = None  # after `chance`, so a positional call keeps its meaning
 
 
 @dataclass(frozen=True)

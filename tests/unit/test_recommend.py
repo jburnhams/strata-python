@@ -9,7 +9,17 @@ from typing import Any
 
 import pytest
 
-from strata_python.recommend import Activity, Decision, Preset, decayed_exposure, decide, replay, utility, worth
+from strata_python.recommend import (
+    Activity,
+    Considered,
+    Decision,
+    Preset,
+    decayed_exposure,
+    decide,
+    replay,
+    utility,
+    worth,
+)
 
 PLAIN = Preset("test@1", slice_share=0.0)
 
@@ -105,6 +115,30 @@ def test_what_was_shown_lately_gives_way_to_the_rest_even_if_it_scores_highest()
     # an app's own utility is its own to discount
     own = Activity("own", utility=5.0, exposure=9.0)
     assert utility(own, Preset("v", fatigue=1.0)) == 5.0
+
+
+def test_the_discount_never_helps_a_loss_and_applies_in_a_slate_too() -> None:
+    preset = Preset("v", slice_share=0.0, fatigue=1.0)
+    losing = Activity("shown", fulfilment=0.0, cost=2.0, exposure=2.0)
+    cheaper = Activity("fresh", fulfilment=0.0, cost=1.0)
+    assert utility(losing, preset) < -2.0  # worse than undiscounted, not better
+    assert [o.activity for o in offer([losing, cheaper], preset=preset).offered] == ["fresh"]
+    hit, other = Activity("hit", desirability=1.0, exposure=2.0), Activity("other", desirability=0.3)
+    assert [o.activity for o in offer([hit, other], preset=preset, mode="slate", size=1).offered] == ["other"]
+    own = Activity("own", utility=3.0, exposure=5.0)  # an app's own score is not discounted in a slate either
+    assert [o.activity for o in offer([own, other], preset=preset, mode="slate", size=1).offered] == ["own"]
+
+
+def test_a_record_from_before_exposure_was_kept_replays_as_it_was() -> None:
+    d = offer([Activity("a"), Activity("b")])
+    old = Decision.from_json(d.to_json().replace('"exposure": 0.0', '"exposure": null'))
+    assert all(c.exposure is None for c in old.candidates)
+    assert replay(old) == old
+
+
+def test_positional_considered_arguments_keep_the_meaning_they_had() -> None:
+    c = Considered("a", None, 1.0, 1.0, 1.0, 0.5, 0.0, 0.0, False, {}, "g", 0.25)
+    assert (c.group, c.chance, c.exposure) == ("g", 0.25, None)
 
 
 def test_a_showing_counts_less_as_it_ages() -> None:

@@ -18,6 +18,7 @@ import math
 import random
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import replace
 
 from strata_python.recommend.model import (
     Activity,
@@ -41,16 +42,28 @@ def worth(a: Activity, preset: Preset) -> float:
     return a.fulfilment * (1 + preset.desirability_weight * wanted) - preset.cost_weight * a.cost
 
 
+def _tired(value: float, a: Activity, preset: Preset) -> float:
+    """`value` after the discount for what was shown lately: a gain shrinks and a loss grows, so it never helps."""
+    keep = math.exp(-preset.fatigue * a.exposure)
+    return value * keep if value >= 0 else value / keep
+
+
 def utility(a: Activity, preset: Preset) -> float:
-    """The score: the app's own if it gave one, else acceptance times what doing it is worth."""
+    """The score: the app's own if it gave one, else acceptance times what doing it is worth, less the discount."""
     if a.utility is not None:
         return a.utility
-    return a.accept * worth(a, preset) * math.exp(-preset.fatigue * a.exposure)
+    return _tired(a.accept * worth(a, preset), a, preset)
 
 
 def _slate_value(slate: Sequence[Activity], preset: Preset) -> float:
     pull = [p / (1 - p) for p in (min(a.accept, 1 - EDGE) for a in slate)]  # odds against "none"; a sure thing capped
-    return sum(w * worth(a, preset) for w, a in zip(pull, slate, strict=True)) / (1 + sum(pull))
+    return sum(w * _taken(a, preset) for w, a in zip(pull, slate, strict=True)) / (1 + sum(pull))
+
+
+def _taken(a: Activity, preset: Preset) -> float:
+    """What a place in a slate is worth if it is taken: the app's own score for it, or the rule's worth, less the
+    discount for what was shown lately (the rule's only; an app discounts its own)."""
+    return a.utility if a.utility is not None else _tired(worth(a, preset), a, preset)
 
 
 def decayed_exposure(shown_at: Iterable[float], now: float, half_life_s: float) -> float:
@@ -233,7 +246,7 @@ def replay(d: Decision) -> Decision:
         )
         for c in d.candidates
     ]
-    return _choose(
+    again = _choose(
         activities,
         {c.id: c.set_aside for c in d.candidates},
         preset=d.preset,
@@ -246,4 +259,9 @@ def replay(d: Decision) -> Decision:
         presentation=d.presentation,
         adaptive=d.method != "fixed-order",
         snapshot=d.snapshot,
+    )
+    # A record from before exposure was kept has none: leave it so, as it was (it is no input to the choice).
+    return replace(
+        again,
+        candidates=tuple(replace(n, exposure=o.exposure) for n, o in zip(again.candidates, d.candidates, strict=True)),
     )
