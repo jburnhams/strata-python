@@ -9,11 +9,13 @@ import pytest
 
 from strata_python.exercises import check_order, check_pairs, check_route, check_scene
 from strata_python.stories import (
+    Choice,
     Entity,
     Event,
     Fact,
     Hook,
     Quantity,
+    Question,
     Relation,
     Seed,
     Sentence,
@@ -30,6 +32,7 @@ from strata_python.stories.rounds import (
     clue_item,
     compare_item,
     count_item,
+    coverage,
     derive_all,
     difference_item,
     first_item,
@@ -462,3 +465,38 @@ def test_sum_asks_in_the_plural_and_refuses_fractions() -> None:
 
 def test_sum_names_a_shared_sentence_once() -> None:
     assert sum_item(STORY).evidence == ("s4",)  # both cake counts come from the one sentence
+
+
+def test_coverage_counts_the_ways_a_fact_is_tested_and_asks_for_a_held_out_one() -> None:
+    (cover,) = coverage(STORY)
+    assert cover.fact == "f1"
+    assert "truefalse" in cover.rounds
+    assert "truefalse" in cover.held_out
+    assert "scene" in cover.rounds  # a round about where things are, on s2's text
+    assert "order" in cover.rounds
+    assert cover.problem == ""
+
+    bare = replace(STORY, seeds=())  # no wrong answer: only the clue still asks it in another form
+    (thin,) = coverage(bare)
+    assert thin.held_out == ("clue",)
+    assert thin.problem == ""
+
+    one_sentence = replace(STORY, seeds=(), sentences=STORY.sentences[:2], events=(), relations=(), quantities=())
+    (alone,) = coverage(one_sentence)  # too short for a clue, and nothing else touches it
+    assert alone.held_out == ()
+    assert "fewer than two" in alone.problem
+
+    two_sentences = replace(
+        STORY, seeds=(), sentences=STORY.sentences[:2]
+    )  # event rounds only, all asking what was heard
+    (heard,) = coverage(two_sentences)
+    assert len(heard.rounds) >= 2
+    assert heard.held_out == ()
+    assert heard.problem == "no held-out round asks it in a form the text did not use"
+
+    cloze = Question("q1", "gap", "skill", "Where?", (Choice("c1", "box"), Choice("c2", "bag")), ("c1",), ("s2",))
+    (gapped,) = coverage(replace(two_sentences, questions=(cloze,)))
+    assert gapped.held_out == ("gap",)  # the story's own cloze is a held-out form
+    assert gapped.problem == ""
+
+    assert coverage(replace(STORY, facts=(), seeds=())) == ()

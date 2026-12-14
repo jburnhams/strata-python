@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-14 (story coverage)
+
+**`stories.rounds.coverage`: every fact tested twice, once in a form the text did not use.** Jonathan asked for stories to align with lessons (learning-research `exercises/stories/align-with-lessons.md`), whose coverage rule is two round types per fact and one held out. The other proposed spec field, `contrasts`, is not added: a story already keeps a fact's wrong answers as `Seed`s, which are the same thing.
+- `src/strata_python/stories/rounds.py`: `HELD_OUT`, `FactCover`, `coverage`; a round tests a fact when it names it (`truefalse`, `gap`, `fix`, `clue`) or its evidence sentences overlap the fact's (the story's own questions, event and count rounds).
+- `tests/unit/test_stories_rounds.py`: a fact with a held-out round, one with only a clue, one too short for any round, one with only rounds about what was heard (the held-out problem), and a story's own gap question counting as held out.
+- `CHANGELOG.md`, `DEVLOG.md`: this entry.
+- Not done: a gate in strata-agent's story task (it can call `coverage` after the next release and fold problems into `check`).
+
 ## 2026-12-14 (the read-aloud base)
 
 **`recommend`: what Flashtap's own policy has that the engine lacked.** Asked for: move Flashtap onto the engine so that later improvements reach every app. Flashtap's policy scores with its own learner models, spreads its random share across subject areas and logs the chance of every candidate, which its offline check reads. Without these it could not switch without losing them.

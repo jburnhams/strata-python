@@ -35,11 +35,13 @@ from strata_python.stories.model import Entity, Event, Fact, Quantity, Relation,
 
 __all__ = [
     "BLANK",
+    "HELD_OUT",
     "ORDINALS",
     "ROUND_TYPES",
     "CannotBuild",
     "Card",
     "Cell",
+    "FactCover",
     "Item",
     "RoundType",
     "affordances",
@@ -48,6 +50,7 @@ __all__ = [
     "clue_item",
     "compare_item",
     "count_item",
+    "coverage",
     "derive_all",
     "difference_item",
     "first_item",
@@ -707,3 +710,61 @@ def check_matrix(story: Story, claimed: Collection[str] = (), rounds: Sequence[R
             word = "says it can be built and it cannot" if tagged else "says it cannot be built and it can"
             out.append(f"{r.id}: its tags {word} ({cells[r.id].reason or 'it built'})")
     return out
+
+
+# ---- coverage: is every fact tested twice, once on something the text did not show it as -----------------------------
+
+# Rounds that ask a fact in a form the text did not use: a statement that may be false, a sentence with its word taken
+# out, a sentence to mend, a clue to find the sentence by. A story's own questions and rounds about events (order, who,
+# counts) ask what was heard, so they do not count as held out: a fact tested only that way is a fact the learner could
+# pass by remembering the wording.
+HELD_OUT = frozenset({"truefalse", "gap", "fix", "clue"})
+
+
+@dataclass(frozen=True)
+class FactCover:
+    """How one fact is tested: `rounds` every way (the story's own questions as `question:<kind>`, then derived round
+    ids), `held_out` the ones in `HELD_OUT`, and `problem` when there are fewer than two ways or none held out."""
+
+    fact: str
+    rounds: tuple[str, ...]
+    held_out: tuple[str, ...]
+    problem: str = ""
+
+
+def coverage(story: Story) -> tuple[FactCover, ...]:
+    """For every fact of the story, the ways it is tested and whether that is enough (at least two, one held out).
+
+    A round tests a fact when it asks that fact (`truefalse`, `gap`, `fix`, `clue` name the fact they ask) or when its
+    evidence sentences include one of the fact's (the story's own questions, and the rounds about events and counts).
+    Reported, never enforced: a fact with a problem is a finding for the author to fix or to accept, as an untested
+    claim is in a lesson."""
+    derived = derive_all(story)
+    named: dict[str, set[str]] = {}
+    for fid, _true, _false in _swappable(story):
+        named.setdefault(fid, set()).add("truefalse")
+    for w in _swaps(story):
+        named.setdefault(w.fact, set()).add("gap")
+        if _long_sentences(story, w.sentence):
+            named.setdefault(w.fact, set()).add("fix")
+    for f in _clue_facts(story):
+        if len(_long_sentences(story, f.evidence[0])) >= 2:
+            named.setdefault(f.id, set()).add("clue")
+    out: list[FactCover] = []
+    for f in story.facts:
+        ev = set(f.evidence)
+        ways = set(named.get(f.id, ()))
+        # a gap question is the same cloze as the derived `gap` round, so it counts as held out
+        ways |= {
+            q.kind if q.kind in HELD_OUT else f"question:{q.kind}" for q in story.questions if ev & set(q.evidence)
+        }
+        ways |= {r for r, item in derived.items() if r not in HELD_OUT and ev & set(item.evidence)}
+        rounds = tuple(sorted(ways))
+        held = tuple(r for r in rounds if r in HELD_OUT)
+        problem = ""
+        if len(rounds) < 2:
+            problem = "tested by fewer than two round types"
+        elif not held:
+            problem = "no held-out round asks it in a form the text did not use"
+        out.append(FactCover(f.id, rounds, held, problem))
+    return tuple(out)
