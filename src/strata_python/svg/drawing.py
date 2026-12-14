@@ -33,6 +33,8 @@ MAX_MOTIF_PARTS = 8
 MAX_SCATTER_GEOMETRY = 4_000_000
 MIN_SCALE = 0.05
 MAX_SHAPES = 400
+# A polygon is bounded like a path (20000 characters) and a scatter, so one shape cannot make the SVG, or a render, unbounded.
+MAX_POINTS = 2000
 
 _HEX = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 _ID = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,31}$")
@@ -92,8 +94,8 @@ def _pair(value: Any, what: str) -> tuple[float, float]:
 
 def _points(params: dict[str, Any], kind: str) -> list[tuple[float, float]]:
     raw = params.get("points")
-    if not isinstance(raw, list) or len(cast(list[Any], raw)) < 3:
-        raise ValueError(f"{kind} needs 'points': a list of at least 3 [x, y] pairs.")
+    if not isinstance(raw, list) or not 3 <= len(cast(list[Any], raw)) <= MAX_POINTS:
+        raise ValueError(f"{kind} needs 'points': a list of 3 to {MAX_POINTS} [x, y] pairs.")
     return [_pair(p, f"{kind} point") for p in cast(list[Any], raw)]
 
 
@@ -241,6 +243,9 @@ def validate_shape(shape: Shape) -> None:
     clip = shape.params.get("clip")
     if not isinstance(clip, list) or len(cast(list[Any], clip)) != 4:
         raise ValueError("tile needs 'clip': [x, y, w, h], the area the lattice fills.")
+    for v in cast(list[Any], clip):
+        if isinstance(v, bool) or not isinstance(v, int | float) or not math.isfinite(v):
+            raise ValueError(f"tile 'clip' must be four finite numbers [x, y, w, h], got {clip!r}.")
     cx, cy, cw, ch = (float(v) for v in cast(list[float], clip))
     if cw <= 0 or ch <= 0:
         raise ValueError("tile clip needs w > 0 and h > 0.")
@@ -253,6 +258,12 @@ def validate_shape(shape: Shape) -> None:
             f"tile would draw about {int(cw * ch / cross)} motifs; the most is {MAX_TILE_INSTANCES}. Use a larger pitch or a smaller clip."
         )
     _ = (cx, cy)
+    _tile_points(shape.params)  # the real count, margin included: refuses what the estimate above let through
+
+
+def _bare(word: str) -> str:
+    """A word as compared against a brief's labels: case folded, with punctuation at its ends removed."""
+    return word.strip(".,!?'-").casefold()
 
 
 def _f(v: float) -> str:
@@ -308,6 +319,8 @@ def _tile_points(params: dict[str, Any]) -> list[tuple[float, float]]:
     ijs = [(((cx - ox) * by - (cy - oy) * bx) / det, ((cy - oy) * ax - (cx - ox) * ay) / det) for cx, cy in corners]
     i0, i1 = math.floor(min(i for i, _ in ijs)) - 1, math.ceil(max(i for i, _ in ijs)) + 1
     j0, j1 = math.floor(min(j for _, j in ijs)) - 1, math.ceil(max(j for _, j in ijs)) + 1
+    if (i1 - i0 + 1) * (j1 - j0 + 1) > 4 * MAX_TILE_INSTANCES:  # a long thin cell: a few instances, a huge search
+        raise ValueError("tile pitch vectors are too long and thin for the clip: use a more square lattice.")
     pts: list[tuple[float, float]] = []
     for i in range(i0, i1 + 1):
         for j in range(j0, j1 + 1):
@@ -316,7 +329,11 @@ def _tile_points(params: dict[str, Any]) -> list[tuple[float, float]]:
             margin = max(abs(ax) + abs(bx), abs(ay) + abs(by))
             if x - margin <= px <= x + w + margin and y - margin <= py <= y + h + margin:
                 pts.append((px, py))
-    return pts[:MAX_TILE_INSTANCES]
+    if len(pts) > MAX_TILE_INSTANCES:
+        raise ValueError(
+            f"tile would draw {len(pts)} motifs; the most is {MAX_TILE_INSTANCES}. Use a larger pitch or a smaller clip."
+        )
+    return pts
 
 
 def _render_shape(shape: Shape) -> str:
@@ -355,8 +372,21 @@ class Drawing(ApiModel):
     shapes: list[Shape] = Field(default_factory=_empty_shapes)
 
     def to_svg(self) -> str:
+        """The drawing as SVG. Everything that reaches the markup is checked here, not only when a shape is added, since
+        a `Drawing` can be built with its shapes in it, or a shape changed after it was added, and neither goes through
+        `add` or `edit`."""
         if not _FONT.match(self.font_family):
             raise ValueError(f"font_family must be a plain font name like 'Noto Sans', got {self.font_family!r}.")
+        _check_colour(self.background, "background")
+        if self.width <= 0 or self.height <= 0:
+            raise ValueError("a drawing needs a width and a height above 0.")
+        if len(self.shapes) > MAX_SHAPES:
+            raise ValueError(f"A drawing holds at most {MAX_SHAPES} shapes; merge or remove some.")
+        ids = [s.id for s in self.shapes]
+        if len(set(ids)) != len(ids):
+            raise ValueError("Every shape in a drawing needs its own id.")
+        for shape in self.shapes:
+            validate_shape(shape)
         body = "".join(_render_shape(s) for s in self.shapes)
         return (
             f'<svg xmlns="http://www.w3.org/2000/svg" width="{self.width}" height="{self.height}" '
@@ -369,10 +399,11 @@ class Drawing(ApiModel):
         return [str(s.params["text"]) for s in self.shapes if s.kind == "text"]
 
     def unlisted_words(self, allowed: Iterable[str]) -> list[str]:
-        """Words drawn that are not among `allowed` (a brief's labels), compared without regard to case, so a check can
-        refuse a label the brief never asked for."""
-        ok = {a.casefold() for a in allowed}
-        return [w for w in self.words() if w.casefold() not in ok]
+        """The words drawn that are not among `allowed` (a brief's labels). Each label is read as its words, compared
+        without regard to case and with punctuation at a word's ends ignored, so "Tree root" is covered by `["tree",
+        "root"]` or by `["Tree root"]`, and "Root." by "root". A word is reported as it was drawn."""
+        ok = {w for a in allowed for w in map(_bare, a.split())}
+        return [w for label in self.words() for w in label.split() if _bare(w) not in ok]
 
     def find(self, shape_id: str) -> Shape:
         for s in self.shapes:
@@ -389,6 +420,9 @@ class Drawing(ApiModel):
         return f"s{n}"
 
     def add(self, shape: Shape, *, at: int | None = None) -> None:
+        shape = shape.model_copy(
+            deep=True
+        )  # the drawing owns its shapes: a caller's later change to theirs is not a change here
         validate_shape(shape)
         if any(s.id == shape.id for s in self.shapes):
             raise ValueError(f"A shape with id {shape.id!r} already exists; use edit_shape to change it.")

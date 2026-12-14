@@ -11,6 +11,9 @@ _PRIMITIVE_TAGS = frozenset({"line", "circle", "ellipse", "rect", "polygon", "po
 _PATH_CMD_RE = re.compile(r"[MmZzLlHhVvCcSsQqTtAa]")
 _EXTERNAL_URL_RE = re.compile(r"^\s*(?:https?:|file:|javascript:)", re.IGNORECASE)
 _MAX_DEPTH = 64
+# Every `url(...)` in an attribute or in a style's text, whatever the quoting or spacing; only a fragment (`#id`) is local.
+_URL_RE = re.compile(r"url\(\s*([\"']?)\s*([^)\"']*)", re.IGNORECASE)
+_IMPORT_RE = re.compile(r"@import", re.IGNORECASE)
 
 
 class SvgValidationError(ValueError):
@@ -30,6 +33,15 @@ class SvgComplexity(ApiModel):
     def_count: int
     use_count: int
     clip_mask_count: int
+
+
+def _refuse_external(text: str, where: str) -> None:
+    """Refuse a script URL, an `@import`, or a `url()` that points anywhere but a `#fragment` in the same document."""
+    if "javascript:" in text.lower() or _IMPORT_RE.search(text):
+        raise SvgValidationError(f"External or script reference forbidden in {where}.")
+    for m in _URL_RE.finditer(text):
+        if not m.group(2).startswith("#"):
+            raise SvgValidationError(f"External or script reference forbidden in {where}.")
 
 
 def _local_name(tag: str) -> str:
@@ -78,9 +90,10 @@ def validate_and_measure_svg(svg: str, *, pure_vector: bool = True) -> SvgComple
                 raise SvgValidationError(f"Forbidden SVG event handler attribute '{attr_name}'.")
             if attr_name in ("href", "src") and _EXTERNAL_URL_RE.match(val):
                 raise SvgValidationError(f"External reference forbidden in '{attr_name}'.")
-            if "url(http" in val.lower() or "javascript:" in val.lower():
-                raise SvgValidationError(f"External or script reference forbidden in '{attr_name}'.")
+            _refuse_external(val, f"'{attr_name}'")
 
+        if name == "style" and el.text:  # a stylesheet is code too: it can import and fetch
+            _refuse_external(el.text, "a <style> element")
         counts["element"] += 1
         if name == "path":
             counts["path"] += 1

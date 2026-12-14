@@ -236,9 +236,83 @@ def test_svg_guard_measures_complexity_and_rejects_unsafe_inputs():
         '<svg><a href="https://example.com/x"/></svg>',
         '<svg><rect fill="url(http://evil/x)"/></svg>',
         "<svg>" + "<g>" * 70 + "</g>" * 70 + "</svg>",
+        '<svg><style>@import "http://evil/x.css";</style></svg>',
+        "<svg><style>.a { fill: url(https://evil/x) }</style></svg>",
+        "<svg><rect fill=\"url('http://evil/x')\"/></svg>",
+        '<svg><rect fill="url( http://evil/x)"/></svg>',
+        '<svg><rect fill="url(data:image/svg+xml;base64,AA==)"/></svg>',
     ):
         with pytest.raises(SvgValidationError):
             validate_and_measure_svg(bad)
+
+
+def test_local_references_pass_the_guard_in_every_quoting():
+    ok = (
+        '<svg><defs><clipPath id="c"/></defs><rect clip-path="url(#c)" fill="url( \'#c\' )"/>'
+        "<style>.a { fill: url(#c) }</style></svg>"
+    )
+    assert validate_and_measure_svg(ok).element_count == 5
+
+
+def test_a_drawing_is_checked_when_written_not_only_when_built_up():
+    bad_bg = Drawing(width=10, height=10, background='"><script>alert(1)</script>')
+    with pytest.raises(ValueError, match=r"background must be a hex colour"):
+        bad_bg.to_svg()
+    smuggled = Drawing(
+        width=10, height=10, shapes=[Shape(id="a", kind="rect", params={"x": 0, "y": 0, "w": -1, "h": 1})]
+    )
+    with pytest.raises(ValueError, match=r"rect needs w > 0"):
+        smuggled.to_svg()
+    injected = Drawing(
+        width=10, height=10, shapes=[Shape(id="a", kind="path", params={"d": 'M 0 0"/><script/>'}, fill="#000000")]
+    )
+    with pytest.raises(ValueError, match=r"path needs 'd'"):
+        injected.to_svg()
+    twice = Drawing(width=10, height=10, shapes=[_rect("a"), _rect("a")])
+    with pytest.raises(ValueError, match=r"its own id"):
+        twice.to_svg()
+    many = Drawing(width=10, height=10, shapes=[_rect(f"s{i}") for i in range(drawing.MAX_SHAPES + 1)])
+    with pytest.raises(ValueError, match=r"at most"):
+        many.to_svg()
+    with pytest.raises(ValueError, match=r"width and a height"):
+        Drawing(width=0, height=10).to_svg()
+
+
+def test_a_drawing_owns_its_shapes():
+    d = Drawing(width=10, height=10)
+    mine = _rect("a")
+    d.add(mine)
+    mine.fill = '"><script/>'  # the caller changes theirs afterwards
+    assert d.find("a").fill == "#000000"
+    d.to_svg()
+
+
+def test_polygon_points_and_tile_clips_are_bounded_and_finite():
+    with pytest.raises(ValueError, match=r"3 to 2000"):
+        drawing.validate_geometry("polygon", {"points": [[0, 0]] * (drawing.MAX_POINTS + 1)})
+    drawing.validate_geometry("polygon", {"points": [[0, 0]] * drawing.MAX_POINTS})
+    motif = {"kind": "ellipse", "params": {"cx": 0, "cy": 0, "rx": 1, "ry": 1}}
+    base: dict[str, Any] = {"motif": motif, "origin": [0, 0], "a": [10, 0], "b": [0, 10], "clip": [0, 0, 50, 50]}
+    drawing.validate_shape(Shape(id="t", kind="tile", params=base))
+    for clip in ([0, 0, float("nan"), 5], [0, 0, 5, float("inf")], [0, 0, "5", 5], [0, 0, True, 5]):
+        with pytest.raises(ValueError, match=r"four finite numbers"):
+            drawing.validate_shape(Shape(id="t", kind="tile", params={**base, "clip": clip}))
+    # The area estimate passes (2500), but the margin-grown lattice has more: refused, never silently cut short.
+    edge = {**base, "clip": [0, 0, 500, 500]}
+    with pytest.raises(ValueError, match=r"the most is 2500"):
+        drawing.validate_shape(Shape(id="t", kind="tile", params=edge))
+    thin = {**base, "a": [0.01, 0], "b": [0, 100], "clip": [0, 0, 50, 50]}
+    with pytest.raises(ValueError, match=r"too long and thin"):
+        drawing.validate_shape(Shape(id="t", kind="tile", params=thin))
+
+
+def test_unlisted_words_reads_labels_as_words():
+    d = Drawing(width=100, height=50)
+    d.add(_text("a", "Tree root"))
+    d.add(_text("b", "Root."))
+    assert d.unlisted_words(["tree", "root"]) == []
+    assert d.unlisted_words(["Tree root"]) == []
+    assert d.unlisted_words(["tree"]) == ["root", "Root."]
 
 
 def _ink(png: bytes) -> int:
