@@ -117,6 +117,41 @@ def test_what_was_shown_lately_gives_way_to_the_rest_even_if_it_scores_highest()
     assert utility(own, Preset("v", fatigue=1.0)) == 5.0
 
 
+def test_a_sample_is_distinct_picks_each_with_its_own_chance_and_replays() -> None:
+    acts = [Activity(f"a{i}", desirability=i / 10) for i in range(6)]
+    preset = Preset("v", temperature=0.3, slice_share=0.2)
+    firsts: Counter[str] = Counter()
+    n = 3000
+    for i in range(n):
+        d = offer(acts, id=f"s:{i}", preset=preset, mode="sample", size=4)
+        got = [o.activity for o in d.offered]
+        assert len(set(got)) == 4
+        assert all(0 < o.propensity <= 1 for o in d.offered)
+        firsts[got[0]] += 1
+    # the first pick's chance is the candidate's recorded chance
+    chances = {c.id: c.chance for c in d.candidates}
+    assert sum(chances.values()) == pytest.approx(1.0)
+    assert d.offered[0].propensity == pytest.approx(chances[d.offered[0].activity])
+    assert {k: v / n for k, v in firsts.items()} == pytest.approx(chances, abs=0.03)
+    assert replay(Decision.from_json(d.to_json())) == d
+    assert len(offer(acts, mode="sample", size=99).offered) == 6
+
+
+def test_a_sample_does_not_fill_with_one_group_when_the_group_counts_as_shown() -> None:
+    big = [Activity(f"big{i}", desirability=0.9, group="big") for i in range(5)]
+    small = [Activity("small", desirability=0.5, group="small")]
+    plain = Preset("v", slice_share=0.0)
+    assert [o.activity for o in offer([*big, *small], preset=plain, mode="sample", size=3).offered] == [
+        "big0",
+        "big1",
+        "big2",
+    ]
+    spread = Preset("v", slice_share=0.0, fatigue=1.0, group_exposure=1.0)
+    got = [o.activity for o in offer([*big, *small], preset=spread, mode="sample", size=3).offered]
+    assert "small" in got
+    assert replay(offer([*big, *small], preset=spread, mode="sample", size=3)).offered[0].activity == got[0]
+
+
 def test_the_discount_never_helps_a_loss_and_applies_in_a_slate_too() -> None:
     preset = Preset("v", slice_share=0.0, fatigue=1.0)
     losing = Activity("shown", fulfilment=0.0, cost=2.0, exposure=2.0)
@@ -285,6 +320,7 @@ def test_in_a_slate_a_slim_chance_still_beats_none_at_all() -> None:
         lambda: Preset("v", shortlist=0),
         lambda: Preset("v", temperature=-1),
         lambda: Preset("v", fatigue=-1),
+        lambda: Preset("v", group_exposure=-1),
         lambda: Activity("a", exposure=-1),
         lambda: Preset("v", desirability_weight=-1),
         lambda: offer([Activity("a"), Activity("a")]),
