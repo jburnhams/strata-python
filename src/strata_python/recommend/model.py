@@ -38,7 +38,10 @@ class Activity:
     # An app with its own scoring (a curriculum service with learner models, say) passes the finished score here, on
     # any scale, and the rule is is not applied. Draws by temperature are in these units.
     utility: float | None = None
-    # Last, after `group`, so a call that gave fields by position before keeps its meaning.
+    # How much it has been shown lately, as a decayed count (`decayed_exposure`): 0 never, 1 once just now. The rule's
+    # score is discounted by it (`Preset.fatigue`); an app's own `utility` is not, so it applies the discount itself.
+    exposure: float = 0.0
+    # Both after `group`, so a call that gave fields by position before keeps its meaning.
 
     def __post_init__(self) -> None:
         _unit("accept", self.accept)
@@ -49,6 +52,8 @@ class Activity:
             raise ValueError("cost and order must be finite")
         if self.utility is not None and not math.isfinite(self.utility):
             raise ValueError("utility must be finite")
+        if not (math.isfinite(self.exposure) and self.exposure >= 0):
+            raise ValueError("exposure must be finite and not negative")
         try:  # here, where the app made it, not when the log fails to write it
             json.dumps(dict(self.features), allow_nan=False, sort_keys=True)
         except (TypeError, ValueError) as e:
@@ -69,6 +74,9 @@ class Preset:
     # A single pick is drawn by softmax of the scores at this temperature, for variety: 0 always takes the best. In
     # score units, so small next to the gaps between scores. Slates and rankings are not affected.
     temperature: float = 0.0
+    # The rule's score is multiplied by exp(-fatigue x exposure), so something shown again and again gives way to the
+    # rest even when it is the most popular. 0 turns it off.
+    fatigue: float = 0.0
 
     def __post_init__(self) -> None:
         _unit("slice_share", self.slice_share)
@@ -77,6 +85,8 @@ class Preset:
             raise ValueError("shortlist must be at least 1")
         if not (math.isfinite(self.temperature) and self.temperature >= 0):
             raise ValueError("temperature must be finite and not negative")
+        if not (math.isfinite(self.fatigue) and self.fatigue >= 0):
+            raise ValueError("fatigue must be finite and not negative")
         if not all(math.isfinite(w) and w >= 0 for w in (self.desirability_weight, self.cost_weight)):
             raise ValueError("weights must be finite and not negative")
 
@@ -99,6 +109,7 @@ class Considered:
     # The chance this activity was among those offered, given the candidates (for a single pick, of being the one):
     # the whole distribution, so a later policy can be compared with what was done. None when it could not be offered.
     chance: float | None = None
+    exposure: float | None = None  # after `chance`, so a positional call keeps its meaning
 
 
 @dataclass(frozen=True)

@@ -18,6 +18,11 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-14 (lessons module)
 
+**`recommend`: a discount for what was shown lately.** Asked for: balancing in the engine so Tubes does not always recommend the same, most popular, videos. A video suggested yesterday and again today should give way to the rest.
+- `src/strata_python/recommend/policy.py`, `model.py`, `__init__.py`: `decayed_exposure`, `Activity.exposure`, `Preset.fatigue`, `Considered.exposure`; `tests/unit/test_recommend.py`.
+- `CHANGELOG.md` (Added): the discount, the helper and the recorded exposure. `DEVLOG.md`: this entry.
+- Review (CodeRabbit on #255): a loss grows with exposure instead of shrinking; a slate is discounted too, and values an app's own score as given; `Considered.exposure` goes after `chance`, so positional calls keep their meaning; a record written before exposure was kept replays with none.
+
 **`strata_python.lessons`: the lesson model on the read-aloud base.** Asked for: the lessons design (learning-research `exercises/lessons/README.md`) to be built on the shared base, text side first; the diagram brief is its own task and is not here.
 - `src/strata_python/lessons.py` (**new**): `Lesson(ReadAloudText)` with `skill`, `also`, `claims`, `contrasts`, `examples`; `problems` (a source on every claim, each `must_say` phrase in the claim's sentences, every sentence states a claim, contrasts differ from the claim); `supports`/`support` (round kinds `detail`, `truefalse`, `gap`, `why`, `order`, `transfer`); `coverage` (two ways per claim, one on an example never shown, report only); pack read/write/schema through the shared codec.
 - `tests/unit/test_lessons.py` (**new**), `README.md`, `AGENTS.md`, `CHANGELOG.md`, `DEVLOG.md`.

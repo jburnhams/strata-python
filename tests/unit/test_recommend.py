@@ -9,7 +9,17 @@ from typing import Any
 
 import pytest
 
-from strata_python.recommend import Activity, Decision, Preset, decide, replay, utility, worth
+from strata_python.recommend import (
+    Activity,
+    Considered,
+    Decision,
+    Preset,
+    decayed_exposure,
+    decide,
+    replay,
+    utility,
+    worth,
+)
 
 PLAIN = Preset("test@1", slice_share=0.0)
 
@@ -91,6 +101,53 @@ def test_an_apps_own_score_replaces_the_rule_and_a_temperature_draws_in_its_unit
     assert replay(Decision.from_json(d.to_json())) == d
     with pytest.raises(ValueError, match="utility must be finite"):
         Activity("x", utility=float("inf"))
+
+
+def test_what_was_shown_lately_gives_way_to_the_rest_even_if_it_scores_highest() -> None:
+    now = 1000.0
+    hit = Activity("hit", desirability=1.0, exposure=decayed_exposure([now - 60, now - 120, now - 3600], now, 600))
+    other = Activity("other", desirability=0.3)
+    assert [o.activity for o in offer([hit, other], preset=Preset("v", slice_share=0.0)).offered] == ["hit"]
+    d = offer([hit, other], preset=Preset("v", slice_share=0.0, fatigue=1.0))
+    assert [o.activity for o in d.offered] == ["other"]
+    assert next(c.exposure for c in d.candidates if c.id == "hit") == pytest.approx(hit.exposure)
+    assert replay(Decision.from_json(d.to_json())) == d
+    # an app's own utility is its own to discount
+    own = Activity("own", utility=5.0, exposure=9.0)
+    assert utility(own, Preset("v", fatigue=1.0)) == 5.0
+
+
+def test_the_discount_never_helps_a_loss_and_applies_in_a_slate_too() -> None:
+    preset = Preset("v", slice_share=0.0, fatigue=1.0)
+    losing = Activity("shown", fulfilment=0.0, cost=2.0, exposure=2.0)
+    cheaper = Activity("fresh", fulfilment=0.0, cost=1.0)
+    assert utility(losing, preset) < -2.0  # worse than undiscounted, not better
+    assert [o.activity for o in offer([losing, cheaper], preset=preset).offered] == ["fresh"]
+    hit, other = Activity("hit", desirability=1.0, exposure=2.0), Activity("other", desirability=0.3)
+    assert [o.activity for o in offer([hit, other], preset=preset, mode="slate", size=1).offered] == ["other"]
+    own = Activity("own", utility=3.0, exposure=5.0)  # an app's own score is not discounted in a slate either
+    assert [o.activity for o in offer([own, other], preset=preset, mode="slate", size=1).offered] == ["own"]
+
+
+def test_a_record_from_before_exposure_was_kept_replays_as_it_was() -> None:
+    d = offer([Activity("a"), Activity("b")])
+    old = Decision.from_json(d.to_json().replace('"exposure": 0.0', '"exposure": null'))
+    assert all(c.exposure is None for c in old.candidates)
+    assert replay(old) == old
+
+
+def test_positional_considered_arguments_keep_the_meaning_they_had() -> None:
+    c = Considered("a", None, 1.0, 1.0, 1.0, 0.5, 0.0, 0.0, False, {}, "g", 0.25)
+    assert (c.group, c.chance, c.exposure) == ("g", 0.25, None)
+
+
+def test_a_showing_counts_less_as_it_ages() -> None:
+    assert decayed_exposure([], 100.0, 60) == 0.0
+    assert decayed_exposure([100.0], 100.0, 60) == pytest.approx(1.0)
+    assert decayed_exposure([40.0], 100.0, 60) == pytest.approx(0.5)
+    assert decayed_exposure([40.0, 100.0, 160.0], 100.0, 60) == pytest.approx(2.5)  # a future one counts as now
+    with pytest.raises(ValueError, match="half_life_s"):
+        decayed_exposure([1.0], 2.0, 0)
 
 
 def test_positional_arguments_keep_the_meaning_they_had() -> None:
@@ -227,6 +284,8 @@ def test_in_a_slate_a_slim_chance_still_beats_none_at_all() -> None:
         lambda: Preset("v", slice_share=2),
         lambda: Preset("v", shortlist=0),
         lambda: Preset("v", temperature=-1),
+        lambda: Preset("v", fatigue=-1),
+        lambda: Activity("a", exposure=-1),
         lambda: Preset("v", desirability_weight=-1),
         lambda: offer([Activity("a"), Activity("a")]),
         lambda: offer([Activity("a")], size=0),
