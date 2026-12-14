@@ -2,6 +2,16 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-14 (problem and fix, then and now)
+
+**Two relation kinds and their rounds, for the story rounds Flashtap still lacks.** Asked for: start the new story kinds while stories are being written; the 45 approved readings carry cause (74) and feeling (9) links but nothing for problem and fix or then and now, so the reading needs the tags first.
+- `src/strata_python/stories/model.py`: `RelationKind` gains `fix` and `change`; `problems` checks their ends; **new** `change_words`.
+- `src/strata_python/stories/structure.py`: `structure_checks` holds a fix to be told later than its problem and a change's two words to the text.
+- `src/strata_python/stories/rounds.py`: **new** `problem_fix_item`, `change_item`, round types `problem_fix` and `change`, affordances `fixes` and `changes`.
+- `src/strata_python/stories/__init__.py`: exports `change_words`.
+- Tests: `test_stories_rounds.py` (the example story now has both links; a `PLAIN` copy has neither), `test_stories_model.py`, `test_stories_structure.py`.
+- Not done: the `describe-story` model prompt (strata-models) does not yet ask for these links, so no stored reading has them; `ROUND_KINDS` is not extended.
+
 ## 2026-12-14 (shared pack rules)
 
 **One set of pack rules for stories and lessons.** Asked for: share code between the two as far as their similarity allows (follow-up to the lessons module review).

@@ -67,6 +67,7 @@ __all__ = [
     "StoryError",
     "Support",
     "WordTiming",
+    "change_words",
     "dump_pack",
     "json_schema",
     "load_pack",
@@ -81,7 +82,17 @@ __all__ = [
 EntityKind = Literal["character", "object", "place"]
 FactKind = Literal["who", "what", "where", "colour", "count", "order", "cause", "feeling", "word"]
 QuantityKind = Literal["count", "comparison", "share"]
-RelationKind = Literal["cause", "feeling", "position", "contains"]
+RelationKind = Literal["cause", "feeling", "position", "contains", "fix", "change"]
+
+
+def change_words(detail: str | None) -> tuple[str, str] | None:
+    """The two words of a `change` relation's detail ("dark>light" is ("dark", "light")); None unless it is two
+    different, non-empty words."""
+    before, sep, after = (detail or "").partition(">")
+    before, after = before.strip(), after.strip()
+    return (before, after) if sep and before and after and before.lower() != after.lower() else None
+
+
 StoryError = ReadAloudError  # the same class: apps that catch `StoryError` also catch what lessons raise
 QuestionKind = Literal["detail", "gap", "order", "sequence"]
 
@@ -141,7 +152,9 @@ class Quantity:
 @dataclass(frozen=True)
 class Relation:
     """A link between two things: `cause` (event to event), `feeling` (entity at event, `detail` the feeling word),
-    `position` and `contains` (entity to entity, `detail` the preposition for position)."""
+    `fix` (the event that is a problem to the event that mends it), `change` (an entity to the event that changes it,
+    `detail` "before>after": the two words for how it was and how it came to be), `position` and `contains` (entity to
+    entity, `detail` the preposition for position)."""
 
     id: str
     kind: RelationKind
@@ -282,12 +295,20 @@ def problems(story: Story) -> list[str]:
             for end, ref in (("a", r.a), ("b", r.b)):
                 if ref not in event_ids:
                     out.append(f"relation {r.id!r} {end}: no event {ref!r}")
-        elif r.kind == "feeling":
+        elif r.kind == "fix":
+            for end, ref in (("a", r.a), ("b", r.b)):
+                if ref not in event_ids:
+                    out.append(f"relation {r.id!r} {end}: no event {ref!r}")
+            if r.a == r.b:
+                out.append(f"relation {r.id!r}: a problem cannot be its own fix")
+        elif r.kind in ("feeling", "change"):
             entity(f"relation {r.id!r} a", r.a)
             if r.b not in event_ids:
                 out.append(f"relation {r.id!r} b: no event {r.b!r}")
-            if not r.detail:
+            if r.kind == "feeling" and not r.detail:
                 out.append(f"relation {r.id!r}: a feeling needs its word in detail")
+            if r.kind == "change" and change_words(r.detail) is None:
+                out.append(f'relation {r.id!r}: a change needs "before>after", two different words, in detail')
         else:
             entity(f"relation {r.id!r} a", r.a)
             entity(f"relation {r.id!r} b", r.b)

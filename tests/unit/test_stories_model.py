@@ -19,6 +19,7 @@ from strata_python.stories import (
     StoryError,
     Support,
     WordTiming,
+    change_words,
     dump_pack,
     json_schema,
     load_pack,
@@ -142,6 +143,18 @@ def test_relations_by_kind() -> None:
     )
     bad = dataclasses.replace(feeling, b="mo")
     assert "relation 'r2' b: no event 'mo'" in problems(replaced(relations=(cause, bad)))
+    fix = dataclasses.replace(cause, id="r4", kind="fix")
+    assert problems(replaced(relations=(cause, fix))) == []
+    assert "relation 'r4' b: no event 'x'" in problems(replaced(relations=(dataclasses.replace(fix, b="x"),)))
+    assert "relation 'r4': a problem cannot be its own fix" in problems(
+        replaced(relations=(dataclasses.replace(fix, b=fix.a),))
+    )
+    change = dataclasses.replace(feeling, id="r5", kind="change", detail="cold>warm")
+    assert problems(replaced(relations=(cause, change))) == []
+    for detail in (None, "cold", "cold>", ">warm", "cold>COLD"):
+        got = problems(replaced(relations=(cause, dataclasses.replace(change, detail=detail))))
+        assert "relation 'r5': a change needs \"before>after\", two different words, in detail" in got, detail
+    assert change_words(" cold > warm ") == ("cold", "warm")
     pos = dataclasses.replace(cause, id="r3", kind="position", a="hat", b="mo", detail="on")
     assert problems(replaced(relations=(pos,))) == []
     assert problems(replaced(relations=(dataclasses.replace(pos, b="x"),))) == ["relation 'r3' b: no entity 'x'"]

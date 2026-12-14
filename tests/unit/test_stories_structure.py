@@ -69,6 +69,8 @@ READING: dict[str, Any] = {
         {"id": "r1", "kind": "cause", "a": "e2", "b": "e3", "detail": None},
         {"id": "r2", "kind": "feeling", "a": "hen", "b": "e3", "detail": "cold"},
         {"id": "r3", "kind": "position", "a": "hen", "b": "rain", "detail": "in"},
+        {"id": "r4", "kind": "fix", "a": "e3", "b": "e4", "detail": None},
+        {"id": "r5", "kind": "change", "a": "hen", "b": "e3", "detail": "wet>cold"},
     ],
     "seeds": [{"fact": "f1", "wrong": ["three eggs", "one egg"]}],
 }
@@ -101,6 +103,11 @@ def test_each_way_a_reading_can_disagree_with_the_text_is_named() -> None:
             {"id": "r1", "kind": "cause", "a": "e1", "b": "e2"},
             {"id": "r2", "kind": "feeling", "a": "hen", "b": "e1", "detail": "joyful"},
             {"id": "r3", "kind": "position", "a": "hen", "b": "nowhere", "detail": "under"},
+            {"id": "r4", "kind": "fix", "a": "e1", "b": "e1"},
+            {"id": "r5", "kind": "fix", "a": "e1", "b": "e2"},
+            {"id": "r6", "kind": "fix", "a": "e4", "b": "e1"},
+            {"id": "r7", "kind": "change", "a": "ghost", "b": "e1", "detail": "cold"},
+            {"id": "r8", "kind": "change", "a": "hen", "b": "e1", "detail": "dry>soaked"},
         ],
         "seeds": [{"fact": "f1", "wrong": ["t"]}, {"fact": "nope", "wrong": ["a", "b"]}],
     }
@@ -118,6 +125,11 @@ def test_each_way_a_reading_can_disagree_with_the_text_is_named() -> None:
         "'joyful' is not a word",
         "links things that are not entities",
         "'under' is not a word",
+        "links things that are not two different events",
+        "which is not an earlier event",
+        "needs an entity and an event",
+        "is not 'before>after', two different words",
+        "is not two words of the story",
         "two different answers",
         "no fact 'nope'",
     ):

@@ -28,6 +28,7 @@ from strata_python.stories.rounds import (
     RoundType,
     affordances,
     cause_item,
+    change_item,
     check_matrix,
     clue_item,
     compare_item,
@@ -42,6 +43,7 @@ from strata_python.stories.rounds import (
     matrix,
     order_item,
     ordinal_item,
+    problem_fix_item,
     route_item,
     scene_item,
     sum_item,
@@ -84,6 +86,8 @@ STORY = Story(
         Relation("r2", "contains", "cakes", "bag"),
         Relation("r3", "cause", "e3", "e5"),
         Relation("r4", "cause", "e1", "e2"),
+        Relation("r5", "fix", "e3", "e5"),  # the rain (a problem) and going home (what they did)
+        Relation("r6", "change", "ball", "e2", detail="dry>wet"),
     ),
     quantities=(
         Quantity("q1", "count", "cakes", 3, sentence="s4"),
@@ -181,6 +185,8 @@ def test_a_story_without_the_structure_says_what_it_lacks() -> None:
         (true_false_item, "wrong answer"),
         (gap_item, "wrong answer"),
         (fix_item, "wrong answer"),
+        (problem_fix_item, "fix relation"),
+        (change_item, "change relation"),
         (clue_item, "three words states"),
         (ordinal_item, "four events"),
     ]:
@@ -500,3 +506,55 @@ def test_coverage_counts_the_ways_a_fact_is_tested_and_asks_for_a_held_out_one()
     assert gapped.problem == ""
 
     assert coverage(replace(STORY, facts=(), seeds=())) == ()
+
+
+PLAIN = replace(
+    STORY, relations=tuple(r for r in STORY.relations if r.kind not in ("fix", "change"))
+)  # no fix, no change
+
+
+def test_problem_and_fix_says_the_problem_and_offers_the_fix_among_other_events() -> None:
+    item = problem_fix_item(STORY)
+    assert item.round == "problem_fix"
+    assert item.key == ("e5",)
+    assert item.prompt.endswith("What did they do about it?")
+    assert "e5" in {c.id for c in item.cards}
+    assert 2 <= len(item.cards) <= 3
+    assert not {"e3", "e4"} & {c.id for c in item.cards}  # never the problem itself, nor its sentence-mate
+    assert item.evidence == ("s3", "s5")
+    assert problem_fix_item(STORY, seed=2) == problem_fix_item(STORY, seed=2)
+
+
+def test_problem_and_fix_needs_a_fix_told_after_its_problem_and_another_event() -> None:
+    with pytest.raises(CannotBuild, match="fix relation"):
+        problem_fix_item(PLAIN)
+    backwards = replace(STORY, relations=(Relation("r5", "fix", "e5", "e3"),))
+    with pytest.raises(CannotBuild, match="fix relation"):
+        problem_fix_item(backwards)
+    bare = replace(STORY, events=(STORY.events[2], STORY.events[4]))
+    with pytest.raises(CannotBuild, match="another event"):
+        problem_fix_item(bare)
+
+
+def test_then_and_now_gives_how_it_was_and_asks_how_it_came_to_be() -> None:
+    item = change_item(STORY)
+    assert item.round == "change"
+    assert item.prompt == "Then the ball was dry. What is it now?"
+    assert item.key == ("wet",)
+    assert {c.id for c in item.cards} == {"wet", "dry"}  # one change gives the two words
+    assert item.evidence == ("s2",)
+    more = replace(STORY, relations=(*STORY.relations, Relation("r7", "change", "park", "e1", detail="empty>busy")))
+    assert {c.id for c in change_item(more, seed=0).cards} >= {"wet", "dry"} or {"empty", "busy"} <= {
+        c.id for c in change_item(more, seed=0).cards
+    }
+    assert {c.text for c in change_item(more, seed=1).cards} - {"empty", "busy", "wet", "dry"} == set()
+    with pytest.raises(CannotBuild, match="change relation"):
+        change_item(PLAIN)
+
+
+def test_the_new_rounds_are_tagged_built_and_checked_by_the_matrix() -> None:
+    assert {"fixes", "changes"} <= affordances(STORY)
+    assert not {"fixes", "changes"} & affordances(PLAIN)
+    assert {"problem_fix", "change"} <= set(derive_all(STORY))
+    assert check_matrix(STORY, claimed=["problem_fix", "change"]) == []
+    assert any("problem_fix" in e for e in check_matrix(PLAIN, claimed=["problem_fix"]))

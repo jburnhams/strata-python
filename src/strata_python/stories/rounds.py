@@ -31,7 +31,7 @@ from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
-from strata_python.stories.model import Entity, Event, Fact, Quantity, Relation, Sentence, Story
+from strata_python.stories.model import Entity, Event, Fact, Quantity, Relation, Sentence, Story, change_words
 
 __all__ = [
     "BLANK",
@@ -46,6 +46,7 @@ __all__ = [
     "RoundType",
     "affordances",
     "cause_item",
+    "change_item",
     "check_matrix",
     "clue_item",
     "compare_item",
@@ -60,6 +61,7 @@ __all__ = [
     "matrix",
     "order_item",
     "ordinal_item",
+    "problem_fix_item",
     "route_item",
     "scene_item",
     "sum_item",
@@ -474,6 +476,65 @@ def cause_item(story: Story, *, seed: int = 0) -> Item:
                 _ev([by_id[r.a] for r in rels] + [by_id[r.b] for r in rels]), effects)  # fmt: skip
 
 
+def _fixes(story: Story) -> list[tuple[Event, Event]]:
+    """Each fix relation as (problem event, the later event that mends it), the two told in different sentences."""
+    by_id = {e.id: e for e in story.events}
+    index = {s.id: i for i, s in enumerate(story.sentences)}
+    out: list[tuple[Event, Event]] = []
+    for r in story.relations:
+        a, b = by_id.get(r.a), by_id.get(r.b)
+        if r.kind == "fix" and a and b and index.get(a.sentence, 0) < index.get(b.sentence, 0):
+            out.append((a, b))
+    return out
+
+
+def problem_fix_item(story: Story, *, seed: int = 0) -> Item:
+    """Problem and fix: the problem event is said, and the cards are the event that mended it and up to two others the
+    story tells (never the problem); the key is the fix. At least two cards, so there is something to choose from."""
+    pairs = _fixes(story)
+    if not pairs:
+        raise CannotBuild("needs a fix relation between two of its events, the problem told first")
+    problem, fix = pairs[seed % len(pairs)]
+    others = [e for e in _in_turn(story) if e.sentence not in (problem.sentence, fix.sentence) and _say(story, e)]
+    if not others:
+        raise CannotBuild("needs another event besides the problem and its fix to be a wrong answer")
+    cards = _shuffled([_card(story, fix), *(_card(story, e) for e in others[:2])], seed)
+    return Item(
+        "problem_fix",
+        f"{_say(story, problem)}. What did they do about it?",
+        tuple(cards),
+        (fix.id,),
+        _ev([problem, fix]),
+    )
+
+
+def _changes(story: Story) -> list[tuple[Relation, tuple[str, str]]]:
+    out: list[tuple[Relation, tuple[str, str]]] = []
+    for r in story.relations:
+        words = change_words(r.detail) if r.kind == "change" else None
+        if words and _entity(story, r.a) and any(e.id == r.b for e in story.events):
+            out.append((r, words))
+    return out
+
+
+def change_item(story: Story, *, seed: int = 0) -> Item:
+    """Then and now: how a thing was is said and the cards are how it came to be, with how it was and the other
+    changes' words as the wrong answers; the key is the new word."""
+    changes = _changes(story)
+    if not changes:
+        raise CannotBuild("needs a change relation from one of its entities to an event, as 'before>after'")
+    r, (before, after) = changes[seed % len(changes)]
+    ev = next(e for e in story.events if e.id == r.b)
+    pool = [
+        w for other, ws in changes if other.id != r.id for w in ws if w.lower() not in (before.lower(), after.lower())
+    ]
+    words = list(dict.fromkeys([after, before, *pool]))[:3]
+    thing = _entity(story, r.a)
+    name = f"{thing.article} {thing.name}".strip() if thing else ""  # "the barn"
+    cards = tuple(Card(w, w) for w in _shuffled(words, seed))
+    return Item("change", f"Then {name} was {before}. What is it now?", cards, (after,), _ev([ev]))
+
+
 def gap_item(story: Story, *, seed: int = 0) -> Item:
     """Fill the gap: a sentence with the word a wrong answer changes taken out (said as `BLANK`); the key is that
     word among the wrong answers' words for the same place."""
@@ -609,6 +670,8 @@ ROUND_TYPES: tuple[RoundType, ...] = (
     RoundType("who", "detail", "pick-one", ("actors",), who_item, skills=("detail",)),
     RoundType("cause", "cause", "match-pairs", ("causes",), cause_item, skills=("cause",)),
     RoundType("truefalse", "detail", "pick-one", ("swappable",), true_false_item, skills=("detail",)),
+    RoundType("problem_fix", "cause", "pick-one", ("fixes",), problem_fix_item, skills=("cause",)),
+    RoundType("change", "cause", "pick-one", ("changes",), change_item, skills=("cause",)),
     RoundType("gap", "words", "pick-one", ("swaps",), gap_item, skills=("detail",)),
     RoundType("fix", "detail", "pick-one", ("swaps", "spare-sentence"), fix_item, skills=("detail",)),
     RoundType("clue", "detail", "pick-one", ("clues",), clue_item, skills=("detail",)),
@@ -641,6 +704,10 @@ def affordances(story: Story) -> frozenset[str]:
         tags.add("actors")
     if len(_causes(story)) >= 2:
         tags.add("causes")
+    if _fixes(story):
+        tags.add("fixes")
+    if _changes(story):
+        tags.add("changes")
     if _swappable(story):
         tags.add("swappable")
     swaps = _swaps(story)
