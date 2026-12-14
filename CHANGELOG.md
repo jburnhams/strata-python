@@ -6,6 +6,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `stories.rounds.coverage(story)`: for every fact, the ways it is tested (the story's own questions and the derived rounds) and whether that is enough: at least two, one of them held out (`HELD_OUT`: `truefalse`, `gap`, `fix`, `clue`, a fact asked in a form the text did not use). A report (`FactCover`), never a gate, so an author sees which facts a learner could pass by remembering the wording.
 - `strata_python.readaloud`: what a story and a lesson share, so a new kind of read-aloud text is its own fields and checks over one base. `ReadAloudText` (id, title, level, status, language, theme, brief, tags, sentences), `Sentence`, `WordTiming`, `text_problems` (no sentence, repeated sentence ids, word times out of order), the type-hint codec that loads, dumps and describes a pack (`decode`, `encode`, `type_schema`), `read_pack_file` and `write_pack_file`, and one error class, `ReadAloudError`. A kind of text subclasses `ReadAloudText` with its own fields and gets load, dump, schema and the header checks; `stories.story_tables(metadata, prefix="lesson")` and the review routes already work for any text kept as JSON.
 
 ### Changed

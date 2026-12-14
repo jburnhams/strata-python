@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-14 (story coverage)
+
+**`stories.rounds.coverage`: every fact tested twice, once in a form the text did not use.** Jonathan asked for stories to align with lessons (learning-research `exercises/stories/align-with-lessons.md`), whose coverage rule is two round types per fact and one held out. The other proposed spec field, `contrasts`, is not added: a story already keeps a fact's wrong answers as `Seed`s, which are the same thing.
+- `src/strata_python/stories/rounds.py`: `HELD_OUT`, `FactCover`, `coverage`; a round tests a fact when it names it (`truefalse`, `gap`, `fix`, `clue`) or its evidence sentences overlap the fact's (the story's own questions, event and count rounds).
+- `tests/unit/test_stories_rounds.py`: a fact with a held-out round, one with only a clue, one too short for anything but its own question.
+- `CHANGELOG.md`, `DEVLOG.md`: this entry.
+- Not done: a gate in strata-agent's story task (it can call `coverage` after the next release and fold problems into `check`).
+
 ## 2026-12-14 (the read-aloud base)
 
 **`strata_python.readaloud`: the part of a story that a lesson shares, pulled out before the first lesson is written.** The owner decided the shared-base refactor comes before any lesson (learning-research `exercises/lessons/README.md`, decision 2): a lesson is a read-aloud text of true, sourced statements, a story one of invented events, and everything else (header, sentences with word times, the pack codec, checks of the header, the store and review routes) is the same.

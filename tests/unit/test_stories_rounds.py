@@ -462,3 +462,26 @@ def test_sum_asks_in_the_plural_and_refuses_fractions() -> None:
 
 def test_sum_names_a_shared_sentence_once() -> None:
     assert sum_item(STORY).evidence == ("s4",)  # both cake counts come from the one sentence
+
+
+def test_coverage_counts_the_ways_a_fact_is_tested_and_asks_for_a_held_out_one() -> None:
+    from strata_python.stories.rounds import coverage
+
+    (cover,) = coverage(STORY)
+    assert cover.fact == "f1"
+    assert "truefalse" in cover.rounds
+    assert "truefalse" in cover.held_out
+    assert "who" in cover.rounds or "scene" in cover.rounds or "order" in cover.rounds  # an event round on s2's text
+    assert cover.problem == ""
+
+    bare = replace(STORY, seeds=())  # no wrong answer: only the clue still asks it in another form
+    (thin,) = coverage(bare)
+    assert thin.held_out == ("clue",)
+    assert thin.problem == ""
+
+    one_sentence = replace(STORY, seeds=(), sentences=STORY.sentences[:2], events=(), relations=(), quantities=())
+    (alone,) = coverage(one_sentence)  # too short for a clue, and nothing else touches it
+    assert alone.held_out == ()
+    assert "fewer than two" in alone.problem
+
+    assert coverage(replace(STORY, facts=(), seeds=())) == ()
