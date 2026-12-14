@@ -83,6 +83,39 @@ def test_a_temperature_varies_a_single_pick_and_records_the_chances_it_drew_with
     assert len(offer(acts, preset=preset, mode="rank").offered) == 3  # a ranking stays in score order
 
 
+def test_an_apps_own_score_replaces_the_rule_and_a_temperature_draws_in_its_units() -> None:
+    acts = [Activity("a", utility=7.0, desirability=0.0, accept=0.1), Activity("b", utility=5.0, desirability=1.0)]
+    d = offer(acts, preset=Preset("v", temperature=2.0, slice_share=0.0))
+    # softmax of 7 and 5 at 2 is 0.7311 and 0.2689; the rule would have preferred b
+    assert {c.id: c.chance for c in d.candidates} == pytest.approx({"a": 0.7311, "b": 0.2689}, abs=1e-4)
+    assert replay(Decision.from_json(d.to_json())) == d
+    with pytest.raises(ValueError, match="utility must be finite"):
+        Activity("x", utility=float("inf"))
+
+
+def test_the_slice_is_shared_by_group_then_by_member_and_every_chance_is_recorded() -> None:
+    acts = [Activity(f"s{i}", utility=1.0, group="small") for i in range(1)] + [
+        Activity(f"b{i}", utility=1.0, group="big") for i in range(3)
+    ]
+    preset = Preset("v", temperature=1e6, slice_share=1.0, shortlist=None)  # only the slice decides
+    seen: Counter[str] = Counter()
+    n = 6000
+    for i in range(n):
+        d = offer(acts, id=f"s:{i}", preset=preset)
+        seen[d.offered[0].activity] += 1
+    chances = {c.id: c.chance for c in d.candidates}
+    assert chances == pytest.approx({"s0": 0.5, "b0": 1 / 6, "b1": 1 / 6, "b2": 1 / 6})
+    assert sum(c for c in chances.values() if c is not None) == pytest.approx(1.0)
+    assert {k: v / n for k, v in seen.items()} == pytest.approx(chances, abs=0.025)
+    assert [c.chance for c in offer([*acts, Activity("r", rest=True)], preset=PLAIN).candidates][-1] is None
+
+
+def test_with_no_shortlist_the_slice_reaches_every_eligible_activity() -> None:
+    acts = [Activity(f"a{i}", desirability=i / 10) for i in range(8)]
+    d = offer(acts, preset=Preset("v", slice_share=1.0, shortlist=None))
+    assert {c.id: c.chance for c in d.candidates} == pytest.approx(dict.fromkeys((a.id for a in acts), 1 / 8))
+
+
 def test_a_slate_is_valued_as_a_whole_with_a_none_option() -> None:
     # The two most worth doing are rarely taken; the best pair to show holds one that is likely to be.
     acts = [

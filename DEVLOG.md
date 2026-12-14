@@ -4,6 +4,10 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-14 (the read-aloud base)
 
+**`recommend`: what Flashtap's own policy has that the engine lacked.** Asked for: move Flashtap onto the engine so that later improvements reach every app. Flashtap's policy scores with its own learner models, spreads its random share across subject areas and logs the chance of every candidate, which its offline check reads. Without these it could not switch without losing them.
+- `src/strata_python/recommend/model.py`, `policy.py`: `Activity.utility`, `Activity.group`, `Preset.shortlist=None`, `Considered.group` and `Considered.chance`; replay scores a decision as it was scored.
+- `tests/unit/test_recommend.py`: the three, with the chances checked against 6,000 draws.
+
 **`strata_python.readaloud`: the part of a story that a lesson shares, pulled out before the first lesson is written.** The owner decided the shared-base refactor comes before any lesson (learning-research `exercises/lessons/README.md`, decision 2): a lesson is a read-aloud text of true, sourced statements, a story one of invented events, and everything else (header, sentences with word times, the pack codec, checks of the header, the store and review routes) is the same.
 - `src/strata_python/readaloud.py` (**new**): `ReadAloudText`, `Sentence`, `WordTiming`, `text_problems`, the codec moved out of `stories/model.py` (renamed `decode`, `encode`, `type_schema`, since a leading underscore no longer fits a public name), `read_pack_file`, `write_pack_file`, `ReadAloudError`.
 - `src/strata_python/stories/model.py`: `Story(ReadAloudText)` with its own fields only; `problems` calls `text_problems` for the shared checks; pack loading and dumping use the file helpers; `StoryError = ReadAloudError`, so `except StoryError` also catches what any other kind of text raises. No test of the stories needed changing.

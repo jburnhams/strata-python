@@ -16,6 +16,7 @@ import itertools
 import json
 import math
 import random
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 
 from strata_python.recommend.model import (
@@ -41,7 +42,8 @@ def worth(a: Activity, preset: Preset) -> float:
 
 
 def utility(a: Activity, preset: Preset) -> float:
-    return a.accept * worth(a, preset)
+    """The score: the app's own if it gave one, else acceptance times what doing it is worth."""
+    return a.utility if a.utility is not None else a.accept * worth(a, preset)
 
 
 def _slate_value(slate: Sequence[Activity], preset: Preset) -> float:
@@ -54,6 +56,12 @@ def _softmax(values: Sequence[float], temperature: float) -> list[float]:
     weights = [math.exp((v - top) / temperature) for v in values]
     total = sum(weights)
     return [w / total for w in weights]
+
+
+def _spread(pool: Sequence[Activity]) -> dict[str, float]:
+    """The slice's chance for each activity: equal for each group, then equal within it."""
+    size = Counter(a.group for a in pool)
+    return {a.id: 1 / (len(size) * size[a.group]) for a in pool}
 
 
 def _best_slate(ranked: Sequence[Activity], size: int, preset: Preset) -> list[Activity]:
@@ -140,7 +148,8 @@ def _choose(
         chance.update(dict.fromkeys((a.id for a in picked), 1.0))
     elif n:
         best = ranked[:1] if mode == "single" else _best_slate(ranked, n, preset)
-        short = ranked[: max(preset.shortlist, n)]
+        short = ranked if preset.shortlist is None else ranked[: max(preset.shortlist, n)]
+        spread = _spread(short) if mode == "single" and any(a.group is not None for a in short) else None
         # With a temperature, a single pick is a draw over every eligible activity; else the best, or the best slate.
         drawn = (
             _softmax([scores[a.id] for a in ranked], preset.temperature)
@@ -151,9 +160,10 @@ def _choose(
         for a, p in rule:
             chance[a.id] += (1 - preset.slice_share) * p
         for a in short:
-            chance[a.id] += preset.slice_share * n / len(short)
+            chance[a.id] += preset.slice_share * (spread[a.id] if spread else n / len(short))
         if rng.random() < preset.slice_share:
-            method, picked = "uniform-slice", rng.sample(short, n)
+            method = "uniform-slice"
+            picked = rng.choices(short, weights=[spread[a.id] for a in short]) if spread else rng.sample(short, n)
         else:
             picked = rng.choices(ranked, weights=drawn) if drawn else list(best)
         if mode == "slate":
@@ -184,6 +194,8 @@ def _choose(
                 rest=a.rest,
                 # A copy all the way down, in the log's own shapes: the record keeps what was true when it was decided.
                 features=json.loads(json.dumps(dict(a.features))) if adaptive else {},
+                group=a.group,
+                chance=min(1.0, chance[a.id]) if a.id in chance else None,
             )
             for a in activities
         ),
@@ -201,9 +213,11 @@ def replay(d: Decision) -> Decision:
             accept=1.0 if c.accept is None else c.accept,
             fulfilment=1.0 if c.fulfilment is None else c.fulfilment,
             cost=0.0 if c.cost is None else c.cost,
+            utility=c.score,  # whatever scored it then, own score or rule, is what scores it now
             order=c.order,
             rest=c.rest,
             features=c.features,
+            group=c.group,
         )
         for c in d.candidates
     ]
