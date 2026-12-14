@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal, cast
 
-Mode = Literal["single", "rank", "slate"]
+Mode = Literal["single", "sample", "rank", "slate"]
 Presentation = Literal["assigned", "chosen", "autoplay"]  # how the person came to it; changes what a "yes" means
 Method = Literal["rule", "uniform-slice", "fixed-order"]
 
@@ -77,6 +77,9 @@ class Preset:
     # The rule's score is multiplied by exp(-fatigue x exposure), so something shown again and again gives way to the
     # rest even when it is the most popular. 0 turns it off.
     fatigue: float = 0.0
+    # In a sample, each pick of a group counts as this much more exposure for the group's other members, so a list
+    # does not fill with one channel's videos however popular they are. Rule-scored activities only.
+    group_exposure: float = 0.0
 
     def __post_init__(self) -> None:
         _unit("slice_share", self.slice_share)
@@ -87,6 +90,8 @@ class Preset:
             raise ValueError("temperature must be finite and not negative")
         if not (math.isfinite(self.fatigue) and self.fatigue >= 0):
             raise ValueError("fatigue must be finite and not negative")
+        if not (math.isfinite(self.group_exposure) and self.group_exposure >= 0):
+            raise ValueError("group_exposure must be finite and not negative")
         if not all(math.isfinite(w) and w >= 0 for w in (self.desirability_weight, self.cost_weight)):
             raise ValueError("weights must be finite and not negative")
 
@@ -106,17 +111,23 @@ class Considered:
     rest: bool
     features: Mapping[str, Any]
     group: str | None = None
-    # The chance this activity was among those offered, given the candidates (for a single pick, of being the one):
-    # the whole distribution, so a later policy can be compared with what was done. None when it could not be offered.
+    # The chance this activity was among those offered, given the candidates (for a single pick, of being the one; for
+    # a sample, of being the first): the whole distribution, so a later policy can be compared with what was done.
+    # None when it could not be offered.
     chance: float | None = None
     exposure: float | None = None  # after `chance`, so a positional call keeps its meaning
+    # Scored by the app's own `utility`: a replay takes the logged score, not the rule. None on a record from before
+    # this was kept, which replays by its logged score as it always did.
+    own: bool | None = None
 
 
 @dataclass(frozen=True)
 class Offered:
     activity: str
     position: int
-    propensity: float  # chance this activity was among those offered, given the candidates
+    # The chance this activity was among those offered, given the candidates. For a sample, its chance at its own step,
+    # given the picks before it (the chance of the whole list is the product of these).
+    propensity: float
 
 
 @dataclass(frozen=True)

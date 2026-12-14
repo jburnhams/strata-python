@@ -117,6 +117,86 @@ def test_what_was_shown_lately_gives_way_to_the_rest_even_if_it_scores_highest()
     assert utility(own, Preset("v", fatigue=1.0)) == 5.0
 
 
+def test_a_sample_is_distinct_picks_each_with_its_own_chance_and_replays() -> None:
+    acts = [Activity(f"a{i}", desirability=i / 10) for i in range(6)]
+    preset = Preset("v", temperature=0.3, slice_share=0.2)
+    firsts: Counter[str] = Counter()
+    n = 3000
+    for i in range(n):
+        d = offer(acts, id=f"s:{i}", preset=preset, mode="sample", size=4)
+        got = [o.activity for o in d.offered]
+        assert len(set(got)) == 4
+        assert all(0 < o.propensity <= 1 for o in d.offered)
+        firsts[got[0]] += 1
+    # the first pick's chance is the candidate's recorded chance
+    chances = {c.id: c.chance for c in d.candidates}
+    assert sum(chances.values()) == pytest.approx(1.0)
+    assert d.offered[0].propensity == pytest.approx(chances[d.offered[0].activity])
+    assert {k: v / n for k, v in firsts.items()} == pytest.approx(chances, abs=0.03)
+    assert replay(Decision.from_json(d.to_json())) == d
+    assert len(offer(acts, mode="sample", size=99).offered) == 6
+
+
+def test_a_samples_later_picks_have_the_conditional_chance_they_record() -> None:
+    acts = [Activity("a", desirability=0.9), Activity("b", desirability=0.6), Activity("c", desirability=0.2)]
+    preset = Preset("v", temperature=0.4, slice_share=0.3)
+    seen: Counter[tuple[str, str]] = Counter()
+    firsts: Counter[str] = Counter()
+    conditional: dict[tuple[str, str], float] = {}
+    n = 6000
+    for i in range(n):
+        o = offer(acts, id=f"s:{i}", preset=preset, mode="sample", size=2).offered
+        seen[o[0].activity, o[1].activity] += 1
+        firsts[o[0].activity] += 1
+        conditional[o[0].activity, o[1].activity] = o[1].propensity
+    for (first, second), p in conditional.items():
+        assert seen[first, second] / firsts[first] == pytest.approx(p, abs=0.04)
+
+
+def test_the_slice_of_a_sample_stays_in_the_shortlist() -> None:
+    acts = [Activity(f"a{i}", desirability=i / 10) for i in range(6)]
+    preset = Preset("v", temperature=1e6, slice_share=1.0, shortlist=2)  # only the slice decides
+    d = offer(acts, preset=preset, mode="sample", size=2)
+    assert {c.id: c.chance for c in d.candidates if c.chance} == pytest.approx({"a5": 0.5, "a4": 0.5})
+    assert {o.activity for o in d.offered} <= {"a5", "a4"} | {"a3", "a2"}  # the second step's shortlist is what is left
+
+
+def test_an_own_score_is_kept_across_replay_wherever_it_was_given() -> None:
+    acts = [Activity("a", utility=7.0, desirability=0.0, accept=0.1), Activity("b", utility=5.0, desirability=1.0)]
+    rest = Activity("stop", rest=True, utility=2.0)
+    aside = Activity("x", utility=3.0)
+    d = offer([*acts, rest, aside], rules={"no": lambda a: a.id != "x"}, preset=Preset("v", temperature=2.0))
+    assert d.candidates[2].own is True
+    assert d.candidates[2].score is None
+    assert d.candidates[3].own is True
+    assert replay(Decision.from_json(d.to_json())) == d
+    fixed = offer(acts, adaptive=False)
+    assert replay(Decision.from_json(fixed.to_json())) == fixed
+
+
+def test_a_record_from_before_own_was_kept_replays_by_its_logged_scores() -> None:
+    acts = [Activity("a", utility=7.0, desirability=0.0, accept=0.1), Activity("b", utility=5.0, desirability=1.0)]
+    d = offer(acts, preset=Preset("v", temperature=2.0, slice_share=0.0))
+    old = Decision.from_json(d.to_json().replace('"own": true', '"own": null'))
+    assert all(c.own is None for c in old.candidates)
+    assert replay(old) == old  # the rule would have scored a at 0.1 and flipped the pick
+
+
+def test_a_sample_does_not_fill_with_one_group_when_the_group_counts_as_shown() -> None:
+    big = [Activity(f"big{i}", desirability=0.9, group="big") for i in range(5)]
+    small = [Activity("small", desirability=0.5, group="small")]
+    plain = Preset("v", slice_share=0.0)
+    assert [o.activity for o in offer([*big, *small], preset=plain, mode="sample", size=3).offered] == [
+        "big0",
+        "big1",
+        "big2",
+    ]
+    spread = Preset("v", slice_share=0.0, fatigue=1.0, group_exposure=1.0)
+    got = [o.activity for o in offer([*big, *small], preset=spread, mode="sample", size=3).offered]
+    assert "small" in got
+    assert replay(offer([*big, *small], preset=spread, mode="sample", size=3)).offered[0].activity == got[0]
+
+
 def test_the_discount_never_helps_a_loss_and_applies_in_a_slate_too() -> None:
     preset = Preset("v", slice_share=0.0, fatigue=1.0)
     losing = Activity("shown", fulfilment=0.0, cost=2.0, exposure=2.0)
@@ -285,6 +365,7 @@ def test_in_a_slate_a_slim_chance_still_beats_none_at_all() -> None:
         lambda: Preset("v", shortlist=0),
         lambda: Preset("v", temperature=-1),
         lambda: Preset("v", fatigue=-1),
+        lambda: Preset("v", group_exposure=-1),
         lambda: Activity("a", exposure=-1),
         lambda: Preset("v", desirability_weight=-1),
         lambda: offer([Activity("a"), Activity("a")]),
