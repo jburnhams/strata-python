@@ -108,3 +108,8 @@ def test_a_pack_file_whose_top_level_is_not_an_object_is_refused(tmp_path: Path)
     f.write_text("[]", encoding="utf-8")
     with pytest.raises(ReadAloudError, match="object at the top level"):
         readaloud.read_pack_file(f)
+
+
+def test_a_union_schema_allows_null_only_when_the_union_does():
+    assert readaloud.type_schema(int | str) == {"anyOf": [{"type": "integer"}, {"type": "string"}]}
+    assert {"type": "null"} in readaloud.type_schema(int | str | None)["anyOf"]

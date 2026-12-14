@@ -212,7 +212,8 @@ def encode(value: Any) -> Any:
 def type_schema(tp: Any) -> dict[str, Any]:
     if _is_union(tp):
         inner = [a for a in get_args(tp) if a is not type(None)]
-        return {"anyOf": [*(type_schema(a) for a in inner), {"type": "null"}]}
+        optional = [{"type": "null"}] if type(None) in get_args(tp) else []  # null only where decode takes None
+        return {"anyOf": [*(type_schema(a) for a in inner), *optional]}
     if get_origin(tp) is Literal:
         return {"enum": list(get_args(tp))}
     if get_origin(tp) is tuple:
