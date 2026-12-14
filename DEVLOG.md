@@ -2,6 +2,15 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-14 (the read-aloud base)
+
+**`strata_python.readaloud`: the part of a story that a lesson shares, pulled out before the first lesson is written.** The owner decided the shared-base refactor comes before any lesson (learning-research `exercises/lessons/README.md`, decision 2): a lesson is a read-aloud text of true, sourced statements, a story one of invented events, and everything else (header, sentences with word times, the pack codec, checks of the header, the store and review routes) is the same.
+- `src/strata_python/readaloud.py` (**new**): `ReadAloudText`, `Sentence`, `WordTiming`, `text_problems`, the codec moved out of `stories/model.py` (renamed `decode`, `encode`, `type_schema`, since a leading underscore no longer fits a public name), `read_pack_file`, `write_pack_file`, `ReadAloudError`.
+- `src/strata_python/stories/model.py`: `Story(ReadAloudText)` with its own fields only; `problems` calls `text_problems` for the shared checks; pack loading and dumping use the file helpers; `StoryError = ReadAloudError`, so `except StoryError` also catches what any other kind of text raises. No test of the stories needed changing.
+- Left alone on purpose: the store and review routes. `story_tables(metadata, prefix=...)` and `StoryStore` keep any text as a JSON document beside its spec, so a lessons app passes another prefix; making them generic over a type would be speculation before a second kind exists.
+- `tests/unit/test_readaloud.py` (**new**): a second kind of text (a note with claims) round-trips through the codec, errors name where, `text_problems` and pack files.
+- `CHANGELOG.md`, `AGENTS.md`, `README.md`, `DEVLOG.md`: this entry.
+
 ## 2026-12-14 (the svg module)
 
 **`strata_python.svg`: the non-model, non-agent SVG code moved out of strata-agent, with a `text` shape.** The owner asked, while designing lessons (non-fiction read-aloud texts with diagrams drawn to a written brief), for the shape, validation and render code to live in strata-python so a lessons task, a stories task and the redraw task share one drawing model, and for printed labels. strata-agent's redraw drawing model, `svg_guard` and `render` were copied here unchanged, then extended.

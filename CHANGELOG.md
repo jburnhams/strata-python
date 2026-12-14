@@ -4,6 +4,18 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.readaloud`: what a story and a lesson share, so a new kind of read-aloud text is its own fields and checks over one base. `ReadAloudText` (id, title, level, status, language, theme, brief, tags, sentences), `Sentence`, `WordTiming`, `text_problems` (no sentence, repeated sentence ids, word times out of order), the type-hint codec that loads, dumps and describes a pack (`decode`, `encode`, `type_schema`), `read_pack_file` and `write_pack_file`, and one error class, `ReadAloudError`. A kind of text subclasses `ReadAloudText` with its own fields and gets load, dump, schema and the header checks; `stories.story_tables(metadata, prefix="lesson")` and the review routes already work for any text kept as JSON.
+
+### Changed
+
+- `stories.Story` now extends `ReadAloudText`; `Sentence`, `WordTiming` and the pack codec live in `strata_python.readaloud`, and every old name still imports from `strata_python.stories` (`StoryError` is the same class as `ReadAloudError`); `Status` is now also exported from `strata_python.stories`.
+
+### Breaking
+
+- `stories.Story` field order changed: `tags` now comes before `stops`, so a positional call with nine or more arguments assigns the old `stops` value to `tags` (a dumped pack also lists `tags` earlier). Build a `Story` with keywords, or pass no more than its first five fields positionally.
+
 ## 0.7.26 (2026-12-14)
 
 ### Added
