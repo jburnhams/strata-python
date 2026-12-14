@@ -240,6 +240,9 @@ def test_svg_guard_measures_complexity_and_rejects_unsafe_inputs():
         "<svg><style>.a { fill: url(https://evil/x) }</style></svg>",
         "<svg><rect fill=\"url('http://evil/x')\"/></svg>",
         '<svg><rect fill="url( http://evil/x)"/></svg>',
+        '<svg><use href="//evil.example/x.svg#a"/></svg>',
+        '<svg><use href="other.svg#a"/></svg>',
+        '<svg><use xlink:href="/x.svg#a" xmlns:xlink="http://www.w3.org/1999/xlink"/></svg>',
         '<svg><rect fill="url(data:image/svg+xml;base64,AA==)"/></svg>',
     ):
         with pytest.raises(SvgValidationError):
@@ -248,10 +251,10 @@ def test_svg_guard_measures_complexity_and_rejects_unsafe_inputs():
 
 def test_local_references_pass_the_guard_in_every_quoting():
     ok = (
-        '<svg><defs><clipPath id="c"/></defs><rect clip-path="url(#c)" fill="url( \'#c\' )"/>'
+        '<svg><defs><clipPath id="c"/></defs><rect clip-path="url(#c)" fill="url( \'#c\' )"/><use href="#c"/>'
         "<style>.a { fill: url(#c) }</style></svg>"
     )
-    assert validate_and_measure_svg(ok).element_count == 5
+    assert validate_and_measure_svg(ok).element_count == 6
 
 
 def test_a_drawing_is_checked_when_written_not_only_when_built_up():
