@@ -49,6 +49,7 @@ __all__ = [
     "compare_item",
     "count_item",
     "derive_all",
+    "difference_item",
     "first_item",
     "fix_item",
     "gap_item",
@@ -383,6 +384,46 @@ def sum_item(story: Story, *, seed: int = 0) -> Item:
     )
 
 
+def _difference_pair(story: Story) -> tuple[Quantity, Quantity] | None:
+    """Two counts of different things with different whole numbers, each at least one and twenty or fewer: the larger
+    first, so the gap is how many more there are of it."""
+    qs = _counts(story)
+    for i, a in enumerate(qs):
+        for b in qs[i + 1 :]:
+            if (
+                a.entity != b.entity
+                and float(a.value).is_integer()
+                and float(b.value).is_integer()
+                and a.value != b.value
+                and min(a.value, b.value) >= 1
+                and max(a.value, b.value) <= 20
+            ):
+                return (a, b) if a.value > b.value else (b, a)
+    return None
+
+
+def difference_item(story: Story, *, seed: int = 0) -> Item:
+    """How many more: two counted things with different numbers; the key is the gap. Wrong answers are one or two
+    away and the smaller count itself (what a child who reads off one number says), never below zero or the key."""
+    pair = _difference_pair(story)
+    if pair is None:
+        raise CannotBuild("needs two counts of different things with different whole numbers up to twenty")
+    more, fewer = pair
+    gap = int(more.value) - int(fewer.value)
+    wrong: list[int] = []
+    for v in (int(fewer.value), gap + 1, gap - 1, gap + 2, gap - 2):
+        if v >= 0 and v != gap and v not in wrong:
+            wrong.append(v)
+    cards = tuple(Card(str(v), str(v)) for v in _shuffled([gap, *wrong[:3]], seed))
+    return Item(
+        "difference",
+        f"How many more {_plural(story, more.entity)} than {_plural(story, fewer.entity)}?",
+        cards,
+        gap,
+        tuple(dict.fromkeys(q.sentence for q in pair if q.sentence)),
+    )
+
+
 def compare_item(story: Story) -> Item:
     """More or fewer: two counted things with different numbers; the key is the one there are more of."""
     qs = _counts(story)
@@ -559,6 +600,7 @@ ROUND_TYPES: tuple[RoundType, ...] = (
     RoundType("count", "maths", "pick-one", ("counts",), count_item, skills=("number",)),
     RoundType("sum", "maths", "pick-one", ("sums",), sum_item, skills=("number", "add")),
     RoundType("compare", "maths", "pick-one", ("compare",), compare_item, skills=("number", "compare")),
+    RoundType("difference", "maths", "pick-one", ("differences",), difference_item, skills=("number", "subtract")),
     RoundType("who", "detail", "pick-one", ("actors",), who_item, skills=("detail",)),
     RoundType("cause", "cause", "match-pairs", ("causes",), cause_item, skills=("cause",)),
     RoundType("truefalse", "detail", "pick-one", ("swappable",), true_false_item, skills=("detail",)),
@@ -588,6 +630,8 @@ def affordances(story: Story) -> frozenset[str]:
         tags.add("sums")
     if any(a.value != b.value and a.entity != b.entity for i, a in enumerate(counts) for b in counts[i + 1 :]):
         tags.add("compare")
+    if _difference_pair(story):
+        tags.add("differences")
     if _actors(story) and len([e for e in story.entities if e.kind == "character"]) >= 2:
         tags.add("actors")
     if len(_causes(story)) >= 2:

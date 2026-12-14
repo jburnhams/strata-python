@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-14 (how many more)
+
+**A `difference` round type, the next maths slice for Flashtap.** The owner asked for more slices of round types built before the bulk story session; the matrix had no subtraction type.
+- `src/strata_python/stories/rounds.py`: `_difference_pair`, `difference_item`, the `differences` affordance and a `difference` row in `ROUND_TYPES`.
+- `tests/unit/test_stories_rounds.py`: the gap, the larger named first, and the refusals (tie, fraction, one thing, over twenty).
+- `CHANGELOG.md`, `DEVLOG.md`: this entry.
+
 ## 2026-12-13 (hooks kept by structure_story)
 
 **A reading's hooks reach the `Story`.** Flashtap wanted to check every hook's skill ids against its content graph while loading a pack's readings, and found `structure_story` copied every key of a reading but `hooks`.
