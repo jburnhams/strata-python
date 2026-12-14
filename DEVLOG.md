@@ -6,7 +6,7 @@ Why each change was made and which files it touched, newest day first. For what 
 
 **`stories.rounds.coverage`: every fact tested twice, once in a form the text did not use.** Jonathan asked for stories to align with lessons (learning-research `exercises/stories/align-with-lessons.md`), whose coverage rule is two round types per fact and one held out. The other proposed spec field, `contrasts`, is not added: a story already keeps a fact's wrong answers as `Seed`s, which are the same thing.
 - `src/strata_python/stories/rounds.py`: `HELD_OUT`, `FactCover`, `coverage`; a round tests a fact when it names it (`truefalse`, `gap`, `fix`, `clue`) or its evidence sentences overlap the fact's (the story's own questions, event and count rounds).
-- `tests/unit/test_stories_rounds.py`: a fact with a held-out round, one with only a clue, one too short for anything but its own question.
+- `tests/unit/test_stories_rounds.py`: a fact with a held-out round, one with only a clue, one too short for any round, one with only rounds about what was heard (the held-out problem), and a story's own gap question counting as held out.
 - `CHANGELOG.md`, `DEVLOG.md`: this entry.
 - Not done: a gate in strata-agent's story task (it can call `coverage` after the next release and fold problems into `check`).
 

@@ -754,7 +754,10 @@ def coverage(story: Story) -> tuple[FactCover, ...]:
     for f in story.facts:
         ev = set(f.evidence)
         ways = set(named.get(f.id, ()))
-        ways |= {f"question:{q.kind}" for q in story.questions if ev & set(q.evidence)}
+        # a gap question is the same cloze as the derived `gap` round, so it counts as held out
+        ways |= {
+            q.kind if q.kind in HELD_OUT else f"question:{q.kind}" for q in story.questions if ev & set(q.evidence)
+        }
         ways |= {r for r, item in derived.items() if r not in HELD_OUT and ev & set(item.evidence)}
         rounds = tuple(sorted(ways))
         held = tuple(r for r in rounds if r in HELD_OUT)
