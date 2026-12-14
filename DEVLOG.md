@@ -2,6 +2,18 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-14 (the svg module)
+
+**`strata_python.svg`: the non-model, non-agent SVG code moved out of strata-agent, with a `text` shape.** The owner asked, while designing lessons (non-fiction read-aloud texts with diagrams drawn to a written brief), for the shape, validation and render code to live in strata-python so a lessons task, a stories task and the redraw task share one drawing model, and for printed labels. strata-agent's redraw drawing model, `svg_guard` and `render` were copied here unchanged, then extended.
+- `src/strata_python/svg/drawing.py` (**new**, from strata-agent `redraw/drawing.py`): `Shape`, `Drawing`, validation and `to_svg`; added the `text` kind (a short label, ASCII-safe pattern, size cap, anchor), `Drawing.font_family` (validated, so it cannot carry markup), `words()` and `unlisted_words()`.
+- `src/strata_python/svg/guard.py` (**new**, from `vectorise/svg_guard.py`): unchanged.
+- `src/strata_python/svg/render.py` (**new**, from `vectorise/render.py`): `render_svg_to_png` gains `font_files`; resvg is called with `skip_system_fonts=True`, so without a font file a label draws nothing, which the test shows.
+- `src/strata_python/svg/__init__.py` (**new**): the public names.
+- `pyproject.toml`: new `svg` extra (`resvg-py`, `pillow`), added to the dev group.
+- `tests/unit/test_svg.py` (**new**): the drawing and guard tests moved from strata-agent plus tests for text, the font behaviour and `unlisted_words`; `tests/data/fonts/Silkscreen-Regular.ttf` and its OFL licence (**new**, a 32 KB open font for the label render test).
+- `CHANGELOG.md`, `AGENTS.md`, `DEVLOG.md`: this entry.
+- Not done: strata-agent still has its own copies; it adopts this module in a follow-up once released. The image-analysis modules that need a reference picture (colour, overlay, lattice) stay there.
+
 ## 2026-12-14 (how many more)
 
 **A `difference` round type, the next maths slice for Flashtap.** The owner asked for more slices of round types built before the bulk story session; the matrix had no subtraction type.
