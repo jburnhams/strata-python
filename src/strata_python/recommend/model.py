@@ -24,9 +24,6 @@ class Activity:
 
     id: str
     desirability: float | None = None  # the app's own value of doing it, 0 to 1; None takes the preset's prior
-    # An app with its own scoring (a curriculum service with learner models, say) passes the finished score here, on
-    # any scale, and the rule below is not applied. Draws by temperature are in these units.
-    utility: float | None = None
     accept: float = 1.0  # predicted chance it is taken up; 1 while nothing predicts it
     fulfilment: float = 1.0  # predicted share of its point achieved once taken up
     cost: float = 0.0  # time or effort, on the scale of the worth it is taken from
@@ -38,6 +35,10 @@ class Activity:
     # The slice draws uniformly over the groups first, then the activities in a group, so a group with many members
     # (a subject area with many kinds of round) does not take the whole slice. Single picks only.
     group: str | None = None
+    # An app with its own scoring (a curriculum service with learner models, say) passes the finished score here, on
+    # any scale, and the rule is is not applied. Draws by temperature are in these units.
+    utility: float | None = None
+    # Last, after `group`, so a call that gave fields by position before keeps its meaning.
 
     def __post_init__(self) -> None:
         _unit("accept", self.accept)

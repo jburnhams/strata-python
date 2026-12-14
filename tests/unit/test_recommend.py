@@ -93,6 +93,11 @@ def test_an_apps_own_score_replaces_the_rule_and_a_temperature_draws_in_its_unit
         Activity("x", utility=float("inf"))
 
 
+def test_positional_arguments_keep_the_meaning_they_had() -> None:
+    a = Activity("a", 0.7, 0.82, 0.5, 0.1)
+    assert (a.desirability, a.accept, a.fulfilment, a.cost, a.utility) == (0.7, 0.82, 0.5, 0.1, None)
+
+
 def test_the_slice_is_shared_by_group_then_by_member_and_every_chance_is_recorded() -> None:
     acts = [Activity(f"s{i}", utility=1.0, group="small") for i in range(1)] + [
         Activity(f"b{i}", utility=1.0, group="big") for i in range(3)
