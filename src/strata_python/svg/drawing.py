@@ -99,8 +99,10 @@ def _points(params: dict[str, Any], kind: str) -> list[tuple[float, float]]:
     return [_pair(p, f"{kind} point") for p in cast(list[Any], raw)]
 
 
-def _check_colour(value: str | None, what: str) -> None:
-    if value is not None and not _HEX.match(value):
+def _check_colour(value: object, what: str) -> None:
+    if value is not None and not (
+        isinstance(value, str) and _HEX.match(value)
+    ):  # a non-string must refuse, not raise TypeError
         raise ValueError(f"{what} must be a hex colour like '#c8b89a' (or null for none), got {value!r}.")
 
 

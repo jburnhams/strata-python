@@ -345,3 +345,10 @@ def test_render_is_exact_and_a_label_needs_a_font_given_to_it():
 
 def test_the_package_exports_what_its_docstring_names():
     assert {"Drawing", "Shape", "validate_and_measure_svg", "SvgValidationError"} <= set(svg.__all__)
+
+
+def test_a_non_string_motif_colour_is_refused_with_value_error():
+    part = {"kind": "ellipse", "params": {"cx": 0, "cy": 0, "rx": 1, "ry": 1}}
+    for bad in ({**part, "fill": 5}, {**part, "stroke": ["#000000"]}):
+        with pytest.raises(ValueError, match="hex colour"):
+            drawing.validate_shape(Shape(id="s", kind="scatter", params={"motif": bad, "points": [[1, 1]]}))

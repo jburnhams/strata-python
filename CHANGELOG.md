@@ -10,7 +10,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Changed
 
-- `stories.Story` now extends `ReadAloudText`; `Sentence`, `WordTiming` and the pack codec live in `strata_python.readaloud`, and every old name still imports from `strata_python.stories` (`StoryError` is the same class as `ReadAloudError`).
+- `stories.Story` now extends `ReadAloudText`; `Sentence`, `WordTiming` and the pack codec live in `strata_python.readaloud`, and every old name still imports from `strata_python.stories` (`StoryError` is the same class as `ReadAloudError`); `Status` is now also exported from `strata_python.stories`.
 
 ### Breaking
 
