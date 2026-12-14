@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.svg`: pictures as named shapes, moved here from strata-agent's redraw and vectorise tasks so any task that draws can share them. `Drawing` and `Shape` (`rect`, `ellipse`, `polygon`, `path`, `text`, `tile`, `scatter`) validate every change before making it and write the SVG (`to_svg()`), so no caller's value can put markup into it; `validate_and_measure_svg` is the safety check for an untrusted SVG; `render_svg_to_png` (new `svg` extra: resvg-py and Pillow) renders the same pixels on every machine. The new `text` shape is one short label (1 to 40 plain characters) set in the drawing's `font_family`; `Drawing.words()` and `unlisted_words(allowed)` let a check refuse a printed word a brief never listed. System fonts are never loaded, so a label draws only when `render_svg_to_png(..., font_files=[...])` is given the font file.
+
 ## 0.7.25 (2026-12-14)
 
 ## 0.7.24 (2026-12-14)
