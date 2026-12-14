@@ -8,6 +8,7 @@ Why each change was made and which files it touched, newest day first. For what 
 - `src/strata_python/readaloud.py`: `Item`, `Card`, `CannotBuild`, `BLANK`, `shuffled`, `edge`, `word_in`, `swap_word` (moved from `stories/rounds.py`) and `cover`/`Cover`, the two-ways-and-one-held-out rule both coverage reports use.
 - `src/strata_python/stories/rounds.py`: imports them (names still importable from here); `coverage` calls `cover`.
 - `src/strata_python/lessons.py`: `detail_item`, `true_false_item`, `gap_item`, `order_item`, `transfer_item`, `derive_all`; `support` and `coverage` now decide by trying to build, so they cannot disagree with the builders. The `why` round kind is dropped from `ROUND_KINDS` until a cause claim has structure to blank a reason from.
+- Review fixes: a gap blanks every copy of its phrase (`swap_word(count=0)`), an order item lists each sentence once and only the steps it keeps count as tested in order, a transfer item has a false version (a wrong version of the claim) so always saying True cannot pass, and the changelog records the new items and that `why` is not a kind yet. `stories/rounds.py` lost its dead `TypeVar`.
 - `tests/unit/test_lessons.py`, `CHANGELOG.md`, `DEVLOG.md`.
 
 ## 2026-12-14 (shared pack rules)

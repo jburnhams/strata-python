@@ -265,7 +265,7 @@ def true_false_item(lesson: Lesson, claim: str, *, truth: bool = True) -> Item:
 
 
 def gap_item(lesson: Lesson, claim: str, *, seed: int = 0) -> Item:
-    """Fill the gap: the claim's sentences with its first `must_say` phrase taken out (said as `BLANK`); the key is that
+    """Fill the gap: the claim's sentences with its first `must_say` phrase taken out wherever it is said (said as `BLANK`, so no copy of the answer stays readable); the key is that
     phrase among the other claims' phrases."""
     c = _claim(lesson, claim)
     text = _text_of(lesson, c)
@@ -278,7 +278,9 @@ def gap_item(lesson: Lesson, claim: str, *, seed: int = 0) -> Item:
     if not others:
         raise CannotBuild("needs another claim with a phrase to offer as a wrong answer")
     cards = (Card("right", phrase), *(Card(f"w{i}", w) for i, w in enumerate(shuffled(others, seed)[:3])))
-    return Item("gap", f"Which word was missing? {swap_word(text, phrase, BLANK)}", cards, ("right",), c.evidence)
+    return Item(
+        "gap", f"Which word was missing? {swap_word(text, phrase, BLANK, count=0)}", cards, ("right",), c.evidence
+    )
 
 
 def order_item(lesson: Lesson, *, n: int = 4, seed: int = 0) -> Item:
@@ -291,17 +293,34 @@ def order_item(lesson: Lesson, *, n: int = 4, seed: int = 0) -> Item:
     steps = steps[:n]
     cards = tuple(shuffled([Card(c.id, c.text) for c in steps], seed))
     return Item(
-        "order", "Put these in order.", cards, tuple(c.id for c in steps), tuple(e for c in steps for e in c.evidence)
+        "order",
+        "Put these in order.",
+        cards,
+        tuple(c.id for c in steps),
+        tuple(dict.fromkeys(e for c in steps for e in c.evidence)),
     )
 
 
-def transfer_item(lesson: Lesson, claim: str) -> Item:
-    """Not in the lesson: a true statement about an example the lesson never showed, to say true or not."""
+def transfer_item(lesson: Lesson, claim: str, *, truth: bool = True) -> Item:
+    """Not in the lesson: an example the lesson never showed, and the claim it shows (or, for `truth` false, a wrong
+    version of it), to say true or not. Both answers are made so that always saying True cannot pass."""
     c = _claim(lesson, claim)
     ex = next((e for e in lesson.examples if e.claim == c.id and not e.shown), None)
     if ex is None:
         raise CannotBuild("needs an example the lesson never shows (`shown` false) of one of its claims")
-    return Item("transfer", ex.text, (Card("true", "True"), Card("false", "False")), True, c.evidence)
+    statement = c.text
+    if not truth:
+        wrong = next((w for k in lesson.contrasts if k.claim == c.id for w in k.wrong), None)
+        if wrong is None:
+            raise CannotBuild("needs a contrast with a wrong version of a claim")
+        statement = wrong
+    return Item(
+        "transfer",
+        f"{ex.text} Is this true: {statement}",
+        (Card("true", "True"), Card("false", "False")),
+        truth,
+        c.evidence,
+    )
 
 
 # One builder per kind that asks a single claim; each takes the lesson, the claim id and a seed.
@@ -323,7 +342,8 @@ def _ways(lesson: Lesson, claim: Claim) -> set[str]:
             continue
         out.add(kind)
     with contextlib.suppress(CannotBuild):
-        if claim.kind == "before-after" and order_item(lesson):
+        # order_item keeps only the first few steps, so only those claims are tested in sequence
+        if claim.kind == "before-after" and claim.id in order_item(lesson).key:
             out.add("order")
     return out
 
@@ -364,6 +384,10 @@ def derive_all(lesson: Lesson, *, seed: int = 0) -> dict[str, tuple[Item, ...]]:
         for kind, build in _BUILDERS.items():
             with contextlib.suppress(CannotBuild):
                 out.setdefault(kind, []).append(build(lesson, c.id, seed))
+    for c in lesson.claims:  # the other answer of each: a wrong version to say False to
+        for kind, build in (("truefalse", true_false_item), ("transfer", transfer_item)):
+            with contextlib.suppress(CannotBuild):
+                out.setdefault(kind, []).append(build(lesson, c.id, truth=False))
     with contextlib.suppress(CannotBuild):
         out["order"] = [order_item(lesson, seed=seed)]
     return {k: tuple(v) for k, v in out.items()}

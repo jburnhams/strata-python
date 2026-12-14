@@ -6,13 +6,19 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- Lessons build round items: `lessons.detail_item`, `true_false_item`, `gap_item`, `order_item`, `transfer_item` and `derive_all` (kinds `detail`, `truefalse`, `gap`, `order`, `transfer`; a true and a false version of the true-or-false and transfer rounds), and `support`/`coverage` are decided by trying them. A claim shown only by `order` counts for the steps the item keeps (four).
+- `readaloud` holds the round kit stories and lessons share: `Item`, `Card`, `CannotBuild`, `BLANK`, `shuffled`, `edge`, `word_in`, `swap_word(count=)` and `cover`, the one rule for testing a fact twice. They are still importable from `stories.rounds`.
 - `recommend.decayed_exposure(shown_at, now, half_life_s)` counts how much something has been shown lately; `Activity(exposure=...)` carries it and `Preset(fatigue=...)` discounts the rule's score by it, so the most popular item gives way when it keeps being shown. An app's own `utility` is not discounted. Each `Considered` records its `exposure`.
+
+### Changed
+
+- `lessons.ROUND_KINDS` no longer lists `why`: `support(lesson, "why")` raises `ValueError`, and a cause claim is tested by the other kinds until a cause has a structure to blank a reason from.
 
 ## 1.0.2 (2026-12-14)
 
 ### Added
 
-- `strata_python.lessons` (stdlib only): a `Lesson` is a read-aloud text of true claims, each with a source, wording the sentences must contain, plausible wrong versions (`Contrast`) and new instances the text never shows (`Example`). `problems`/`validate` check it, `support` says which round kinds it can feed, `coverage` reports per claim whether it is tested two ways and once on an example never shown, `detail_item`/`true_false_item`/`gap_item`/`order_item`/`transfer_item`/`derive_all` build the round items (the same `Item`, `Card` and `CannotBuild` as the story rounds, now defined in `strata_python.readaloud` and still importable from `stories.rounds`), and `load_pack`/`dump_pack`/`json_schema` read and write a pack of lessons through the same codec as stories.
+- `strata_python.lessons` (stdlib only): a `Lesson` is a read-aloud text of true claims, each with a source, wording the sentences must contain, plausible wrong versions (`Contrast`) and new instances the text never shows (`Example`). `problems`/`validate` check it, `support` says which round kinds it can feed, `coverage` reports per claim whether it is tested two ways and once on an example never shown, and `load_pack`/`dump_pack`/`json_schema` read and write a pack of lessons through the same codec as stories.
 
 ## 1.0.1 (2026-12-14)
 

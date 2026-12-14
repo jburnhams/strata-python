@@ -28,7 +28,6 @@ import random
 from collections import Counter
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
-from typing import TypeVar
 
 from strata_python.readaloud import BLANK, CannotBuild, Card, Item, cover, edge, shuffled, swap_word, word_in
 from strata_python.stories.model import Entity, Event, Fact, Quantity, Relation, Sentence, Story
@@ -66,9 +65,6 @@ __all__ = [
     "true_false_item",
     "who_item",
 ]
-
-
-_T = TypeVar("_T")
 
 
 # ---- reading the story ----------------------------------------------------------------------------------------------

@@ -372,9 +372,9 @@ def word_in(phrase: str, text: str) -> bool:
     return re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", text, re.IGNORECASE) is not None
 
 
-def swap_word(text: str, old: str, new: str) -> str:
-    """`text` with the first whole-word `old` replaced by `new`, ignoring case."""
-    return re.sub(rf"(?<!\w){re.escape(old)}(?!\w)", new, text, count=1, flags=re.IGNORECASE)
+def swap_word(text: str, old: str, new: str, *, count: int = 1) -> str:
+    """`text` with the first `count` whole-word `old` replaced by `new`, ignoring case (0 replaces every one)."""
+    return re.sub(rf"(?<!\w){re.escape(old)}(?!\w)", new, text, count=count, flags=re.IGNORECASE)
 
 
 @dataclass(frozen=True)

@@ -129,8 +129,13 @@ def test_items_are_the_story_rounds_items_derived_from_claims() -> None:
     assert [c.text for c in g.cards] == ["needs water", "light"]
 
     t = transfer_item(LESSON, "c1")
-    assert t.prompt == "A bean needs water too."
+    assert t.prompt == "A bean needs water too. Is this true: A seed needs water."
     assert t.key is True
+    f = transfer_item(LESSON, "c1", truth=False)  # always saying True cannot pass
+    assert f.prompt == "A bean needs water too. Is this true: A seed needs sweets."
+    assert f.key is False
+    with pytest.raises(CannotBuild, match="wrong version"):
+        transfer_item(replace(LESSON, contrasts=()), "c1", truth=False)
 
     steps = order_item(_steps_lesson(), seed=3)
     assert steps.key == ("b1", "b2", "b3")
@@ -144,6 +149,8 @@ def test_derive_all_builds_every_item_a_lesson_can_make() -> None:
     made = derive_all(LESSON)
     assert sorted(made) == ["detail", "gap", "transfer", "truefalse"]
     assert [i.evidence for i in made["gap"]] == [("s1",), ("s2",)]
+    assert [i.key for i in made["transfer"]] == [True, False]
+    assert [i.key for i in made["truefalse"]] == [True, False]
     assert "order" in derive_all(_steps_lesson())
     assert derive_all(replace(LESSON, claims=())) == {}
 
@@ -228,3 +235,33 @@ def test_a_toml_pack_loads(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert load_pack(p).lessons[0].claims[0].id == "c1"
+
+
+def test_a_gap_blanks_every_copy_of_the_phrase_and_an_order_item_lists_each_sentence_once() -> None:
+    twice = replace(
+        LESSON,
+        sentences=(Sentence("s1", "Water helps a seed."), Sentence("s2", "Water is wet."), *LESSON.sentences[2:]),
+        claims=(
+            replace(LESSON.claims[0], must_say=("water",), evidence=("s1", "s2")),
+            *LESSON.claims[1:],
+        ),
+    )
+    prompt = gap_item(twice, "c1").prompt
+    assert prompt == f"Which word was missing? {BLANK} helps a seed. {BLANK} is wet."
+    assert "ater" not in prompt.replace("Which word", "")
+
+    one_sentence = tuple(
+        Claim(f"b{i}", "before-after", f"Step {i}.", "ks1-science", evidence=("s1",)) for i in (1, 2, 3)
+    )
+    both = replace(_steps_lesson(), claims=one_sentence)
+    assert order_item(both).evidence == ("s1",)
+
+
+def test_only_the_steps_an_order_item_keeps_count_as_tested_in_order() -> None:
+    five = tuple(Claim(f"b{i}", "before-after", f"Step {i}.", "ks1-science", evidence=(f"s{i}",)) for i in range(1, 6))
+    lesson = replace(
+        _steps_lesson(), sentences=tuple(Sentence(f"s{i}", f"Step {i}.") for i in range(1, 6)), claims=five
+    )
+    by = {c.claim: c.rounds for c in coverage(lesson)}
+    assert "order" in by["b4"]
+    assert "order" not in by["b5"]
