@@ -39,12 +39,13 @@ from strata_python.readaloud import (
     Status,
     WordTiming,
     decode,
+    dump_pack_checked,
     dupes,
     encode,
+    pack_from_data,
+    pack_schema,
     read_pack_file,
     text_problems,
-    type_schema,
-    write_pack_file,
 )
 
 __all__ = [
@@ -217,13 +218,7 @@ class Pack:
 
 def json_schema() -> dict[str, Any]:
     """The pack file as a JSON Schema (draft 2020-12), written from the same type hints the loader reads."""
-    schema: dict[str, Any] = {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "Story pack",
-        **type_schema(Pack),
-    }
-    schema["properties"]["version"] = {"const": PACK_VERSION}  # what `pack_from_dict` accepts, so an editor agrees
-    return schema
+    return pack_schema(Pack, "Story pack", PACK_VERSION)
 
 
 # --- validation -------------------------------------------------------------------------------------------------------
@@ -444,15 +439,7 @@ def support(story: Story) -> dict[str, bool]:
 
 def pack_from_dict(data: Mapping[str, Any]) -> Pack:
     """Build and check a pack from plain data (what JSON or TOML gave); `ReadAloudError` names the first problem."""
-    pack = decode(Pack, data, "pack")
-    if pack.version != PACK_VERSION:
-        raise ReadAloudError(f"pack.version: {pack.version} is not a version this code reads ({PACK_VERSION})")
-    ids = [s.id for s in pack.stories]
-    if dupes(ids):
-        raise ReadAloudError(f"pack: story id {dupes(ids)[0]!r} is used more than once")
-    for story in pack.stories:
-        validate(story)
-    return pack
+    return pack_from_data(Pack, data, items="stories", noun="story", version=PACK_VERSION, check=validate)
 
 
 def pack_to_dict(pack: Pack) -> dict[str, Any]:
@@ -467,7 +454,4 @@ def load_pack(path: str | Path) -> Pack:
 
 def dump_pack(pack: Pack, path: str | Path) -> None:
     """Write the pack as JSON (checked first, so a file on disk always loads); a `.toml` path is refused."""
-    if Path(path).suffix != ".json":  # before the check, so a refused path says so even for a pack that has problems
-        write_pack_file({}, path)
-    pack_from_dict(pack_to_dict(pack))
-    write_pack_file(pack_to_dict(pack), path)
+    dump_pack_checked(pack, path, reload=pack_from_dict)
