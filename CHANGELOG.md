@@ -6,7 +6,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
-- `decide(..., mode="sample", size=n)` draws `n` distinct activities one after another (softmax of the scores, the uniform share, by group when there are groups), for a list that differs from visit to visit. Each offer's `propensity` is its chance at its own step and each `Considered.chance` its chance of being first. `Preset(group_exposure=...)` makes each pick count as more shown for the rest of its group, so a list does not fill with one channel's videos. `Considered.own` records that an app's own score was used.
+- `decide(..., mode="sample", size=n)` draws `n` distinct activities one after another (softmax of the scores, the uniform share, by group when there are groups), for a list that differs from visit to visit. Each offer's `propensity` is its chance at its own step and each `Considered.chance` its chance of being first. `Preset(group_exposure=...)` makes each pick count as more shown for the rest of its group, so a list does not fill with one channel's videos. `Considered.own` records that an app's own score was used. The events table gains an index on name and time (an app that already added `recommend_tables` needs a revision for it).
 
 ### Added
 
