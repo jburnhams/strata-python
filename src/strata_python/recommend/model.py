@@ -111,18 +111,23 @@ class Considered:
     rest: bool
     features: Mapping[str, Any]
     group: str | None = None
-    # The chance this activity was among those offered, given the candidates (for a single pick, of being the one):
-    # the whole distribution, so a later policy can be compared with what was done. None when it could not be offered.
+    # The chance this activity was among those offered, given the candidates (for a single pick, of being the one; for
+    # a sample, of being the first): the whole distribution, so a later policy can be compared with what was done.
+    # None when it could not be offered.
     chance: float | None = None
     exposure: float | None = None  # after `chance`, so a positional call keeps its meaning
-    own: bool = False  # scored by the app's own `utility`: a replay takes the logged score, not the rule
+    # Scored by the app's own `utility`: a replay takes the logged score, not the rule. None on a record from before
+    # this was kept, which replays by its logged score as it always did.
+    own: bool | None = None
 
 
 @dataclass(frozen=True)
 class Offered:
     activity: str
     position: int
-    propensity: float  # chance this activity was among those offered, given the candidates
+    # The chance this activity was among those offered, given the candidates. For a sample, its chance at its own step,
+    # given the picks before it (the chance of the whole list is the product of these).
+    propensity: float
 
 
 @dataclass(frozen=True)

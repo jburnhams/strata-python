@@ -110,13 +110,21 @@ def _sample(
             by_score = _softmax(scores, preset.temperature)
         else:
             by_score = [1.0 if i == scores.index(max(scores)) else 0.0 for i in range(len(left))]
+        # The uniform share goes to the best `shortlist` of what is left, as for a single pick (all of it with none).
+        best = (
+            range(len(left))
+            if preset.shortlist is None
+            else sorted(range(len(left)), key=lambda i: -scores[i])[: preset.shortlist]
+        )
+        short = [left[i] for i in best]
         share = (
-            _spread(left)
-            if any(a.group is not None for a in left)
-            else dict.fromkeys((a.id for a in left), 1 / len(left))
+            _spread(short)
+            if any(a.group is not None for a in short)
+            else dict.fromkeys((a.id for a in short), 1 / len(short))
         )
         probs = [
-            (1 - preset.slice_share) * p + preset.slice_share * share[a.id] for p, a in zip(by_score, left, strict=True)
+            (1 - preset.slice_share) * p + preset.slice_share * share.get(a.id, 0.0)
+            for p, a in zip(by_score, left, strict=True)
         ]
         if step == 0:
             first = {a.id: p for a, p in zip(left, probs, strict=True)}
@@ -264,7 +272,7 @@ def _choose(
                 features=json.loads(json.dumps(dict(a.features))) if adaptive else {},
                 group=a.group,
                 exposure=a.exposure if adaptive else None,
-                own=a.utility is not None,
+                own=a.utility is not None,  # also where nothing was scored, so a replay builds it the same
                 chance=min(1.0, chance[a.id]) if a.id in chance else None,
             )
             for a in activities
@@ -285,7 +293,9 @@ def replay(d: Decision) -> Decision:
             accept=1.0 if c.accept is None else c.accept,
             fulfilment=1.0 if c.fulfilment is None else c.fulfilment,
             cost=0.0 if c.cost is None else c.cost,
-            utility=c.score if c.own else None,  # an app's own score is taken as logged; the rule is made again
+            # An app's own score is taken as logged (a placeholder where nothing was scored); so is any record from before
+            # `own` was kept. The rule is made again otherwise.
+            utility=(0.0 if c.score is None else c.score) if c.own is not False else None,
             order=c.order,
             rest=c.rest,
             features=c.features,
@@ -308,8 +318,11 @@ def replay(d: Decision) -> Decision:
         adaptive=d.method != "fixed-order",
         snapshot=d.snapshot,
     )
-    # A record from before exposure was kept has none: leave it so, as it was (it is no input to the choice).
+    # A record from before exposure or `own` was kept has none: leave it so, as it was (neither is an input to a choice
+    # made from the logged scores, and an exposure only discounts the rule's score, which was logged discounted).
     return replace(
         again,
-        candidates=tuple(replace(n, exposure=o.exposure) for n, o in zip(again.candidates, d.candidates, strict=True)),
+        candidates=tuple(
+            replace(n, exposure=o.exposure, own=o.own) for n, o in zip(again.candidates, d.candidates, strict=True)
+        ),
     )
