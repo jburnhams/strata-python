@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `stories.rounds`: `difference_item` and a `difference` round type (how many more of one counted thing than another: two counts of different things, different whole numbers up to twenty, both with the same owner (`of`); a thing counted twice is skipped as ambiguous; the gap as the key and the smaller count among the wrong answers; the affordance tag is `differences`), credited to `number` and `subtract`.
+
 ## 0.7.23 (2026-12-13)
 
 ### Fixed

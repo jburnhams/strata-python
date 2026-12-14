@@ -31,6 +31,7 @@ from strata_python.stories.rounds import (
     compare_item,
     count_item,
     derive_all,
+    difference_item,
     first_item,
     fix_item,
     gap_item,
@@ -85,6 +86,7 @@ STORY = Story(
         Quantity("q1", "count", "cakes", 3, sentence="s4"),
         Quantity("q2", "count", "ball", 2, sentence="s4"),
         Quantity("q3", "count", "cakes", 2, sentence="s4"),
+        Quantity("q4", "count", "bag", 5, sentence="s4"),
     ),
     facts=(Fact("f1", "where", "The ball is on the bench.", must_say=("bench",), evidence=("s2",)),),
     seeds=(Seed("f1", ("table",)),),
@@ -170,6 +172,7 @@ def test_a_story_without_the_structure_says_what_it_lacks() -> None:
         (route_item, "three different places"),
         (count_item, "count"),
         (compare_item, "two counts"),
+        (difference_item, "two counts"),
         (who_item, "character"),
         (cause_item, "cause relations"),
         (true_false_item, "wrong answer"),
@@ -385,6 +388,53 @@ def test_sum_refuses_counts_of_different_things_or_too_many() -> None:
     with pytest.raises(CannotBuild):
         sum_item(big)
     assert "sums" not in affordances(big)
+
+
+def test_difference_is_the_gap_between_two_different_counted_things() -> None:
+    plurals = {"ball": "balls", "bag": "bags"}
+    balls = replace(
+        STORY, entities=tuple(replace(e, plural=plurals.get(e.id)) if e.id in plurals else e for e in STORY.entities)
+    )
+    # cakes are counted twice (3 and 2), so they are skipped: 5 bags and 2 balls
+    item = difference_item(balls, seed=2)
+    assert item.key == 3
+    assert item.prompt == "How many more bags than balls?"
+    assert len({c.text for c in item.cards}) == len(item.cards) >= 3
+    assert "2" in {c.text for c in item.cards}  # the smaller count itself: what reading off one number says
+    assert all(int(c.text) >= 0 for c in item.cards)
+    assert item.evidence == ("s4",)
+    assert "differences" in affordances(STORY)
+    assert check_matrix(STORY, claimed=["difference"]) == []
+
+
+def test_difference_names_the_larger_first_and_refuses_ties_fractions_and_one_thing() -> None:
+    flipped = replace(
+        STORY,
+        entities=tuple(replace(e, plural="balls") if e.id == "ball" else e for e in STORY.entities),
+        quantities=(Quantity("q2", "count", "ball", 5, sentence="s4"), Quantity("q1", "count", "cakes", 2)),
+    )
+    assert difference_item(flipped).key == 3
+    assert difference_item(flipped).prompt == "How many more balls than cakes?"
+    for quantities in (
+        (Quantity("q1", "count", "cakes", 3), Quantity("q2", "count", "ball", 3)),  # a tie has no gap
+        (Quantity("q1", "count", "cakes", 3.5), Quantity("q2", "count", "ball", 2)),
+        (Quantity("q1", "count", "cakes", 3), Quantity("q3", "count", "cakes", 2)),  # one thing: that is a sum
+        (Quantity("q1", "count", "cakes", 30), Quantity("q2", "count", "ball", 2)),
+        (
+            Quantity("q1", "count", "cakes", 0),
+            Quantity("q2", "count", "ball", 2),
+        ),  # "no cakes" is not a count to take away
+        (Quantity("q1", "count", "cakes", 4, of="mia"), Quantity("q2", "count", "ball", 2, of="sam")),  # other owners
+        (  # cakes counted twice: which count is meant is not known
+            Quantity("q1", "count", "cakes", 4),
+            Quantity("q3", "count", "cakes", 10),
+            Quantity("q2", "count", "ball", 2),
+        ),
+    ):
+        story = replace(STORY, quantities=quantities)
+        with pytest.raises(CannotBuild):
+            difference_item(story)
+        assert "differences" not in affordances(story)
 
 
 def test_hook_skills_are_the_nodes_of_a_subjects_hooks_once_each() -> None:
