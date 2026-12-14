@@ -32,6 +32,13 @@ class Activity:
     # Request-time facts worth keeping with the decision (a later model is fitted on them). Never anything learnt
     # only after the choice, and nothing the app would not want stored. JSON values only, as the log keeps them.
     features: Mapping[str, Any] = field(default_factory=dict[str, Any])
+    # The slice draws uniformly over the groups first, then the activities in a group, so a group with many members
+    # (a subject area with many kinds of round) does not take the whole slice. Single picks only.
+    group: str | None = None
+    # An app with its own scoring (a curriculum service with learner models, say) passes the finished score here, on
+    # any scale, and the rule is is not applied. Draws by temperature are in these units.
+    utility: float | None = None
+    # Last, after `group`, so a call that gave fields by position before keeps its meaning.
 
     def __post_init__(self) -> None:
         _unit("accept", self.accept)
@@ -40,6 +47,8 @@ class Activity:
             _unit("desirability", self.desirability)
         if not (math.isfinite(self.cost) and math.isfinite(self.order)):
             raise ValueError("cost and order must be finite")
+        if self.utility is not None and not math.isfinite(self.utility):
+            raise ValueError("utility must be finite")
         try:  # here, where the app made it, not when the log fails to write it
             json.dumps(dict(self.features), allow_nan=False, sort_keys=True)
         except (TypeError, ValueError) as e:
@@ -56,7 +65,7 @@ class Preset:
     cost_weight: float = 1.0
     desirability_prior: float = 0.5  # for an activity with no value: unknown is not worthless
     slice_share: float = 0.05  # the share of decisions drawn uniformly from the shortlist, to measure the rule by
-    shortlist: int = 4  # how many of the best the slice draws from
+    shortlist: int | None = 4  # how many of the best the slice draws from; None: every eligible activity
     # A single pick is drawn by softmax of the scores at this temperature, for variety: 0 always takes the best. In
     # score units, so small next to the gaps between scores. Slates and rankings are not affected.
     temperature: float = 0.0
@@ -64,7 +73,7 @@ class Preset:
     def __post_init__(self) -> None:
         _unit("slice_share", self.slice_share)
         _unit("desirability_prior", self.desirability_prior)
-        if self.shortlist < 1:
+        if self.shortlist is not None and self.shortlist < 1:
             raise ValueError("shortlist must be at least 1")
         if not (math.isfinite(self.temperature) and self.temperature >= 0):
             raise ValueError("temperature must be finite and not negative")
@@ -86,6 +95,10 @@ class Considered:
     order: float
     rest: bool
     features: Mapping[str, Any]
+    group: str | None = None
+    # The chance this activity was among those offered, given the candidates (for a single pick, of being the one):
+    # the whole distribution, so a later policy can be compared with what was done. None when it could not be offered.
+    chance: float | None = None
 
 
 @dataclass(frozen=True)

@@ -8,6 +8,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `recommend.Activity(utility=...)` takes an app's own finished score, on any scale, in place of the rule; `Activity(group=...)` shares a single pick's uniform slice by group and then by member; `Preset(shortlist=None)` lets the slice reach every eligible activity; each `Considered` records its `chance` of being offered, the whole distribution. Records written before this load as they were (no group, no chance).
+
+### Added
+
 - `strata_python.readaloud`: what a story and a lesson share, so a new kind of read-aloud text is its own fields and checks over one base. `ReadAloudText` (id, title, level, status, language, theme, brief, tags, sentences), `Sentence`, `WordTiming`, `text_problems` (no sentence, repeated sentence ids, word times out of order), the type-hint codec that loads, dumps and describes a pack (`decode`, `encode`, `type_schema`), `read_pack_file` and `write_pack_file`, and one error class, `ReadAloudError`. A kind of text subclasses `ReadAloudText` with its own fields and gets load, dump, schema and the header checks; `stories.story_tables(metadata, prefix="lesson")` and the review routes already work for any text kept as JSON.
 
 ### Changed
