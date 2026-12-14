@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.0.2 (2026-12-14)
+
 ### Added
 
 - `strata_python.lessons` (stdlib only): a `Lesson` is a read-aloud text of true claims, each with a source, wording the sentences must contain, plausible wrong versions (`Contrast`) and new instances the text never shows (`Example`). `problems`/`validate` check it, `support` says which round kinds it can feed, `coverage` reports per claim whether it is tested two ways and once on an example never shown, and `load_pack`/`dump_pack`/`json_schema` read and write a pack of lessons through the same codec as stories.
