@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from strata_python.recommend import Activity, Decision, Preset, decide, replay, utility, worth
+from strata_python.recommend import Activity, Decision, Preset, decayed_exposure, decide, replay, utility, worth
 
 PLAIN = Preset("test@1", slice_share=0.0)
 
@@ -91,6 +91,29 @@ def test_an_apps_own_score_replaces_the_rule_and_a_temperature_draws_in_its_unit
     assert replay(Decision.from_json(d.to_json())) == d
     with pytest.raises(ValueError, match="utility must be finite"):
         Activity("x", utility=float("inf"))
+
+
+def test_what_was_shown_lately_gives_way_to_the_rest_even_if_it_scores_highest() -> None:
+    now = 1000.0
+    hit = Activity("hit", desirability=1.0, exposure=decayed_exposure([now - 60, now - 120, now - 3600], now, 600))
+    other = Activity("other", desirability=0.3)
+    assert [o.activity for o in offer([hit, other], preset=Preset("v", slice_share=0.0)).offered] == ["hit"]
+    d = offer([hit, other], preset=Preset("v", slice_share=0.0, fatigue=1.0))
+    assert [o.activity for o in d.offered] == ["other"]
+    assert next(c.exposure for c in d.candidates if c.id == "hit") == pytest.approx(hit.exposure)
+    assert replay(Decision.from_json(d.to_json())) == d
+    # an app's own utility is its own to discount
+    own = Activity("own", utility=5.0, exposure=9.0)
+    assert utility(own, Preset("v", fatigue=1.0)) == 5.0
+
+
+def test_a_showing_counts_less_as_it_ages() -> None:
+    assert decayed_exposure([], 100.0, 60) == 0.0
+    assert decayed_exposure([100.0], 100.0, 60) == pytest.approx(1.0)
+    assert decayed_exposure([40.0], 100.0, 60) == pytest.approx(0.5)
+    assert decayed_exposure([40.0, 100.0, 160.0], 100.0, 60) == pytest.approx(2.5)  # a future one counts as now
+    with pytest.raises(ValueError, match="half_life_s"):
+        decayed_exposure([1.0], 2.0, 0)
 
 
 def test_positional_arguments_keep_the_meaning_they_had() -> None:
@@ -227,6 +250,8 @@ def test_in_a_slate_a_slim_chance_still_beats_none_at_all() -> None:
         lambda: Preset("v", slice_share=2),
         lambda: Preset("v", shortlist=0),
         lambda: Preset("v", temperature=-1),
+        lambda: Preset("v", fatigue=-1),
+        lambda: Activity("a", exposure=-1),
         lambda: Preset("v", desirability_weight=-1),
         lambda: offer([Activity("a"), Activity("a")]),
         lambda: offer([Activity("a")], size=0),

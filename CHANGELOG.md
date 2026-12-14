@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `recommend.decayed_exposure(shown_at, now, half_life_s)` counts how much something has been shown lately; `Activity(exposure=...)` carries it and `Preset(fatigue=...)` discounts the rule's score by it, so the most popular item gives way when it keeps being shown. An app's own `utility` is not discounted. Each `Considered` records its `exposure`.
+
 ## 1.0.2 (2026-12-14)
 
 ### Added

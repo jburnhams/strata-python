@@ -17,7 +17,7 @@ import json
 import math
 import random
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 
 from strata_python.recommend.model import (
     Activity,
@@ -43,12 +43,22 @@ def worth(a: Activity, preset: Preset) -> float:
 
 def utility(a: Activity, preset: Preset) -> float:
     """The score: the app's own if it gave one, else acceptance times what doing it is worth."""
-    return a.utility if a.utility is not None else a.accept * worth(a, preset)
+    if a.utility is not None:
+        return a.utility
+    return a.accept * worth(a, preset) * math.exp(-preset.fatigue * a.exposure)
 
 
 def _slate_value(slate: Sequence[Activity], preset: Preset) -> float:
     pull = [p / (1 - p) for p in (min(a.accept, 1 - EDGE) for a in slate)]  # odds against "none"; a sure thing capped
     return sum(w * worth(a, preset) for w, a in zip(pull, slate, strict=True)) / (1 + sum(pull))
+
+
+def decayed_exposure(shown_at: Iterable[float], now: float, half_life_s: float) -> float:
+    """How much something has been shown lately: each showing counts 1 when it is just now, a half after `half_life_s`,
+    a quarter after two, and so on. Showings in the future (a clock that moved) count as now."""
+    if not half_life_s > 0:
+        raise ValueError("half_life_s must be positive")
+    return sum(0.5 ** (max(0.0, now - t) / half_life_s) for t in shown_at)
 
 
 def _softmax(values: Sequence[float], temperature: float) -> list[float]:
@@ -195,6 +205,7 @@ def _choose(
                 # A copy all the way down, in the log's own shapes: the record keeps what was true when it was decided.
                 features=json.loads(json.dumps(dict(a.features))) if adaptive else {},
                 group=a.group,
+                exposure=a.exposure if adaptive else None,
                 chance=min(1.0, chance[a.id]) if a.id in chance else None,
             )
             for a in activities
@@ -213,11 +224,12 @@ def replay(d: Decision) -> Decision:
             accept=1.0 if c.accept is None else c.accept,
             fulfilment=1.0 if c.fulfilment is None else c.fulfilment,
             cost=0.0 if c.cost is None else c.cost,
-            utility=c.score,  # whatever scored it then, own score or rule, is what scores it now
+            utility=c.score,  # whatever scored it then, own score or rule (discount included), scores it now
             order=c.order,
             rest=c.rest,
             features=c.features,
             group=c.group,
+            exposure=c.exposure or 0.0,
         )
         for c in d.candidates
     ]
