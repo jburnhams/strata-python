@@ -386,12 +386,14 @@ def sum_item(story: Story, *, seed: int = 0) -> Item:
 
 def _difference_pair(story: Story) -> tuple[Quantity, Quantity] | None:
     """Two counts of different things with different whole numbers, each at least one and twenty or fewer: the larger
-    first, so the gap is how many more there are of it."""
-    qs = _counts(story)
+    first, so the gap is how many more there are of it. Counts scoped to different owners (`of`) are never paired, and a
+    thing counted twice is ambiguous, so neither of its counts is used."""
+    qs = [q for q in _counts(story) if sum(1 for r in _counts(story) if r.entity == q.entity) == 1]
     for i, a in enumerate(qs):
         for b in qs[i + 1 :]:
             if (
                 a.entity != b.entity
+                and a.of == b.of
                 and float(a.value).is_integer()
                 and float(b.value).is_integer()
                 and a.value != b.value

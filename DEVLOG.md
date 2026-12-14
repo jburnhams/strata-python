@@ -5,6 +5,7 @@ Why each change was made and which files it touched, newest day first. For what 
 ## 2026-12-14 (how many more)
 
 **A `difference` round type, the next maths slice for Flashtap.** The owner asked for more slices of round types built before the bulk story session; the matrix had no subtraction type.
+- Review fix: `_difference_pair` pairs only counts with the same `of` and skips an entity counted twice; tests for a zero count, other owners, a doubled count, and the bare-story refusal list (`tests/unit/test_stories_rounds.py`, the shared STORY gained a bag count of five).
 - `src/strata_python/stories/rounds.py`: `_difference_pair`, `difference_item`, the `differences` affordance and a `difference` row in `ROUND_TYPES`.
 - `tests/unit/test_stories_rounds.py`: the gap, the larger named first, and the refusals (tie, fraction, one thing, over twenty).
 - `CHANGELOG.md`, `DEVLOG.md`: this entry.
