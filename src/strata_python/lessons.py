@@ -14,8 +14,9 @@ only through rounds, with at least one on an example it never showed (`coverage`
 
 Why it is shaped this way:
 
-- **Same base, own content.** The header, sentences, codec and pack files are `strata_python.readaloud`'s, shared with
-  stories, so a lesson loads, dumps and describes itself the same way and the review machinery can treat both alike.
+- **Same base, own content.** The header, sentences, codec and pack file reading and writing are
+  `strata_python.readaloud`'s, shared with stories, so a lesson loads, dumps and describes itself the same way. The
+  pack-level wrappers below mirror `stories.model`'s; folding both into one generic helper is a follow-up.
 - **A source on every claim.** A lesson is checked against sources, never against a model's memory: a claim with no
   source is a problem, and `status` stays `draft` until a person has checked each claim against its source.
 - **Wording is checked by code.** Each `must_say` phrase has to appear in the sentences that state the claim, and every
@@ -149,9 +150,11 @@ def problems(lesson: Lesson) -> list[str]:
     """Everything wrong with a lesson, each as a sentence naming where; empty when it is sound. A field of the wrong
     type is reported alone, since the rest reads those fields."""
     try:  # what `dump_pack` would refuse, so `validate` and the file agree
-        decode(Lesson, encode(lesson), "lesson")
+        decoded = decode(Lesson, encode(lesson), "lesson")
     except ReadAloudError as e:
         return [str(e)]
+    if decoded != lesson:  # a plain dict where a `Claim` belongs encodes fine, but reading it by attribute would crash
+        return ["lesson: a field holds a value of the wrong type (a nested record is not the dataclass it should be)"]
     out = text_problems(lesson, "lesson")
     sentences = {s.id: s.text.lower() for s in lesson.sentences}
     claims = {c.id for c in lesson.claims}
@@ -161,6 +164,7 @@ def problems(lesson: Lesson) -> list[str]:
         out.append("a lesson names the one skill it credits")
     if lesson.skill in lesson.also:
         out.append(f"skill {lesson.skill!r} is also listed as a secondary skill")
+    out.extend(f"secondary skill {d!r} is listed more than once" for d in dupes(list(lesson.also)))
     if len(lesson.also) > MAX_SECONDARY_SKILLS:
         out.append(f"a lesson credits at most {MAX_SECONDARY_SKILLS} secondary skills, not {len(lesson.also)}")
     if not lesson.claims:
@@ -169,6 +173,9 @@ def problems(lesson: Lesson) -> list[str]:
     for c in lesson.claims:
         if not c.source.strip():
             out.append(f"claim {c.id!r}: no source")
+        if not c.text.strip():
+            out.append(f"claim {c.id!r}: no text")
+        out.extend(f"claim {c.id!r}: a blank must_say phrase" for p in c.must_say if not p.strip())
         if not c.evidence:
             out.append(f"claim {c.id!r}: no sentence states it")
         missing = [r for r in c.evidence if r not in sentences]
@@ -182,9 +189,11 @@ def problems(lesson: Lesson) -> list[str]:
             out.append(f"contrast: no claim {k.claim!r}")
         if not 1 <= len(k.wrong) <= 2:
             out.append(f"contrast on {k.claim!r}: one or two wrong versions, not {len(k.wrong)}")
+        out.extend(f"contrast on {k.claim!r}: a blank wrong version" for w in k.wrong if not w.strip())
         text = next((c.text.strip().lower() for c in lesson.claims if c.id == k.claim), None)
         out.extend(f"contrast on {k.claim!r}: {w!r} is the claim itself" for w in k.wrong if w.strip().lower() == text)
     out.extend(f"example {e.id!r}: no claim {e.claim!r}" for e in lesson.examples if e.claim not in claims)
+    out.extend(f"example {e.id!r}: no text" for e in lesson.examples if not e.text.strip())
     return out
 
 

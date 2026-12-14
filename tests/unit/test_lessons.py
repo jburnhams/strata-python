@@ -22,7 +22,7 @@ from strata_python.lessons import (
     supports,
     validate,
 )
-from strata_python.readaloud import ReadAloudError, Sentence
+from strata_python.readaloud import ReadAloudError, Sentence, encode
 
 LESSON = Lesson(
     id="l1",
@@ -81,6 +81,54 @@ def test_contrasts_and_examples_must_point_at_claims_and_differ() -> None:
     assert "example 'e1': no claim 'zz'" in found
     assert "example id 'e1' is used more than once" in found
     assert any("also listed" in p for p in problems(replace(LESSON, also=("science.biology.plants",))))
+
+
+def test_cause_and_before_after_claims_feed_why_and_order() -> None:
+    steps = tuple(Claim(f"b{i}", "before-after", f"Step {i}.", "ks1-science", evidence=(f"s{i}",)) for i in (1, 2, 3))
+    sentences = tuple(Sentence(f"s{i}", f"Step {i}.") for i in (1, 2, 3))
+    cause = Claim("w", "cause", "Roots drink.", "ks1-science", evidence=("s4",))
+    lesson = replace(
+        LESSON,
+        sentences=(*sentences, Sentence("s4", "Roots drink.")),
+        claims=(*steps, cause),
+        contrasts=(),
+        examples=(),
+    )
+    row = support(lesson)
+    assert row["why"]
+    assert row["order"]
+    assert supports(lesson, "order").reason == ""
+    by = {c.claim: c for c in coverage(lesson)}
+    assert by["w"].rounds == ("detail", "why")
+    assert by["b1"].rounds == ("detail", "order")
+    # each reason names the one thing missing, for the rounds this lesson cannot feed
+    assert "wrong version" in supports(lesson, "truefalse").reason
+    assert "never shows" in supports(lesson, "transfer").reason
+    assert "blank out" in supports(lesson, "gap").reason
+    assert "two or more claims" in supports(replace(lesson, claims=lesson.claims[:1]), "detail").reason
+
+
+def test_a_repeated_secondary_skill_is_a_problem() -> None:
+    assert "secondary skill 'x' is listed more than once" in problems(replace(LESSON, also=("x", "x")))
+
+
+def test_blank_required_content_is_a_problem() -> None:
+    blank = replace(
+        LESSON,
+        claims=(replace(LESSON.claims[0], text=" ", must_say=("",)), *LESSON.claims[1:]),
+        contrasts=(Contrast("c1", ("",)),),
+        examples=(Example("e1", "c1", ""),),
+    )
+    found = problems(blank)
+    assert "claim 'c1': no text" in found
+    assert "claim 'c1': a blank must_say phrase" in found
+    assert "contrast on 'c1': a blank wrong version" in found
+    assert "example 'e1': no text" in found
+
+
+def test_a_nested_record_that_is_not_its_dataclass_is_reported_not_crashed() -> None:
+    (only,) = problems(replace(LESSON, claims=(encode(LESSON.claims[0]),)))  # type: ignore[arg-type]
+    assert "wrong type" in only
 
 
 def test_a_field_of_the_wrong_type_is_reported_alone() -> None:

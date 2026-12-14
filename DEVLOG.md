@@ -4,14 +4,14 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-14 (lessons module)
 
-**`strata_python.lessons`: the lesson model on the read-aloud base.** Jonathan asked for the lessons design (learning-research `exercises/lessons/README.md`) to be built on the shared base, text side first; the diagram brief is its own task and is not here.
+**`strata_python.lessons`: the lesson model on the read-aloud base.** Asked for: the lessons design (learning-research `exercises/lessons/README.md`) to be built on the shared base, text side first; the diagram brief is its own task and is not here.
 - `src/strata_python/lessons.py` (**new**): `Lesson(ReadAloudText)` with `skill`, `also`, `claims`, `contrasts`, `examples`; `problems` (a source on every claim, each `must_say` phrase in the claim's sentences, every sentence states a claim, contrasts differ from the claim); `supports`/`support` (round kinds `detail`, `truefalse`, `gap`, `why`, `order`, `transfer`); `coverage` (two ways per claim, one on an example never shown, report only); pack read/write/schema through the shared codec.
 - `tests/unit/test_lessons.py` (**new**), `README.md`, `AGENTS.md`, `CHANGELOG.md`, `DEVLOG.md`.
 - Not done: lesson round derivation (items from claims), the `judge-lesson` role, strata-agent's lessons task.
 
 ## 2026-12-14 (story coverage)
 
-**`stories.rounds.coverage`: every fact tested twice, once in a form the text did not use.** Jonathan asked for stories to align with lessons (learning-research `exercises/stories/align-with-lessons.md`), whose coverage rule is two round types per fact and one held out. The other proposed spec field, `contrasts`, is not added: a story already keeps a fact's wrong answers as `Seed`s, which are the same thing.
+**`stories.rounds.coverage`: every fact tested twice, once in a form the text did not use.** Asked for: stories aligned with lessons (learning-research `exercises/stories/align-with-lessons.md`), whose coverage rule is two round types per fact and one held out. The other proposed spec field, `contrasts`, is not added: a story already keeps a fact's wrong answers as `Seed`s, which are the same thing.
 - `src/strata_python/stories/rounds.py`: `HELD_OUT`, `FactCover`, `coverage`; a round tests a fact when it names it (`truefalse`, `gap`, `fix`, `clue`) or its evidence sentences overlap the fact's (the story's own questions, event and count rounds).
 - `tests/unit/test_stories_rounds.py`: a fact with a held-out round, one with only a clue, one too short for any round, one with only rounds about what was heard (the held-out problem), and a story's own gap question counting as held out.
 - `CHANGELOG.md`, `DEVLOG.md`: this entry.
