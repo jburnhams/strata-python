@@ -16,6 +16,12 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 - `stories.Story` field order changed: `tags` now comes before `stops`, so a positional call with nine or more arguments assigns the old `stops` value to `tags` (a dumped pack also lists `tags` earlier). Build a `Story` with keywords, or pass no more than its first five fields positionally.
 
+## 0.7.26 (2026-12-14)
+
+### Added
+
+- `strata_python.svg`: pictures as named shapes, moved here from strata-agent's redraw and vectorise tasks so any task that draws can share them. `Drawing` and `Shape` (`rect`, `ellipse`, `polygon`, `path`, `text`, `tile`, `scatter`) validate every change before making it and write the SVG (`to_svg()`), so no caller's value can put markup into it; `validate_and_measure_svg` is the safety check for an untrusted SVG; `render_svg_to_png` (new `svg` extra: resvg-py and Pillow) renders the same pixels on every machine. The new `text` shape is one short label (1 to 40 plain characters) set in the drawing's `font_family`; `Drawing.words()` and `unlisted_words(allowed)` let a check refuse a printed word a brief never listed. `to_svg()` checks everything that reaches the markup (background, font, every shape, ids, limits) every time, so a `Drawing` built with its shapes in it, or a shape changed after it was added, is refused rather than written; `add` keeps its own copy of a shape. The guard refuses `@import`, any `url()` that is not a `#fragment` in an attribute or a `<style>` (quoted or spaced), any `href` or `src` that is not a `#id`, and a tile that would draw more than 2500 motifs is refused instead of cut short. `unlisted_words` reads a label as its words. System fonts are never loaded, so a label draws only when `render_svg_to_png(..., font_files=[...])` is given the font file.
+
 ## 0.7.25 (2026-12-14)
 
 ## 0.7.24 (2026-12-14)
