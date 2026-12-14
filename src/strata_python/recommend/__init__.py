@@ -24,6 +24,17 @@ The words are the `recommending` glossary's (https://github.com/jburnhams/taxono
 from __future__ import annotations
 
 from strata_python.recommend.model import Activity, Considered, Decision, Offered, Preset
-from strata_python.recommend.policy import decide, replay, utility, worth
+from strata_python.recommend.policy import decayed_exposure, decide, replay, utility, worth
 
-__all__ = ["Activity", "Considered", "Decision", "Offered", "Preset", "decide", "replay", "utility", "worth"]
+__all__ = [
+    "Activity",
+    "Considered",
+    "Decision",
+    "Offered",
+    "Preset",
+    "decayed_exposure",
+    "decide",
+    "replay",
+    "utility",
+    "worth",
+]
