@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.0.4 (2026-12-14)
+
 ### Added
 
 - Lessons build round items: `lessons.detail_item`, `true_false_item`, `gap_item`, `order_item`, `transfer_item` and `derive_all` (kinds `detail`, `truefalse`, `gap`, `order`, `transfer`; a true and a false version of the true-or-false and transfer rounds), and `support`/`coverage` are decided by trying them. A claim shown only by `order` counts for the steps the item keeps (four).
