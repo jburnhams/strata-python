@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-14 (lesson rounds, shared round kit)
+
+**Lesson round items, and the round kit stories and lessons now share.** Asked for: share code between the two as far as their similarity allows.
+- `src/strata_python/readaloud.py`: `Item`, `Card`, `CannotBuild`, `BLANK`, `shuffled`, `edge`, `word_in`, `swap_word` (moved from `stories/rounds.py`) and `cover`/`Cover`, the two-ways-and-one-held-out rule both coverage reports use.
+- `src/strata_python/stories/rounds.py`: imports them (names still importable from here); `coverage` calls `cover`.
+- `src/strata_python/lessons.py`: `detail_item`, `true_false_item`, `gap_item`, `order_item`, `transfer_item`, `derive_all`; `support` and `coverage` now decide by trying to build, so they cannot disagree with the builders. The `why` round kind is dropped from `ROUND_KINDS` until a cause claim has structure to blank a reason from.
+- `tests/unit/test_lessons.py`, `CHANGELOG.md`, `DEVLOG.md`.
+
 ## 2026-12-14 (shared pack rules)
 
 **One set of pack rules for stories and lessons.** Asked for: share code between the two as far as their similarity allows (follow-up to the lessons module review).

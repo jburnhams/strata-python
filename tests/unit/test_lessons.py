@@ -12,17 +12,23 @@ from strata_python.lessons import (
     Lesson,
     Pack,
     coverage,
+    derive_all,
+    detail_item,
     dump_pack,
+    gap_item,
     json_schema,
     load_pack,
+    order_item,
     pack_from_dict,
     pack_to_dict,
     problems,
     support,
     supports,
+    transfer_item,
+    true_false_item,
     validate,
 )
-from strata_python.readaloud import ReadAloudError, Sentence, encode
+from strata_python.readaloud import BLANK, CannotBuild, ReadAloudError, Sentence, encode
 
 LESSON = Lesson(
     id="l1",
@@ -83,29 +89,63 @@ def test_contrasts_and_examples_must_point_at_claims_and_differ() -> None:
     assert any("also listed" in p for p in problems(replace(LESSON, also=("science.biology.plants",))))
 
 
-def test_cause_and_before_after_claims_feed_why_and_order() -> None:
+def _steps_lesson() -> Lesson:
     steps = tuple(Claim(f"b{i}", "before-after", f"Step {i}.", "ks1-science", evidence=(f"s{i}",)) for i in (1, 2, 3))
     sentences = tuple(Sentence(f"s{i}", f"Step {i}.") for i in (1, 2, 3))
-    cause = Claim("w", "cause", "Roots drink.", "ks1-science", evidence=("s4",))
-    lesson = replace(
-        LESSON,
-        sentences=(*sentences, Sentence("s4", "Roots drink.")),
-        claims=(*steps, cause),
-        contrasts=(),
-        examples=(),
-    )
-    row = support(lesson)
-    assert row["why"]
-    assert row["order"]
-    assert supports(lesson, "order").reason == ""
+    return replace(LESSON, sentences=sentences, claims=steps, contrasts=(), examples=())
+
+
+def test_before_after_claims_feed_order_and_every_reason_names_what_is_missing() -> None:
+    lesson = _steps_lesson()
+    assert supports(lesson, "order").ok
     by = {c.claim: c for c in coverage(lesson)}
-    assert by["w"].rounds == ("detail", "why")
     assert by["b1"].rounds == ("detail", "order")
-    # each reason names the one thing missing, for the rounds this lesson cannot feed
     assert "wrong version" in supports(lesson, "truefalse").reason
     assert "never shows" in supports(lesson, "transfer").reason
     assert "blank out" in supports(lesson, "gap").reason
     assert "two or more claims" in supports(replace(lesson, claims=lesson.claims[:1]), "detail").reason
+    assert "at least one claim" in supports(replace(lesson, claims=()), "detail").reason
+    assert (
+        "another claim"
+        in supports(replace(LESSON, claims=(LESSON.claims[0],), sentences=LESSON.sentences[:1]), "gap").reason
+    )
+
+
+def test_items_are_the_story_rounds_items_derived_from_claims() -> None:
+    d = detail_item(LESSON, "c1", seed=1)
+    assert d.prompt == "Which did the lesson say?"
+    assert {c.text for c in d.cards} >= {"A seed needs water.", "A seed needs sweets."}
+    assert next(c for c in d.cards if c.id == "right").text == "A seed needs water."
+    assert d.key == ("right",)
+    assert d.evidence == ("s1",)
+    assert detail_item(LESSON, "c1", seed=1) == d  # the same seed gives the same item
+
+    assert true_false_item(LESSON, "c1").prompt == "A seed needs water."
+    assert true_false_item(LESSON, "c1", truth=False).prompt == "A seed needs sweets."
+    assert true_false_item(LESSON, "c1", truth=False).key is False
+
+    g = gap_item(LESSON, "c1")
+    assert g.prompt == f"Which word was missing? A seed {BLANK} to grow."
+    assert [c.text for c in g.cards] == ["needs water", "light"]
+
+    t = transfer_item(LESSON, "c1")
+    assert t.prompt == "A bean needs water too."
+    assert t.key is True
+
+    steps = order_item(_steps_lesson(), seed=3)
+    assert steps.key == ("b1", "b2", "b3")
+    assert [c.id for c in steps.cards] != ["b1", "b2", "b3"]
+
+    with pytest.raises(CannotBuild, match="no claim"):
+        detail_item(LESSON, "zz")
+
+
+def test_derive_all_builds_every_item_a_lesson_can_make() -> None:
+    made = derive_all(LESSON)
+    assert sorted(made) == ["detail", "gap", "transfer", "truefalse"]
+    assert [i.evidence for i in made["gap"]] == [("s1",), ("s2",)]
+    assert "order" in derive_all(_steps_lesson())
+    assert derive_all(replace(LESSON, claims=())) == {}
 
 
 def test_a_repeated_secondary_skill_is_a_problem() -> None:
@@ -139,8 +179,7 @@ def test_a_field_of_the_wrong_type_is_reported_alone() -> None:
 
 def test_support_names_the_one_thing_a_round_lacks() -> None:
     row = support(LESSON)
-    assert row == {"detail": True, "truefalse": True, "gap": True, "why": False, "order": False, "transfer": True}
-    assert "cause claim" in supports(LESSON, "why").reason
+    assert row == {"detail": True, "truefalse": True, "gap": True, "order": False, "transfer": True}
     assert "three or more" in supports(LESSON, "order").reason
     with pytest.raises(ValueError, match="unknown round kind"):
         supports(LESSON, "nope")
@@ -152,7 +191,7 @@ def test_coverage_wants_two_ways_and_one_on_a_new_example() -> None:
     assert by["c1"].held_out == ("transfer",)
     assert by["c1"].problem == ""
     assert by["c2"].held_out == ()
-    assert by["c2"].problem == "no round asks it of an example the lesson never showed"
+    assert by["c2"].problem == "no held-out round asks it of an example the lesson never showed"
     assert by["c3"].problem == "tested by fewer than two round types"
     assert coverage(replace(LESSON, claims=(), sentences=LESSON.sentences)) == ()
 
