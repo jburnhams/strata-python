@@ -269,3 +269,10 @@ def test_a_wrong_version_that_is_another_claim_is_never_keyed_false() -> None:
     clash = replace(LESSON, contrasts=(Contrast("c1", ("A seed needs light.",)),))
     with pytest.raises(CannotBuild, match="wrong version"):
         true_false_item(clash, "c1", truth=False)
+
+
+def test_a_clashing_wrong_version_is_skipped_for_the_next_usable_one() -> None:
+    both = replace(LESSON, contrasts=(Contrast("c1", ("A seed needs light.", "A seed needs sweets.")),))
+    item = true_false_item(both, "c1", truth=False)
+    assert item.prompt == "A seed needs sweets."
+    assert item.key is False

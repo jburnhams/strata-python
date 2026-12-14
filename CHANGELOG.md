@@ -11,6 +11,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Changed
 
+- `lessons.transfer_item` no longer takes `truth=` and its key is `("right",)` (the id of the claim card) instead of a bool: it asks which claim a new example shows, so drop `truth=` and compare the key as `detail_item`'s.
 - `lessons.ROUND_KINDS` no longer lists `why`: `support(lesson, "why")` raises `ValueError`, and a cause claim is tested by the other kinds until a cause has a structure to blank a reason from.
 
 ## 1.0.3 (2026-12-14)
