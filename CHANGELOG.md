@@ -10,7 +10,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Changed
 
-- `stories.Story` now extends `ReadAloudText`; `Sentence`, `WordTiming` and the pack codec live in `strata_python.readaloud`, and every old name still imports from `strata_python.stories` (`StoryError` is the same class as `ReadAloudError`). Field order changed (`tags` now comes before `stops`, so a dumped pack lists it earlier): build a `Story` with keywords, not more than its first five fields positionally.
+- `stories.Story` now extends `ReadAloudText`; `Sentence`, `WordTiming` and the pack codec live in `strata_python.readaloud`, and every old name still imports from `strata_python.stories` (`StoryError` is the same class as `ReadAloudError`).
+
+### Breaking
+
+- `stories.Story` field order changed: `tags` now comes before `stops`, so a positional call with nine or more arguments assigns the old `stops` value to `tags` (a dumped pack also lists `tags` earlier). Build a `Story` with keywords, or pass no more than its first five fields positionally.
 
 ## 0.7.25 (2026-12-14)
 

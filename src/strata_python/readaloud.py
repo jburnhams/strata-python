@@ -132,8 +132,15 @@ def decode(tp: Any, value: Any, path: str) -> Any:
     if _is_union(tp):
         if value is None and type(None) in get_args(tp):
             return None
-        (inner,) = [a for a in get_args(tp) if a is not type(None)]
-        return decode(inner, value, path)
+        errors: list[str] = []
+        for alt in (
+            a for a in get_args(tp) if a is not type(None)
+        ):  # first alternative that fits, as the schema's anyOf
+            try:
+                return decode(alt, value, path)
+            except ReadAloudError as e:
+                errors.append(str(e))
+        raise fail(path, "matches none of the allowed forms (" + "; ".join(errors) + ")")
     if get_origin(tp) is Literal:
         if value not in get_args(tp):
             raise fail(path, f"{value!r} is not one of {', '.join(map(repr, get_args(tp)))}")
@@ -239,6 +246,8 @@ def read_pack_file(path: str | Path) -> Mapping[str, Any]:
             raise ReadAloudError(f"{p}: a pack is a .json or .toml file")
     except (json.JSONDecodeError, tomllib.TOMLDecodeError) as e:
         raise ReadAloudError(f"{p}: not valid {p.suffix[1:].upper()}: {e}") from e
+    if not isinstance(data, dict):
+        raise ReadAloudError(f"{p}: a pack is an object at the top level, not {type(data).__name__}")
     return cast("Mapping[str, Any]", data)
 
 

@@ -9,7 +9,7 @@ the events), never written by hand, so a story cannot disagree with its own ques
     story = pack.stories[0]
     support(story)                             # which round types this story can feed
     dump_pack(pack, "stories.json")            # round-trips; fields equal to their default are left out
-    jsonschema()                              # the pack file as a JSON Schema, for editors and for models
+    json_schema()                              # the pack file as a JSON Schema, for editors and for models
 
 Why it is shaped this way:
 

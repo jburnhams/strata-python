@@ -89,3 +89,22 @@ def test_pack_files_read_json_and_toml_and_refuse_the_rest(tmp_path: Path):
         readaloud.read_pack_file(tmp_path / "p.yaml")
     with pytest.raises(ReadAloudError, match=r"packs are written as \.json"):
         readaloud.write_pack_file({}, tmp_path / "p.toml")
+
+
+def test_a_union_of_two_types_takes_the_first_that_fits_and_names_the_field_when_none_do():
+    @dataclass(frozen=True)
+    class Pair:
+        v: int | str | None = None
+
+    assert readaloud.decode(Pair, {"v": "a"}, "p") == Pair("a")
+    assert readaloud.decode(Pair, {"v": 3}, "p") == Pair(3)
+    assert readaloud.decode(Pair, {}, "p") == Pair(None)
+    with pytest.raises(ReadAloudError, match=r"p\.v"):
+        readaloud.decode(Pair, {"v": [1]}, "p")
+
+
+def test_a_pack_file_whose_top_level_is_not_an_object_is_refused(tmp_path: Path):
+    f = tmp_path / "p.json"
+    f.write_text("[]", encoding="utf-8")
+    with pytest.raises(ReadAloudError, match="object at the top level"):
+        readaloud.read_pack_file(f)
