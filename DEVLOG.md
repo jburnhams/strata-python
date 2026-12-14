@@ -10,6 +10,10 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-14 (lessons module)
 
+**`recommend`: a sample mode, for lists that differ from visit to visit.** Asked for: balancing so Tubes' Up next does not always show the same most popular videos. A list is `n` distinct picks, each drawn from what is left, and a channel's videos count as shown more once one is in.
+- `src/strata_python/recommend/policy.py` (`_sample`, `mode="sample"`), `model.py` (`Preset.group_exposure`, `Considered.own`, the mode): the draw, each step's chance as the offer's propensity, replay taking an app's own score as logged and the rule made again otherwise.
+- `tests/unit/test_recommend.py`: distinct picks, the first pick's chance against 3,000 draws, the group count, replay. `CHANGELOG.md` (Added), `DEVLOG.md`: this entry.
+
 **`recommend`: a discount for what was shown lately.** Asked for: balancing in the engine so Tubes does not always recommend the same, most popular, videos. A video suggested yesterday and again today should give way to the rest.
 - `src/strata_python/recommend/policy.py`, `model.py`, `__init__.py`: `decayed_exposure`, `Activity.exposure`, `Preset.fatigue`, `Considered.exposure`; `tests/unit/test_recommend.py`.
 - `CHANGELOG.md` (Added): the discount, the helper and the recorded exposure. `DEVLOG.md`: this entry.

@@ -87,6 +87,54 @@ def _spread(pool: Sequence[Activity]) -> dict[str, float]:
     return {a.id: 1 / (len(size) * size[a.group]) for a in pool}
 
 
+def _sample(
+    pool: Sequence[Activity], preset: Preset, n: int, rng: random.Random
+) -> tuple[list[Activity], list[float], dict[str, float]]:
+    """`n` distinct activities drawn one after another: each step is a softmax of the scores of what is left (or the
+    best, with no temperature) mixed with the uniform share (by group when there are groups), and a pick makes the rest
+    of its group count as shown more (`Preset.group_exposure`). Returns them, each one's chance at its own step, and
+    every activity's chance of being the first."""
+    left = list(pool)
+    taken: Counter[str | None] = Counter()
+    picked: list[Activity] = []
+    chances: list[float] = []
+    first: dict[str, float] = {}
+    for step in range(n):
+        scores = [
+            utility(replace(a, exposure=a.exposure + preset.group_exposure * taken[a.group]), preset)
+            if a.utility is None and a.group is not None
+            else utility(a, preset)
+            for a in left
+        ]
+        if preset.temperature:
+            by_score = _softmax(scores, preset.temperature)
+        else:
+            by_score = [1.0 if i == scores.index(max(scores)) else 0.0 for i in range(len(left))]
+        # The uniform share goes to the best `shortlist` of what is left, as for a single pick (all of it with none).
+        best = (
+            range(len(left))
+            if preset.shortlist is None
+            else sorted(range(len(left)), key=lambda i: -scores[i])[: preset.shortlist]
+        )
+        short = [left[i] for i in best]
+        share = (
+            _spread(short)
+            if any(a.group is not None for a in short)
+            else dict.fromkeys((a.id for a in short), 1 / len(short))
+        )
+        probs = [
+            (1 - preset.slice_share) * p + preset.slice_share * share.get(a.id, 0.0)
+            for p, a in zip(by_score, left, strict=True)
+        ]
+        if step == 0:
+            first = {a.id: p for a, p in zip(left, probs, strict=True)}
+        i = rng.choices(range(len(left)), weights=probs)[0]
+        chances.append(probs[i])
+        taken[left[i].group] += 1
+        picked.append(left.pop(i))
+    return picked, chances, first
+
+
 def _best_slate(ranked: Sequence[Activity], size: int, preset: Preset) -> list[Activity]:
     if math.comb(len(ranked), size) <= ENUMERATE_UP_TO:
         return list(max(itertools.combinations(ranked, size), key=lambda s: _slate_value(s, preset)))
@@ -114,7 +162,8 @@ def decide(
     """What to offer. The same arguments give the same decision: the draws are seeded by the preset and `id`, so make
     `id` name the request (a session and its step), and a retry decides alike.
 
-    `mode` is "single" (one activity), "slate" (`size` shown together to pick from, in a random order) or "rank" (all
+    `mode` is "single" (one activity), "sample" (`size` distinct activities drawn one after another, each offer's
+    `propensity` its chance at its own step: a list that differs from visit to visit), "slate" (`size` shown together to pick from, in a random order) or "rank" (all
     the eligible, best first; `size` is ignored and no slice is drawn, so a list does not reshuffle under a reader).
     `adaptive=False` takes the app's fixed order and uses no desirability or prediction at all: the fallback for when
     personalisation is switched off, which still has to make a good session."""
@@ -166,9 +215,13 @@ def _choose(
     method: Method = "rule" if adaptive else "fixed-order"
     n = len(ranked) if mode == "rank" else min(size, len(ranked))
     chance = dict.fromkeys((a.id for a in ranked), 0.0)
+    conditional: list[float] | None = None
     if mode == "rank" or not adaptive:
         picked = ranked[:n]
         chance.update(dict.fromkeys((a.id for a in picked), 1.0))
+    elif mode == "sample" and n:
+        picked, conditional, first = _sample(ranked, preset, n, rng)
+        chance.update(first)
     elif n:
         best = ranked[:1] if mode == "single" else _best_slate(ranked, n, preset)
         short = ranked if preset.shortlist is None else ranked[: max(preset.shortlist, n)]
@@ -219,11 +272,14 @@ def _choose(
                 features=json.loads(json.dumps(dict(a.features))) if adaptive else {},
                 group=a.group,
                 exposure=a.exposure if adaptive else None,
+                own=a.utility is not None,  # also where nothing was scored, so a replay builds it the same
                 chance=min(1.0, chance[a.id]) if a.id in chance else None,
             )
             for a in activities
         ),
-        offered=tuple(Offered(a.id, i, min(1.0, chance[a.id])) for i, a in enumerate(picked)),
+        offered=tuple(
+            Offered(a.id, i, min(1.0, conditional[i] if conditional else chance[a.id])) for i, a in enumerate(picked)
+        ),
         rest=tuple(a.id for a in activities if a.rest),
     )
 
@@ -237,7 +293,9 @@ def replay(d: Decision) -> Decision:
             accept=1.0 if c.accept is None else c.accept,
             fulfilment=1.0 if c.fulfilment is None else c.fulfilment,
             cost=0.0 if c.cost is None else c.cost,
-            utility=c.score,  # whatever scored it then, own score or rule (discount included), scores it now
+            # An app's own score is taken as logged (a placeholder where nothing was scored); so is any record from before
+            # `own` was kept. The rule is made again otherwise.
+            utility=(0.0 if c.score is None else c.score) if c.own is not False else None,
             order=c.order,
             rest=c.rest,
             features=c.features,
@@ -260,8 +318,11 @@ def replay(d: Decision) -> Decision:
         adaptive=d.method != "fixed-order",
         snapshot=d.snapshot,
     )
-    # A record from before exposure was kept has none: leave it so, as it was (it is no input to the choice).
+    # A record from before exposure or `own` was kept has none: leave it so, as it was (neither is an input to a choice
+    # made from the logged scores, and an exposure only discounts the rule's score, which was logged discounted).
     return replace(
         again,
-        candidates=tuple(replace(n, exposure=o.exposure) for n, o in zip(again.candidates, d.candidates, strict=True)),
+        candidates=tuple(
+            replace(n, exposure=o.exposure, own=o.own) for n, o in zip(again.candidates, d.candidates, strict=True)
+        ),
     )

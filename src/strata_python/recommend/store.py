@@ -71,6 +71,7 @@ def recommend_tables(metadata: MetaData, prefix: str = "recommend") -> Tables:
         Column("censored", Integer, nullable=False, default=0),  # cut off before the answer was known
         Column("at", Float, nullable=False),
         Index(f"ix_{prefix}_events_decision", "decision"),
+        Index(f"ix_{prefix}_events_name", "name", "at"),  # what was offered lately, what was seen lately
     )
     snapshots = Table(
         f"{prefix}_snapshots",
