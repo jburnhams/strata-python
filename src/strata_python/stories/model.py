@@ -5,11 +5,11 @@ needs (a fact to ask about, an event to put in order, a character to draw, a cou
 sentence and entity ids. Rounds are then derived by code from the model (ordering, scene and route rounds come from
 the events), never written by hand, so a story cannot disagree with its own questions. Standard library only.
 
-    pack = load_pack("stories.json")           # .json or .toml, checked on load: StoryError names the first problem
+    pack = load_pack("stories.json")           # .json or .toml, checked on load: ReadAloudError names the first problem
     story = pack.stories[0]
     support(story)                             # which round types this story can feed
     dump_pack(pack, "stories.json")            # round-trips; fields equal to their default are left out
-    json_schema()                              # the pack file as a JSON Schema, for editors and for models
+    jsonschema()                              # the pack file as a JSON Schema, for editors and for models
 
 Why it is shaped this way:
 
@@ -26,17 +26,25 @@ Why it is shaped this way:
 
 from __future__ import annotations
 
-import dataclasses
-import json
-import math
 import re
-import tomllib
-import types
-import typing
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, TypeVar, cast, get_args, get_origin, get_type_hints
+from typing import Any, Literal
+
+from strata_python.readaloud import (
+    ReadAloudError,
+    ReadAloudText,
+    Sentence,
+    WordTiming,
+    decode,
+    dupes,
+    encode,
+    read_pack_file,
+    text_problems,
+    type_schema,
+    write_pack_file,
+)
 
 __all__ = [
     "PACK_VERSION",
@@ -67,38 +75,12 @@ __all__ = [
     "validate",
 ]
 
-Status = Literal["draft", "reviewed", "approved"]
 EntityKind = Literal["character", "object", "place"]
 FactKind = Literal["who", "what", "where", "colour", "count", "order", "cause", "feeling", "word"]
 QuantityKind = Literal["count", "comparison", "share"]
 RelationKind = Literal["cause", "feeling", "position", "contains"]
+StoryError = ReadAloudError  # the same class: apps that catch `StoryError` also catch what lessons raise
 QuestionKind = Literal["detail", "gap", "order", "sequence"]
-
-
-class StoryError(ValueError):
-    """A pack or story that does not fit the model; the message says where (`stories[0].facts[2].evidence[0]`)."""
-
-
-@dataclass(frozen=True)
-class WordTiming:
-    """One spoken word: its text and where it starts and ends in the sentence's clip, in seconds."""
-
-    word: str
-    start: float
-    end: float
-
-
-@dataclass(frozen=True)
-class Sentence:
-    """One sentence of the text. `paragraph` groups sentences; `clips` and `words` are filled in by the build step
-    (`stories.build`): the served names of the clips that say it, in order (usually one, two where a line ends in a
-    word of its own), and each word's time on the timeline of those clips played end to end."""
-
-    id: str
-    text: str
-    paragraph: str = "p1"
-    words: tuple[WordTiming, ...] = ()
-    clips: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -205,17 +187,10 @@ class Question:
 
 
 @dataclass(frozen=True)
-class Story:
-    """A short story and what its rounds need. Only `id`, `title`, `level` and `sentences` are required."""
+class Story(ReadAloudText):
+    """A short story and what its rounds need: the read-aloud header and sentences (`ReadAloudText`) and the facts,
+    entities, events, quantities, relations, hooks, seeds and questions that rounds are derived from."""
 
-    id: str
-    title: str
-    level: str
-    sentences: tuple[Sentence, ...]
-    status: Status = "draft"
-    language: str = "en-GB"
-    theme: str | None = None
-    brief: str | None = None
     stops: tuple[str, ...] = ()
     facts: tuple[Fact, ...] = ()
     entities: tuple[Entity, ...] = ()
@@ -225,7 +200,6 @@ class Story:
     hooks: tuple[Hook, ...] = ()
     seeds: tuple[Seed, ...] = ()
     questions: tuple[Question, ...] = ()
-    tags: tuple[str, ...] = ()
 
 
 PACK_VERSION = 1  # the only file format so far; a newer pack is refused rather than half read
@@ -239,121 +213,12 @@ class Pack:
     version: int = PACK_VERSION
 
 
-# --- the codec: one walk over the type hints serves load, dump and schema --------------------------------------------
-
-_T = TypeVar("_T")
-
-
-def _fail(path: str, message: str) -> StoryError:
-    return StoryError(f"{path}: {message}")
-
-
-def _is_union(tp: Any) -> bool:
-    return get_origin(tp) in (types.UnionType, typing.Union)
-
-
-def _decode(tp: Any, value: Any, path: str) -> Any:
-    if _is_union(tp):
-        if value is None and type(None) in get_args(tp):
-            return None
-        (inner,) = [a for a in get_args(tp) if a is not type(None)]
-        return _decode(inner, value, path)
-    if get_origin(tp) is Literal:
-        if value not in get_args(tp):
-            raise _fail(path, f"{value!r} is not one of {', '.join(map(repr, get_args(tp)))}")
-        return value
-    if get_origin(tp) is tuple:
-        if not isinstance(value, list):
-            raise _fail(path, "expected a list")
-        (item,) = get_args(tp)[:1]
-        return tuple(_decode(item, v, f"{path}[{i}]") for i, v in enumerate(cast("list[Any]", value)))
-    if dataclasses.is_dataclass(tp):
-        return _decode_dataclass(cast("type[Any]", tp), value, path)
-    if tp is bool:
-        if not isinstance(value, bool):
-            raise _fail(path, "expected true or false")
-        return value
-    if tp is int:
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise _fail(path, "expected a whole number")
-        return value
-    if tp is float:
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise _fail(path, "expected a number")
-        try:
-            number = float(value)
-        except OverflowError:  # a whole number too big for a float
-            raise _fail(path, "expected a finite number") from None
-        if not math.isfinite(number):
-            raise _fail(path, "expected a finite number")  # NaN would also make a JSON file other tools refuse
-        return number
-    if tp is str:
-        if not isinstance(value, str):
-            raise _fail(path, "expected text")
-        return value
-    raise TypeError(f"unsupported type {tp!r}")  # pragma: no cover  (a model bug, not bad input)
-
-
-def _decode_dataclass(cls: type[_T], value: Any, path: str) -> _T:
-    if not isinstance(value, Mapping):
-        raise _fail(path, "expected an object")
-    data = cast("Mapping[str, Any]", value)
-    hints = get_type_hints(cls)
-    fields = {f.name: f for f in dataclasses.fields(cast("Any", cls))}
-    unknown = sorted(set(data) - set(fields))
-    if unknown:
-        raise _fail(path, f"unknown field {unknown[0]!r} (known: {', '.join(fields)})")
-    kwargs: dict[str, Any] = {}
-    for name, f in fields.items():
-        if name in data:
-            kwargs[name] = _decode(hints[name], data[name], f"{path}.{name}")
-        elif f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING:
-            raise _fail(path, f"missing {name!r}")
-    return cls(**kwargs)
-
-
-def _encode(value: Any) -> Any:
-    if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        out: dict[str, Any] = {}
-        for f in dataclasses.fields(value):
-            v = getattr(value, f.name)
-            if f.default is not dataclasses.MISSING and v == f.default:
-                continue  # left out when it is the default, so a pack file stays readable
-            out[f.name] = _encode(v)
-        return out
-    if isinstance(value, tuple):
-        return [_encode(v) for v in cast("tuple[Any, ...]", value)]
-    return value
-
-
-def _schema(tp: Any) -> dict[str, Any]:
-    if _is_union(tp):
-        inner = [a for a in get_args(tp) if a is not type(None)]
-        return {"anyOf": [*(_schema(a) for a in inner), {"type": "null"}]}
-    if get_origin(tp) is Literal:
-        return {"enum": list(get_args(tp))}
-    if get_origin(tp) is tuple:
-        return {"type": "array", "items": _schema(get_args(tp)[0])}
-    if dataclasses.is_dataclass(tp):
-        hints = get_type_hints(tp)
-        props: dict[str, Any] = {}
-        required: list[str] = []
-        for f in dataclasses.fields(tp):
-            props[f.name] = _schema(hints[f.name])
-            if f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING:
-                required.append(f.name)
-        doc = (tp.__doc__ or "").strip().split("\n\n")[0].replace("\n", " ")
-        return {"type": "object", "description": doc, "properties": props, "required": required,
-                "additionalProperties": False}  # fmt: skip
-    return {"type": {str: "string", int: "integer", float: "number", bool: "boolean"}[tp]}
-
-
 def json_schema() -> dict[str, Any]:
     """The pack file as a JSON Schema (draft 2020-12), written from the same type hints the loader reads."""
     schema: dict[str, Any] = {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "Story pack",
-        **_schema(Pack),
+        **type_schema(Pack),
     }
     schema["properties"]["version"] = {"const": PACK_VERSION}  # what `pack_from_dict` accepts, so an editor agrees
     return schema
@@ -364,10 +229,6 @@ def json_schema() -> dict[str, Any]:
 _SLOT = re.compile(r"\{(\w+)\}")
 
 
-def _dupes(ids: list[str]) -> list[str]:
-    return sorted({i for i in ids if ids.count(i) > 1})
-
-
 def problems(story: Story) -> list[str]:
     """Everything wrong with a story, each as a sentence naming where; empty when it is sound.
 
@@ -376,8 +237,8 @@ def problems(story: Story) -> list[str]:
     """
     out: list[str] = []
     try:  # what `dump_pack` would refuse (a kind not in its list, NaN, a wrong type), so `validate` and the file agree
-        _decode(Story, _encode(story), "story")
-    except StoryError as e:
+        decode(Story, encode(story), "story")
+    except ReadAloudError as e:
         return [str(e)]  # the rest reads the story's fields, which a wrong type could make crash rather than report
     sentence_ids = {s.id for s in story.sentences}
     entity_ids = {e.id for e in story.entities}
@@ -385,7 +246,7 @@ def problems(story: Story) -> list[str]:
     slots = {e.slot for e in story.entities if e.slot}
 
     def unique(label: str, ids: list[str]) -> None:
-        out.extend(f"{label} id {d!r} is used more than once" for d in _dupes(ids))
+        out.extend(f"{label} id {d!r} is used more than once" for d in dupes(ids))
 
     def sentence(where: str, ref: str | None) -> None:
         if ref is not None and ref not in sentence_ids:
@@ -395,9 +256,7 @@ def problems(story: Story) -> list[str]:
         if ref is not None and ref not in entity_ids:
             out.append(f"{where}: no entity {ref!r}")
 
-    if not story.sentences:
-        out.append("a story needs at least one sentence")
-    unique("sentence", [s.id for s in story.sentences])
+    out.extend(text_problems(story, "story"))
     unique("entity", [e.id for e in story.entities])
     unique("fact", [f.id for f in story.facts])
     unique("event", [e.id for e in story.events])
@@ -406,13 +265,6 @@ def problems(story: Story) -> list[str]:
     unique("hook", [h.id for h in story.hooks])
     unique("question", [q.id for q in story.questions])
 
-    for s in story.sentences:
-        prev = 0.0  # times run from the start of the sentence's clip, so none is before it
-        for w in s.words:
-            if w.start < prev or w.end < w.start:
-                out.append(f"sentence {s.id!r}: word {w.word!r} has times out of order")
-                break
-            prev = w.end
     for ref in story.stops:
         sentence("stops", ref)
     for f in story.facts:
@@ -466,8 +318,8 @@ def _question_problems(q: Question, sentence_ids: set[str]) -> list[str]:
     ids = [c.id for c in q.choices]
     if not ids:
         out.append(f"question {q.id!r}: a question needs choices")
-    if _dupes(ids):
-        out.append(f"question {q.id!r}: choice id {_dupes(ids)[0]!r} is used more than once")
+    if dupes(ids):
+        out.append(f"question {q.id!r}: choice id {dupes(ids)[0]!r} is used more than once")
     unknown = [k for k in q.key if k not in ids]
     if unknown:
         out.append(f"question {q.id!r}: key {unknown[0]!r} is not among the choices")
@@ -481,11 +333,11 @@ def _question_problems(q: Question, sentence_ids: set[str]) -> list[str]:
 
 
 def validate(story: Story) -> Story:
-    """Return the story if it has no problems, else raise `StoryError` with the first (and a count of the rest)."""
+    """Return the story if it has no problems, else raise `ReadAloudError` with the first (and a count of the rest)."""
     found = problems(story)
     if found:
         more = f" (and {len(found) - 1} more)" if len(found) > 1 else ""
-        raise StoryError(f"story {story.id!r}: {found[0]}{more}")
+        raise ReadAloudError(f"story {story.id!r}: {found[0]}{more}")
     return story
 
 
@@ -589,13 +441,13 @@ def support(story: Story) -> dict[str, bool]:
 
 
 def pack_from_dict(data: Mapping[str, Any]) -> Pack:
-    """Build and check a pack from plain data (what JSON or TOML gave); `StoryError` names the first problem."""
-    pack = _decode(Pack, data, "pack")
+    """Build and check a pack from plain data (what JSON or TOML gave); `ReadAloudError` names the first problem."""
+    pack = decode(Pack, data, "pack")
     if pack.version != PACK_VERSION:
-        raise StoryError(f"pack.version: {pack.version} is not a version this code reads ({PACK_VERSION})")
+        raise ReadAloudError(f"pack.version: {pack.version} is not a version this code reads ({PACK_VERSION})")
     ids = [s.id for s in pack.stories]
-    if _dupes(ids):
-        raise StoryError(f"pack: story id {_dupes(ids)[0]!r} is used more than once")
+    if dupes(ids):
+        raise ReadAloudError(f"pack: story id {dupes(ids)[0]!r} is used more than once")
     for story in pack.stories:
         validate(story)
     return pack
@@ -603,27 +455,17 @@ def pack_from_dict(data: Mapping[str, Any]) -> Pack:
 
 def pack_to_dict(pack: Pack) -> dict[str, Any]:
     """The pack as plain data, fields at their default left out; `pack_from_dict` reads it back."""
-    return _encode(pack)
+    return encode(pack)
 
 
 def load_pack(path: str | Path) -> Pack:
     """Read a `.json` or `.toml` pack file and check it."""
-    p = Path(path)
-    try:
-        if p.suffix == ".toml":
-            data = tomllib.loads(p.read_text(encoding="utf-8"))
-        elif p.suffix == ".json":
-            data = json.loads(p.read_text(encoding="utf-8"))
-        else:
-            raise StoryError(f"{p}: a pack is a .json or .toml file")
-    except (json.JSONDecodeError, tomllib.TOMLDecodeError) as e:
-        raise StoryError(f"{p}: not valid {p.suffix[1:].upper()}: {e}") from e
-    return pack_from_dict(cast("Mapping[str, Any]", data))
+    return pack_from_dict(read_pack_file(path))
 
 
 def dump_pack(pack: Pack, path: str | Path) -> None:
     """Write the pack as JSON (checked first, so a file on disk always loads); a `.toml` path is refused."""
-    if Path(path).suffix != ".json":
-        raise StoryError(f"{path}: packs are written as .json (TOML can be read, not written)")
+    if Path(path).suffix != ".json":  # before the check, so a refused path says so even for a pack that has problems
+        write_pack_file({}, path)
     pack_from_dict(pack_to_dict(pack))
-    Path(path).write_text(json.dumps(pack_to_dict(pack), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_pack_file(pack_to_dict(pack), path)
