@@ -499,7 +499,13 @@ def _fixes(story: Story) -> list[tuple[Event, Event]]:
     out: list[tuple[Event, Event]] = []
     for r in story.relations:
         a, b = by_id.get(r.a), by_id.get(r.b)
-        if r.kind == "fix" and a and b and index.get(a.sentence, 0) < index.get(b.sentence, 0) and _fix_others(story, a, b):
+        if (
+            r.kind == "fix"
+            and a
+            and b
+            and index.get(a.sentence, 0) < index.get(b.sentence, 0)
+            and _fix_others(story, a, b)
+        ):
             out.append((a, b))
     return out
 

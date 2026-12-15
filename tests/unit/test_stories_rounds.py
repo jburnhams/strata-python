@@ -540,7 +540,8 @@ def test_problem_and_fix_never_offers_another_remedy_or_a_twin_card() -> None:
     both = replace(STORY, relations=(*STORY.relations, Relation("r8", "fix", "e3", "e2")))
     for seed in range(6):
         item = problem_fix_item(both, seed=seed)
-        assert len(item.key) == 1 and item.key[0] in {c.id for c in item.cards}
+        assert len(item.key) == 1
+        assert item.key[0] in {c.id for c in item.cards}
     twin = replace(STORY, events=tuple(replace(e, caption="same") if e.id != "e3" else e for e in STORY.events))
     with pytest.raises(CannotBuild):
         problem_fix_item(twin)
@@ -548,7 +549,9 @@ def test_problem_and_fix_never_offers_another_remedy_or_a_twin_card() -> None:
 
 
 def test_then_and_now_needs_both_words_in_the_story() -> None:
-    absent = replace(STORY, relations=tuple(replace(r, detail="zzz>yyy") if r.kind == "change" else r for r in STORY.relations))
+    absent = replace(
+        STORY, relations=tuple(replace(r, detail="zzz>yyy") if r.kind == "change" else r for r in STORY.relations)
+    )
     with pytest.raises(CannotBuild, match="change relation"):
         change_item(absent)
     assert "changes" not in affordances(absent)
