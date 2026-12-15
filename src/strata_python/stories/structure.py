@@ -19,7 +19,7 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from strata_python.stories.checks import sentences
-from strata_python.stories.model import Story, StoryError, pack_from_dict, validate
+from strata_python.stories.model import Story, StoryError, change_words, pack_from_dict, validate
 
 Json = dict[str, Any]
 
@@ -70,7 +70,7 @@ def structure_checks(
     entity and one event; every entity named in the story; every reference an event, quantity or relation makes declared
     (and, for an event's actor and object, said in its sentence or covered by a pronoun); events in story order; a stated
     number equal to the number said there; a fact's evidence sentences and must-say words in the story; a cause link only
-    forward, and only where the later sentence says "because" or "so"; feeling, position and contains links between
+    forward, and only where the later sentence says "because" or "so"; fix (a problem event to the later one that mends it), change (an entity to the event that changes it, "before>after" in detail), feeling, position and contains links between
     things that exist, with a feeling or position word that is in the story; wrong answers that are two different
     answers and not the fact itself."""
     sents = structure_sentences(story)
@@ -149,6 +149,23 @@ def structure_checks(
         elif kind == "feeling":
             check(a in ents and b in events, f"feeling: relation {r.get('id')!r} needs an entity and an event")
             check(_has_word(body, str(detail or "")), f"feeling: {detail!r} is not a word of the story")
+        elif kind == "fix":
+            ok = a in events and b in events and a != b
+            check(ok, f"fix: relation {r.get('id')!r} links things that are not two different events")
+            if ok and a is not None and b is not None:
+                sa, sb = _s(events[a].get("sentence")), _s(events[b].get("sentence"))
+                check(
+                    sa in order and sb in order and order[sa] < order[sb],
+                    f"fix: {b!r} is given as the fix for {a!r}, which is not an earlier event",
+                )
+        elif kind == "change":
+            words = change_words(str(detail) if detail is not None else None)
+            check(a in ents and b in events, f"change: relation {r.get('id')!r} needs an entity and an event")
+            check(words is not None, f"change: {detail!r} is not 'before>after', two different words")
+            check(
+                words is not None and all(_has_word(body, w) for w in words),
+                f"change: {detail!r} is not two words of the story",
+            )
         else:  # position, contains
             check(a in ents and b in ents, f"{kind}: relation {r.get('id')!r} links things that are not entities")
             if kind == "position":
