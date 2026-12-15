@@ -25,12 +25,11 @@ from __future__ import annotations
 
 import difflib
 import random
-import re
 from collections import Counter
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
-from typing import Any, TypeVar
 
+from strata_python.readaloud import BLANK, CannotBuild, Card, Item, cover, edge, shuffled, swap_word, word_in
 from strata_python.stories.model import Entity, Event, Fact, Quantity, Relation, Sentence, Story, change_words
 
 __all__ = [
@@ -68,35 +67,6 @@ __all__ = [
     "true_false_item",
     "who_item",
 ]
-
-
-_T = TypeVar("_T")
-
-
-class CannotBuild(ValueError):
-    """The story lacks something the round needs; the message says what."""
-
-
-@dataclass(frozen=True)
-class Card:
-    """One thing to pick, order or place: an id the answer is given in, the words on it and an optional picture."""
-
-    id: str
-    text: str
-    picture: str | None = None
-
-
-@dataclass(frozen=True)
-class Item:
-    """A derived round item. `key` by round: order, route: ids in order; first, who, compare: `(id,)`; scene: object id
-    to target id; cause: `((cause event, effect event), ...)`; count: the number; true/false: the bool."""
-
-    round: str
-    prompt: str
-    cards: tuple[Card, ...]
-    key: Any
-    evidence: tuple[str, ...]
-    targets: tuple[Card, ...] = ()  # scene: where objects go; cause: the effects to match
 
 
 # ---- reading the story ----------------------------------------------------------------------------------------------
@@ -141,17 +111,6 @@ def _in_turn(story: Story) -> list[Event]:
     return out
 
 
-def _shuffled(items: Sequence[_T], seed: int) -> list[_T]:
-    """`items` in a seeded order that is not the given one (when there is more than one thing to shuffle)."""
-    out = list(items)
-    rng = random.Random(seed)  # noqa: S311 - a seeded shuffle of cards, not a secret
-    for _ in range(20):
-        rng.shuffle(out)
-        if len(out) < 2 or out != list(items):
-            break
-    return out
-
-
 def _counts(story: Story) -> list[Quantity]:
     return [q for q in story.quantities if q.kind == "count" and _entity(story, q.entity)]
 
@@ -191,7 +150,6 @@ def _swappable(story: Story) -> list[tuple[str, str, str]]:
 
 
 ORDINALS = ("first", "second", "third", "fourth", "fifth")
-BLANK = "beep"  # what a gap says for the missing word: a short sound that is not a word of any story
 
 
 @dataclass(frozen=True)
@@ -206,22 +164,8 @@ class Swap:
     sentence: str
 
 
-def _edge(word: str) -> str:
-    """A word as written, without the punctuation around it (a hyphen or apostrophe inside it, or a minus before it,
-    stays): the spelling a card shows and a sentence is changed to."""
-    return word.strip(".,;:!?\"'()\u2018\u2019\u201c\u201d")
-
-
 def _bare(word: str) -> str:
-    return _edge(word).lower()
-
-
-def _word_in(phrase: str, text: str) -> bool:
-    return re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", text, re.IGNORECASE) is not None
-
-
-def _swap_word(text: str, old: str, new: str) -> str:
-    return re.sub(rf"(?<!\w){re.escape(old)}(?!\w)", new, text, count=1, flags=re.IGNORECASE)
+    return edge(word).lower()
 
 
 def _swaps(story: Story) -> list[Swap]:
@@ -244,16 +188,16 @@ def _swaps(story: Story) -> list[Swap]:
                 if op[0] != "equal"
             ]
             if len(ops) == 1 and ops[0][0] == "replace" and ops[0][2] - ops[0][1] <= 2 and ops[0][4] - ops[0][3] <= 2:
-                right = " ".join(_edge(x) for x in a[ops[0][1] : ops[0][2]])
-                wrong = " ".join(_edge(x) for x in b[ops[0][3] : ops[0][4]])
+                right = " ".join(edge(x) for x in a[ops[0][1] : ops[0][2]])
+                wrong = " ".join(edge(x) for x in b[ops[0][3] : ops[0][4]])
             elif f.must_say and f.must_say[0] in f.text and len(b) <= 2 and len(f.must_say[0].split()) <= 2:
-                right = " ".join(_edge(x) for x in f.must_say[0].split())
-                wrong = " ".join(_edge(x) for x in b)
+                right = " ".join(edge(x) for x in f.must_say[0].split())
+                wrong = " ".join(edge(x) for x in b)
             else:
                 continue
             if not right or not wrong or right.lower() == wrong.lower():
                 continue
-            sid = next((e for e in f.evidence if _word_in(right, text_of.get(e, ""))), None)
+            sid = next((e for e in f.evidence if word_in(right, text_of.get(e, ""))), None)
             if sid is not None:
                 out.append(Swap(f.id, right, wrong, sid))
     return out
@@ -285,7 +229,7 @@ def order_item(story: Story, *, n: int = 4, seed: int = 0) -> Item:
     if len(evs) < 3:
         raise CannotBuild("needs three events in different sentences")
     chosen = evs[: max(3, n)]
-    cards = tuple(_shuffled([_card(story, e) for e in chosen], seed))
+    cards = tuple(shuffled([_card(story, e) for e in chosen], seed))
     return Item("order", "Put these in the order they happened.", cards, tuple(e.id for e in chosen), _ev(chosen))
 
 
@@ -295,7 +239,7 @@ def first_item(story: Story, *, seed: int = 0) -> Item:
     if len(evs) < 2:
         raise CannotBuild("needs two events in different sentences")
     pair = [evs[0], evs[-1]]
-    cards = tuple(_shuffled([_card(story, e) for e in pair], seed))
+    cards = tuple(shuffled([_card(story, e) for e in pair], seed))
     return Item("first", "Which happened first?", cards, (pair[0].id,), _ev(pair))
 
 
@@ -319,7 +263,7 @@ def route_item(story: Story, *, seed: int = 0) -> Item:
     places = _places(story)
     if len(places) < 3:
         raise CannotBuild("needs events in three different places")
-    cards = tuple(_shuffled([Card(p, _name(story, p)) for p, _ in places], seed))
+    cards = tuple(shuffled([Card(p, _name(story, p)) for p, _ in places], seed))
     return Item(
         "route", "Show where they went, in order.", cards, tuple(p for p, _ in places), _ev([e for _, e in places])
     )
@@ -333,7 +277,7 @@ def count_item(story: Story, *, seed: int = 0) -> Item:
     q = qs[0]
     value = int(q.value)
     near = [v for v in (value + 1, value - 1, value + 2, value - 2) if v >= 0 and v != value][:3]
-    cards = tuple(Card(str(v), str(v)) for v in _shuffled([value, *near], seed))
+    cards = tuple(Card(str(v), str(v)) for v in shuffled([value, *near], seed))
     return Item("count", f"How many {_name(story, q.entity)}?", cards, value, (q.sentence,) if q.sentence else ())
 
 
@@ -379,7 +323,7 @@ def sum_item(story: Story, *, seed: int = 0) -> Item:
     for v in (max(int(a.value), int(b.value)), total + 1, total - 1, total + 2, total - 2):
         if v >= 0 and v != total and v not in wrong:
             wrong.append(v)
-    cards = tuple(Card(str(v), str(v)) for v in _shuffled([total, *wrong[:3]], seed))
+    cards = tuple(Card(str(v), str(v)) for v in shuffled([total, *wrong[:3]], seed))
     return Item(
         "sum",
         f"How many {_plural(story, a.entity)} altogether?",
@@ -421,7 +365,7 @@ def difference_item(story: Story, *, seed: int = 0) -> Item:
     for v in (int(fewer.value), gap + 1, gap - 1, gap + 2, gap - 2):
         if v >= 0 and v != gap and v not in wrong:
             wrong.append(v)
-    cards = tuple(Card(str(v), str(v)) for v in _shuffled([gap, *wrong[:3]], seed))
+    cards = tuple(Card(str(v), str(v)) for v in shuffled([gap, *wrong[:3]], seed))
     return Item(
         "difference",
         f"How many more {_plural(story, more.entity)} than {_plural(story, fewer.entity)}?",
@@ -470,7 +414,7 @@ def cause_item(story: Story, *, seed: int = 0) -> Item:
         raise CannotBuild("needs two cause relations between its events")
     by_id = {e.id: e for e in story.events}
     causes = tuple(_card(story, by_id[r.a]) for r in rels)
-    effects = tuple(_shuffled([_card(story, by_id[r.b]) for r in rels], seed))
+    effects = tuple(shuffled([_card(story, by_id[r.b]) for r in rels], seed))
     key = tuple((r.a, r.b) for r in rels)
     return Item("cause", "Match each cause to what it made happen.", causes, key,
                 _ev([by_id[r.a] for r in rels] + [by_id[r.b] for r in rels]), effects)  # fmt: skip
@@ -520,7 +464,7 @@ def problem_fix_item(story: Story, *, seed: int = 0) -> Item:
         )
     problem, fix = pairs[seed % len(pairs)]
     others = _fix_others(story, problem, fix)
-    cards = _shuffled([_card(story, fix), *(_card(story, e) for e in others[:2])], seed)
+    cards = shuffled([_card(story, fix), *(_card(story, e) for e in others[:2])], seed)
     return Item(
         "problem_fix",
         f"{_say(story, problem)}. What did they do about it?",
@@ -538,7 +482,7 @@ def _changes(story: Story) -> list[tuple[Relation, tuple[str, str]]]:
         words = change_words(r.detail) if r.kind == "change" else None
         if (
             words
-            and all(re.search(rf"(?<!\w){re.escape(w)}(?!\w)", text, re.I) for w in words)
+            and all(word_in(w, text) for w in words)
             and _entity(story, r.a)
             and any(e.id == r.b for e in story.events)
         ):
@@ -560,7 +504,7 @@ def change_item(story: Story, *, seed: int = 0) -> Item:
     words = list(dict.fromkeys([after, before, *pool]))[:3]
     thing = _entity(story, r.a)
     name = f"{thing.article} {thing.name}".strip() if thing else ""  # "the barn"
-    cards = tuple(Card(w, w) for w in _shuffled(words, seed))
+    cards = tuple(Card(w, w) for w in shuffled(words, seed))
     return Item("change", f"Then {name} was {before}. What is it now?", cards, (after,), _ev([ev]))
 
 
@@ -574,7 +518,7 @@ def gap_item(story: Story, *, seed: int = 0) -> Item:
     text = next(s.text for s in story.sentences if s.id == pick.sentence)
     wrong = list(dict.fromkeys(o.wrong for o in options if o.fact == pick.fact and o.right == pick.right))
     cards = (Card("right", pick.right), *(Card(f"w{i}", w) for i, w in enumerate(wrong[:3])))
-    prompt = f"Which word was missing? {_swap_word(text, pick.right, BLANK)}"
+    prompt = f"Which word was missing? {swap_word(text, pick.right, BLANK)}"
     return Item("gap", prompt, cards, ("right",), (pick.sentence,))
 
 
@@ -591,9 +535,9 @@ def fix_item(story: Story, *, seed: int = 0) -> Item:
     pick = rng.choice(options)
     others = _long_sentences(story, pick.sentence)
     told = " ".join(
-        _swap_word(s.text, pick.right, pick.wrong) if s.id == pick.sentence else s.text for s in story.sentences
+        swap_word(s.text, pick.right, pick.wrong) if s.id == pick.sentence else s.text for s in story.sentences
     )
-    changed = next(_swap_word(s.text, pick.right, pick.wrong) for s in story.sentences if s.id == pick.sentence)
+    changed = next(swap_word(s.text, pick.right, pick.wrong) for s in story.sentences if s.id == pick.sentence)
     rng.shuffle(others)
     cards = (Card("wrong", changed), *(Card(f"s{i}", s.text) for i, s in enumerate(others[:2])))
     return Item(
@@ -855,12 +799,6 @@ def coverage(story: Story) -> tuple[FactCover, ...]:
             q.kind if q.kind in HELD_OUT else f"question:{q.kind}" for q in story.questions if ev & set(q.evidence)
         }
         ways |= {r for r, item in derived.items() if r not in HELD_OUT and ev & set(item.evidence)}
-        rounds = tuple(sorted(ways))
-        held = tuple(r for r in rounds if r in HELD_OUT)
-        problem = ""
-        if len(rounds) < 2:
-            problem = "tested by fewer than two round types"
-        elif not held:
-            problem = "no held-out round asks it in a form the text did not use"
-        out.append(FactCover(f.id, rounds, held, problem))
+        c = cover(ways, HELD_OUT, new_form="in a form the text did not use")
+        out.append(FactCover(f.id, c.rounds, c.held_out, c.problem))
     return tuple(out)

@@ -24,29 +24,41 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
+import random
+import re
 import tomllib
 import types
 import typing
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, TypeVar, cast, get_args, get_origin, get_type_hints
 
 __all__ = [
+    "BLANK",
+    "CannotBuild",
+    "Card",
+    "Cover",
+    "Item",
     "ReadAloudError",
     "ReadAloudText",
     "Sentence",
     "Status",
     "WordTiming",
+    "cover",
     "decode",
     "dump_pack_checked",
     "dupes",
+    "edge",
     "encode",
     "pack_from_data",
     "pack_schema",
     "read_pack_file",
+    "shuffled",
+    "swap_word",
     "text_problems",
     "type_schema",
+    "word_in",
     "write_pack_file",
 ]
 
@@ -303,3 +315,85 @@ def dump_pack_checked(pack: Any, path: str | Path, *, reload: Callable[[Mapping[
     data = encode(pack)
     reload(data)
     write_pack_file(data, path)
+
+
+# --- the round kit: what an item derived from a story or a lesson is, and the rule for testing a fact twice ------------
+
+
+class CannotBuild(ValueError):
+    """The text lacks something the round needs; the message says what."""
+
+
+@dataclass(frozen=True)
+class Card:
+    """One thing to pick, order or place: an id the answer is given in, the words on it and an optional picture."""
+
+    id: str
+    text: str
+    picture: str | None = None
+
+
+@dataclass(frozen=True)
+class Item:
+    """A derived round item: `prompt`, the `cards` to pick from, the `key` (shape by round: ids in order, `(id,)` for
+    one pick, the bool of a true/false) and the `evidence` sentence ids a wrong answer can replay. `targets` are where
+    cards go (a scene, a cause's effects)."""
+
+    round: str
+    prompt: str
+    cards: tuple[Card, ...]
+    key: Any
+    evidence: tuple[str, ...]
+    targets: tuple[Card, ...] = ()
+
+
+BLANK = "beep"  # what a gap says for the missing word: a short sound that is not a word of any text
+
+
+def shuffled(items: Sequence[_T], seed: int) -> list[_T]:
+    """`items` in a seeded order that is not the given one (when there is more than one thing to shuffle)."""
+    out = list(items)
+    rng = random.Random(seed)  # noqa: S311 - a seeded shuffle of cards, not a secret
+    for _ in range(20):
+        rng.shuffle(out)
+        if len(out) < 2 or out != list(items):
+            break
+    return out
+
+
+def edge(word: str) -> str:
+    """A word as written, without the punctuation around it (a hyphen or apostrophe inside it, or a minus before it,
+    stays): the spelling a card shows and a sentence is changed to."""
+    return word.strip(".,;:!?\"'()\u2018\u2019\u201c\u201d")
+
+
+def word_in(phrase: str, text: str) -> bool:
+    """Whether `phrase` is in `text` as whole words, ignoring case."""
+    return re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", text, re.IGNORECASE) is not None
+
+
+def swap_word(text: str, old: str, new: str, *, count: int = 1) -> str:
+    """`text` with the first `count` whole-word `old` replaced by `new`, ignoring case (0 replaces every one)."""
+    return re.sub(rf"(?<!\w){re.escape(old)}(?!\w)", new, text, count=count, flags=re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class Cover:
+    """How one fact or claim is tested: every way (`rounds`), those held out (`held_out`) and the `problem`, if any."""
+
+    rounds: tuple[str, ...]
+    held_out: tuple[str, ...]
+    problem: str = ""
+
+
+def cover(ways: Collection[str], held_out: Collection[str], *, new_form: str) -> Cover:
+    """The coverage rule both stories and lessons share: a fact is tested by at least two round types, and at least
+    one is held out. `new_form` finishes the held-out message ("in a form the text did not use")."""
+    rounds = tuple(sorted(set(ways)))
+    held = tuple(r for r in rounds if r in held_out)
+    problem = ""
+    if len(rounds) < 2:
+        problem = "tested by fewer than two round types"
+    elif not held:
+        problem = f"no held-out round asks it {new_form}"
+    return Cover(rounds, held, problem)

@@ -8,12 +8,24 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 - Two more things a story's reading can say, and the rounds that use them: a `fix` relation (the event that is a problem to the later event that mends it) feeds `problem_fix_item` ("What did they do about it?"), and a `change` relation (an entity to the event that changes it, `detail` "before>after", two different words) feeds `change_item` ("Then the barn was dark. What is it now?"). `stories.change_words(detail)` reads the pair; `structure_checks` holds both to the text (a fix is told later than its problem, both change words are words of the story); `affordances` tags them `fixes` and `changes`; both are in `ROUND_TYPES`, so `matrix` and `check_matrix` cover them. `ROUND_KINDS` and `structure_supports` are unchanged.
 
+## 1.0.4 (2026-12-14)
+
+### Added
+
+- Lessons build round items: `lessons.detail_item`, `true_false_item`, `gap_item`, `order_item`, `transfer_item` and `derive_all` (kinds `detail`, `truefalse`, `gap`, `order`, `transfer`; a true and a false version of the true-or-false and transfer rounds), and `support`/`coverage` are decided by trying them. A claim shown only by `order` counts for the steps the item keeps (four).
+- `readaloud` holds the round kit stories and lessons share: `Item`, `Card`, `CannotBuild`, `BLANK`, `shuffled`, `edge`, `word_in`, `swap_word(count=)` and `cover`, the one rule for testing a fact twice. They are still importable from `stories.rounds`.
+
+### Changed
+
+- `lessons.ROUND_KINDS` no longer lists `why`: `support(lesson, "why")` raises `ValueError`, and a cause claim is tested by the other kinds until a cause has a structure to blank a reason from.
+
 ## 1.0.3 (2026-12-14)
 
 ### Added
 
 - `decide(..., mode="sample", size=n)` draws `n` distinct activities one after another (softmax of the scores, the uniform share, by group when there are groups), for a list that differs from visit to visit. Each offer's `propensity` is its chance at its own step and each `Considered.chance` its chance of being first. `Preset(group_exposure=...)` makes each pick count as more shown for the rest of its group, so a list does not fill with one channel's videos. `Considered.own` records that an app's own score was used (records from before it was kept replay by their logged scores). The events table gains an index on name and time (an app that already added `recommend_tables` needs a revision for it).
 - `recommend.decayed_exposure(shown_at, now, half_life_s)` counts how much something has been shown lately; `Activity(exposure=...)` carries it and `Preset(fatigue=...)` discounts the rule's score by it, so the most popular item gives way when it keeps being shown. An app's own `utility` is not discounted. Each `Considered` records its `exposure`.
+
 
 ## 1.0.2 (2026-12-14)
 

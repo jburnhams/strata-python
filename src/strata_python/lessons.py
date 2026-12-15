@@ -29,14 +29,20 @@ Standard library only.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import contextlib
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
 from strata_python.readaloud import (
+    BLANK,
+    CannotBuild,
+    Card,
+    Item,
     ReadAloudError,
     ReadAloudText,
+    cover,
     decode,
     dump_pack_checked,
     dupes,
@@ -44,7 +50,10 @@ from strata_python.readaloud import (
     pack_from_data,
     pack_schema,
     read_pack_file,
+    shuffled,
+    swap_word,
     text_problems,
+    word_in,
 )
 
 __all__ = [
@@ -60,14 +69,20 @@ __all__ = [
     "Pack",
     "Support",
     "coverage",
+    "derive_all",
+    "detail_item",
     "dump_pack",
+    "gap_item",
     "json_schema",
     "load_pack",
+    "order_item",
     "pack_from_dict",
     "pack_to_dict",
     "problems",
     "support",
     "supports",
+    "transfer_item",
+    "true_false_item",
     "validate",
 ]
 
@@ -201,12 +216,136 @@ def validate(lesson: Lesson) -> Lesson:
     return lesson
 
 
-# --- which rounds a lesson can feed, and whether every claim is tested enough -----------------------------------------
+# --- round items derived from a lesson, and which rounds it can feed ---------------------------------------------------
+#
+# The items are the story rounds' own (`readaloud.Item`, `Card`, `CannotBuild`, the same blanking and shuffling), derived
+# from claims, contrasts and examples. Which rounds a lesson can feed is decided by trying to build them, so what
+# `support` says and what the builders do cannot disagree. A cause claim has no round of its own yet (there is no
+# structure to blank a reason from), so it is tested through the others until `why` is derivable.
 
-ROUND_KINDS: tuple[str, ...] = ("detail", "truefalse", "gap", "why", "order", "transfer")
+ROUND_KINDS: tuple[str, ...] = ("detail", "truefalse", "gap", "order", "transfer")
 
 # Rounds that ask a claim of an example the text never showed; the others ask what was heard.
 _HELD_OUT = frozenset({"transfer"})
+
+
+def _claim(lesson: Lesson, claim: str | None) -> Claim:
+    found = next((c for c in lesson.claims if c.id == claim), None) if claim else None
+    if found is None:
+        raise CannotBuild(f"no claim {claim!r}")
+    return found
+
+
+def _text_of(lesson: Lesson, claim: Claim) -> str:
+    """The sentences that state a claim, joined: what a gap blanks a word out of."""
+    return " ".join(s.text for s in lesson.sentences if s.id in claim.evidence)
+
+
+def detail_item(lesson: Lesson, claim: str, *, seed: int = 0) -> Item:
+    """Which did the lesson say: the claim among its wrong versions, or among the lesson's other claims."""
+    c = _claim(lesson, claim)
+    wrong = [w for k in lesson.contrasts if k.claim == c.id for w in k.wrong]
+    wrong += [o.text for o in lesson.claims if o.id != c.id]
+    wrong = list(dict.fromkeys(w for w in wrong if w.strip().lower() != c.text.strip().lower()))
+    if not wrong:
+        raise CannotBuild("needs two or more claims, so each is the others' wrong answer")
+    cards = shuffled((Card("right", c.text), *(Card(f"w{i}", w) for i, w in enumerate(wrong[:3]))), seed)
+    return Item("detail", "Which did the lesson say?", tuple(cards), ("right",), c.evidence)
+
+
+def true_false_item(lesson: Lesson, claim: str, *, truth: bool = True) -> Item:
+    """True or not true: the claim as written, or its first wrong version."""
+    c = _claim(lesson, claim)
+    wrong = next((w for k in lesson.contrasts if k.claim == c.id for w in k.wrong), None)
+    if wrong is None:
+        raise CannotBuild("needs a contrast with a wrong version of a claim")
+    return Item(
+        "truefalse", c.text if truth else wrong, (Card("true", "True"), Card("false", "False")), truth, c.evidence
+    )
+
+
+def gap_item(lesson: Lesson, claim: str, *, seed: int = 0) -> Item:
+    """Fill the gap: the claim's sentences with its first `must_say` phrase taken out wherever it is said (said as `BLANK`, so no copy of the answer stays readable); the key is that
+    phrase among the other claims' phrases."""
+    c = _claim(lesson, claim)
+    text = _text_of(lesson, c)
+    phrase = next((p for p in c.must_say if word_in(p, text)), None)
+    if phrase is None:
+        raise CannotBuild("needs a claim with a phrase a round can blank out (`must_say`) in its sentences")
+    others = list(
+        dict.fromkeys(p for o in lesson.claims if o.id != c.id for p in o.must_say if p.lower() != phrase.lower())
+    )
+    if not others:
+        raise CannotBuild("needs another claim with a phrase to offer as a wrong answer")
+    cards = (Card("right", phrase), *(Card(f"w{i}", w) for i, w in enumerate(shuffled(others, seed)[:3])))
+    return Item(
+        "gap", f"Which word was missing? {swap_word(text, phrase, BLANK, count=0)}", cards, ("right",), c.evidence
+    )
+
+
+def order_item(lesson: Lesson, *, n: int = 4, seed: int = 0) -> Item:
+    """Put the steps in order: the before-after claims, in the order the lesson says them, shuffled."""
+    steps = [c for c in lesson.claims if c.kind == "before-after"]
+    if len(steps) < 3:
+        raise CannotBuild("needs three or more before-after claims to put in order")
+    at = {s.id: i for i, s in enumerate(lesson.sentences)}
+    steps.sort(key=lambda c: min((at.get(e, len(at)) for e in c.evidence), default=len(at)))
+    steps = steps[:n]
+    cards = tuple(shuffled([Card(c.id, c.text) for c in steps], seed))
+    return Item(
+        "order",
+        "Put these in order.",
+        cards,
+        tuple(c.id for c in steps),
+        tuple(dict.fromkeys(e for c in steps for e in c.evidence)),
+    )
+
+
+def transfer_item(lesson: Lesson, claim: str, *, truth: bool = True) -> Item:
+    """Not in the lesson: an example the lesson never showed, and the claim it shows (or, for `truth` false, a wrong
+    version of it), to say true or not. Both answers are made so that always saying True cannot pass."""
+    c = _claim(lesson, claim)
+    ex = next((e for e in lesson.examples if e.claim == c.id and not e.shown), None)
+    if ex is None:
+        raise CannotBuild("needs an example the lesson never shows (`shown` false) of one of its claims")
+    statement = c.text
+    if not truth:
+        wrong = next((w for k in lesson.contrasts if k.claim == c.id for w in k.wrong), None)
+        if wrong is None:
+            raise CannotBuild("needs a contrast with a wrong version of a claim")
+        statement = wrong
+    return Item(
+        "transfer",
+        f"{ex.text} Is this true: {statement}",
+        (Card("true", "True"), Card("false", "False")),
+        truth,
+        c.evidence,
+    )
+
+
+# One builder per kind that asks a single claim; each takes the lesson, the claim id and a seed.
+_BUILDERS: dict[str, Callable[[Lesson, str, int], Item]] = {
+    "detail": lambda lesson, claim, seed: detail_item(lesson, claim, seed=seed),
+    "truefalse": lambda lesson, claim, seed: true_false_item(lesson, claim),
+    "gap": lambda lesson, claim, seed: gap_item(lesson, claim, seed=seed),
+    "transfer": lambda lesson, claim, seed: transfer_item(lesson, claim),
+}
+
+
+def _ways(lesson: Lesson, claim: Claim) -> set[str]:
+    """The round kinds that can test one claim: each builder is tried, so this is what the rounds can really do."""
+    out: set[str] = set()
+    for kind, build in _BUILDERS.items():
+        try:
+            build(lesson, claim.id, 0)
+        except CannotBuild:
+            continue
+        out.add(kind)
+    with contextlib.suppress(CannotBuild):
+        # order_item keeps only the first few steps, so only those claims are tested in sequence
+        if claim.kind == "before-after" and claim.id in order_item(lesson).key:
+            out.add("order")
+    return out
 
 
 @dataclass(frozen=True)
@@ -217,46 +356,41 @@ class Support:
     reason: str = ""
 
 
-def _ways(lesson: Lesson, claim: Claim) -> set[str]:
-    """The round kinds that can test one claim."""
-    out: set[str] = set()
-    if len(lesson.claims) >= 2:
-        out.add("detail")  # the other claims are its wrong answers
-    if any(k.claim == claim.id and k.wrong for k in lesson.contrasts):
-        out.add("truefalse")
-    if claim.must_say:
-        out.add("gap")
-    if claim.kind == "cause":
-        out.add("why")
-    if claim.kind == "before-after" and sum(c.kind == "before-after" for c in lesson.claims) >= 3:
-        out.add("order")
-    if any(e.claim == claim.id and not e.shown for e in lesson.examples):
-        out.add("transfer")
-    return out
-
-
 def supports(lesson: Lesson, round_kind: str) -> Support:
-    """Can `lesson` feed `round_kind`? Decided from structure alone, with the first missing piece as the reason."""
+    """Can `lesson` feed `round_kind`? Decided by building it, with the first missing piece as the reason."""
     if round_kind not in ROUND_KINDS:
         raise ValueError(f"unknown round kind {round_kind!r}; one of {', '.join(ROUND_KINDS)}")
-    if any(round_kind in _ways(lesson, c) for c in lesson.claims):
+    reason = "needs at least one claim"
+    for c in lesson.claims:
+        try:
+            order_item(lesson) if round_kind == "order" else _BUILDERS[round_kind](lesson, c.id, 0)
+        except CannotBuild as e:
+            reason = str(e)
+            continue
         return Support(True)
-    return Support(False, _LACKS[round_kind])
-
-
-_LACKS = {
-    "detail": "needs two or more claims, so each is the others' wrong answer",
-    "truefalse": "needs a contrast with a wrong version of a claim",
-    "gap": "needs a claim with a phrase a round can blank out (`must_say`)",
-    "why": "needs a cause claim",
-    "order": "needs three or more before-after claims to put in order",
-    "transfer": "needs an example the lesson never shows (`shown` false) of one of its claims",
-}
+    return Support(False, reason)
 
 
 def support(lesson: Lesson) -> dict[str, bool]:
     """Which round kinds the lesson can feed: `supports` for every kind."""
     return {k: supports(lesson, k).ok for k in ROUND_KINDS}
+
+
+def derive_all(lesson: Lesson, *, seed: int = 0) -> dict[str, tuple[Item, ...]]:
+    """Every item the lesson can make, by round kind: one per claim that can feed the kind (order makes one for the
+    lesson). Shuffles take `seed`, so the same lesson and seed give the same items."""
+    out: dict[str, list[Item]] = {}
+    for c in lesson.claims:
+        for kind, build in _BUILDERS.items():
+            with contextlib.suppress(CannotBuild):
+                out.setdefault(kind, []).append(build(lesson, c.id, seed))
+    for c in lesson.claims:  # the other answer of each: a wrong version to say False to
+        for kind, build in (("truefalse", true_false_item), ("transfer", transfer_item)):
+            with contextlib.suppress(CannotBuild):
+                out.setdefault(kind, []).append(build(lesson, c.id, truth=False))
+    with contextlib.suppress(CannotBuild):
+        out["order"] = [order_item(lesson, seed=seed)]
+    return {k: tuple(v) for k, v in out.items()}
 
 
 @dataclass(frozen=True)
@@ -271,21 +405,16 @@ class ClaimCover:
 
 
 def coverage(lesson: Lesson) -> tuple[ClaimCover, ...]:
-    """For every claim, the ways it is tested and whether that is enough (at least two, one on a new example).
+    """For every claim, the ways it is tested and whether that is enough (at least two, one on a new example); the rule
+    is `readaloud.cover`, the same as for a story's facts.
 
     Reported, never enforced: a claim with a problem is a finding for the author to fix or to accept. Hearing a lesson is
     not evidence of learning, so a claim only ever asked about what was heard is one the learner could pass by
     remembering the wording."""
     out: list[ClaimCover] = []
     for c in lesson.claims:
-        rounds = tuple(sorted(_ways(lesson, c)))
-        held = tuple(r for r in rounds if r in _HELD_OUT)
-        problem = ""
-        if len(rounds) < 2:
-            problem = "tested by fewer than two round types"
-        elif not held:
-            problem = "no round asks it of an example the lesson never showed"
-        out.append(ClaimCover(c.id, rounds, held, problem))
+        k = cover(_ways(lesson, c), _HELD_OUT, new_form="of an example the lesson never showed")
+        out.append(ClaimCover(c.id, k.rounds, k.held_out, k.problem))
     return tuple(out)
 
 
