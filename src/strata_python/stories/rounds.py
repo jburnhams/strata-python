@@ -503,9 +503,18 @@ def change_item(story: Story, *, seed: int = 0) -> Item:
     ]
     words = list(dict.fromkeys([after, before, *pool]))[:3]
     thing = _entity(story, r.a)
-    name = f"{thing.article} {thing.name}".strip() if thing else ""  # "the barn"
+    if (
+        thing and thing.kind == "character"
+    ):  # a character is told by name, and asked after by pronoun if the story has one
+        name = thing.name
+        ask = {"he": "How is he now?", "she": "How is she now?", "they": "How are they now?"}.get(
+            thing.pronoun or "", f"How is {thing.name} now?"
+        )
+    else:
+        name = f"{thing.article} {thing.name}".strip() if thing else ""  # "the barn"
+        ask = "What is it now?"
     cards = tuple(Card(w, w) for w in shuffled(words, seed))
-    return Item("change", f"Then {name} was {before}. What is it now?", cards, (after,), _ev([ev]))
+    return Item("change", f"Then {name} was {before}. {ask}", cards, (after,), _ev([ev]))
 
 
 def gap_item(story: Story, *, seed: int = 0) -> Item:

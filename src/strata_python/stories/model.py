@@ -80,6 +80,7 @@ __all__ = [
 ]
 
 EntityKind = Literal["character", "object", "place"]
+Pronoun = Literal["he", "she", "they", "it"]
 FactKind = Literal["who", "what", "where", "colour", "count", "order", "cause", "feeling", "word"]
 QuantityKind = Literal["count", "comparison", "share"]
 RelationKind = Literal["cause", "feeling", "position", "contains", "fix", "change"]
@@ -111,6 +112,7 @@ class Entity:
     tags: tuple[str, ...] = ()
     spoken: str | None = None
     slot: str | None = None
+    pronoun: Pronoun | None = None  # how a round refers back to a character ("How is she now?"); None reads as "it"
 
 
 @dataclass(frozen=True)
@@ -268,6 +270,9 @@ def problems(story: Story) -> list[str]:
             out.append(f"{where}: no entity {ref!r}")
 
     out.extend(text_problems(story, "story"))
+    for e in story.entities:
+        if e.pronoun == "it" and e.kind == "character":
+            out.append(f"entity {e.id!r}: a character is he, she or they, not it")
     unique("entity", [e.id for e in story.entities])
     unique("fact", [f.id for f in story.facts])
     unique("event", [e.id for e in story.events])
