@@ -186,3 +186,10 @@ def test_a_bad_file_is_named(tmp_path: Path) -> None:
     _write(tmp_path / "subjects/x/y/nodes.json", [])
     with pytest.raises(ValueError, match="expected a JSON object"):
         load_curriculum(tmp_path)
+
+
+def test_a_provenance_row_with_no_source_names_its_skill(root: Path) -> None:
+    g = load_curriculum(root)
+    g.skills["sci.a"] = {**g.skills["sci.a"], "provenance": [{"ref": "p. 1"}]}
+    with pytest.raises(ValueError, match=r"sci\.a: a provenance row has no 'source'"):
+        build_spec(g, "sci.a")

@@ -214,8 +214,14 @@ def eligible(skill: Mapping[str, Any]) -> bool:
     return skill.get("knowledge_form") in ELIGIBLE_FORMS
 
 
-def _passages(provenance: Iterable[Mapping[str, Any]]) -> list[Passage]:
-    return [Passage(_s(p["source"]), _s(p.get("ref")), _s(p.get("authority"))) for p in provenance]
+def _passages(owner: str, provenance: Iterable[Mapping[str, Any]]) -> list[Passage]:
+    """Passages from provenance rows; a row with no source names its owner (a skill or misconception id) in the error."""
+    out: list[Passage] = []
+    for p in provenance:
+        if not p.get("source"):
+            raise ValueError(f"{owner}: a provenance row has no 'source': {dict(p)!r}"[:300])
+        out.append(Passage(_s(p["source"]), _s(p.get("ref")), _s(p.get("authority"))))
+    return out
 
 
 def _misconception(mid: str, m: Mapping[str, Any]) -> Misconception:
@@ -225,7 +231,7 @@ def _misconception(mid: str, m: Mapping[str, Any]) -> Misconception:
         _s(m.get("description")),
         _s(m.get("diagnostic_probe")),
         _s(m.get("suggested_response")),
-        tuple(_passages(m.get("provenance") or [])),
+        tuple(_passages(mid, m.get("provenance") or [])),
     )
 
 
@@ -243,7 +249,7 @@ def build_spec(graph: Graph, skill_id: str, *, also: Collection[str] = ()) -> Le
         raise ValueError(f"{skill_id} is {skill.get('knowledge_form')!r}, which a read-aloud lesson cannot teach")
     if skill_id in also or len(set(also)) != len(also) or len(also) > MAX_SECONDARY_SKILLS:
         raise ValueError(f"also must name at most {MAX_SECONDARY_SKILLS} other skills, each once: {list(also)!r}")
-    passages = _passages(skill.get("provenance") or [])
+    passages = _passages(skill_id, skill.get("provenance") or [])
     for source, code, text in graph.objectives.get(skill_id, []):
         if not text:
             continue
