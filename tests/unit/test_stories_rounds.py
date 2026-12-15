@@ -584,7 +584,7 @@ def test_then_and_now_asks_after_a_character_by_name_and_pronoun() -> None:
     assert asked("they").endswith("How are they now?")
     assert asked(None) == "Then Mia was three. How is Mia now?"
     bad = replace(STORY, entities=tuple(replace(e, pronoun="she") if e.id == "ball" else e for e in STORY.entities))
-    assert "entity 'ball': only a character has a pronoun" in problems(bad)
+    assert "entity 'ball': only a character has a pronoun or a species" in problems(bad)
 
 
 def test_the_new_rounds_are_tagged_built_and_checked_by_the_matrix() -> None:

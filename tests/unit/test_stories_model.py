@@ -22,6 +22,7 @@ from strata_python.stories import (
     change_words,
     dump_pack,
     json_schema,
+    pronoun_forms,
     load_pack,
     pack_from_dict,
     pack_to_dict,
@@ -56,10 +57,16 @@ def test_example_pack_loads_and_round_trips(tmp_path: Path) -> None:
 def test_a_characters_pronoun_survives_the_pack_and_is_in_the_schema() -> None:
     pack = pack_to_dict(load_pack(EXAMPLE))
     pack["stories"][0]["entities"][0]["pronoun"] = "she"
+    pack["stories"][0]["entities"][0]["species"] = "hen"
     loaded = pack_from_dict(pack)
     assert loaded.stories[0].entities[0].pronoun == "she"
+    assert loaded.stories[0].entities[0].species == "hen"
+    assert pronoun_forms("she") == ("she", "her", "her")
+    assert pronoun_forms("he")[2] == "his"
+    assert pronoun_forms("they") == ("they", "them", "their")
     assert pack_to_dict(loaded)["stories"][0]["entities"][0]["pronoun"] == "she"
     assert "pronoun" in json.dumps(json_schema())
+    assert "species" in json.dumps(json_schema())
 
 
 def test_toml_pack(tmp_path: Path) -> None:

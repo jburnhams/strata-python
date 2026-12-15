@@ -6,7 +6,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
-- A story's character can carry a `pronoun` ("he", "she" or "they"; `stories.model.Pronoun`). The then-and-now round tells a character by name and asks "How is she now?", where it used to word every thing as "the Hen ... What is it now?". A character with no pronoun is asked "How is Mia now?". `problems` refuses a pronoun on anything but a character.
+- A story's character can carry a `pronoun` ("he", "she" or "they"; `stories.model.Pronoun`). The then-and-now round tells a character by name and asks "How is she now?", where it used to word every thing as "the Hen ... What is it now?". A character with no pronoun is asked "How is Mia now?". A character can also carry a `species` ("hen", "man"), and `pronoun_forms` gives a pronoun's subject, object and possessive words ("she", "her", "her") for richer sentences. `problems` refuses a pronoun or species on anything but a character.
 
 ## 1.0.7 (2026-12-15)
 

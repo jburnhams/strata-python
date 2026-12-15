@@ -74,6 +74,7 @@ __all__ = [
     "pack_from_dict",
     "pack_to_dict",
     "problems",
+    "pronoun_forms",
     "support",
     "supports",
     "validate",
@@ -99,6 +100,15 @@ StoryError = ReadAloudError  # the same class: apps that catch `StoryError` also
 QuestionKind = Literal["detail", "gap", "order", "sequence"]
 
 
+_FORMS = {"he": ("he", "him", "his"), "she": ("she", "her", "her"), "they": ("they", "them", "their")}
+
+
+def pronoun_forms(pronoun: Pronoun) -> tuple[str, str, str]:
+    """A pronoun's subject, object and possessive forms ("she" is ("she", "her", "her")): derived, so a reading names one
+    word and a round can say "she", "to her" or "her hat" as the sentence needs."""
+    return _FORMS[pronoun]
+
+
 @dataclass(frozen=True)
 class Entity:
     """A character, object or place, with what a picture and a spoken name need. `slot` names a re-skinnable role."""
@@ -113,6 +123,9 @@ class Entity:
     spoken: str | None = None
     slot: str | None = None
     pronoun: Pronoun | None = None  # how a round refers back to a character ("How is she now?"); None repeats the name
+    species: str | None = (
+        None  # what a character is ("hen", "man"), for a sentence that says so: "the hen"; characters only
+    )
 
 
 @dataclass(frozen=True)
@@ -271,8 +284,8 @@ def problems(story: Story) -> list[str]:
 
     out.extend(text_problems(story, "story"))
     for e in story.entities:
-        if e.pronoun and e.kind != "character":
-            out.append(f"entity {e.id!r}: only a character has a pronoun")
+        if (e.pronoun or e.species) and e.kind != "character":
+            out.append(f"entity {e.id!r}: only a character has a pronoun or a species")
     unique("entity", [e.id for e in story.entities])
     unique("fact", [f.id for f in story.facts])
     unique("event", [e.id for e in story.events])
