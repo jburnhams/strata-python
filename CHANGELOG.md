@@ -8,11 +8,12 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
-- Lessons build round items: `lessons.detail_item`, `true_false_item`, `gap_item`, `order_item`, `transfer_item` and `derive_all` (kinds `detail`, `truefalse`, `gap`, `order`, `transfer`; a true and a false version of the true-or-false and transfer rounds), and `support`/`coverage` are decided by trying them. A claim shown only by `order` counts for the steps the item keeps (four).
+- Lessons build round items: `lessons.detail_item`, `true_false_item`, `gap_item`, `order_item`, `transfer_item` and `derive_all` (kinds `detail`, `truefalse`, `gap`, `order`, `transfer`; a transfer round asks which claim a new example shows, and a true-or-false round has a false version), and `support`/`coverage` are decided by trying them. A claim shown only by `order` counts for the steps the item keeps (four).
 - `readaloud` holds the round kit stories and lessons share: `Item`, `Card`, `CannotBuild`, `BLANK`, `shuffled`, `edge`, `word_in`, `swap_word(count=)` and `cover`, the one rule for testing a fact twice. They are still importable from `stories.rounds`.
 
 ### Changed
 
+- `lessons.transfer_item` no longer takes `truth=` and its key is `("right",)` (the id of the claim card) instead of a bool: it asks which claim a new example shows, so drop `truth=` and compare the key as `detail_item`'s.
 - `lessons.ROUND_KINDS` no longer lists `why`: `support(lesson, "why")` raises `ValueError`, and a cause claim is tested by the other kinds until a cause has a structure to blank a reason from.
 
 ## 1.0.3 (2026-12-14)
