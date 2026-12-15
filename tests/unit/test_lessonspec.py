@@ -72,7 +72,7 @@ def root(tmp_path: Path) -> Path:
             "source": "fw",
             "objectives": [
                 {"code": "o1", "text": "Compare living things.", "nodes": ["sci.a"]},
-                {"code": "o2", "text": "Same ref as provenance.", "nodes": ["sci.a"]},
+                {"code": "o2", "text": "A second objective.", "nodes": ["sci.a"]},
                 {"code": "o3", "text": "", "nodes": ["sci.a"]},
             ],
         },
@@ -93,6 +93,70 @@ def test_a_spec_gathers_passages_misconceptions_and_limits(root: Path) -> None:
     assert [m.id for m in spec.misconceptions] == ["misc.a"]
     assert spec.misconceptions[0].probe == "ask"
     assert spec.to_dict()["skill"] == "sci.a"
+
+
+def test_an_objective_that_is_the_provenance_row_gives_it_its_words(root: Path) -> None:
+    _write(
+        root / "mappings/prog.json",
+        {
+            "source": "prog",
+            "objectives": [{"code": "Year 2, p. 10", "text": "The programme's words.", "nodes": ["sci.a"]}],
+        },
+    )
+    spec = build_spec(load_curriculum(root), "sci.a")
+    first = spec.passages[0]
+    assert (first.source, first.ref, first.text) == ("prog", "Year 2, p. 10", "The programme's words.")
+    assert len(spec.passages) == 3
+
+
+def test_a_mapping_with_no_source_is_named_by_its_file(root: Path) -> None:
+    _write(root / "mappings/stem-only.json", {"objectives": [{"code": "x", "text": "T.", "nodes": ["sci.a"]}]})
+    sources = {p.source for p in build_spec(load_curriculum(root), "sci.a").passages}
+    assert "stem-only" in sources
+
+
+def test_secondary_skills_follow_the_lesson_rule(root: Path) -> None:
+    g = load_curriculum(root)
+    assert build_spec(g, "sci.a", also=["sci.b"]).also == ("sci.b",)
+    for bad in (["sci.a"], ["sci.b", "sci.b"], ["x", "y", "z"]):
+        with pytest.raises(ValueError, match="also must name"):
+            build_spec(g, "sci.a", also=bad)
+
+
+def test_an_edge_to_a_missing_misconception_is_refused(root: Path) -> None:
+    g = load_curriculum(root)
+    g.misconception_of["sci.a"].append("misc.gone")
+    with pytest.raises(ValueError, match=r"misc\.gone"):
+        build_spec(g, "sci.a")
+
+
+def test_nulls_are_empty_text_never_the_word_none(root: Path) -> None:
+    g = load_curriculum(root)
+    g.skills["sci.a"] = {
+        **g.skills["sci.a"],
+        "provenance": [{"source": "prog", "ref": None, "authority": None}],
+        "transfer_forms": None,
+    }
+    g.misconceptions["misc.a"] = {"id": "misc.a", "title": None, "diagnostic_probe": None}
+    spec = build_spec(g, "sci.a")
+    assert (spec.passages[0].ref, spec.passages[0].authority) == ("", "")
+    assert spec.transfer_forms == ()
+    assert (spec.misconceptions[0].title, spec.misconceptions[0].probe) == ("", "")
+
+
+def test_a_missing_root_and_malformed_rows_fail_loudly(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError, match="not a curriculum export"):
+        load_curriculum(tmp_path / "typo")
+    _write(tmp_path / "subjects/s/t/nodes.json", {"skills": [{"title": "no id"}]})
+    with pytest.raises(ValueError, match=r"nodes\.json: a row has no 'id'"):
+        load_curriculum(tmp_path)
+    _write(tmp_path / "subjects/s/t/nodes.json", {"skills": "nope"})
+    with pytest.raises(ValueError, match="'skills' must be a list of objects"):
+        load_curriculum(tmp_path)
+    _write(tmp_path / "subjects/s/t/nodes.json", {"skills": []})
+    _write(tmp_path / "mappings/m.json", {"objectives": [{"code": "c", "nodes": "x"}]})
+    with pytest.raises(ValueError, match="'nodes' of an objective"):
+        load_curriculum(tmp_path)
 
 
 def test_only_factual_or_conceptual_skills_are_eligible(root: Path) -> None:

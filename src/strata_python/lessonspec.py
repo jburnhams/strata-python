@@ -28,9 +28,11 @@ from __future__ import annotations
 
 import json
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, cast
+
+from strata_python.lessons import MAX_SECONDARY_SKILLS
 
 __all__ = [
     "ELIGIBLE_FORMS",
@@ -146,31 +148,64 @@ def _read(path: Path) -> Mapping[str, Any]:
     return cast("Mapping[str, Any]", data)
 
 
+def _rows(path: Path, data: Mapping[str, Any], key: str) -> list[Mapping[str, Any]]:
+    """The list of objects under `key`, or `ValueError` naming the file: a null or a non-object row would otherwise crash
+    later with no hint which file of a whole export held it."""
+    value = data.get(key)
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(r, dict) for r in cast("list[Any]", value)):
+        raise ValueError(f"{path}: {key!r} must be a list of objects")
+    return cast("list[Mapping[str, Any]]", value)
+
+
+def _need(path: Path, row: Mapping[str, Any], key: str) -> str:
+    value = row.get(key)
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{path}: a row has no {key!r}: {dict(row)!r}"[:300])
+    return value
+
+
+def _s(value: Any) -> str:
+    """A text field: a JSON null is empty, never the word 'None'."""
+    return "" if value is None else str(value)
+
+
 def load_curriculum(root: str | Path) -> Graph:
-    """Read `subjects/*/*/nodes.json`, their `edges.json` and `mappings/*.json` under a curriculum folder."""
+    """Read `subjects/*/*/nodes.json`, their `edges.json` and `mappings/*.json` under a curriculum folder.
+
+    `FileNotFoundError` if there is no `subjects/` folder, so a mistyped path fails loudly instead of giving an empty
+    graph that a bulk run would turn into zero specs; `ValueError` names the file of a malformed row.
+    """
     base = Path(root)
+    if not (base / "subjects").is_dir():
+        raise FileNotFoundError(f"{base}: no 'subjects' folder, so not a curriculum export")
     graph = Graph()
     for nodes_path in sorted((base / "subjects").glob("*/*/nodes.json")):
         subject = nodes_path.parent.parent.name
         nodes = _read(nodes_path)
-        for skill in nodes.get("skills", []):
-            graph.skills[skill["id"]] = skill
-            graph.subject_of[skill["id"]] = subject
-        for misc in nodes.get("misconceptions", []):
-            graph.misconceptions[misc["id"]] = misc
+        for skill in _rows(nodes_path, nodes, "skills"):
+            sid = _need(nodes_path, skill, "id")
+            graph.skills[sid] = skill
+            graph.subject_of[sid] = subject
+        for misc in _rows(nodes_path, nodes, "misconceptions"):
+            graph.misconceptions[_need(nodes_path, misc, "id")] = misc
         edges_path = nodes_path.with_name("edges.json")
         if edges_path.exists():
-            for edge in _read(edges_path).get("edges", []):
+            for edge in _rows(edges_path, _read(edges_path), "edges"):
                 if edge.get("relation") == "misconception-of":
-                    graph.misconception_of.setdefault(edge["to"], []).append(edge["from"])
+                    graph.misconception_of.setdefault(_need(edges_path, edge, "to"), []).append(
+                        _need(edges_path, edge, "from")
+                    )
     for mapping_path in sorted((base / "mappings").glob("*.json")):
         mapping = _read(mapping_path)
-        source = str(mapping.get("source") or mapping.get("id") or mapping_path.stem)
-        for obj in mapping.get("objectives", []):
-            for node in obj.get("nodes", []):
-                graph.objectives.setdefault(node, []).append(
-                    (source, str(obj.get("code", "")), str(obj.get("text", "")))
-                )
+        source = _s(mapping.get("source") or mapping.get("id") or mapping_path.stem)
+        for obj in _rows(mapping_path, mapping, "objectives"):
+            nodes: Any = obj.get("nodes") or []
+            if not isinstance(nodes, list):
+                raise ValueError(f"{mapping_path}: 'nodes' of an objective must be a list")
+            for node in cast("list[Any]", nodes):
+                graph.objectives.setdefault(str(node), []).append((source, _s(obj.get("code")), _s(obj.get("text"))))
     return graph
 
 
@@ -180,46 +215,60 @@ def eligible(skill: Mapping[str, Any]) -> bool:
 
 
 def _passages(provenance: Iterable[Mapping[str, Any]]) -> list[Passage]:
-    return [Passage(str(p["source"]), str(p.get("ref", "")), str(p.get("authority", ""))) for p in provenance]
+    return [Passage(_s(p["source"]), _s(p.get("ref")), _s(p.get("authority"))) for p in provenance]
+
+
+def _misconception(mid: str, m: Mapping[str, Any]) -> Misconception:
+    return Misconception(
+        mid,
+        _s(m.get("title")),
+        _s(m.get("description")),
+        _s(m.get("diagnostic_probe")),
+        _s(m.get("suggested_response")),
+        tuple(_passages(m.get("provenance") or [])),
+    )
 
 
 def build_spec(graph: Graph, skill_id: str, *, also: Collection[str] = ()) -> LessonSpec:
-    """The spec for one skill. `ValueError` if the skill is unknown or is not one a lesson can teach."""
+    """The spec for one skill.
+
+    `ValueError` if the skill is unknown or is not one a lesson can teach, if `also` breaks the lesson's own rule (at most
+    two, never the skill itself, no repeats: `lessons.problems`), or if a `misconception-of` edge names a misconception
+    the export does not hold (a judge would then check against less than the data says).
+    """
     skill = graph.skills.get(skill_id)
     if skill is None:
         raise ValueError(f"unknown skill {skill_id!r}")
     if not eligible(skill):
         raise ValueError(f"{skill_id} is {skill.get('knowledge_form')!r}, which a read-aloud lesson cannot teach")
-    passages = _passages(skill.get("provenance", []))
-    seen = {(p.source, p.ref) for p in passages}
+    if skill_id in also or len(set(also)) != len(also) or len(also) > MAX_SECONDARY_SKILLS:
+        raise ValueError(f"also must name at most {MAX_SECONDARY_SKILLS} other skills, each once: {list(also)!r}")
+    passages = _passages(skill.get("provenance") or [])
     for source, code, text in graph.objectives.get(skill_id, []):
-        if text and (source, code) not in seen:
-            seen.add((source, code))
+        if not text:
+            continue
+        # an objective that is the very row provenance cites gives that row its words; any other is a row of its own
+        at = next((i for i, p in enumerate(passages) if (p.source, p.ref) == (source, code) and not p.text), None)
+        if at is None:
             passages.append(Passage(source, code, "", text))
-    # a provenance row whose source also maps an objective keeps its own ref; the objective text rides on a second row
-    # so the author can cite either.
+        else:
+            passages[at] = replace(passages[at], text=text)
+    missing = [mid for mid in graph.misconception_of.get(skill_id, []) if mid not in graph.misconceptions]
+    if missing:
+        raise ValueError(f"{skill_id}: misconception-of edges name misconceptions not in the export: {sorted(missing)}")
     misconceptions = tuple(
-        Misconception(
-            m["id"],
-            m.get("title", ""),
-            m.get("description", ""),
-            m.get("diagnostic_probe", ""),
-            m.get("suggested_response", ""),
-            tuple(_passages(m.get("provenance", []))),
-        )
-        for mid in sorted(graph.misconception_of.get(skill_id, []))
-        if (m := graph.misconceptions.get(mid)) is not None
+        _misconception(mid, graph.misconceptions[mid]) for mid in sorted(set(graph.misconception_of.get(skill_id, [])))
     )
-    band = str(skill.get("band", ""))
+    band = _s(skill.get("band"))
     return LessonSpec(
         skill=skill_id,
-        title=str(skill.get("title", "")),
+        title=_s(skill.get("title")),
         band=band,
         form=str(skill["knowledge_form"]),
-        description=str(skill.get("description", "")),
+        description=_s(skill.get("description")),
         passages=tuple(passages),
         misconceptions=misconceptions,
-        transfer_forms=tuple(skill.get("transfer_forms", [])),
+        transfer_forms=tuple(_s(t) for t in cast("list[Any]", skill.get("transfer_forms") or [])),
         limits=limits_for(band),
         also=tuple(also),
     )
