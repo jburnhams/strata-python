@@ -8,6 +8,12 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 - `strata_python.lessonspec`: build a lesson spec for any factual or conceptual skill from a curriculum export (`load_curriculum`, `build_spec`, `build_specs`): the passages where the programme speaks of the skill with their sources, the misconceptions that point at it, held-out example forms, and sentence, word and claim limits by band. An author agent and a judge are given the spec instead of a hand-written brief.
 
+## 1.0.6 (2026-12-15)
+
+### Added
+
+- Two more things a story's reading can say, and the rounds that use them: a `fix` relation (the event that is a problem to the later event that mends it) feeds `problem_fix_item` ("What did they do about it?"), and a `change` relation (an entity to the event that changes it, `detail` "before>after", two different words) feeds `change_item` ("Then the barn was dark. What is it now?"). `stories.change_words(detail)` reads the pair; `structure_checks` holds both to the text (a fix is told later than its problem, both change words are words of the story); `affordances` tags them `fixes` and `changes`; both are in `ROUND_TYPES`, so `matrix` and `check_matrix` cover them. `ROUND_KINDS` and `structure_supports` are unchanged.
+
 ## 1.0.5 (2026-12-15)
 
 ## 1.0.4 (2026-12-14)

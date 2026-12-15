@@ -51,6 +51,7 @@ from strata_python.stories.structure import (
 )
 from strata_python.stories.model import (
     Choice as Choice,
+    change_words as change_words,
     Entity as Entity,
     Event as Event,
     Fact as Fact,
@@ -110,6 +111,7 @@ __all__ = [
     "best_of_n",
     "blind_context",
     "blockers",
+    "change_words",
     "checks",
     "code_checks",
     "composite",
