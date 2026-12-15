@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.0.7 (2026-12-15)
+
 ### Added
 
 - `strata_python.lessonspec`: build a lesson spec for any factual or conceptual skill from a curriculum export (`load_curriculum`, `build_spec`, `build_specs`): the passages where the programme speaks of the skill with their sources, the misconceptions that point at it, held-out example forms, and sentence, word and claim limits by band. An author agent and a judge are given the spec instead of a hand-written brief.
