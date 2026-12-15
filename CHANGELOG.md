@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.0.6 (2026-12-15)
+
 ### Added
 
 - Two more things a story's reading can say, and the rounds that use them: a `fix` relation (the event that is a problem to the later event that mends it) feeds `problem_fix_item` ("What did they do about it?"), and a `change` relation (an entity to the event that changes it, `detail` "before>after", two different words) feeds `change_item` ("Then the barn was dark. What is it now?"). `stories.change_words(detail)` reads the pair; `structure_checks` holds both to the text (a fix is told later than its problem, both change words are words of the story); `affordances` tags them `fixes` and `changes`; both are in `ROUND_TYPES`, so `matrix` and `check_matrix` cover them. `ROUND_KINDS` and `structure_supports` are unchanged.
