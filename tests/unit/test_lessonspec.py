@@ -193,3 +193,12 @@ def test_a_provenance_row_with_no_source_names_its_skill(root: Path) -> None:
     g.skills["sci.a"] = {**g.skills["sci.a"], "provenance": [{"ref": "p. 1"}]}
     with pytest.raises(ValueError, match=r"sci\.a: a provenance row has no 'source'"):
         build_spec(g, "sci.a")
+
+
+def test_an_objective_mapped_twice_is_one_passage(root: Path) -> None:
+    _write(
+        root / "mappings/dup.json",
+        {"source": "fw", "objectives": [{"code": "o1", "text": "Compare living things.", "nodes": ["sci.a", "sci.a"]}]},
+    )
+    texts = [p.text for p in build_spec(load_curriculum(root), "sci.a").passages if p.text == "Compare living things."]
+    assert len(texts) == 1

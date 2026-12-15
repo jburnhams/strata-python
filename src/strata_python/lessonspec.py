@@ -256,7 +256,8 @@ def build_spec(graph: Graph, skill_id: str, *, also: Collection[str] = ()) -> Le
         # an objective that is the very row provenance cites gives that row its words; any other is a row of its own
         at = next((i for i, p in enumerate(passages) if (p.source, p.ref) == (source, code) and not p.text), None)
         if at is None:
-            passages.append(Passage(source, code, "", text))
+            if Passage(source, code, "", text) not in passages:  # the same objective mapped twice is one passage
+                passages.append(Passage(source, code, "", text))
         else:
             passages[at] = replace(passages[at], text=text)
     missing = [mid for mid in graph.misconception_of.get(skill_id, []) if mid not in graph.misconceptions]
