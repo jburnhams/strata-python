@@ -476,28 +476,44 @@ def cause_item(story: Story, *, seed: int = 0) -> Item:
                 _ev([by_id[r.a] for r in rels] + [by_id[r.b] for r in rels]), effects)  # fmt: skip
 
 
+def _fix_others(story: Story, problem: Event, fix: Event) -> list[Event]:
+    """The events that can be wrong answers to a problem: told in their own turn, said differently from the fix, and
+    never the problem or any event declared to mend it."""
+    by_id = {e.id: e for e in story.events}
+    mends = {by_id[r.b].id for r in story.relations if r.kind == "fix" and r.a == problem.id and r.b in by_id}
+    return [
+        e
+        for e in _in_turn(story)
+        if e.sentence not in (problem.sentence, fix.sentence)
+        and e.id not in mends
+        and _say(story, e)
+        and _say(story, e) != _say(story, fix)
+    ]
+
+
 def _fixes(story: Story) -> list[tuple[Event, Event]]:
-    """Each fix relation as (problem event, the later event that mends it), the two told in different sentences."""
+    """Each fix relation as (problem event, the later event that mends it), the two told in different sentences and
+    with another event to be a wrong answer (the same test the builder makes, so the tag and the item agree)."""
     by_id = {e.id: e for e in story.events}
     index = {s.id: i for i, s in enumerate(story.sentences)}
     out: list[tuple[Event, Event]] = []
     for r in story.relations:
         a, b = by_id.get(r.a), by_id.get(r.b)
-        if r.kind == "fix" and a and b and index.get(a.sentence, 0) < index.get(b.sentence, 0):
+        if r.kind == "fix" and a and b and index.get(a.sentence, 0) < index.get(b.sentence, 0) and _fix_others(story, a, b):
             out.append((a, b))
     return out
 
 
 def problem_fix_item(story: Story, *, seed: int = 0) -> Item:
     """Problem and fix: the problem event is said, and the cards are the event that mended it and up to two others the
-    story tells (never the problem); the key is the fix. At least two cards, so there is something to choose from."""
+    story tells (never the problem or another remedy for it); the key is the fix. At least two cards."""
     pairs = _fixes(story)
     if not pairs:
-        raise CannotBuild("needs a fix relation between two of its events, the problem told first")
+        raise CannotBuild(
+            "needs a fix relation between two of its events, the problem told first, and another event to be wrong"
+        )
     problem, fix = pairs[seed % len(pairs)]
-    others = [e for e in _in_turn(story) if e.sentence not in (problem.sentence, fix.sentence) and _say(story, e)]
-    if not others:
-        raise CannotBuild("needs another event besides the problem and its fix to be a wrong answer")
+    others = _fix_others(story, problem, fix)
     cards = _shuffled([_card(story, fix), *(_card(story, e) for e in others[:2])], seed)
     return Item(
         "problem_fix",
@@ -509,10 +525,17 @@ def problem_fix_item(story: Story, *, seed: int = 0) -> Item:
 
 
 def _changes(story: Story) -> list[tuple[Relation, tuple[str, str]]]:
+    """Each change relation with its two words, kept only when both are in the story's own text."""
+    text = " ".join(s.text for s in story.sentences)
     out: list[tuple[Relation, tuple[str, str]]] = []
     for r in story.relations:
         words = change_words(r.detail) if r.kind == "change" else None
-        if words and _entity(story, r.a) and any(e.id == r.b for e in story.events):
+        if (
+            words
+            and all(re.search(rf"(?<!\w){re.escape(w)}(?!\w)", text, re.I) for w in words)
+            and _entity(story, r.a)
+            and any(e.id == r.b for e in story.events)
+        ):
             out.append((r, words))
     return out
 

@@ -87,7 +87,7 @@ STORY = Story(
         Relation("r3", "cause", "e3", "e5"),
         Relation("r4", "cause", "e1", "e2"),
         Relation("r5", "fix", "e3", "e5"),  # the rain (a problem) and going home (what they did)
-        Relation("r6", "change", "ball", "e2", detail="dry>wet"),
+        Relation("r6", "change", "ball", "e2", detail="three>two"),
     ),
     quantities=(
         Quantity("q1", "count", "cakes", 3, sentence="s4"),
@@ -536,18 +536,36 @@ def test_problem_and_fix_needs_a_fix_told_after_its_problem_and_another_event() 
         problem_fix_item(bare)
 
 
+def test_problem_and_fix_never_offers_another_remedy_or_a_twin_card() -> None:
+    both = replace(STORY, relations=(*STORY.relations, Relation("r8", "fix", "e3", "e2")))
+    for seed in range(6):
+        item = problem_fix_item(both, seed=seed)
+        assert len(item.key) == 1 and item.key[0] in {c.id for c in item.cards}
+    twin = replace(STORY, events=tuple(replace(e, caption="same") if e.id != "e3" else e for e in STORY.events))
+    with pytest.raises(CannotBuild):
+        problem_fix_item(twin)
+    assert "fixes" not in affordances(twin)  # the tag and the builder agree
+
+
+def test_then_and_now_needs_both_words_in_the_story() -> None:
+    absent = replace(STORY, relations=tuple(replace(r, detail="zzz>yyy") if r.kind == "change" else r for r in STORY.relations))
+    with pytest.raises(CannotBuild, match="change relation"):
+        change_item(absent)
+    assert "changes" not in affordances(absent)
+
+
 def test_then_and_now_gives_how_it_was_and_asks_how_it_came_to_be() -> None:
     item = change_item(STORY)
     assert item.round == "change"
-    assert item.prompt == "Then the ball was dry. What is it now?"
-    assert item.key == ("wet",)
-    assert {c.id for c in item.cards} == {"wet", "dry"}  # one change gives the two words
+    assert item.prompt == "Then the ball was three. What is it now?"
+    assert item.key == ("two",)
+    assert {c.id for c in item.cards} == {"two", "three"}  # one change gives the two words
     assert item.evidence == ("s2",)
-    more = replace(STORY, relations=(*STORY.relations, Relation("r7", "change", "park", "e1", detail="empty>busy")))
-    assert {c.id for c in change_item(more, seed=0).cards} >= {"wet", "dry"} or {"empty", "busy"} <= {
+    more = replace(STORY, relations=(*STORY.relations, Relation("r7", "change", "park", "e1", detail="park>cafe")))
+    assert {c.id for c in change_item(more, seed=0).cards} >= {"two", "three"} or {"park", "cafe"} <= {
         c.id for c in change_item(more, seed=0).cards
     }
-    assert {c.text for c in change_item(more, seed=1).cards} - {"empty", "busy", "wet", "dry"} == set()
+    assert {c.text for c in change_item(more, seed=1).cards} - {"park", "cafe", "two", "three"} == set()
     with pytest.raises(CannotBuild, match="change relation"):
         change_item(PLAIN)
 

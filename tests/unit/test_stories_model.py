@@ -151,7 +151,7 @@ def test_relations_by_kind() -> None:
     )
     change = dataclasses.replace(feeling, id="r5", kind="change", detail="cold>warm")
     assert problems(replaced(relations=(cause, change))) == []
-    for detail in (None, "cold", "cold>", ">warm", "cold>COLD"):
+    for detail in (None, "cold", "cold>", ">warm", "cold>COLD", "cold>warm>hot"):
         got = problems(replaced(relations=(cause, dataclasses.replace(change, detail=detail))))
         assert "relation 'r5': a change needs \"before>after\", two different words, in detail" in got, detail
     assert change_words(" cold > warm ") == ("cold", "warm")

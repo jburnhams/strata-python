@@ -88,9 +88,10 @@ RelationKind = Literal["cause", "feeling", "position", "contains", "fix", "chang
 def change_words(detail: str | None) -> tuple[str, str] | None:
     """The two words of a `change` relation's detail ("dark>light" is ("dark", "light")); None unless it is two
     different, non-empty words."""
-    before, sep, after = (detail or "").partition(">")
-    before, after = before.strip(), after.strip()
-    return (before, after) if sep and before and after and before.lower() != after.lower() else None
+    parts = [w.strip() for w in (detail or "").split(">")]
+    if len(parts) != 2 or not all(parts) or parts[0].lower() == parts[1].lower():
+        return None  # exactly one separator: "a>b>c" has no single before and after
+    return parts[0], parts[1]
 
 
 StoryError = ReadAloudError  # the same class: apps that catch `StoryError` also catch what lessons raise

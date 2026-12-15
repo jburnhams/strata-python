@@ -10,6 +10,7 @@ Why each change was made and which files it touched, newest day first. For what 
 - `src/strata_python/stories/rounds.py`: **new** `problem_fix_item`, `change_item`, round types `problem_fix` and `change`, affordances `fixes` and `changes`.
 - `src/strata_python/stories/__init__.py`: exports `change_words`.
 - Tests: `test_stories_rounds.py` (the example story now has both links; a `PLAIN` copy has neither), `test_stories_model.py`, `test_stories_structure.py`.
+- `CHANGELOG.md`: an Unreleased entry for the two links and round types.
 - Not done: the `describe-story` model prompt (strata-models) does not yet ask for these links, so no stored reading has them; `ROUND_KINDS` is not extended.
 
 ## 2026-12-14 (shared pack rules)
