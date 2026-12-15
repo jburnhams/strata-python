@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-15 (lesson specs)
+
+**Lesson specs built from the curriculum export.** Asked for: create many lessons without hand-writing a brief for each, with the judge able to check against the curriculum.
+- `src/strata_python/lessonspec.py` (**new**): `load_curriculum` reads `subjects/*/*/nodes.json`, `edges.json` and `mappings/*.json`; `build_spec` makes a `LessonSpec` (skill, band, passages with sources, misconceptions from `misconception-of` edges, transfer forms, limits by band). It holds sources, never claims: the author writes claims and cites a passage, and a claim no passage covers stays unchecked.
+- Checked against the five hand-written lessons: bands match, word counts are inside the limits, the claims the programme states cite a source present in the spec; the claim cap at the lowest bands was raised from 3 to 4 because those lessons carry four.
+- Review fixes: a missing `subjects/` folder raises, a malformed row names its file, an edge to a missing misconception raises, `also` follows the lesson rule, an objective that is a provenance row gives that row its words, and JSON nulls are empty text.
+- `tests/unit/test_lessonspec.py` (**new**), `CHANGELOG.md`, `AGENTS.md`, `README.md`.
+
 ## 2026-12-14 (problem and fix, then and now)
 
 **Two relation kinds and their rounds, for the story rounds Flashtap still lacks.** Asked for: start the new story kinds while stories are being written; the 45 approved readings carry cause (74) and feeling (9) links but nothing for problem and fix or then and now, so the reading needs the tags first.
