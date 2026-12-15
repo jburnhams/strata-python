@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-15 (lesson specs)
+
+**Lesson specs built from the curriculum export.** Asked for: create many lessons without hand-writing a brief for each, with the judge able to check against the curriculum.
+- `src/strata_python/lessonspec.py` (**new**): `load_curriculum` reads `subjects/*/*/nodes.json`, `edges.json` and `mappings/*.json`; `build_spec` makes a `LessonSpec` (skill, band, passages with sources, misconceptions from `misconception-of` edges, transfer forms, limits by band). It holds sources, never claims: the author writes claims and cites a passage, and a claim no passage covers stays unchecked.
+- Checked against the five hand-written lessons: bands match, word counts are inside the limits, the claims the programme states cite a source present in the spec; the claim cap at the lowest bands was raised from 3 to 4 because those lessons carry four.
+- `tests/unit/test_lessonspec.py` (**new**), `CHANGELOG.md`, `AGENTS.md`, `README.md`.
+
 ## 2026-12-14 (lesson rounds, shared round kit)
 
 **Lesson round items, and the round kit stories and lessons now share.** Asked for: share code between the two as far as their similarity allows.
