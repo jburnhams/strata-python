@@ -241,22 +241,35 @@ def _text_of(lesson: Lesson, claim: Claim) -> str:
     return " ".join(s.text for s in lesson.sentences if s.id in claim.evidence)
 
 
+def _wrongs(lesson: Lesson, c: Claim) -> list[str]:
+    """What a claim is not: its wrong versions, then the lesson's other claims, each once and never the claim itself."""
+    wrong = [w for k in lesson.contrasts if k.claim == c.id for w in k.wrong]
+    wrong += [o.text for o in lesson.claims if o.id != c.id]
+    return list(dict.fromkeys(w for w in wrong if w.strip().lower() != c.text.strip().lower()))
+
+
+def _picks(c: Claim, wrong: list[str], prompt: str, round_: str, seed: int) -> Item:
+    cards = shuffled((Card("right", c.text), *(Card(f"w{i}", w) for i, w in enumerate(wrong[:3]))), seed)
+    return Item(round_, prompt, tuple(cards), ("right",), c.evidence)
+
+
 def detail_item(lesson: Lesson, claim: str, *, seed: int = 0) -> Item:
     """Which did the lesson say: the claim among its wrong versions, or among the lesson's other claims."""
     c = _claim(lesson, claim)
-    wrong = [w for k in lesson.contrasts if k.claim == c.id for w in k.wrong]
-    wrong += [o.text for o in lesson.claims if o.id != c.id]
-    wrong = list(dict.fromkeys(w for w in wrong if w.strip().lower() != c.text.strip().lower()))
+    wrong = _wrongs(lesson, c)
     if not wrong:
         raise CannotBuild("needs two or more claims, so each is the others' wrong answer")
-    cards = shuffled((Card("right", c.text), *(Card(f"w{i}", w) for i, w in enumerate(wrong[:3]))), seed)
-    return Item("detail", "Which did the lesson say?", tuple(cards), ("right",), c.evidence)
+    return _picks(c, wrong, "Which did the lesson say?", "detail", seed)
 
 
 def true_false_item(lesson: Lesson, claim: str, *, truth: bool = True) -> Item:
     """True or not true: the claim as written, or its first wrong version."""
     c = _claim(lesson, claim)
-    wrong = next((w for k in lesson.contrasts if k.claim == c.id for w in k.wrong), None)
+    # a wrong version that is another claim's text is true in this lesson, so it cannot be keyed False
+    taught = {o.text.strip().lower() for o in lesson.claims}
+    wrong = next(
+        (w for k in lesson.contrasts if k.claim == c.id for w in k.wrong if w.strip().lower() not in taught), None
+    )
     if wrong is None:
         raise CannotBuild("needs a contrast with a wrong version of a claim")
     return Item(
@@ -301,26 +314,17 @@ def order_item(lesson: Lesson, *, n: int = 4, seed: int = 0) -> Item:
     )
 
 
-def transfer_item(lesson: Lesson, claim: str, *, truth: bool = True) -> Item:
-    """Not in the lesson: an example the lesson never showed, and the claim it shows (or, for `truth` false, a wrong
-    version of it), to say true or not. Both answers are made so that always saying True cannot pass."""
+def transfer_item(lesson: Lesson, claim: str, *, seed: int = 0) -> Item:
+    """Not in the lesson: an example the lesson never showed, and which of the lesson's claims it shows. The answer
+    depends on the new instance, so a learner cannot pass it from the claims alone."""
     c = _claim(lesson, claim)
     ex = next((e for e in lesson.examples if e.claim == c.id and not e.shown), None)
     if ex is None:
         raise CannotBuild("needs an example the lesson never shows (`shown` false) of one of its claims")
-    statement = c.text
-    if not truth:
-        wrong = next((w for k in lesson.contrasts if k.claim == c.id for w in k.wrong), None)
-        if wrong is None:
-            raise CannotBuild("needs a contrast with a wrong version of a claim")
-        statement = wrong
-    return Item(
-        "transfer",
-        f"{ex.text} Is this true: {statement}",
-        (Card("true", "True"), Card("false", "False")),
-        truth,
-        c.evidence,
-    )
+    wrong = _wrongs(lesson, c)
+    if not wrong:
+        raise CannotBuild("needs two or more claims, or a wrong version, to tell the example from")
+    return _picks(c, wrong, f"{ex.text} Which did the lesson say that shows?", "transfer", seed)
 
 
 # One builder per kind that asks a single claim; each takes the lesson, the claim id and a seed.
@@ -328,7 +332,7 @@ _BUILDERS: dict[str, Callable[[Lesson, str, int], Item]] = {
     "detail": lambda lesson, claim, seed: detail_item(lesson, claim, seed=seed),
     "truefalse": lambda lesson, claim, seed: true_false_item(lesson, claim),
     "gap": lambda lesson, claim, seed: gap_item(lesson, claim, seed=seed),
-    "transfer": lambda lesson, claim, seed: transfer_item(lesson, claim),
+    "transfer": lambda lesson, claim, seed: transfer_item(lesson, claim, seed=seed),
 }
 
 
@@ -377,17 +381,16 @@ def support(lesson: Lesson) -> dict[str, bool]:
 
 
 def derive_all(lesson: Lesson, *, seed: int = 0) -> dict[str, tuple[Item, ...]]:
-    """Every item the lesson can make, by round kind: one per claim that can feed the kind (order makes one for the
-    lesson). Shuffles take `seed`, so the same lesson and seed give the same items."""
+    """Every item the lesson can make, by round kind: one per claim that can feed the kind, and for `truefalse` also
+    the false version where a wrong version exists, so two per claim (order makes one for the lesson). Shuffles take `seed`, so the same lesson and seed give the same items."""
     out: dict[str, list[Item]] = {}
     for c in lesson.claims:
         for kind, build in _BUILDERS.items():
             with contextlib.suppress(CannotBuild):
                 out.setdefault(kind, []).append(build(lesson, c.id, seed))
-    for c in lesson.claims:  # the other answer of each: a wrong version to say False to
-        for kind, build in (("truefalse", true_false_item), ("transfer", transfer_item)):
-            with contextlib.suppress(CannotBuild):
-                out.setdefault(kind, []).append(build(lesson, c.id, truth=False))
+    for c in lesson.claims:  # the other answer of each true-or-false: a wrong version to say False to
+        with contextlib.suppress(CannotBuild):
+            out.setdefault("truefalse", []).append(true_false_item(lesson, c.id, truth=False))
     with contextlib.suppress(CannotBuild):
         out["order"] = [order_item(lesson, seed=seed)]
     return {k: tuple(v) for k, v in out.items()}
