@@ -540,8 +540,8 @@ def test_problem_and_fix_never_offers_another_remedy_or_a_twin_card() -> None:
     both = replace(STORY, relations=(*STORY.relations, Relation("r8", "fix", "e3", "e2")))
     for seed in range(6):
         item = problem_fix_item(both, seed=seed)
-        assert len(item.key) == 1
         assert item.key[0] in {c.id for c in item.cards}
+        assert {"e2", "e5"} & {c.id for c in item.cards} == {item.key[0]}  # the other remedy is never a wrong card
     twin = replace(STORY, events=tuple(replace(e, caption="same") if e.id != "e3" else e for e in STORY.events))
     with pytest.raises(CannotBuild):
         problem_fix_item(twin)
@@ -571,6 +571,20 @@ def test_then_and_now_gives_how_it_was_and_asks_how_it_came_to_be() -> None:
     assert {c.text for c in change_item(more, seed=1).cards} - {"park", "cafe", "two", "three"} == set()
     with pytest.raises(CannotBuild, match="change relation"):
         change_item(PLAIN)
+
+
+def test_then_and_now_asks_after_a_character_by_name_and_pronoun() -> None:
+    def asked(pronoun: str | None) -> str:
+        ents = tuple(replace(e, pronoun=pronoun) if e.id == "mia" else e for e in STORY.entities)
+        rel = Relation("r9", "change", "mia", "e2", detail="three>two")
+        return change_item(replace(STORY, entities=ents, relations=(rel,))).prompt
+
+    assert asked("she") == "Then Mia was three. How is she now?"
+    assert asked("he").endswith("How is he now?")
+    assert asked("they").endswith("How are they now?")
+    assert asked(None) == "Then Mia was three. How is Mia now?"
+    bad = replace(STORY, entities=tuple(replace(e, pronoun="she") if e.id == "ball" else e for e in STORY.entities))
+    assert "entity 'ball': only a character has a pronoun or a species" in problems(bad)
 
 
 def test_the_new_rounds_are_tagged_built_and_checked_by_the_matrix() -> None:
