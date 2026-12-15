@@ -4,8 +4,8 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-15 (character pronouns)
 
-**Pronouns for story characters, so then-and-now reads right for a character.** Asked for: strata-agent's finding on PR 260 (a character change read "Then the Hen was wet. What is it now?"); Jonathan: give characters pronouns as well as a name.
-- `src/strata_python/stories/model.py`: **new** `Pronoun` and `Entity.pronoun`; `problems` refuses `"it"` for a character.
+**Pronouns for story characters, so then-and-now reads right for a character.** Asked for: strata-agent's finding on PR 260 (a character change read "Then the Hen was wet. What is it now?"); the owner asked for characters to have pronouns as well as a name.
+- `src/strata_python/stories/model.py`: **new** `Pronoun` and `Entity.pronoun`; `problems` refuses a pronoun on anything but a character.
 - `src/strata_python/stories/rounds.py`: `change_item` words a character by bare name and a pronoun question.
 - Tests: `test_stories_rounds.py` (character prompts; the remedy-exclusion test now asserts the other remedy is never a card).
 - `CHANGELOG.md`: an Unreleased entry.

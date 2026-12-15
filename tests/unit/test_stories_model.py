@@ -53,6 +53,15 @@ def test_example_pack_loads_and_round_trips(tmp_path: Path) -> None:
     assert pack_from_dict(pack_to_dict(pack)) == pack
 
 
+def test_a_characters_pronoun_survives_the_pack_and_is_in_the_schema() -> None:
+    pack = pack_to_dict(load_pack(EXAMPLE))
+    pack["stories"][0]["entities"][0]["pronoun"] = "she"
+    loaded = pack_from_dict(pack)
+    assert loaded.stories[0].entities[0].pronoun == "she"
+    assert pack_to_dict(loaded)["stories"][0]["entities"][0]["pronoun"] == "she"
+    assert "pronoun" in json.dumps(json_schema())
+
+
 def test_toml_pack(tmp_path: Path) -> None:
     f = tmp_path / "p.toml"
     f.write_text(
