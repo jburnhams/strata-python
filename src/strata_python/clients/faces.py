@@ -757,9 +757,36 @@ def not_same(a: int, b: int) -> None:
     models.request("POST", "/api/identities/not-same", {"a": int(a), "b": int(b)})
 
 
+@dataclass(frozen=True)
+class DoubtfulFace:
+    """A confirmed face that looks doubtful (`check`): far from the centre of the person's faces (`distance`, cosine), or nearer another
+    person's centre (`margin` above 0, with that person in `closer_to`; `margin` is None when nobody else had enough faces to compare)."""
+
+    face: StoredFace
+    distance: float
+    margin: float | None
+    closer_to: int | None
+
+    @classmethod
+    def from_json(cls, d: Json) -> DoubtfulFace:
+        return cls(
+            face=StoredFace.from_json(d),
+            distance=float(d.get("distance") or 0.0),
+            margin=None if d.get("margin") is None else float(d["margin"]),
+            closer_to=None if d.get("closer_to") is None else int(d["closer_to"]),
+        )
+
+
 def merge_suggestions(*, limit: int = 50) -> list[MergeSuggestion]:
     d = models.request("GET", "/api/identities/merge-suggestions" + _q(limit=limit))
     return [MergeSuggestion.from_json(s) for s in _list(d.get("items"))]
+
+
+def check(identity_id: int, *, limit: int = 48, timeout: float = 60) -> list[DoubtfulFace]:
+    """A person's confirmed faces that look doubtful, the most doubtful first (`GET /api/identities/{id}/check`; strata-models 2026-12-16).
+    Nothing is changed: reject a face with `assign(..., status="rejected")`."""
+    d = models.request("GET", f"/api/identities/{int(identity_id)}/check" + _q(limit=limit), timeout=timeout)
+    return [DoubtfulFace.from_json(f) for f in _list(d.get("items"))]
 
 
 def set_tag(tag: str, *, opt_in: bool, share_named: bool | None = None) -> None:
