@@ -251,3 +251,19 @@ def test_anneal_state_walks_any_state_and_skips_moves_that_are_not_allowed():
     S.anneal_state(0, watch, float, iters=4, t0=1.0, rng=rng)
     assert [round(t, 3) for _, t in temps] == [1.001, 0.751, 0.501, 0.251]
     assert S.anneal_state("a", lambda *_: None, lambda _s: 1.0, iters=3, rng=rng) == ("a", 1.0)
+
+
+def test_a_zero_temperature_is_a_greedy_walk_and_never_divides_by_zero():
+    assert S.accept(0.1, 0.0, random.Random(0))  # noqa: S311
+    assert not S.accept(-0.1, 0.0, random.Random(0))  # noqa: S311
+    records, trail = S.anneal(SPACE, ITEMS, fake(), steps=12, t0=0.0, seed=1)
+    assert len(trail) == 12
+    assert S.ranking(records)
+
+
+def test_a_step_reports_the_items_it_evaluated_not_a_prefix():
+    calls: list = []
+    _, trail = S.anneal(SPACE, ITEMS, fake(calls), steps=8, probe=3, top_up=2, seed=2)
+    by_step = [t.items for t in trail]
+    assert all(len(set(x)) == len(x) for x in by_step)
+    assert sum(len(x) for x in by_step) == sum(len(items) for _, items in calls)

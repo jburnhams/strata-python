@@ -44,9 +44,13 @@ class _Rng(Protocol):
 
 
 def accept(delta: float, temperature: float, rng: _Rng) -> bool:
-    """The Metropolis rule: always take a move that does not lose, take one that loses `delta` with probability exp(delta / T). The
-    generator is drawn from only when the move loses, so a walk replays draw for draw."""
-    return delta >= 0 or rng.random() < math.exp(delta / temperature)
+    """The Metropolis rule: always take a move that does not lose, take one that loses `delta` with probability exp(delta / T), and
+    never at temperature 0 (a greedy walk). The generator is drawn from only when the move loses, so a walk replays draw for draw."""
+    if delta >= 0:
+        return True
+    return temperature > 0 and rng.random() < math.exp(
+        delta / temperature
+    )  # at zero it is greedy: a worse move is never taken
 
 
 def anneal_state(
@@ -177,7 +181,9 @@ class Record:
 class Step:
     index: int
     point: Point
-    items: list[Hashable]  # the items the combination has been scored on so far
+    items: list[
+        Hashable
+    ]  # the items this step evaluated (it may add none: a combination seen again that is clearly behind)
     value: float | None
     accepted: bool
     temperature: float
@@ -220,6 +226,8 @@ def anneal(
     current_value: float | None = None
     spend = 0.0
 
+    asked: list[Hashable] = []
+
     def ensure(p: Point, want: int) -> None:
         nonlocal spend
         rec = records.setdefault(p, Record(p))
@@ -229,6 +237,7 @@ def anneal(
             r = evaluate(p, todo)
             rec.add(r)
             spend += r.cost + r.overhead
+            asked.extend(todo)
 
     def best_value() -> float | None:
         vs = [v for r in records.values() if (v := r.value(cost_weight)) is not None]
@@ -241,6 +250,7 @@ def anneal(
         temp = t0 * cooling**i
         cand = current if i == 0 else space.neighbour(current, rng)
         seen = cand in records
+        asked.clear()
         ensure(cand, probe)
         rec = records[cand]
         lead = best_value()
