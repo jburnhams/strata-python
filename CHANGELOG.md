@@ -6,7 +6,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
-- `StoryStore` records which judge preset made each reading (`judge_preset=` on `save_run`, `add_manual` and `rejudge`; `StoredScore.judge_preset`), and `eligible_best`/`refresh_auto` compare only readings of the newest preset present, so a total from `story-judge-v1` is never set against one from `story-judge-v5`; a candidate read by an older preset (or one that records none, once any records one) sits out of the pick until it is judged again. `rejudge_all(story, judge, ...)` reads every candidate again with a callable and re-picks once. A story with no recorded preset picks exactly as before.
+- `StoryStore` records which judge preset made each reading (`judge_preset=` on `save_run`, `add_manual` and `rejudge`; `StoredScore.judge_preset`), and `eligible_best`/`refresh_auto` compare only readings of the newest preset present (the one first used latest; a rescore never moves it), so a total from `story-judge-v1` is never set against one from `story-judge-v5`; a candidate read by an older preset (or one that records none, once any records one) sits out of the pick until it is judged again. `rejudge_all(story, judge, ...)` reads every candidate again with a callable and re-picks once. A story with no recorded preset picks exactly as before.
 
 ### Breaking
 

@@ -5,7 +5,7 @@ Why each change was made and which files it touched, newest day first. For what 
 ## 2026-12-16 (judge preset per score)
 
 **`StoryStore` no longer compares judge readings from different presets** (issue #229). After the judge moved to `story-judge-v5`, re-judging one attempt compared its total with attempts read by v1, and nothing recorded which preset read what.
-- `src/strata_python/stories/store.py`: nullable `judge_preset` column on the scores table, `StoredScore.judge_preset`, `judge_preset=` on `save_run`/`add_manual`/`rejudge`, `_eligible` limits the pick to the newest preset present (preset of the latest judged score), **new** `rejudge_all(story, judge, ...)`. `rescore` keeps each stored reading's preset. Rows with no preset anywhere pick as before.
+- `src/strata_python/stories/store.py`: nullable `judge_preset` column on the scores table, `StoredScore.judge_preset`, `judge_preset=` on `save_run`/`add_manual`/`rejudge`, `_eligible` limits the pick to the newest preset present (the preset whose first reading is latest, so a rescore cannot move it), **new** `rejudge_all(story, judge, ...)`. `rescore` keeps each stored reading's preset. Rows with no preset anywhere pick as before.
 - `tests/unit/test_stories_store.py`: three tests. `CHANGELOG.md`: Added and Breaking (the migration) lines.
 
 ## 2026-12-16 (annealing search)

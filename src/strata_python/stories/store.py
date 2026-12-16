@@ -32,7 +32,21 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import Column, Float, Index, Integer, MetaData, String, Table, Text, delete, insert, select, update
+from sqlalchemy import (
+    Column,
+    Float,
+    Index,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    Text,
+    delete,
+    func,
+    insert,
+    select,
+    update,
+)
 from sqlalchemy.engine import Connection, Engine, Row
 from sqlalchemy.exc import IntegrityError
 
@@ -549,12 +563,19 @@ class StoryStore:
         piecemeal has candidates that sit out until each is read. The readings are all made first (a model call must not hold a
         database transaction open), then every score and the one re-pick land together. A rejected copy is skipped (it is never
         picked). Returns the new scores in candidate order."""
-        readings = [(x.id, judge(x)) for x in self.candidates(story) if x.source != "rejected"]
+        words = None if known is None else list(known)  # an iterator would be spent by the first candidate
+        readings = {x.id: judge(x) for x in self.candidates(story) if x.source != "rejected"}
         out: list[StoredScore] = []
         with self.engine.begin() as c:
             self._hold(c, story)
-            for cid, reading in readings:
-                out.append(self._rescore(c, story, cid, reading, True, known, cfg, weights, judge_role, judge_preset))
+            # the readings were made outside the lock: a candidate deleted meanwhile is skipped, not allowed to discard the rest
+            for cand in self._candidates(c, story):
+                if cand.id in readings:
+                    out.append(
+                        self._rescore(
+                            c, story, cand.id, readings[cand.id], True, words, cfg, weights, judge_role, judge_preset
+                        )
+                    )
             self._repick(c, story)
         return out
 
@@ -685,8 +706,8 @@ class StoryStore:
     def eligible_best(self, story: str) -> int | None:
         """The automatic pick under the latest scores: judged candidates only, never a `rejected` copy, and only those with every key fact
         when any has them; the highest total, the earlier on a tie. None when nothing is judged. Totals from different judge presets
-        are not comparable, so when any judged candidate records its preset only those read by the newest one (the preset of the
-        latest judged score) compete; one read by an older preset, or by none recorded, sits out until it is judged again
+        are not comparable, so when any judged candidate records its preset only those read by the newest one (the preset that
+        first appears latest in the story's scores, so a rescore, which copies a reading's preset, never changes it) compete; one read by an older preset, or by none recorded, sits out until it is judged again
         (`rejudge`, `rejudge_all`)."""
         with self.engine.connect() as c:
             return self._eligible(c, story)
@@ -694,15 +715,30 @@ class StoryStore:
     def _eligible(self, c: Connection, story: str) -> int | None:
         pool = [x for x in self._candidates(c, story) if x.score and x.score.judged_ok and x.source != "rejected"]
         rows = [(x.id, x.score) for x in pool if x.score is not None]
-        newest = max((r for r in rows if r[1].judge_preset is not None), key=lambda r: r[1].id, default=None)
-        if newest is not None:
-            rows = [r for r in rows if r[1].judge_preset == newest[1].judge_preset]
+        newest = self._newest_preset(c, story)
+        if newest is not None and any(r[1].judge_preset == newest for r in rows):
+            rows = [r for r in rows if r[1].judge_preset == newest]
         whole = [r for r in rows if r[1].computed.get("key_facts", 1.0) in (None, 1.0)]
         best: tuple[int, StoredScore] | None = None
         for r in whole or rows:
             if best is None or r[1].total > best[1].total:
                 best = r
         return None if best is None else best[0]
+
+    def _newest_preset(self, c: Connection, story: str) -> str | None:
+        """The judge preset that came into use last in this story: the one whose first score row has the highest id. A rescore copies
+        a reading's preset, so it never introduces one; only a fresh reading by a new preset moves this."""
+        sc, ca = self.t.scores, self.t.candidates
+        first = (
+            select(sc.c.judge_preset, func.min(sc.c.id).label("first"))
+            .join(ca, ca.c.id == sc.c.candidate)
+            .where(ca.c.story == story, ca.c.deleted.is_(None), sc.c.judge_preset.is_not(None), sc.c.judge.is_not(None))
+            .group_by(sc.c.judge_preset)
+            .order_by(func.min(sc.c.id).desc())
+            .limit(1)
+        )
+        r = c.execute(first).first()
+        return None if r is None else str(r.judge_preset)
 
     def refresh_auto(self, story: str) -> int | None:
         """Set the story's `auto` to `eligible_best` (after a rescore or a rejudge) and return it."""

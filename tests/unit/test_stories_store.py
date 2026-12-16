@@ -121,7 +121,9 @@ def test_a_story_is_created_once_and_a_retry_gets_the_first(store: StoryStore) -
 def test_a_run_is_kept_whole_with_parents_as_ids(store: StoryStore) -> None:
     store.create("s1", SPEC)
     result = best_of_n(SPEC, WEAK, lambda s: GOOD if s == STORY else FLAWED, lambda s, i, w: CUT, n=3)
-    ids = store.save_run("s1", result, n=3, cost=0.5, weights="v1", judge_role="judge-story")
+    ids = store.save_run(
+        "s1", result, n=3, cost=0.5, weights="v1", judge_role="judge-story", judge_preset="story-judge-v5"
+    )
     cands = store.candidates("s1")
     assert [c.id for c in cands] == ids
     assert [c.source for c in cands] == [c.source for c in result.candidates]
@@ -133,6 +135,7 @@ def test_a_run_is_kept_whole_with_parents_as_ids(store: StoryStore) -> None:
     assert sc is not None
     assert sc.weights == "v1"
     assert sc.judge_role == "judge-story"
+    assert sc.judge_preset == "story-judge-v5"
     assert sc.total == pytest.approx(result.candidates[1].total)
     assert sc.judge == GOOD
     assert store.get("s1").auto == ids[result.best]
@@ -413,3 +416,29 @@ def test_rejudge_all_reads_every_candidate_again_and_repicks(store: StoryStore) 
     # rescore keeps the stored reading's preset
     (kept, _) = store.rescore("s1", weights="v2")
     assert kept.judge_preset == "story-judge-v5"
+
+
+def test_a_rescore_does_not_change_which_preset_is_newest(store: StoryStore) -> None:
+    store.create("s1", SPEC)
+    old = store.add_manual("s1", STORY, judge_reading=GOOD, judge_preset="story-judge-v1")
+    new = store.add_manual("s1", STORY, judge_reading=POOR, judge_preset="story-judge-v5")
+    store.rescore("s1", weights="v2")  # writes a row for the v5 candidate first, then (last) one that copies v1
+    assert store.eligible_best("s1") == new
+    assert store.get("s1").auto == new
+    assert old != new
+
+
+def test_rejudge_all_takes_a_one_shot_known_and_skips_a_candidate_deleted_meanwhile(store: StoryStore) -> None:
+    store.create("s1", SPEC)
+    a = store.add_manual("s1", STORY, judge_reading=GOOD)
+    b = store.add_manual("s1", STORY, judge_reading=GOOD)
+    c = store.add_manual("s1", STORY, judge_reading=GOOD)
+
+    def judge(cand: StoredCandidate) -> dict[str, object]:
+        if cand.id == a:
+            store.delete_candidate("s1", b)  # another writer, during the slow judge calls
+        return GOOD
+
+    scores = store.rejudge_all("s1", judge, known=iter(["pip", "hat"]), judge_preset="story-judge-v5")
+    assert [s.candidate for s in scores] == [a, c]
+    assert scores[0].computed == scores[1].computed  # both saw the same word list
