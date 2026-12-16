@@ -9,6 +9,7 @@ Why each change was made and which files it touched, newest day first. For what 
 - `tests/unit/test_search.py`: **new**.
 - `README.md`, `AGENTS.md`: the module listed. `CHANGELOG.md`: an Unreleased entry.
 - `race`, `rung_sizes`, `race_order`, `clearly_behind` (added after the owner asked for one algorithm every app can use): the racing strata-models' `eval run` does (doubling rungs, clear losers dropped) on the same `Space`/`Record`/`Result` as `anneal`.
+- `accept`, `anneal_state` (added after the owner asked that it cover strata-360 too): strata-360's `optimise.anneal` is a noiseless walk over a list of segments with moves that can be refused; its loop is `anneal_state`, draw for draw (linear cooling, `rng.random()` only on a losing move). strata-360 adopts it after the release.
 - Not done: strata-models' `eval run` has its own copy of the racing and moves onto this after the release; strata-agent's `diagram-search` likewise for `anneal`.
 
 ## 2026-12-15 (character pronouns)

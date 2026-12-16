@@ -208,3 +208,46 @@ def test_a_race_takes_the_apps_own_rule_for_who_is_behind():
         keep=[("y",)],
     )
     assert dropped == {("z",): 8}
+
+
+def test_the_metropolis_rule_draws_only_when_a_move_loses():
+    class Rng:
+        def __init__(self):
+            self.draws = 0
+
+        def random(self):
+            self.draws += 1
+            return 0.5
+
+    r = Rng()
+    assert S.accept(0.1, 0.1, r)
+    assert S.accept(0.0, 0.1, r)
+    assert r.draws == 0
+    assert S.accept(-0.01, 0.1, r)  # exp(-0.1) = 0.90 > 0.5
+    assert not S.accept(-1.0, 0.1, r)  # exp(-10) is tiny
+    assert r.draws == 2
+
+
+def test_anneal_state_walks_any_state_and_skips_moves_that_are_not_allowed():
+    rng = random.Random(4)  # noqa: S311
+
+    def neighbour(x, _it, _temp):
+        y = x + rng.choice([-3, -1, 1, 3])
+        return None if y < 0 or y > 100 else y  # off the line: refused
+
+    best, best_score = S.anneal_state(10, neighbour, lambda x: -abs(x - 42.0) / 10, iters=600, t0=0.5, rng=rng)
+    assert best == 42
+    assert best_score == 0.0
+    # a geometric schedule works the same way and the temperature is handed to the move
+    temps: list = []
+
+    def watch(x, it, temp):
+        temps.append((it, temp))
+        return x
+
+    S.anneal_state(0, watch, float, iters=4, t0=1.0, schedule="geometric", cooling=0.5, rng=rng)
+    assert [t for _, t in temps] == [1.0, 0.5, 0.25, 0.125]
+    temps.clear()
+    S.anneal_state(0, watch, float, iters=4, t0=1.0, rng=rng)
+    assert [round(t, 3) for _, t in temps] == [1.001, 0.751, 0.501, 0.251]
+    assert S.anneal_state("a", lambda *_: None, lambda _s: 1.0, iters=3, rng=rng) == ("a", 1.0)

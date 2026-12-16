@@ -17,7 +17,9 @@ evaluations. What is maximised is the mean score less `cost_weight` times the co
 weighed only when asked. `Result.aux` carries a second reading of the same items (for instance the combination's own scorer,
 against the reference scorer that decides) and `Record.gap()` says how far apart they are. Stdlib only, deterministic for a seed.
 
-`race(points, items, evaluate)` is the other strategy, for a plain list of candidates (a `Space` of one factor is the same thing):
+`anneal_state(start, neighbour, score)` is the same walk over any state with an exact, noiseless score (strata-360's edit plans:
+a list of segments, moves that swap a technique or trade a beat, a move that breaks a rule refused); `accept` is the shared
+Metropolis rule. `race(points, items, evaluate)` is the other strategy, for a plain list of candidates (a `Space` of one factor is the same thing):
 items come in a fixed random order in rungs that double (8, 16, 32 ... all), each rung evaluates only the candidates still in, and
 after it a candidate whose interval lies wholly behind the leader's is out. Both strategies share the records, results and
 cost bookkeeping, so an app writes one `evaluate` and picks how to search."""
@@ -29,8 +31,53 @@ import hashlib
 import math
 import random
 from collections.abc import Callable, Collection, Hashable, Mapping, Sequence
+from typing import Literal, Protocol, TypeVar
 
+_S = TypeVar("_S")
 Point = tuple[Hashable, ...]  # one value per factor, in the space's order
+
+
+class _Rng(Protocol):
+    """What the walks ask of a random generator: `random.Random` and numpy's `Generator` both have it."""
+
+    def random(self) -> float: ...
+
+
+def accept(delta: float, temperature: float, rng: _Rng) -> bool:
+    """The Metropolis rule: always take a move that does not lose, take one that loses `delta` with probability exp(delta / T). The
+    generator is drawn from only when the move loses, so a walk replays draw for draw."""
+    return delta >= 0 or rng.random() < math.exp(delta / temperature)
+
+
+def anneal_state(
+    start: _S,
+    neighbour: Callable[[_S, int, float], _S | None],
+    score: Callable[[_S], float],
+    *,
+    iters: int,
+    t0: float = 0.3,
+    schedule: Literal["linear", "geometric"] = "linear",
+    cooling: float = 0.85,
+    floor: float = 1e-3,
+    rng: _Rng,
+) -> tuple[_S, float]:
+    """Simulated annealing over any state with an exact score to maximise. `neighbour(state, step, temperature)` proposes one move, or
+    `None` for a proposal that is not allowed (it still uses up the step, as a failed draw does); `score(state)` is computed only
+    for a proposal that is allowed. The temperature falls linearly from `t0` to `floor` over `iters` steps, or geometrically by
+    `cooling` each step. Returns the best state seen and its score."""
+    cur, cur_s = start, score(start)
+    best, best_s = cur, cur_s
+    for it in range(iters):
+        temp = t0 * (1 - it / iters) + floor if schedule == "linear" else max(t0 * cooling**it, floor)
+        new = neighbour(cur, it, temp)
+        if new is None:
+            continue
+        ns = score(new)
+        if accept(ns - cur_s, temp, rng):
+            cur, cur_s = new, ns
+            if cur_s > best_s:
+                best, best_s = cur, cur_s
+    return best, best_s
 
 
 @dataclasses.dataclass(frozen=True)
@@ -209,7 +256,7 @@ def anneal(
         elif current_value is None or value >= current_value:
             accepted = True
         else:
-            accepted = rng.random() < math.exp((value - current_value) / temp)
+            accepted = accept(value - current_value, temp, rng)
         if accepted:
             current, current_value = cand, value
         best = max(
