@@ -113,12 +113,14 @@ def test_date_outliers_drop_dates_the_face_disagrees_with():
         for i in range(10)
     ]
     faces.append(face("wrong", T0 + 50 * DAY, age=6.0, est_age=19.0))  # a scan dated years too early
-    faces.append(face("undated", 0.0))
+    faces.append(m.Face(**{**face("undated", T0).__dict__, "taken_at": None}))
     kept, dropped = m.date_outliers(faces)
     assert set(dropped) == {"wrong", "undated"}
     assert "years off" in dropped["wrong"]
     assert dropped["undated"] == "no date"
     assert len(kept) == 10
+    old = face("old", -315_619_200.0, age=60.0, est_age=60.2)  # January 1960 is a date
+    assert "old" not in m.date_outliers([*faces[:10], old])[1]
     few, none = m.date_outliers(faces[:3])  # too few readings to judge: nothing is dropped for age
     assert len(few) == 3
     assert none == {}
@@ -166,3 +168,20 @@ def test_pick_edge_cases():
     assert [f.key for f in m.pick(one_day, 2, start=T0, end=T0 + DAY).faces] == ["y"]
     undated_age = [face(f"u{i}", T0 + i * 30 * DAY) for i in range(8)]  # no ages: the range is dates
     assert len(m.pick(undated_age, 4, start=T0, end=T0 + 240 * DAY, iters=300).faces) == 4
+
+
+def test_undated_faces_do_not_set_the_age_bias_and_a_part_aged_pool_uses_dates():
+    five = [face(f"d{i}", T0 + i * 50 * DAY, age=20.0, est_age=20.0) for i in range(5)]
+    undated = [
+        m.Face(**{**face(f"u{i}", T0).__dict__, "taken_at": None, "age": 0.0, "est_age": 20.0}) for i in range(6)
+    ]
+    kept, dropped = m.date_outliers([*five, *undated])
+    assert [f.key for f in kept] == [f.key for f in five]
+    assert set(dropped) == {f.key for f in undated}
+    # an age on only some faces must not change what the others mean: dates decide for the whole pool
+    mixed = [face(f"m{i}", T0 + i * 10 * DAY, age=11.0 + i if i % 2 else None) for i in range(10)]
+    plain = [face(f"m{i}", T0 + i * 10 * DAY) for i in range(10)]
+    a = m.pick(mixed, 4, start=T0, end=T0 + 100 * DAY, seed=2, iters=200)
+    b = m.pick(plain, 4, start=T0, end=T0 + 100 * DAY, seed=2, iters=200)
+    assert [f.key for f in a.faces] == [f.key for f in b.faces]
+    assert a.score == pytest.approx(b.score)

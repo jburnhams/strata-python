@@ -31,12 +31,12 @@ SECONDS_PER_YEAR = 365.25 * SECONDS_PER_DAY
 @dataclasses.dataclass(frozen=True)
 class Face:
     """One candidate: a person's face in one picture. Pixels are the upright picture's. `yaw` and `pitch` are degrees from facing the camera
-    (the roll is not here: the eye line turns it out). `age` is the person's age at `taken_at` from their birth date, `est_age` what an age
+    (the roll is not here: the eye line turns it out). `taken_at` is None for a picture with no date; `age` is the person's age at `taken_at` from their birth date, `est_age` what an age
     model sees in the face, `quality` an optional 0..1 reading of how clean the face is (a recogniser's feature norm, scaled), `luma` the
     mean brightness of the face crop (0..1) and `warmth` its red-against-blue balance, both optional."""
 
     key: str
-    taken_at: float
+    taken_at: float | None
     box: tuple[float, float, float, float]
     kps: tuple[Point, Point, Point, Point, Point]
     width: float
@@ -155,20 +155,22 @@ def evenness(positions: Sequence[float], lo: float, hi: float) -> float:
     return max(0.0, 1.0 - statistics.fmean(dev) / step)
 
 
-def position(f: Face) -> float:
-    """Where a face sits on the range: the person's age when known, else the date, both in years."""
-    return f.age if f.age is not None else f.taken_at / SECONDS_PER_YEAR
+def position(f: Face, by_age: bool = False) -> float:
+    """Where a face sits on the range, in years: the person's age when `by_age` (every face of the pool has one), else the date. One
+    unit for the whole pool, so removing a single age reading cannot change what the others mean."""
+    when = f.taken_at if f.taken_at is not None else 0.0
+    return f.age if by_age and f.age is not None else when / SECONDS_PER_YEAR
 
 
 def set_parts(
-    faces: Sequence[Face], lo: float, hi: float, t: Target = Target(), w: Weights = Weights()
+    faces: Sequence[Face], lo: float, hi: float, t: Target = Target(), w: Weights = Weights(), by_age: bool = False
 ) -> dict[str, float]:
-    """The set's parts, each 0..1: `face` (mean of the pictures' scores), `ages` (evenness of `position` over `lo..hi`, in the same unit),
+    """The set's parts, each 0..1: `face` (mean of the pictures' scores), `ages` (evenness of `position` over `lo..hi`, in the same unit: ages when `by_age`, else years),
     `alike` (pose, light, size and warmth varying little, and no two pictures from one day: a day twice costs its share)."""
     if not faces:
         return {"face": 0.0, "ages": 0.0, "alike": 0.0}
     mean_face = statistics.fmean(face_score(f, t, w) for f in faces)
-    ages = evenness([position(f) for f in faces], lo, hi)
+    ages = evenness([position(f, by_age) for f in faces], lo, hi)
     alike = [_spread([f.yaw for f in faces], 20.0), _spread([f.pitch for f in faces], 20.0)]
     alike.append(_spread([math.log(max(alignment(f, t, 4).scale, 1e-6)) for f in faces], 0.7))
     luma = [f.luma for f in faces if f.luma is not None]
@@ -177,35 +179,40 @@ def set_parts(
     warm = [f.warmth for f in faces if f.warmth is not None]
     if len(warm) > 1:
         alike.append(_spread(warm, 0.15))
-    days = [int(f.taken_at // SECONDS_PER_DAY) for f in faces]
+    days = [int((f.taken_at or 0.0) // SECONDS_PER_DAY) for f in faces]
     alike.append(1.0 - (len(days) - len(set(days))) / len(days))
     return {"face": mean_face, "ages": ages, "alike": statistics.fmean(alike)}
 
 
-def set_score(faces: Sequence[Face], lo: float, hi: float, t: Target = Target(), w: Weights = Weights()) -> float:
+def set_score(
+    faces: Sequence[Face], lo: float, hi: float, t: Target = Target(), w: Weights = Weights(), by_age: bool = False
+) -> float:
     """The set's score, 0..1: its parts weighted by `w.face`, `w.ages` and `w.alike`."""
-    p = set_parts(faces, lo, hi, t, w)
+    p = set_parts(faces, lo, hi, t, w, by_age)
     total = w.face + w.ages + w.alike
     return (w.face * p["face"] + w.ages * p["ages"] + w.alike * p["alike"]) / total if total > 0 else 0.0
 
 
+def _dated(f: Face) -> bool:
+    return f.taken_at is not None and math.isfinite(f.taken_at)
+
+
 def date_outliers(faces: Sequence[Face], tolerance_years: float = 3.0) -> tuple[list[Face], dict[str, str]]:
-    """Split off pictures whose date cannot be right: no date at all, or an age model that sees a face much older or younger than the date
-    says, beyond what the model's own bias and noise explain (the median gap is taken out; the cut is `tolerance_years` or three robust
-    standard deviations of the gaps, whichever is wider). Answers `(kept, {key: reason})`."""
-    gaps = {f.key: f.est_age - f.age for f in faces if f.est_age is not None and f.age is not None}
-    cut = 0.0
-    centre = 0.0
-    if len(gaps) >= 5:
-        centre = statistics.median(gaps.values())
-        mad = statistics.median(abs(g - centre) for g in gaps.values())
-        cut = max(tolerance_years, 3.0 * 1.4826 * mad)
+    """Split off pictures whose date cannot be right: no date at all (`taken_at` None or not a number; a date before 1970 is a date), or an
+    age model that sees a face much older or younger than the date says, beyond what the model's own bias and noise explain (the median gap,
+    taken over the dated pictures only, is removed; the cut is `tolerance_years` or three robust standard deviations of the gaps, whichever
+    is wider; under five readings nothing is dropped for age). Answers `(kept, {key: reason})`."""
+    gaps = {f.key: f.est_age - f.age for f in faces if _dated(f) and f.est_age is not None and f.age is not None}
+    judge = len(gaps) >= 5
+    centre = statistics.median(gaps.values()) if judge else 0.0
+    mad = statistics.median(abs(g - centre) for g in gaps.values()) if judge else 0.0
+    cut = max(tolerance_years, 3.0 * 1.4826 * mad)
     kept: list[Face] = []
     dropped: dict[str, str] = {}
     for f in faces:
-        if not math.isfinite(f.taken_at) or f.taken_at <= 0:
+        if not _dated(f):
             dropped[f.key] = "no date"
-        elif f.key in gaps and len(gaps) >= 5 and abs(gaps[f.key] - centre) > cut:
+        elif judge and f.key in gaps and abs(gaps[f.key] - centre) > cut:
             dropped[f.key] = f"looks {gaps[f.key] - centre:+.1f} years off its date"
         else:
             kept.append(f)
@@ -225,10 +232,10 @@ class Picked:
 def _one_per_day(faces: Sequence[Face], t: Target, w: Weights) -> list[Face]:
     best: dict[int, Face] = {}
     for f in faces:
-        day = int(f.taken_at // SECONDS_PER_DAY)
+        day = int((f.taken_at or 0.0) // SECONDS_PER_DAY)
         if day not in best or face_score(f, t, w) > face_score(best[day], t, w):
             best[day] = f
-    return sorted(best.values(), key=lambda f: (f.taken_at, f.key))
+    return sorted(best.values(), key=lambda f: (f.taken_at or 0.0, f.key))
 
 
 def pick(
@@ -245,15 +252,15 @@ def pick(
     """The best `n` of `faces` taken between the Unix times `start` and `end`: one candidate a day (the best of its day), then a search
     that swaps one chosen picture for an unchosen one, starting from the best picture of each of `n` equal slices of the range. Fewer
     than `n` candidates are all returned."""
-    pool = _one_per_day([f for f in faces if start <= f.taken_at <= end], target, weights)
+    pool = _one_per_day([f for f in faces if f.taken_at is not None and start <= f.taken_at <= end], target, weights)
+    by_age = bool(pool) and all(f.age is not None for f in pool)
+    lo_pos, hi_pos = _range(pool, start, end, by_age)
     if len(pool) <= n or n < 1:
-        chosen = pool[: max(n, 0)] if n >= 0 else []
+        chosen = pool[: max(n, 0)]
     else:
-        lo_pos, hi_pos = _range(pool, start, end)
-        chosen = _best_set(pool, n, lo_pos, hi_pos, target, weights, iters, random.Random(seed))  # noqa: S311 - a seeded search, not security
-    lo_pos, hi_pos = _range(pool, start, end)
-    parts = set_parts(chosen, lo_pos, hi_pos, target, weights)
-    chosen = sorted(chosen, key=lambda f: (f.taken_at, f.key))
+        chosen = _best_set(pool, n, lo_pos, hi_pos, target, weights, iters, random.Random(seed), by_age)  # noqa: S311 - a seeded search, not security
+    parts = set_parts(chosen, lo_pos, hi_pos, target, weights, by_age)
+    chosen = sorted(chosen, key=lambda f: (f.taken_at or 0.0, f.key))
     return Picked(
         chosen,
         set_score(chosen, lo_pos, hi_pos, target, weights),
@@ -262,29 +269,28 @@ def pick(
     )
 
 
-def _range(pool: Sequence[Face], start: float, end: float) -> tuple[float, float]:
-    """The range in the unit `position` uses: the ages of the ends when the pool has them, else years."""
-    aged = [f for f in pool if f.age is not None]
-    if aged and len(aged) == len(pool):
-        lo = min(f.age for f in aged if f.age is not None)
-        hi = max(f.age for f in aged if f.age is not None)
-        # the ages at the requested ends: shift the observed ones by the same time
-        f0 = min(aged, key=lambda f: f.taken_at)
-        f1 = max(aged, key=lambda f: f.taken_at)
-        if f0.age is not None and f1.age is not None:
-            return (f0.age - (f0.taken_at - start) / SECONDS_PER_YEAR, f1.age + (end - f1.taken_at) / SECONDS_PER_YEAR)
-        return lo, hi
+def _range(pool: Sequence[Face], start: float, end: float, by_age: bool) -> tuple[float, float]:
+    """The requested range in the unit `position` uses: years, or (every face having an age) the ages the person had at its two ends, found
+    from the pool's own faces by shifting the date difference."""
+    if by_age and pool:
+        first = min(pool, key=lambda f: f.taken_at or 0.0)
+        last = max(pool, key=lambda f: f.taken_at or 0.0)
+        if first.age is not None and last.age is not None and first.taken_at is not None and last.taken_at is not None:
+            return (
+                first.age - (first.taken_at - start) / SECONDS_PER_YEAR,
+                last.age + (end - last.taken_at) / SECONDS_PER_YEAR,
+            )
     return start / SECONDS_PER_YEAR, end / SECONDS_PER_YEAR
 
 
 def _best_set(
-    pool: list[Face], n: int, lo: float, hi: float, t: Target, w: Weights, iters: int, rng: random.Random
+    pool: list[Face], n: int, lo: float, hi: float, t: Target, w: Weights, iters: int, rng: random.Random, by_age: bool
 ) -> list[Face]:
-    slice_s = (pool[-1].taken_at - pool[0].taken_at) / n or 1.0
-    t0 = pool[0].taken_at
+    t0 = pool[0].taken_at or 0.0
+    slice_s = ((pool[-1].taken_at or 0.0) - t0) / n or 1.0
     first: dict[int, Face] = {}
     for f in pool:
-        k = min(n - 1, int((f.taken_at - t0) / slice_s))
+        k = min(n - 1, int(((f.taken_at or 0.0) - t0) / slice_s))
         if k not in first or face_score(f, t, w) > face_score(first[k], t, w):
             first[k] = f
     start = list(first.values())
@@ -294,7 +300,7 @@ def _best_set(
     begin = [index[id(f)] for f in start]
 
     def score(s: tuple[int, ...]) -> float:
-        return set_score([pool[i] for i in s], lo, hi, t, w)
+        return set_score([pool[i] for i in s], lo, hi, t, w, by_age)
 
     best, _ = anneal_subset(len(pool), n, score, start=begin, iters=iters, rng=rng)
     return [pool[i] for i in best]

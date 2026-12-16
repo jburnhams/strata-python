@@ -7,8 +7,11 @@ Why each change was made and which files it touched, newest day first. For what 
 **Choosing the best N pictures of a person over a date range, for a montage of aligned faces.** Asked for: per person, N pictures between two dates, ages spread evenly, the best faces (resolution, picture around them, frontal, similar pose and light, eyes that line up with the most picture left after the cut), pictures with a wrong date left out by an age model; the search is the shared annealer.
 - `src/strata_python/montage.py`: **new** `Face`, `Target`, `Alignment`, `Weights`, `Picked`, `alignment`, `face_score`, `set_parts`, `set_score`, `evenness`, `date_outliers`, `pick`. Pure and stdlib; nothing reads a picture (brightness and warmth are the caller's measurements). The search is `search.anneal_subset` (new: a swap move over `anneal_state` for the best k of n things, so the next app that picks a subset does not rewrite it), started from the best picture of each of N equal slices of the range; one candidate a day.
 - Weights are first guesses (a face: 0.35 resolution, 0.25 coverage, 0.25 frontal, 0.15 quality; a set: 0.45 faces, 0.30 ages, 0.25 alike), to be tuned on real people in strata-models.
-- Not done: the strata-models route that builds the candidates from the face store, and the client call.
-- `tests/unit/test_montage.py`: **new**. `CHANGELOG.md`: an Unreleased entry.
+- `src/strata_python/search.py`: **new** `anneal_subset` (best k of n by a swap move); `tests/unit/test_search.py`: its test.
+- `src/strata_python/clients/faces.py`: **new** `check` and `DoubtfulFace` (the client of strata-models `GET /api/identities/{id}/check`); `tests/unit/test_clients_faces.py`.
+- Review fixes: one coordinate system per pool (ages only when every picture has one, else dates), undated pictures (`taken_at` None) stay out of the age-bias estimate, and a date before 1970 is a date.
+- Not done: the montage-set client call, and the strata-models route that builds the candidates from the face store.
+- `tests/unit/test_montage.py`: **new**. `README.md`, `AGENTS.md`, `CHANGELOG.md`: the module and calls listed.
 
 ## 2026-12-16 (annealing search)
 
