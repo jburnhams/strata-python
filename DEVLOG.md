@@ -2,6 +2,16 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-16 (annealing search)
+
+**A reusable annealing search over combinations, so evals converge on a winner without running the whole grid.** Asked for: for evals, random combinations and a hill-climbing or annealing algorithm instead of exhaustive runs; the search first written inside strata-agent (author, judge and scorer models) belongs here where every app can use it.
+- `src/strata_python/search.py`: **new** `Space`, `Result`, `Record`, `Step`, `anneal`, `ranking`. Generic over factors and items; the app supplies `evaluate`.
+- `tests/unit/test_search.py`: **new**.
+- `README.md`, `AGENTS.md`: the module listed. `CHANGELOG.md`: an Unreleased entry.
+- `race`, `rung_sizes`, `race_order`, `clearly_behind` (added after the owner asked for one algorithm every app can use): the racing strata-models' `eval run` does (doubling rungs, clear losers dropped) on the same `Space`/`Record`/`Result` as `anneal`.
+- `accept`, `anneal_state` (added after the owner asked that it cover strata-360 too): strata-360's `optimise.anneal` is a noiseless walk over a list of segments with moves that can be refused; its loop is `anneal_state`, draw for draw (linear cooling, `rng.random()` only on a losing move). strata-360 adopts it after the release.
+- Not done: strata-models' `eval run` has its own copy of the racing and moves onto this after the release; strata-agent's `diagram-search` likewise for `anneal`.
+
 ## 2026-12-15 (character pronouns)
 
 **Pronouns for story characters, so then-and-now reads right for a character.** Asked for: strata-agent's finding on PR 260 (a character change read "Then the Hen was wet. What is it now?"); the owner asked for characters to have pronouns as well as a name.
