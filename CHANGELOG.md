@@ -4,6 +4,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.montage`: choose the best N pictures of one person over a date range for a montage of aligned faces. `Face` (box, landmarks, pose, size, date, optional age estimate and crop brightness), `alignment(face, Target())` (the scale, turn and offset that put the eyes on the same two points of a frame, with how much of the frame the picture fills and how far the face is from being enlarged), `face_score` and `set_score` (resolution, picture left around the face, frontal pose, ages spread evenly over the range, pose, light and size alike, one picture a day), `date_outliers` (drops pictures whose date disagrees with an age model beyond its own bias) and `pick(faces, n, start=, end=)`, which searches by `search.anneal_state` and is deterministic for a seed.
+- `clients.faces.check(identity_id)`: a person's confirmed faces that look doubtful (`DoubtfulFace`: far from their centre, or nearer another person's), most doubtful first; needs strata-models from 2026-12-16.
+
 ## 1.0.9 (2026-12-16)
 
 ### Added

@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-16 (face montage set)
+
+**Choosing the best N pictures of a person over a date range, for a montage of aligned faces.** Asked for: per person, N pictures between two dates, ages spread evenly, the best faces (resolution, picture around them, frontal, similar pose and light, eyes that line up with the most picture left after the cut), pictures with a wrong date left out by an age model; the search is the shared annealer.
+- `src/strata_python/montage.py`: **new** `Face`, `Target`, `Alignment`, `Weights`, `Picked`, `alignment`, `face_score`, `set_parts`, `set_score`, `evenness`, `date_outliers`, `pick`. Pure and stdlib; nothing reads a picture (brightness and warmth are the caller's measurements). The search is `search.anneal_state` over index sets with a swap move, started from the best picture of each of N equal slices of the range; one candidate a day.
+- Weights are first guesses (a face: 0.35 resolution, 0.25 coverage, 0.25 frontal, 0.15 quality; a set: 0.45 faces, 0.30 ages, 0.25 alike), to be tuned on real people in strata-models.
+- Not done: the strata-models route that builds the candidates from the face store, and the client call.
+- `tests/unit/test_montage.py`: **new**. `CHANGELOG.md`: an Unreleased entry.
+
 ## 2026-12-16 (annealing search)
 
 **A reusable annealing search over combinations, so evals converge on a winner without running the whole grid.** Asked for: for evals, random combinations and a hill-climbing or annealing algorithm instead of exhaustive runs; the search first written inside strata-agent (author, judge and scorer models) belongs here where every app can use it.
