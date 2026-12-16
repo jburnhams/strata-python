@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.0.9 (2026-12-16)
+
 ### Added
 
 - `strata_python.search`: find the best combination of choices (which model authors, judges and scores; a prompt, a preset and a model) by simulated annealing instead of running the whole grid. `Space` holds the factors and a validity rule, `anneal(space, items, evaluate, ...)` walks it (a small probe for each new combination, more items only for one still in the running, never the same item twice), `ranking` orders what was tried. A cost per run is recorded and can be weighed (`cost_weight`), runs lost to the infrastructure are left out and asked again, and a second reading of the same items (a combination's own scorer against a fixed reference) reports its `gap()`. `race(points, items, evaluate)` is the other strategy on the same records, for a plain list of candidates: items in a fixed random order in doubling rungs (8, 16, 32 ... all), and after each rung a candidate whose interval lies wholly behind the leader's is dropped (never one in `keep`, such as the baseline); an app with its own rule (an error rate over a whole set) passes `behind`. `anneal_state(start, neighbour, score, ...)` is the same walk over any state with an exact score (a plan as a list of segments, moves that swap or trade, a move that breaks a rule refused), and `accept` the shared Metropolis rule that draws from the generator only when a move loses (so a numpy `Generator` or a `random.Random` replays draw for draw). Stdlib only and deterministic for a seed.
