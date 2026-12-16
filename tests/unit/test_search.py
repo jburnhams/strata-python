@@ -191,7 +191,7 @@ def test_the_race_keeps_the_baseline_and_re_asks_items_that_were_lost():
     def evaluate(p, items):
         calls[p] = calls.get(p, 0) + 1
         lost = p == ("a",) and calls[p] == 1  # the first rung of `a` is lost to a service being down
-        return S.Result({i: None if lost else 0.5 for i in items})
+        return S.Result(dict.fromkeys(items, None if lost else 0.5))
 
     records, dropped = S.race(pts, ITEMS, evaluate, seed=0)
     assert dropped == {}
