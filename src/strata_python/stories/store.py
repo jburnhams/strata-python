@@ -90,6 +90,9 @@ def story_tables(metadata: MetaData, prefix: str = "story") -> Tables:
         Column("weights", String(60), nullable=False, default=""),  # which scoring config made it
         Column("judge", Text, nullable=True),  # the reading, None when unjudged
         Column("judge_role", String(200), nullable=False, default=""),  # who judged: a role/preset
+        # the judge preset that made the reading (`story-judge-v5`): readings of different presets are not comparable, so the
+        # automatic pick only sets a reading beside readings of the same one. NULL on rows from before this column and when unknown.
+        Column("judge_preset", String(200), nullable=True),
         Column("computed", Text, nullable=False),
         Column("judged", Text, nullable=False),
         Column("total", Float, nullable=False),
@@ -128,6 +131,7 @@ class StoredScore:
     weights: str
     judge: Json | None
     judge_role: str
+    judge_preset: str | None
     computed: dict[str, float | None]
     judged: dict[str, float | None]
     total: float
@@ -216,6 +220,7 @@ def _score(r: Row[Any]) -> StoredScore:
         str(r.weights),
         None if r.judge is None else json.loads(r.judge),
         str(r.judge_role),
+        None if r.judge_preset is None else str(r.judge_preset),
         json.loads(r.computed),
         json.loads(r.judged),
         float(r.total),
@@ -354,6 +359,7 @@ class StoryStore:
         parent: int | None,
         weights: str,
         judge_role: str,
+        judge_preset: str | None,
         now: float,
     ) -> int:
         key = c.execute(
@@ -370,11 +376,19 @@ class StoryStore:
             )
         ).inserted_primary_key
         cid = _first(key)
-        self._add_score(c, cid, cand, weights=weights, judge_role=judge_role, now=now)
+        self._add_score(c, cid, cand, weights=weights, judge_role=judge_role, judge_preset=judge_preset, now=now)
         return cid
 
     def _add_score(
-        self, c: Connection, candidate: int, cand: Candidate, *, weights: str, judge_role: str, now: float
+        self,
+        c: Connection,
+        candidate: int,
+        cand: Candidate,
+        *,
+        weights: str,
+        judge_role: str,
+        judge_preset: str | None,
+        now: float,
     ) -> None:
         c.execute(
             insert(self.t.scores).values(
@@ -382,6 +396,7 @@ class StoryStore:
                 weights=weights,
                 judge=None if cand.judge is None else _dumps(cand.judge),
                 judge_role=judge_role,
+                judge_preset=judge_preset,
                 computed=_dumps(cand.computed),
                 judged=_dumps(cand.judged),
                 total=cand.total,
@@ -400,6 +415,7 @@ class StoryStore:
         cost: float = 0.0,
         weights: str = "",
         judge_role: str = "",
+        judge_preset: str | None = None,
         status: str = "done",
     ) -> list[int]:
         """Keep a `best_of_n` result: every candidate (rejected edits too) with its first score, and the story's `auto` re-picked.
@@ -417,7 +433,15 @@ class StoryStore:
                 parent = None if cand.parent is None else ids[cand.parent]
                 ids.append(
                     self._add_candidate(
-                        c, story, cand, run=run, parent=parent, weights=weights, judge_role=judge_role, now=now
+                        c,
+                        story,
+                        cand,
+                        run=run,
+                        parent=parent,
+                        weights=weights,
+                        judge_role=judge_role,
+                        judge_preset=judge_preset,
+                        now=now,
                     )
                 )
             # the story's pick is the eligible best across everything kept, not the run's own `best` (which may be unjudged)
@@ -439,6 +463,7 @@ class StoryStore:
         cfg: Mapping[str, Any] | None = None,
         weights: str = "",
         judge_role: str = "",
+        judge_preset: str | None = None,
     ) -> int:
         """Add a person's story as a candidate, scored like any other (`source="manual"`): the code half always, the judged half when a reading is given."""
         now = self._time()
@@ -467,7 +492,15 @@ class StoryStore:
                 source="manual",
             )
             cid = self._add_candidate(
-                c, story, cand, run=None, parent=parent, weights=weights, judge_role=judge_role, now=now
+                c,
+                story,
+                cand,
+                run=None,
+                parent=parent,
+                weights=weights,
+                judge_role=judge_role,
+                judge_preset=judge_preset,
+                now=now,
             )
             self._repick(c, story)  # a judged manual story may now be the best
             return cid
@@ -488,13 +521,42 @@ class StoryStore:
         cfg: Mapping[str, Any] | None = None,
         weights: str = "",
         judge_role: str = "",
+        judge_preset: str | None = None,
     ) -> StoredScore:
-        """Add a new score for a candidate from a fresh judge reading; the earlier scores stay. `auto` is re-picked."""
+        """Add a new score for a candidate from a fresh judge reading; the earlier scores stay. `auto` is re-picked.
+        Pass the `judge_preset` that made the reading: the pick compares only readings of the newest preset."""
         with self.engine.begin() as c:  # the score and the re-pick land together or not at all
             self._hold(c, story)
-            score = self._rescore(c, story, candidate, judge_reading, True, known, cfg, weights, judge_role)
+            score = self._rescore(
+                c, story, candidate, judge_reading, True, known, cfg, weights, judge_role, judge_preset
+            )
             self._repick(c, story)
         return score
+
+    def rejudge_all(
+        self,
+        story: str,
+        judge: Callable[[StoredCandidate], Json | None],
+        *,
+        known: Iterable[str] | None = None,
+        cfg: Mapping[str, Any] | None = None,
+        weights: str = "",
+        judge_role: str = "",
+        judge_preset: str | None = None,
+    ) -> list[StoredScore]:
+        """Read every candidate of the story again with `judge` (given the stored candidate, it returns the reading, None for
+        unjudged), after a judge preset changes: the automatic pick only compares readings of one preset, so a story re-judged
+        piecemeal has candidates that sit out until each is read. The readings are all made first (a model call must not hold a
+        database transaction open), then every score and the one re-pick land together. A rejected copy is skipped (it is never
+        picked). Returns the new scores in candidate order."""
+        readings = [(x.id, judge(x)) for x in self.candidates(story) if x.source != "rejected"]
+        out: list[StoredScore] = []
+        with self.engine.begin() as c:
+            self._hold(c, story)
+            for cid, reading in readings:
+                out.append(self._rescore(c, story, cid, reading, True, known, cfg, weights, judge_role, judge_preset))
+            self._repick(c, story)
+        return out
 
     def rescore(
         self,
@@ -511,7 +573,7 @@ class StoryStore:
         with self.engine.begin() as c:
             self._hold(c, story)
             ids = [candidate] if candidate is not None else [x.id for x in self._candidates(c, story)]
-            out = [self._rescore(c, story, i, None, False, words, cfg, weights, None) for i in ids]
+            out = [self._rescore(c, story, i, None, False, words, cfg, weights, None, None) for i in ids]
             if candidate is None:
                 self._repick(c, story)  # new weights move every total, so the pick may change
         return out
@@ -527,6 +589,7 @@ class StoryStore:
         cfg: Mapping[str, Any] | None,
         weights: str,
         judge_role: str | None,
+        judge_preset: str | None,
     ) -> StoredScore:
         now = self._time()
         spec = self._story(c, story).spec
@@ -544,7 +607,9 @@ class StoryStore:
             cfg=cfg,
             source=row.source,
         )
-        self._add_score(c, candidate, cand, weights=weights, judge_role=role, now=now)
+        # a fresh reading is the new preset's (None when the caller does not say); rescoring keeps the stored reading, so its preset
+        preset = judge_preset if fresh else (None if last is None else last.judge_preset)
+        self._add_score(c, candidate, cand, weights=weights, judge_role=role, judge_preset=preset, now=now)
         latest = self._latest(c, candidate)
         if latest is None:
             raise RuntimeError("the score just added is missing")
@@ -619,13 +684,19 @@ class StoryStore:
     # ---- picking ------------------------------------------------------------------------------------------------------------------------
     def eligible_best(self, story: str) -> int | None:
         """The automatic pick under the latest scores: judged candidates only, never a `rejected` copy, and only those with every key fact
-        when any has them; the highest total, the earlier on a tie. None when nothing is judged."""
+        when any has them; the highest total, the earlier on a tie. None when nothing is judged. Totals from different judge presets
+        are not comparable, so when any judged candidate records its preset only those read by the newest one (the preset of the
+        latest judged score) compete; one read by an older preset, or by none recorded, sits out until it is judged again
+        (`rejudge`, `rejudge_all`)."""
         with self.engine.connect() as c:
             return self._eligible(c, story)
 
     def _eligible(self, c: Connection, story: str) -> int | None:
         pool = [x for x in self._candidates(c, story) if x.score and x.score.judged_ok and x.source != "rejected"]
         rows = [(x.id, x.score) for x in pool if x.score is not None]
+        newest = max((r for r in rows if r[1].judge_preset is not None), key=lambda r: r[1].id, default=None)
+        if newest is not None:
+            rows = [r for r in rows if r[1].judge_preset == newest[1].judge_preset]
         whole = [r for r in rows if r[1].computed.get("key_facts", 1.0) in (None, 1.0)]
         best: tuple[int, StoredScore] | None = None
         for r in whole or rows:

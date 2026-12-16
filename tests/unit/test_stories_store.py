@@ -14,7 +14,7 @@ from strata_python.db import guard, testserver
 from strata_python.db.scratch import scratch_database
 from strata_python.db.testing import scratch_engine
 from strata_python.stories import DEFAULT_SCORING, best_of_n
-from strata_python.stories.store import StoryStore, story_tables
+from strata_python.stories.store import StoredCandidate, StoryStore, story_tables
 from strata_python.tasks import Conflict
 
 SPEC = {
@@ -368,3 +368,48 @@ def test_a_deleted_candidate_leaves_view_and_the_picks(store: StoryStore) -> Non
         store.choose("s1", auto)
     with pytest.raises(KeyError):
         store.delete_candidate("s1", auto)  # already gone
+
+
+def test_the_pick_compares_only_readings_of_the_newest_judge_preset(store: StoryStore) -> None:
+    store.create("s1", SPEC)
+    old = store.add_manual(
+        "s1", STORY, judge_reading=GOOD, judge_preset="story-judge-v1"
+    )  # a lenient old reading, high total
+    new = store.add_manual("s1", STORY, judge_reading=POOR, judge_preset="story-judge-v5")
+    totals = {c.id: c.score.total for c in store.candidates("s1") if c.score}
+    assert totals[old] > totals[new]  # unlike readings: v1's total is higher, but it is not comparable with v5's
+    assert store.eligible_best("s1") == new
+    assert store.candidates("s1")[0].score.judge_preset == "story-judge-v1"  # type: ignore[union-attr]
+    # re-judging the old one with v5 brings it back into the comparison
+    store.rejudge("s1", old, GOOD, judge_preset="story-judge-v5")
+    assert store.eligible_best("s1") == old
+
+
+def test_readings_with_no_recorded_preset_compare_as_before(store: StoryStore) -> None:
+    store.create("s1", SPEC)
+    store.add_manual("s1", STORY, judge_reading=POOR)
+    best = store.add_manual("s1", STORY, judge_reading=GOOD)
+    assert store.eligible_best("s1") == best
+    # a recorded preset outranks readings that record none
+    other = store.add_manual("s1", STORY, judge_reading=POOR, judge_preset="story-judge-v5")
+    assert store.eligible_best("s1") == other
+
+
+def test_rejudge_all_reads_every_candidate_again_and_repicks(store: StoryStore) -> None:
+    store.create("s1", SPEC)
+    a = store.add_manual("s1", STORY, judge_reading=GOOD, judge_preset="story-judge-v1")
+    b = store.add_manual("s1", STORY, judge_reading=POOR, judge_preset="story-judge-v1")
+    seen: list[int] = []
+
+    def judge(cand: StoredCandidate) -> dict[str, object]:
+        seen.append(cand.id)
+        return POOR if cand.id == a else GOOD
+
+    scores = store.rejudge_all("s1", judge, judge_role="judge-story", judge_preset="story-judge-v5")
+    assert seen == [a, b]
+    assert len(scores) == 2
+    assert all(s.judge_preset == "story-judge-v5" and s.judge_role == "judge-story" for s in scores)
+    assert store.get("s1").auto == b
+    # rescore keeps the stored reading's preset
+    (kept, _) = store.rescore("s1", weights="v2")
+    assert kept.judge_preset == "story-judge-v5"

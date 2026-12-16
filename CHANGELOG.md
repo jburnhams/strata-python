@@ -4,6 +4,14 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `StoryStore` records which judge preset made each reading (`judge_preset=` on `save_run`, `add_manual` and `rejudge`; `StoredScore.judge_preset`), and `eligible_best`/`refresh_auto` compare only readings of the newest preset present, so a total from `story-judge-v1` is never set against one from `story-judge-v5`; a candidate read by an older preset (or one that records none, once any records one) sits out of the pick until it is judged again. `rejudge_all(story, judge, ...)` reads every candidate again with a callable and re-picks once. A story with no recorded preset picks exactly as before.
+
+### Breaking
+
+- The `<prefix>_scores` table has a new nullable `judge_preset` column (`String(200)`): add it with a migration (`uv run strata-db revision -m "score judge preset"`; existing rows stay NULL). `StoredScore` gains a `judge_preset` field before `computed`; build it by keyword.
+
 ## 1.0.9 (2026-12-16)
 
 ### Added
