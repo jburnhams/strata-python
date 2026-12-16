@@ -1,0 +1,134 @@
+"""strata_python.search: annealing over combinations, on made-up scoring functions."""
+
+import random
+
+import pytest
+
+from strata_python import search as S
+
+SPACE = S.Space(
+    {"author": ("a1", "a2", "a3"), "judge": ("j1", "j2", "a1"), "scorer": ("s1", "s2")},
+    valid=lambda p: p["author"] != p["judge"],
+)
+ITEMS = [f"item {i}" for i in range(20)]
+GOOD = ("a2", "j1", "s1")
+
+
+def score(p: S.Point) -> float:
+    return 0.9 if p == GOOD else 0.5 if p[0] == "a2" else 0.2
+
+
+def fake(calls: list | None = None):
+    def evaluate(p, items):
+        if calls is not None:
+            calls.append((p, list(items)))
+        return S.Result({i: score(p) for i in items}, {i: score(p) + 0.05 for i in items}, cost=0.01 * len(items))
+
+    return evaluate
+
+
+def test_the_space_lists_only_valid_combinations():
+    pts = SPACE.points()
+    assert len(pts) == 16  # 18 minus a1 judging itself under each of the two scorers
+    assert all(SPACE.ok(p) for p in pts)
+    assert ("a1", "a1", "s1") not in pts
+    assert SPACE.as_dict(GOOD) == {"author": "a2", "judge": "j1", "scorer": "s1"}
+    assert S.Space({"x": (1, 2)}).points() == [(1,), (2,)]  # no rule: every combination
+
+
+def test_a_neighbour_changes_exactly_one_factor_and_stays_valid():
+    rng = random.Random(1)  # noqa: S311
+    for _ in range(50):
+        p = SPACE.start(rng)
+        q = SPACE.neighbour(p, rng)
+        assert q != p
+        assert SPACE.ok(q)
+        assert sum(a != b for a, b in zip(p, q, strict=True)) == 1
+    assert S.Space({"a": (1,), "b": (2,)}).neighbour((1, 2), rng) == (1, 2)
+
+
+def test_a_space_with_no_valid_combination_is_refused():
+    with pytest.raises(ValueError, match="no valid combination"):
+        S.anneal(S.Space({"a": ("x",), "b": ("x",)}, valid=lambda p: p["a"] != p["b"]), ITEMS, fake())
+
+
+def test_the_search_converges_on_the_best_combination_without_trying_them_all():
+    calls: list = []
+    records, trail = S.anneal(SPACE, ITEMS, fake(calls), steps=30, seed=3)
+    top = S.ranking(records)[0]
+    assert top.point == GOOD
+    assert top.mean == pytest.approx(0.9)
+    assert len(trail) == 30
+    assert trail[0].accepted
+    assert trail[-1].best == GOOD
+    seen: dict = {}
+    for p, items in calls:  # an item is never asked of the same combination twice
+        assert not set(items) & seen.setdefault(p, set())
+        seen[p].update(items)
+    assert len(records) < len(SPACE.points()) * 2
+
+
+def test_the_same_seed_gives_the_same_walk():
+    a = S.anneal(SPACE, ITEMS, fake(), steps=10, seed=5)[1]
+    b = S.anneal(SPACE, ITEMS, fake(), steps=10, seed=5)[1]
+    assert [t.point for t in a] == [t.point for t in b]
+    assert [t.accepted for t in a] == [t.accepted for t in b]
+
+
+def test_a_clear_loser_gets_only_its_probe_and_a_contender_gets_more():
+    records, _ = S.anneal(SPACE, ITEMS, fake(), steps=25, probe=3, top_up=6, margin=0.1, seed=2)
+    behind = [r for r in records.values() if r.mean is not None and r.mean < 0.5 and r.point != GOOD]
+    assert behind
+    assert all(r.n <= 3 + 6 for r in behind)
+    assert records[GOOD].n >= 9
+
+
+def test_lost_items_are_left_out_and_asked_again():
+    asked: list = []
+
+    def evaluate(p, items):
+        asked.append(list(items))
+        return S.Result({i: None if len(asked) == 1 else 0.5 for i in items})  # the whole first probe lost
+
+    one = S.Space({"a": ("a",)})
+    records, trail = S.anneal(one, ITEMS, evaluate, steps=3, probe=2, top_up=2, seed=0)
+    r = records[("a",)]
+    assert trail[0].value is None
+    assert trail[0].accepted  # nothing scored: it is the start all the same
+    assert set(asked[0]) <= set(asked[1])
+    assert r.n >= 2
+    assert r.mean == 0.5
+
+
+def test_the_search_stops_when_the_spend_is_reached():
+    log: list = []
+    _, trail = S.anneal(SPACE, ITEMS, fake(), steps=30, probe=4, top_up=4, max_cost=0.2, log=log.append, seed=1)
+    assert len(trail) < 30
+    assert any("stopping" in m for m in log)
+
+
+def test_the_gap_is_the_second_readings_distance_from_the_score():
+    r = S.Record(GOOD)
+    r.add(S.Result({"x": 0.8, "y": 0.4, "z": None}, {"x": 0.9, "y": 0.2, "z": 0.7}, 0.1, 0.02))
+    assert r.n == 2
+    assert r.mean == pytest.approx(0.6)
+    assert r.gap() == pytest.approx(0.15)
+    assert (r.cost, r.overhead, r.runs) == (0.1, 0.02, 3)  # the lost run cost money too
+    assert S.Record(GOOD).mean is None
+    assert S.Record(GOOD).gap() is None
+    assert S.Record(GOOD).value() is None
+    assert S.ranking({GOOD: S.Record(GOOD)}) == []
+
+
+def test_a_cost_weight_makes_a_cheaper_slightly_worse_combination_win():
+    space = S.Space({"m": ("cheap", "dear")})
+
+    def evaluate(p, items):
+        cheap = p == ("cheap",)
+        return S.Result(dict.fromkeys(items, 0.80 if cheap else 0.85), cost=(0.001 if cheap else 0.05) * len(items))
+
+    for weight, winner in ((0.0, ("dear",)), (2.0, ("cheap",))):
+        records, _ = S.anneal(space, ITEMS, evaluate, steps=6, cost_weight=weight, seed=0)
+        assert S.ranking(records, cost_weight=weight)[0].point == winner
+    assert records[("dear",)].cost_per_run == pytest.approx(0.05)
+    assert records[("dear",)].value(2.0) == pytest.approx(0.85 - 0.1)

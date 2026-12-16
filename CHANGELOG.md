@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.search`: find the best combination of choices (which model authors, judges and scores; a prompt, a preset and a model) by simulated annealing instead of running the whole grid. `Space` holds the factors and a validity rule, `anneal(space, items, evaluate, ...)` walks it (a small probe for each new combination, more items only for one still in the running, never the same item twice), `ranking` orders what was tried. A cost per run is recorded and can be weighed (`cost_weight`), runs lost to the infrastructure are left out and asked again, and a second reading of the same items (a combination's own scorer against a fixed reference) reports its `gap()`. Stdlib only and deterministic for a seed.
+
 ## 1.0.8 (2026-12-15)
 
 ### Added

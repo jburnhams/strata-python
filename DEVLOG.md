@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-16 (annealing search)
+
+**A reusable annealing search over combinations, so evals converge on a winner without running the whole grid.** Asked for: for evals, random combinations and a hill-climbing or annealing algorithm instead of exhaustive runs; the search first written inside strata-agent (author, judge and scorer models) belongs here where every app can use it.
+- `src/strata_python/search.py`: **new** `Space`, `Result`, `Record`, `Step`, `anneal`, `ranking`. Generic over factors and items; the app supplies `evaluate`.
+- `tests/unit/test_search.py`: **new**.
+- `README.md`, `AGENTS.md`: the module listed. `CHANGELOG.md`: an Unreleased entry.
+- Not done: strata-models' own `eval run` races candidates (a different, simpler scheme: doubling item rungs, clear losers dropped) and does not use this yet.
+
 ## 2026-12-15 (character pronouns)
 
 **Pronouns for story characters, so then-and-now reads right for a character.** Asked for: strata-agent's finding on PR 260 (a character change read "Then the Hen was wet. What is it now?"); the owner asked for characters to have pronouns as well as a name.
