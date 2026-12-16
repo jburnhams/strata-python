@@ -267,3 +267,25 @@ def test_a_step_reports_the_items_it_evaluated_not_a_prefix():
     by_step = [t.items for t in trail]
     assert all(len(set(x)) == len(x) for x in by_step)
     assert sum(len(x) for x in by_step) == sum(len(items) for _, items in calls)
+
+
+def _seeded() -> random.Random:
+    return random.Random(1)  # noqa: S311 - a seeded search, not security
+
+
+def test_anneal_subset_finds_the_best_k_and_checks_its_arguments():
+    values = [0.1, 0.9, 0.2, 0.8, 0.3, 0.7, 0.05, 0.95]
+
+    def total(s: tuple[int, ...]) -> float:
+        return sum(values[i] for i in s) / len(s)
+
+    best, got = S.anneal_subset(8, 3, total, iters=800, rng=_seeded())
+    assert best == (1, 3, 7)
+    assert got == pytest.approx((0.9 + 0.8 + 0.95) / 3)
+    assert S.anneal_subset(8, 3, total, iters=800, rng=_seeded()) == (best, got)  # deterministic
+    assert S.anneal_subset(4, 4, total, iters=10, rng=_seeded())[0] == (0, 1, 2, 3)  # nothing to swap
+    assert S.anneal_subset(4, 0, lambda s: 0.0, iters=10, rng=_seeded()) == ((), 0.0)
+    with pytest.raises(ValueError, match="cannot choose"):
+        S.anneal_subset(3, 5, total, iters=1, rng=_seeded())
+    with pytest.raises(ValueError, match="distinct"):
+        S.anneal_subset(5, 2, total, start=[1, 1], iters=1, rng=_seeded())

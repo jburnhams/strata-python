@@ -4,7 +4,7 @@ An app (strata-models' `montage-set`, strata-reels) has a person's faces, each w
 age estimate and the brightness of its crop. A montage cuts every one to the same frame with the eyes on the same two points, so what
 makes a set good is partly each picture (a large, frontal face, with picture around it that survives the cut) and partly the set (ages
 spread evenly over the range, pose and light alike from one to the next, no two from the same day). This module scores both and searches
-for the subset of N that scores best, by simulated annealing from `strata_python.search`; the score is exact, so it is `anneal_state`.
+for the subset of N that scores best, by `strata_python.search.anneal_subset` (simulated annealing with a swap move); the score is exact, so no noise handling is needed.
 
     faces = [Face(key=..., taken_at=..., box=..., kps=..., width=..., height=..., yaw=..., pitch=..., age=..., est_age=...), ...]
     kept, dropped = date_outliers(faces)                 # a picture whose date disagrees with what its face looks like
@@ -21,7 +21,7 @@ import random
 import statistics
 from collections.abc import Sequence
 
-from strata_python.search import anneal_state
+from strata_python.search import anneal_subset
 
 Point = tuple[float, float]
 SECONDS_PER_DAY = 86400.0
@@ -291,17 +291,10 @@ def _best_set(
     spare = [f for f in pool if f not in start]
     start += spare[: n - len(start)]
     index = {id(f): i for i, f in enumerate(pool)}
-    state = tuple(sorted(index[id(f)] for f in start))
-
-    def neighbour(s: tuple[int, ...], _step: int, _temp: float) -> tuple[int, ...] | None:
-        out = [i for i in range(len(pool)) if i not in s]
-        if not out:
-            return None
-        k = rng.randrange(len(s))
-        return tuple(sorted((*s[:k], rng.choice(out), *s[k + 1 :])))
+    begin = [index[id(f)] for f in start]
 
     def score(s: tuple[int, ...]) -> float:
         return set_score([pool[i] for i in s], lo, hi, t, w)
 
-    best, _ = anneal_state(state, neighbour, score, iters=iters, t0=0.05, rng=rng)
+    best, _ = anneal_subset(len(pool), n, score, start=begin, iters=iters, rng=rng)
     return [pool[i] for i in best]

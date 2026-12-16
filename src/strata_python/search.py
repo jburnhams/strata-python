@@ -17,7 +17,7 @@ evaluations. What is maximised is the mean score less `cost_weight` times the co
 weighed only when asked. `Result.aux` carries a second reading of the same items (for instance the combination's own scorer,
 against the reference scorer that decides) and `Record.gap()` says how far apart they are. Stdlib only, deterministic for a seed.
 
-`anneal_state(start, neighbour, score)` is the same walk over any state with an exact, noiseless score (strata-360's edit plans:
+`anneal_subset(size, k, score)` picks the best k of size things (a swap move over `anneal_state`); `anneal_state(start, neighbour, score)` is the same walk over any state with an exact, noiseless score (strata-360's edit plans:
 a list of segments, moves that swap a technique or trade a beat, a move that breaks a rule refused); `accept` is the shared
 Metropolis rule. `race(points, items, evaluate)` is the other strategy, for a plain list of candidates (a `Space` of one factor is the same thing):
 items come in a fixed random order in rungs that double (8, 16, 32 ... all), each rung evaluates only the candidates still in, and
@@ -82,6 +82,36 @@ def anneal_state(
             if cur_s > best_s:
                 best, best_s = cur, cur_s
     return best, best_s
+
+
+def anneal_subset(
+    size: int,
+    k: int,
+    score: Callable[[tuple[int, ...]], float],
+    *,
+    start: Sequence[int] | None = None,
+    iters: int,
+    t0: float = 0.05,
+    rng: random.Random,
+) -> tuple[tuple[int, ...], float]:
+    """The best `k` of `size` things, by `anneal_state` with a swap move (one chosen thing for one not chosen). The state is the sorted tuple of
+    chosen indexes; `score(indexes)` is exact. `start` is where the walk begins (the first `k` when not given). `t0` is on the scale of the
+    score's differences: a score in 0..1 takes the small default. Returns the best set seen and its score."""
+    if not 0 <= k <= size:
+        raise ValueError(f"cannot choose {k} of {size}")
+    begin = tuple(sorted(start)) if start is not None else tuple(range(k))
+    if len(begin) != k or len(set(begin)) != k or any(not 0 <= i < size for i in begin):
+        raise ValueError("start must be k distinct indexes in range")
+    if k in (0, size):
+        return begin, score(begin)
+
+    def neighbour(s: tuple[int, ...], _step: int, _temp: float) -> tuple[int, ...] | None:
+        chosen = set(s)
+        out = rng.choice([i for i in range(size) if i not in chosen])
+        at = rng.randrange(k)
+        return tuple(sorted((*s[:at], out, *s[at + 1 :])))
+
+    return anneal_state(begin, neighbour, score, iters=iters, t0=t0, rng=rng)
 
 
 @dataclasses.dataclass(frozen=True)
