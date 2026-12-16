@@ -8,7 +8,8 @@ Why each change was made and which files it touched, newest day first. For what 
 - `src/strata_python/search.py`: **new** `Space`, `Result`, `Record`, `Step`, `anneal`, `ranking`. Generic over factors and items; the app supplies `evaluate`.
 - `tests/unit/test_search.py`: **new**.
 - `README.md`, `AGENTS.md`: the module listed. `CHANGELOG.md`: an Unreleased entry.
-- Not done: strata-models' own `eval run` races candidates (a different, simpler scheme: doubling item rungs, clear losers dropped) and does not use this yet.
+- `race`, `rung_sizes`, `race_order`, `clearly_behind` (added after the owner asked for one algorithm every app can use): the racing strata-models' `eval run` does (doubling rungs, clear losers dropped) on the same `Space`/`Record`/`Result` as `anneal`.
+- Not done: strata-models' `eval run` has its own copy of the racing and moves onto this after the release; strata-agent's `diagram-search` likewise for `anneal`.
 
 ## 2026-12-15 (character pronouns)
 

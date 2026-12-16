@@ -1,4 +1,4 @@
-"""Find the best combination of choices by simulated annealing, not by running every combination.
+"""Find the best combination of choices without running every combination: simulated annealing over a space, or a race over a list.
 
 The apps compare things that come in combinations: which model authors, which judges, which scores; a prompt, a preset and a
 model. A full grid runs every combination on every item. This walks the space instead: a step evaluates one combination on a
@@ -15,14 +15,20 @@ out and asked again). It is noisy, so a combination seen again is given more ite
 combination first gets a small probe, and only one within `margin` of the best so far is topped up, so a clear loser costs a few
 evaluations. What is maximised is the mean score less `cost_weight` times the cost of one run: cost is recorded either way, and
 weighed only when asked. `Result.aux` carries a second reading of the same items (for instance the combination's own scorer,
-against the reference scorer that decides) and `Record.gap()` says how far apart they are. Stdlib only, deterministic for a seed."""
+against the reference scorer that decides) and `Record.gap()` says how far apart they are. Stdlib only, deterministic for a seed.
+
+`race(points, items, evaluate)` is the other strategy, for a plain list of candidates (a `Space` of one factor is the same thing):
+items come in a fixed random order in rungs that double (8, 16, 32 ... all), each rung evaluates only the candidates still in, and
+after it a candidate whose interval lies wholly behind the leader's is out. Both strategies share the records, results and
+cost bookkeeping, so an app writes one `evaluate` and picks how to search."""
 
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import math
 import random
-from collections.abc import Callable, Hashable, Mapping, Sequence
+from collections.abc import Callable, Collection, Hashable, Mapping, Sequence
 
 Point = tuple[Hashable, ...]  # one value per factor, in the space's order
 
@@ -227,3 +233,83 @@ def ranking(records: Mapping[Point, Record], *, min_n: int = 1, cost_weight: flo
         (r for r in records.values() if r.n >= min_n and r.mean is not None),
         key=lambda r: (-(r.value(cost_weight) or 0.0), -r.n),
     )
+
+
+def rung_sizes(n: int, first: int = 8) -> list[int]:
+    """Items per rung, doubling from `first` up to all `n`: [8, 16, 32, 50] for 50 items; one rung when there are no more than `first`."""
+    sizes: list[int] = []
+    k = min(first, n)
+    while k < n:
+        sizes.append(k)
+        k *= 2
+    return [*sizes, n]
+
+
+def race_order(items: Sequence[Hashable], seed: int = 0) -> list[Hashable]:
+    """The items in a fixed pseudo-random order (by a hash of the seed and the item), whatever order they are given in: every rung is a
+    random sample, a rerun asks for the same items (their results are cached), and a longer run only adds items."""
+    return sorted(items, key=lambda i: hashlib.sha256(f"{seed}:{i}".encode()).hexdigest())
+
+
+def clearly_behind(
+    records: Mapping[Point, Record], keep: Collection[Point] = (), cost_weight: float = 0.0, z: float = 1.96
+) -> list[Point]:
+    """The combinations whose interval on the value lies wholly behind the leader's (mean less `z` standard errors of the mean, against the
+    leader's mean plus `z`); never one in `keep`, and never one with fewer than two scores (nothing to judge it by yet). Cost enters as
+    `cost_weight` times the cost of a run, which moves a combination's whole interval, not its width."""
+    stat: dict[Point, tuple[float, float]] = {}
+    for p, r in records.items():
+        v = r.value(cost_weight)
+        if v is not None and r.n >= 2:
+            m = r.mean or 0.0
+            var = sum((x - m) ** 2 for x in r.values.values()) / (r.n - 1)
+            stat[p] = (v, z * math.sqrt(var / r.n))
+    if not stat:
+        return []
+    lead = max(stat, key=lambda p: stat[p][0])
+    edge = stat[lead][0] - stat[lead][1]
+    return [p for p, (v, w) in stat.items() if p != lead and p not in keep and v + w < edge]
+
+
+def race(
+    points: Sequence[Point],
+    items: Sequence[Hashable],
+    evaluate: Evaluate,
+    *,
+    first: int = 8,
+    keep: Collection[Point] = (),
+    behind: Callable[[Mapping[Point, Record]], Collection[Point]] | None = None,
+    cost_weight: float = 0.0,
+    seed: int = 0,
+    log: Callable[[str], None] = lambda _m: None,
+) -> tuple[dict[Point, Record], dict[Point, int]]:
+    """Race `points` over `items`: rungs that double (8, 16, 32 ... all), each evaluating only the points still in on the items they have no
+    score for yet, and after each rung `behind(records of the points still in)` names the ones that are out (default `clearly_behind`;
+    an app whose score is not a per-item mean, such as an error rate over a whole set, passes its own). A point in `keep` (the baseline)
+    is never dropped. So a loser costs a few items and the survivors get them all. Returns every record and `{dropped point: scores it
+    had}`. Results are cached in the records, so calling again with the same arguments evaluates nothing new."""
+    order = race_order(items, seed)
+    records: dict[Point, Record] = {p: Record(p) for p in points}
+    alive = list(points)
+    dropped: dict[Point, int] = {}
+    sizes = rung_sizes(len(order), first)
+    for r, size in enumerate(sizes):
+        log(f"rung {r + 1} of {len(sizes)}: {size} items, {len(alive)} candidates")
+        for p in alive:
+            todo = [i for i in order[:size] if i not in records[p].values]
+            if todo:
+                records[p].add(evaluate(p, todo))
+        if r + 1 == len(sizes):
+            break
+        out = (
+            behind({p: records[p] for p in alive})
+            if behind
+            else clearly_behind({p: records[p] for p in alive}, keep, cost_weight)
+        )
+        for p in out:
+            if p in keep or p not in alive:
+                continue
+            dropped[p] = records[p].n
+            alive.remove(p)
+            log(f"  {p} is clearly behind: dropped after {dropped[p]} items")
+    return records, dropped

@@ -132,3 +132,79 @@ def test_a_cost_weight_makes_a_cheaper_slightly_worse_combination_win():
         assert S.ranking(records, cost_weight=weight)[0].point == winner
     assert records[("dear",)].cost_per_run == pytest.approx(0.05)
     assert records[("dear",)].value(2.0) == pytest.approx(0.85 - 0.1)
+
+
+def test_rung_sizes_double_up_to_all_the_items():
+    assert S.rung_sizes(50) == [8, 16, 32, 50]
+    assert S.rung_sizes(8) == [8]
+    assert S.rung_sizes(5) == [5]
+    assert S.rung_sizes(16) == [8, 16]
+
+
+def test_the_race_order_is_fixed_per_seed_whatever_order_the_items_come_in():
+    a = S.race_order(ITEMS, 0)
+    assert a == S.race_order(list(reversed(ITEMS)), 0)
+    assert sorted(a) == sorted(ITEMS)
+    assert S.race_order(ITEMS, 1) != a
+
+
+def _record(point, values):
+    r = S.Record(point)
+    r.add(S.Result(dict(enumerate(values))))
+    return r
+
+
+def test_only_a_point_wholly_behind_the_leader_is_dropped_and_never_a_kept_one():
+    lead = _record(("lead",), [0.9, 0.92, 0.88, 0.91])
+    close = _record(("close",), [0.85, 0.95, 0.9, 0.88])
+    far = _record(("far",), [0.2, 0.25, 0.22, 0.18])
+    one = _record(("one",), [0.0])  # a single score: nothing to judge it by
+    recs = {r.point: r for r in (lead, close, far, one)}
+    assert S.clearly_behind(recs) == [("far",)]
+    assert S.clearly_behind(recs, keep=[("far",)]) == []
+    assert S.clearly_behind({}) == []
+
+
+def test_the_race_drops_clear_losers_early_and_gives_the_rest_every_item():
+    pts = [("good",), ("ok",), ("bad",), ("worse",)]
+    quality = {"good": 0.9, "ok": 0.85, "bad": 0.2, "worse": 0.1}
+    asked: list = []
+
+    def evaluate(p, items):
+        asked.append((p, len(items)))
+        # a little spread across items, so an interval exists
+        return S.Result({i: quality[p[0]] + 0.02 * (hash(i) % 3 - 1) / 3 for i in items}, cost=0.001 * len(items))
+
+    records, dropped = S.race(pts, ITEMS, evaluate, keep=[("ok",)], seed=1)
+    assert set(dropped) == {("bad",), ("worse",)}
+    assert all(n == 8 for n in dropped.values())
+    assert [records[p].n for p in pts] == [20, 20, 8, 8]
+    again = len(asked)
+    S.race(pts, ITEMS, evaluate, keep=[("ok",)], seed=1)
+    assert len(asked) > again  # a new call has fresh records: caching lives in the caller's evaluate
+
+
+def test_the_race_keeps_the_baseline_and_re_asks_items_that_were_lost():
+    pts = [("base",), ("a",), ("b",)]
+    calls: dict = {}
+
+    def evaluate(p, items):
+        calls[p] = calls.get(p, 0) + 1
+        lost = p == ("a",) and calls[p] == 1  # the first rung of `a` is lost to a service being down
+        return S.Result({i: None if lost else 0.5 for i in items})
+
+    records, dropped = S.race(pts, ITEMS, evaluate, seed=0)
+    assert dropped == {}
+    assert records[("a",)].n == 20  # asked again in the next rung, so nothing was lost for good
+
+
+def test_a_race_takes_the_apps_own_rule_for_who_is_behind():
+    pts = [("x",), ("y",), ("z",)]
+    _, dropped = S.race(
+        pts,
+        ITEMS,
+        lambda p, items: S.Result(dict.fromkeys(items, 0.5)),
+        behind=lambda recs: [p for p in recs if p == ("z",)],
+        keep=[("y",)],
+    )
+    assert dropped == {("z",): 8}
