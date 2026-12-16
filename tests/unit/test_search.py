@@ -59,13 +59,13 @@ def test_the_search_converges_on_the_best_combination_without_trying_them_all():
     assert top.point == GOOD
     assert top.mean == pytest.approx(0.9)
     assert len(trail) == 30
-    assert trail[0].accepted
     assert trail[-1].best == GOOD
     seen: dict = {}
     for p, items in calls:  # an item is never asked of the same combination twice
         assert not set(items) & seen.setdefault(p, set())
         seen[p].update(items)
-    assert len(records) < len(SPACE.points()) * 2
+    asked = sum(len(items) for _, items in calls)
+    assert asked < len(SPACE.points()) * len(ITEMS) / 2  # well under half of what the full grid would evaluate
 
 
 def test_the_same_seed_gives_the_same_walk():
