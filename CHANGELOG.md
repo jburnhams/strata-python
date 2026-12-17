@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.0.11 (2026-12-17)
+
 ### Added
 
 - `strata_python.tags`: the shared shape of curated tags for an app that lets a person tag items. `fold` makes a tag value's key (case, accents, punctuation, `&`, a leading article and a regular plural folded), `Aliases` joins what folding cannot, `parse_ref` reads `type:key`, a type has a colour slot (`COLOURS`, 8) that the theme gives a look, and `TagTypeOut`, `TagOut` and `TagValueOut` are the answer models the shared React tag components read. Storage stays the app's.
