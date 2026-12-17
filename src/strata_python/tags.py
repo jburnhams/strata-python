@@ -8,7 +8,7 @@ display name; an alias list the person keeps joins what folding cannot (`xmas` t
 wherever it is drawn.
 
     key = fold("The Dinosaurs!")                   # "dinosaur"
-    Aliases({"occasion": {"xmas": "christmas"}}).resolve("occasion", "Xmas")   # TagRef("occasion", "christmas", "Xmas")
+    Aliases({"occasion": {"xmas": "christmas"}}).resolve("occasion", "Xmas")   # TagRef("occasion", "christmas", "christmas")
     parse_ref("occasion:christmas")                # ("occasion", "christmas")
 
 Storage is the app's own (an app has its own tables and its own idea of what an item is); this module is the pure parts and the
@@ -27,6 +27,9 @@ COLOURS = 8  # colour slots a type can take; the theme names them `tag-0` ... `t
 SLUG = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 KEY = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 ARTICLES = frozenset({"the", "a", "an"})
+NOT_PLURAL = frozenset(
+    {"news", "lens", "series", "species", "chaos", "pancreas", "bias", "gas", "kudos", "pathos", "ethos", "cosmos"}
+)  # end in s, are one thing
 
 
 class BadTag(ValueError):
@@ -34,9 +37,9 @@ class BadTag(ValueError):
 
 
 def _singular(word: str) -> str:
-    """A word's plural folded to one form, conservatively: only the regular endings, and never a short word or an ss/us/is/as ending
-    (`glass`, `bus`, `analysis`, `christmas` stay), so a fold never joins two words that are not the same."""
-    if len(word) <= 3 or not word.endswith("s") or word.endswith(("ss", "us", "is", "as")):
+    """A word's plural folded to one form, conservatively: only the regular endings, and never a short word, an ss/us/is/as ending
+    (`glass`, `bus`, `analysis`, `christmas` stay) or one of the few words that are not plurals (`news`, `lens`, `series`), so a fold never joins two words that are not the same."""
+    if len(word) <= 3 or not word.endswith("s") or word.endswith(("ss", "us", "is", "as")) or word in NOT_PLURAL:
         return word
     if word.endswith("ies") and len(word) > 4:
         return word[:-3] + "y"
@@ -68,7 +71,9 @@ def type_slug(name: str) -> str:
     """The slug of a type's name (`Franchise or universe` -> `franchise-or-universe`), checked: a slug is in URLs and the database."""
     slug = "-".join(
         re.findall(r"[a-z0-9]+", unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower())
-    )[:32]
+    )
+    if len(slug) > 32:
+        raise BadTag(f"“{name.strip()}” is too long for a tag type: its slug may be 32 characters at most.")
     if not SLUG.match(slug):
         raise BadTag(f"“{name.strip()}” cannot be a tag type: it must start with a letter.")
     return slug

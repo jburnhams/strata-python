@@ -15,6 +15,9 @@ from strata_python import tags
         ("Stories", "story"),
         ("Churches", "church"),
         ("Glass", "glass"),
+        ("News", "news"),
+        ("Lens", "lens"),
+        ("Series", "series"),
         ("Bus", "bus"),
         ("Analysis", "analysis"),
         ("The", "the"),
@@ -40,6 +43,13 @@ def test_type_slug_and_parse_ref():
     assert tags.type_slug("Franchise or universe") == "franchise-or-universe"
     with pytest.raises(tags.BadTag, match="start with a letter"):
         tags.type_slug("123")
+    assert tags.type_slug("x" * 32) == "x" * 32
+    for long in (
+        "x" * 32 + " one",
+        "a" * 31 + " b c",
+    ):  # too long: refused, not cut (a cut could join two types or end on a dash)
+        with pytest.raises(tags.BadTag, match="too long"):
+            tags.type_slug(long)
     assert tags.parse_ref("occasion:christmas") == ("occasion", "christmas")
     for bad in ("christmas", "Occasion:x", "occasion:", "occasion:Not Folded"):
         with pytest.raises(tags.BadTag, match="type:value"):
