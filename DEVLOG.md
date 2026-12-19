@@ -2,6 +2,12 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-16 (judge preset per score)
+
+**`StoryStore` no longer compares judge readings from different presets** (issue #229). After the judge moved to `story-judge-v5`, re-judging one attempt compared its total with attempts read by v1, and nothing recorded which preset read what.
+- `src/strata_python/stories/store.py`: nullable `judge_preset` column on the scores table, `StoredScore.judge_preset`, `judge_preset=` on `save_run`/`add_manual`/`rejudge`, `_eligible` limits the pick to the newest preset present (the preset whose first reading is latest, so a rescore cannot move it), **new** `rejudge_all(story, judge, ...)`. `rescore` keeps each stored reading's preset. Rows with no preset anywhere pick as before.
+- `tests/unit/test_stories_store.py`: three tests. `CHANGELOG.md`: Added and Breaking (the migration) lines.
+
 ## 2026-12-16 (face montage set)
 
 **Choosing the best N pictures of a person over a date range, for a montage of aligned faces.** Asked for: per person, N pictures between two dates, ages spread evenly, the best faces (resolution, picture around them, frontal, similar pose and light, eyes that line up with the most picture left after the cut), pictures with a wrong date left out by an age model; the search is the shared annealer.

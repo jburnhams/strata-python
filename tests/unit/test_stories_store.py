@@ -14,7 +14,7 @@ from strata_python.db import guard, testserver
 from strata_python.db.scratch import scratch_database
 from strata_python.db.testing import scratch_engine
 from strata_python.stories import DEFAULT_SCORING, best_of_n
-from strata_python.stories.store import StoryStore, story_tables
+from strata_python.stories.store import StoredCandidate, StoryStore, story_tables
 from strata_python.tasks import Conflict
 
 SPEC = {
@@ -121,7 +121,9 @@ def test_a_story_is_created_once_and_a_retry_gets_the_first(store: StoryStore) -
 def test_a_run_is_kept_whole_with_parents_as_ids(store: StoryStore) -> None:
     store.create("s1", SPEC)
     result = best_of_n(SPEC, WEAK, lambda s: GOOD if s == STORY else FLAWED, lambda s, i, w: CUT, n=3)
-    ids = store.save_run("s1", result, n=3, cost=0.5, weights="v1", judge_role="judge-story")
+    ids = store.save_run(
+        "s1", result, n=3, cost=0.5, weights="v1", judge_role="judge-story", judge_preset="story-judge-v5"
+    )
     cands = store.candidates("s1")
     assert [c.id for c in cands] == ids
     assert [c.source for c in cands] == [c.source for c in result.candidates]
@@ -133,6 +135,7 @@ def test_a_run_is_kept_whole_with_parents_as_ids(store: StoryStore) -> None:
     assert sc is not None
     assert sc.weights == "v1"
     assert sc.judge_role == "judge-story"
+    assert sc.judge_preset == "story-judge-v5"
     assert sc.total == pytest.approx(result.candidates[1].total)
     assert sc.judge == GOOD
     assert store.get("s1").auto == ids[result.best]
@@ -368,3 +371,74 @@ def test_a_deleted_candidate_leaves_view_and_the_picks(store: StoryStore) -> Non
         store.choose("s1", auto)
     with pytest.raises(KeyError):
         store.delete_candidate("s1", auto)  # already gone
+
+
+def test_the_pick_compares_only_readings_of_the_newest_judge_preset(store: StoryStore) -> None:
+    store.create("s1", SPEC)
+    old = store.add_manual(
+        "s1", STORY, judge_reading=GOOD, judge_preset="story-judge-v1"
+    )  # a lenient old reading, high total
+    new = store.add_manual("s1", STORY, judge_reading=POOR, judge_preset="story-judge-v5")
+    totals = {c.id: c.score.total for c in store.candidates("s1") if c.score}
+    assert totals[old] > totals[new]  # unlike readings: v1's total is higher, but it is not comparable with v5's
+    assert store.eligible_best("s1") == new
+    assert store.candidates("s1")[0].score.judge_preset == "story-judge-v1"  # type: ignore[union-attr]
+    # re-judging the old one with v5 brings it back into the comparison
+    store.rejudge("s1", old, GOOD, judge_preset="story-judge-v5")
+    assert store.eligible_best("s1") == old
+
+
+def test_readings_with_no_recorded_preset_compare_as_before(store: StoryStore) -> None:
+    store.create("s1", SPEC)
+    store.add_manual("s1", STORY, judge_reading=POOR)
+    best = store.add_manual("s1", STORY, judge_reading=GOOD)
+    assert store.eligible_best("s1") == best
+    # a recorded preset outranks readings that record none
+    other = store.add_manual("s1", STORY, judge_reading=POOR, judge_preset="story-judge-v5")
+    assert store.eligible_best("s1") == other
+
+
+def test_rejudge_all_reads_every_candidate_again_and_repicks(store: StoryStore) -> None:
+    store.create("s1", SPEC)
+    a = store.add_manual("s1", STORY, judge_reading=GOOD, judge_preset="story-judge-v1")
+    b = store.add_manual("s1", STORY, judge_reading=POOR, judge_preset="story-judge-v1")
+    seen: list[int] = []
+
+    def judge(cand: StoredCandidate) -> dict[str, object]:
+        seen.append(cand.id)
+        return POOR if cand.id == a else GOOD
+
+    scores = store.rejudge_all("s1", judge, judge_role="judge-story", judge_preset="story-judge-v5")
+    assert seen == [a, b]
+    assert len(scores) == 2
+    assert all(s.judge_preset == "story-judge-v5" and s.judge_role == "judge-story" for s in scores)
+    assert store.get("s1").auto == b
+    # rescore keeps the stored reading's preset
+    (kept, _) = store.rescore("s1", weights="v2")
+    assert kept.judge_preset == "story-judge-v5"
+
+
+def test_a_rescore_does_not_change_which_preset_is_newest(store: StoryStore) -> None:
+    store.create("s1", SPEC)
+    old = store.add_manual("s1", STORY, judge_reading=GOOD, judge_preset="story-judge-v1")
+    new = store.add_manual("s1", STORY, judge_reading=POOR, judge_preset="story-judge-v5")
+    store.rescore("s1", weights="v2")  # writes a row for the v5 candidate first, then (last) one that copies v1
+    assert store.eligible_best("s1") == new
+    assert store.get("s1").auto == new
+    assert old != new
+
+
+def test_rejudge_all_takes_a_one_shot_known_and_skips_a_candidate_deleted_meanwhile(store: StoryStore) -> None:
+    store.create("s1", SPEC)
+    a = store.add_manual("s1", STORY, judge_reading=GOOD)
+    b = store.add_manual("s1", STORY, judge_reading=GOOD)
+    c = store.add_manual("s1", STORY, judge_reading=GOOD)
+
+    def judge(cand: StoredCandidate) -> dict[str, object]:
+        if cand.id == a:
+            store.delete_candidate("s1", b)  # another writer, during the slow judge calls
+        return GOOD
+
+    scores = store.rejudge_all("s1", judge, known=iter(["pip", "hat"]), judge_preset="story-judge-v5")
+    assert [s.candidate for s in scores] == [a, c]
+    assert scores[0].computed == scores[1].computed  # both saw the same word list
