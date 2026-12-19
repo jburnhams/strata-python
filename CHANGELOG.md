@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.0.12 (2026-12-19)
+
 ## 1.0.11 (2026-12-17)
 
 ### Added
