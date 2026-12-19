@@ -143,6 +143,23 @@ def test_identities(server):
     assert (s[0].a, s[0].b, s[0].distance) == (4, 9, 0.3)
 
 
+def test_check_lists_doubtful_faces(server):
+    face = {"id": 7, "image_id": 3, "box": [0, 0, 10, 10], "det_score": 0.9}
+    server.route(
+        "GET",
+        "/api/identities/4/check",
+        {
+            "items": [
+                {**face, "distance": 0.7, "margin": 0.2, "closer_to": 9},
+                {**face, "id": 8, "distance": 0.5, "margin": None},
+            ]
+        },
+    )
+    got = fs.check(4, limit=2)
+    assert server.requests[-1].query == {"limit": ["2"]}
+    assert [(g.face.id, g.distance, g.margin, g.closer_to) for g in got] == [(7, 0.7, 0.2, 9), (8, 0.5, None, None)]
+
+
 def test_assign_undo_tags_and_urls(server):
     server.route("POST", "/api/faces/assign", {"batch": 11})
     server.route("POST", "/api/faces/batches/11/undo", {})
