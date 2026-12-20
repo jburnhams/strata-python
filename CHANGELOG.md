@@ -4,6 +4,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `ServiceClient.get_bytes(path, *, params=None, accept="*/*", timeout=None)` returns `(bytes, media_type)` for non-JSON GET endpoints, sharing URL/query building, headers, 4xx `Rejected`, and GET retry on `Unavailable`.
+- `strata_python.clients.etch`: standard-library-only client for strata-etch's `/api/v1/` contract (`EtchClient` and module-level `available`, `meta`, `svg`, `png`, `manifest`, `request`, reading `STRATA_ETCH_URL` on each call). Frozen result shapes (`PictureRegion`, `PictureMeta`, `ManifestItem`, `Manifest`, `PictureRequest`) keep the full decoded payload in `raw`.
+
 ## 1.0.13 (2026-12-19)
 
 ### Added
