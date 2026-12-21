@@ -521,6 +521,8 @@ def test_place_value_edge_cases_and_validation() -> None:
         PlaceValueParams(width=3, min_value=50, max_value=10)
     with pytest.raises(ValidationError):
         PlaceValueParams(width=2, require_internal_zero=True)
+    with pytest.raises(ValidationError):
+        PlaceValueParams(width=3, min_value=150, max_value=199, require_internal_zero=True)
     with pytest.raises(ValueError, match="out of range"):
         value_to_digits(100, 2)
     assert expanded_form(0) == "0"
@@ -595,6 +597,18 @@ def test_classification_edge_cases_and_validation() -> None:
         ClassificationParams(count=10, min_value=1, max_value=5)
     with pytest.raises(ValidationError):
         ClassificationParams(predicates=("two_digit",), min_value=10, max_value=20, require_both_nonempty=True)
+    # On 1..5, multiple_of must filter out infeasible divisor 10 so both groups stay non-empty.
+    small_mult = ClassificationParams(
+        count=4, predicates=("multiple_of",), min_value=1, max_value=5, require_both_nonempty=True
+    )
+    cgen = ClassificationGenerator()
+    for s in range(50):
+        cb = cgen.generate(
+            _ctx(), small_mult, cgen.DataModel(), Wording(), Step(label="s", scaffolding="supported"), _rng(s)
+        )
+        assert cb.key["matching"]
+        assert cb.key["complement"]
+        assert cb.key["predicate"]["value"] != 10
     with pytest.raises(ValueError, match="positive"):
         eval_predicate(6, {"op": "multiple_of", "value": 0})
     with pytest.raises(ValueError, match="Unknown predicate"):
@@ -640,9 +654,9 @@ def test_branching_arrows_edge_cases_and_validation() -> None:
     with pytest.raises(ValidationError):
         BranchingArrowsParams(min_branches=5, max_branches=3)
     with pytest.raises(ValidationError):
-        BranchingArrowsParams(operations=("-",), min_start=0, max_start=0)
-    with pytest.raises(ValidationError):
         BranchingArrowsParams(operations=("/",), min_start=0, max_start=1)
+    with pytest.raises(ValidationError):
+        BranchingArrowsParams(operations=("/",), min_start=11, max_start=11, max_mul_div=9)
     assert apply_branch_op(10, "/", 3) is None
     assert apply_branch_op(5, "-", 9) is None
     with pytest.raises(ValueError, match="Unknown operator"):
@@ -658,20 +672,21 @@ def test_branching_arrows_edge_cases_and_validation() -> None:
     assert check_branching_arrows(10, branches, [0, 1], [15, 99]).reason == "wrong_value"
 
     gen = BranchingArrowsGenerator()
-    # Prime start above max_mul_div forces division-only fallback cleanly.
-    built_prime = gen.generate(
+    # Division-only mode picks a start with a divisor in 2..max_mul_div and never emits '/ 1'.
+    built_div = gen.generate(
         _ctx(),
-        BranchingArrowsParams(operations=("/",), min_start=11, max_start=11, min_branches=2, max_branches=2),
+        BranchingArrowsParams(operations=("/",), min_start=11, max_start=12, min_branches=2, max_branches=2),
         gen.DataModel(),
         Wording(),
         Step(label="s", scaffolding="supported"),
         _rng(0),
     )
-    assert built_prime.key["results"] == [11, 11]
-    assert gen.verify_round(built_prime, {**built_prime.key, "results": [1, 2]})
-    assert gen.verify_round(built_prime, {**built_prime.key, "hidden_indices": [1, 0]})
-    leaked = type(built_prime)(**{**built_prime.__dict__, "stimulus": {"results": []}})
-    assert any("leak" in msg for msg in gen.verify_round(leaked, built_prime.key))
+    assert built_div.key["start"] == 12
+    assert all(br["operand"] >= 2 for br in built_div.key["branches"])
+    assert gen.verify_round(built_div, {**built_div.key, "results": [1, 2]})
+    assert gen.verify_round(built_div, {**built_div.key, "hidden_indices": [1, 0]})
+    leaked = type(built_div)(**{**built_div.__dict__, "stimulus": {"results": []}})
+    assert any("leak" in msg for msg in gen.verify_round(leaked, built_div.key))
 
 
 def test_missing_digit_edge_cases_and_validation() -> None:
@@ -679,6 +694,10 @@ def test_missing_digit_edge_cases_and_validation() -> None:
         MissingDigitParams(min_hidden=4, max_hidden=2)
     with pytest.raises(ValidationError):
         MissingDigitParams(width=3, use_all_digits=True)
+    with pytest.raises(ValidationError):
+        MissingDigitParams(width=4, use_all_digits=True, require_carry="never")
+    with pytest.raises(ValidationError):
+        MissingDigitParams(width=4, use_all_digits=True, hide_rows="addends")
 
     assert solve_missing_digit([[1, 2]], [3, 4]) is None
     assert solve_missing_digit([[1, 2], [3, 4]], [4, 6]) is None
@@ -739,6 +758,19 @@ def test_measurement_conversion_edge_cases_and_validation() -> None:
         MeasurementConversionParams(min_count=4, max_count=2)
     with pytest.raises(ValidationError):
         MeasurementConversionParams(min_value=10, max_value=5)
+    with pytest.raises(ValidationError):
+        MeasurementConversionParams(
+            dimensions=("mass",), direction="to_larger", min_value=1, max_value=50, require_integer_result=True
+        )
+    bounded_conv = MeasurementConversionParams(
+        dimensions=("length",), direction="to_larger", min_value=1, max_value=800, require_integer_result=True
+    )
+    mgen = MeasurementConversionGenerator()
+    for s in range(50):
+        mb = mgen.generate(
+            _ctx(), bounded_conv, mgen.DataModel(), Wording(), Step(label="s", scaffolding="supported"), _rng(s)
+        )
+        assert all(1 <= int(v) <= 800 for v in mb.key["values"])
     with pytest.raises(ValueError, match="Invalid conversion"):
         convert_amount("length", "cm", "cm", 5)
 
@@ -862,6 +894,8 @@ def test_factor_list_and_prime_list_edge_cases() -> None:
         PrimeListParams(min_width=20, max_width=10)
     with pytest.raises(ValidationError):
         PrimeListParams(min_first=2, max_first=10, include_one=True)
+    with pytest.raises(ValidationError):
+        PrimeListParams(min_first=1, max_first=10, include_one=True)
     with pytest.raises(ValueError, match="first"):
         primes_in_range(20, 10)
     assert is_prime(1) is False

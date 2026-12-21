@@ -53,10 +53,14 @@ class BranchingArrowsParams(BaseModel):
             raise ValueError(f"min_start ({self.min_start}) must be <= max_start ({self.max_start}).")
         if self.min_branches > self.max_branches:
             raise ValueError(f"min_branches ({self.min_branches}) must be <= max_branches ({self.max_branches}).")
-        if self.operations == ("-",) and self.max_start == 0:
-            raise ValueError("Subtraction-only branches require max_start >= 1.")
-        if self.operations == ("/",) and self.max_start < 2:
-            raise ValueError("Division-only branches require max_start >= 2.")
+        if self.operations == ("/",):
+            lo = max(self.min_start, 2)
+            if self.max_start < 2 or not any(
+                s % d == 0 for s in range(lo, self.max_start + 1) for d in range(2, self.max_mul_div + 1)
+            ):
+                raise ValueError(
+                    f"Division-only branches require a start in [{lo}, {self.max_start}] divisible by 2..{self.max_mul_div}."
+                )
         return self
 
 
@@ -166,9 +170,15 @@ class BranchingArrowsGenerator:
         lo = p.min_start
         if p.operations == ("-",):
             lo = max(lo, 1)
+            start = rng.randint(lo, p.max_start)
         elif p.operations == ("/",):
             lo = max(lo, 2)
-        start = rng.randint(lo, p.max_start)
+            divisible_starts = [
+                s for s in range(lo, p.max_start + 1) if any(s % d == 0 for d in range(2, p.max_mul_div + 1))
+            ]
+            start = rng.choice(divisible_starts)
+        else:
+            start = rng.randint(lo, p.max_start)
         branch_count = rng.randint(p.min_branches, p.max_branches)
         branches: list[dict[str, Any]] = []
         results: list[int] = []
@@ -185,7 +195,7 @@ class BranchingArrowsGenerator:
                 if divisors:
                     candidates.append(("/", rng.choice(divisors)))
             if not candidates:
-                candidates.append(("/", 1))
+                raise RuntimeError(f"No valid branch operation exists for start={start} and operations={p.operations}.")
             op, operand = rng.choice(candidates)
             val = apply_branch_op(start, op, operand)
             if val is None:

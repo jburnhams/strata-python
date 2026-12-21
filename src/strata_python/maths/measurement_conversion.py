@@ -79,6 +79,10 @@ class MeasurementConversionParams(BaseModel):
             raise ValueError(f"min_count ({self.min_count}) must be <= max_count ({self.max_count}).")
         if self.min_value > self.max_value:
             raise ValueError(f"min_value ({self.min_value}) must be <= max_value ({self.max_value}).")
+        if not _unit_pairs(self):
+            raise ValueError(
+                "No unit pair can generate values inside [min_value, max_value] with the requested settings."
+            )
         return self
 
 
@@ -171,6 +175,12 @@ def check_measurement_conversion(
     return Verdict(False, good / len(values), reason)
 
 
+def _integer_multiplier_bounds(min_value: int, max_value: int, factor: int) -> tuple[int, int] | None:
+    lo_q = max(1, (min_value + factor - 1) // factor)
+    hi_q = max_value // factor
+    return (lo_q, hi_q) if lo_q <= hi_q else None
+
+
 def _unit_pairs(p: MeasurementConversionParams) -> list[tuple[Dimension, str, str]]:
     pairs: list[tuple[Dimension, str, str]] = []
     for dim in p.dimensions:
@@ -184,6 +194,10 @@ def _unit_pairs(p: MeasurementConversionParams) -> list[tuple[Dimension, str, st
                     continue
                 if p.direction == "to_larger" and unit_map[src] >= unit_map[dst]:
                     continue
+                if p.require_integer_result and unit_map[src] < unit_map[dst]:
+                    factor = int(unit_map[dst] / unit_map[src])
+                    if _integer_multiplier_bounds(p.min_value, p.max_value, factor) is None:
+                        continue
                 pairs.append((dim, src, dst))
     return pairs
 
@@ -238,8 +252,10 @@ class MeasurementConversionGenerator:
         ratio = unit_map[from_unit] / unit_map[to_unit]
         if p.require_integer_result and ratio < 1:
             factor = int(unit_map[to_unit] / unit_map[from_unit])
-            lo_q = max(1, (p.min_value + factor - 1) // factor)
-            hi_q = max(lo_q, p.max_value // factor)
+            bounds = _integer_multiplier_bounds(p.min_value, p.max_value, factor)
+            if bounds is None:
+                raise RuntimeError(f"No integer multiple of {factor} fits in [{p.min_value}, {p.max_value}].")
+            lo_q, hi_q = bounds
             values = [rng.randint(lo_q, hi_q) * factor for _ in range(count)]
         else:
             values = [rng.randint(p.min_value, p.max_value) for _ in range(count)]

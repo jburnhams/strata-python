@@ -48,8 +48,13 @@ class MissingDigitParams(BaseModel):
     def _check_bounds(self) -> MissingDigitParams:
         if self.min_hidden > self.max_hidden:
             raise ValueError(f"min_hidden ({self.min_hidden}) must be <= max_hidden ({self.max_hidden}).")
-        if self.use_all_digits and self.width != 4:
-            raise ValueError("use_all_digits=True requires width=4 (two 3-digit addends and a 4-digit sum).")
+        if self.use_all_digits:
+            if self.width != 4:
+                raise ValueError("use_all_digits=True requires width=4 (two 3-digit addends and a 4-digit sum).")
+            if self.require_carry == "never":
+                raise ValueError("use_all_digits=True always requires carrying; require_carry cannot be 'never'.")
+            if self.hide_rows != "mixed":
+                raise ValueError("use_all_digits=True hides all 10 digit slots; hide_rows must be 'mixed'.")
         return self
 
 

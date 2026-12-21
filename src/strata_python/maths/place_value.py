@@ -51,8 +51,13 @@ class PlaceValueParams(BaseModel):
             raise ValueError(f"max_value ({hi}) must be < 10**width ({limit + 1}).")
         if self.min_value > hi:
             raise ValueError(f"min_value ({self.min_value}) must be <= max_value ({hi}).")
-        if self.require_internal_zero and (self.width < 3 or hi < 100):
-            raise ValueError("require_internal_zero=True needs width >= 3 and max_value >= 100.")
+        if self.require_internal_zero:
+            if self.width < 3 or hi < 100:
+                raise ValueError("require_internal_zero=True needs width >= 3 and max_value >= 100.")
+            lo = max(self.min_value, 100)
+            # Any span of 100+ integers >= 100 is guaranteed to include an internal zero.
+            if hi - lo < 100 and not any("0" in str(v)[1:-1] for v in range(lo, hi + 1)):
+                raise ValueError(f"No value with an internal zero exists in [{lo}, {hi}].")
         return self
 
 

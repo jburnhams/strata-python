@@ -60,8 +60,8 @@ class PrimeListParams(BaseModel):
             raise ValueError(f"min_first ({self.min_first}) must be <= max_first ({self.max_first}).")
         if self.min_width > self.max_width:
             raise ValueError(f"min_width ({self.min_width}) must be <= max_width ({self.max_width}).")
-        if self.include_one and self.min_first != 1:
-            raise ValueError("include_one=True requires min_first=1.")
+        if self.include_one and (self.min_first != 1 or self.max_first != 1):
+            raise ValueError("include_one=True requires min_first=1 and max_first=1.")
         return self
 
 
@@ -90,6 +90,16 @@ def check_prime_list(first: int, last: int, values: object) -> Verdict:
 
 
 _PLACEHOLDERS = frozenset({"first", "last"})
+
+
+def _pick_prime_interval(p: PrimeListParams, rng: random.Random) -> tuple[int, int, list[int]]:
+    for _ in range(100):
+        cand_first = 1 if p.include_one else rng.randint(p.min_first, p.max_first)
+        cand_last = cand_first + rng.randint(p.min_width, p.max_width)
+        cand_primes = primes_in_range(cand_first, cand_last)
+        if len(cand_primes) >= 2:
+            return cand_first, cand_last, cand_primes
+    raise ValueError("Unable to find an interval containing at least two primes.")
 
 
 class PrimeListGenerator:
@@ -133,18 +143,7 @@ class PrimeListGenerator:
     ) -> BuiltRound:
         del ctx, data, step
         p = cast("PrimeListParams", params)
-        first = 1
-        last = 1 + p.min_width
-        primes: list[int] = []
-        for _ in range(100):
-            cand_first = 1 if p.include_one else rng.randint(p.min_first, p.max_first)
-            cand_last = cand_first + rng.randint(p.min_width, p.max_width)
-            cand_primes = primes_in_range(cand_first, cand_last)
-            if len(cand_primes) >= 2:
-                first, last, primes = cand_first, cand_last, cand_primes
-                break
-        else:
-            raise ValueError("Unable to find an interval containing at least two primes.")
+        first, last, primes = _pick_prime_interval(p, rng)
         fmt = {"first": first, "last": last}
         prompt = format_text(wording.prompt, "List all prime numbers from {first} to {last} in increasing order.", fmt)
         say = format_text(wording.say, prompt, fmt)

@@ -51,12 +51,13 @@ class ClassificationParams(BaseModel):
             raise ValueError(f"min_value ({self.min_value}) must be <= max_value ({self.max_value}).")
         if self.max_value - self.min_value + 1 < self.count:
             raise ValueError("Not enough distinct values in range for count.")
-        if (
-            "two_digit" in self.predicates
-            and self.require_both_nonempty
-            and (self.min_value > 9 or self.max_value < 10)
-        ):
-            raise ValueError("two_digit with require_both_nonempty needs values below and at/above 10.")
+        if self.require_both_nonempty:
+            universe = range(self.min_value, self.max_value + 1)
+            for op in self.predicates:
+                if not _feasible_predicates_for_op(op, self.min_value, self.max_value, universe):
+                    raise ValueError(
+                        f"Predicate {op!r} cannot produce both non-empty groups on [{self.min_value}, {self.max_value}]."
+                    )
         return self
 
 
@@ -108,20 +109,41 @@ def describe_predicate(predicate: Mapping[str, Any]) -> str:
     return labels[op]
 
 
-def _choose_predicate(p: ClassificationParams, rng: random.Random) -> dict[str, Any]:
-    op = rng.choice(p.predicates)
+def _candidate_predicates_for_op(op: PredicateKind, min_value: int, max_value: int) -> list[dict[str, Any]]:
     if op in ("even", "odd", "two_digit"):
-        return {"op": op}
+        return [{"op": op}]
     if op == "contains_digit":
-        return {"op": op, "value": rng.randint(1, 9)}
+        return [{"op": op, "value": d} for d in range(1, 10)]
     if op == "multiple_of":
-        return {"op": op, "value": rng.choice((2, 3, 4, 5, 10))}
-    # Keep boundary thresholds strictly inside the range so both sides are reachable.
-    lo = p.min_value + 1 if op in ("lt", "ge") else p.min_value
-    hi = p.max_value - 1 if op in ("le", "gt") else p.max_value
+        return [{"op": op, "value": d} for d in (2, 3, 4, 5, 10)]
+    lo = min_value + 1 if op in ("lt", "ge") else min_value
+    hi = max_value - 1 if op in ("le", "gt") else max_value
     if lo > hi:
-        lo, hi = p.min_value, p.max_value
-    return {"op": op, "value": rng.randint(lo, hi)}
+        lo, hi = min_value, max_value
+    return [{"op": op, "value": t} for t in range(lo, hi + 1)]
+
+
+def _feasible_predicates_for_op(
+    op: PredicateKind, min_value: int, max_value: int, universe: Sequence[int]
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for pred in _candidate_predicates_for_op(op, min_value, max_value):
+        has_in = any(eval_predicate(v, pred) for v in universe)
+        has_out = any(not eval_predicate(v, pred) for v in universe)
+        if has_in and has_out:
+            out.append(pred)
+    return out
+
+
+def _choose_predicate(p: ClassificationParams, rng: random.Random) -> dict[str, Any]:
+    universe = range(p.min_value, p.max_value + 1)
+    op = rng.choice(p.predicates)
+    options = (
+        _feasible_predicates_for_op(op, p.min_value, p.max_value, universe)
+        if p.require_both_nonempty
+        else _candidate_predicates_for_op(op, p.min_value, p.max_value)
+    )
+    return rng.choice(options)
 
 
 def check_classification(
@@ -209,16 +231,13 @@ class ClassificationGenerator:
         if p.require_both_nonempty:
             in_set = [v for v in universe if eval_predicate(v, predicate)]
             out_set = [v for v in universe if not eval_predicate(v, predicate)]
-            if in_set and out_set:
-                pick_in = min(max(1, rng.randint(1, p.count - 1)), len(in_set))
-                pick_out = p.count - pick_in
-                if pick_out > len(out_set):
-                    pick_out = len(out_set)
-                    pick_in = p.count - pick_out
-                values = rng.sample(in_set, pick_in) + rng.sample(out_set, pick_out)
-                rng.shuffle(values)
-            else:
-                values = rng.sample(universe, p.count)
+            pick_in = min(max(1, rng.randint(1, p.count - 1)), len(in_set))
+            pick_out = p.count - pick_in
+            if pick_out > len(out_set):
+                pick_out = len(out_set)
+                pick_in = p.count - pick_out
+            values = rng.sample(in_set, pick_in) + rng.sample(out_set, pick_out)
+            rng.shuffle(values)
         else:
             values = rng.sample(universe, p.count)
         matching = [v for v in values if eval_predicate(v, predicate)]
