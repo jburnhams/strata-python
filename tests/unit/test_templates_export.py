@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import MetaData, create_engine
 
 from strata_python.exercises import Verdict
+from strata_python.stories import model as sm
 from strata_python.templates import (
     BuiltOption,
     BuiltRound,
@@ -27,7 +28,8 @@ from strata_python.templates import (
     export_release_bundle,
     import_release_bundle,
 )
-from strata_python.templates.store import TemplateStore, templates_tables
+from strata_python.templates.overlay import overlay_from_story
+from strata_python.templates.store import OverlayStore, TemplateStore, overlay_tables, templates_tables
 
 
 class _ExpParams(EmptyModel):
@@ -318,6 +320,292 @@ def test_export_and_import_release_bundle(tmp_path: Path) -> None:
                 publish=False,
             )
         assert dst_store.get_snapshot("curriculum_bundle", "bad-hash") is None
+    finally:
+        src_eng.dispose()
+        dst_eng.dispose()
+
+
+def _overlay(oid: str, *, title: str = "Pip", status: str = "draft") -> Any:
+    story = sm.Story(
+        id=oid,
+        title=title,
+        level="L0.2",
+        status="approved" if status == "live" else "draft",
+        sentences=(
+            sm.Sentence("s1", "Pip the cat sat on the mat."),
+            sm.Sentence("s2", "Pip saw a red hat."),
+        ),
+        entities=(
+            sm.Entity("pip", "character", "Pip", picture="cat"),
+            sm.Entity("hat", "object", "hat", picture="hat"),
+        ),
+        events=(
+            sm.Event("e1", "sat", "s1", actor="pip", caption="Pip sits"),
+            sm.Event("e2", "saw", "s2", actor="pip", object="hat", caption="Pip sees hat"),
+        ),
+        facts=(sm.Fact("f1", "what", "Pip saw a red hat.", must_say=("red hat",), evidence=("s2",)),),
+        relations=(),
+        hooks=(),
+        seeds=(),
+        questions=(),
+    )
+    return overlay_from_story(story)
+
+
+def _db_with_overlays(tmp_path: Path, name: str) -> tuple[Any, TemplateStore, OverlayStore]:
+    eng = create_engine(f"sqlite:///{tmp_path / name}")
+    meta = MetaData()
+    t_tables = templates_tables(meta)
+    o_tables = overlay_tables(meta)
+    meta.create_all(eng)
+    return eng, TemplateStore(eng, t_tables), OverlayStore(eng, o_tables)
+
+
+def test_export_and_import_include_drafts_and_overlays(tmp_path: Path) -> None:
+    src_eng, src_store, src_ov = _db_with_overlays(tmp_path, "src.sqlite")
+    dst_eng, dst_store, dst_ov = _db_with_overlays(tmp_path, "dst.sqlite")
+    reg = GeneratorRegistry()
+    reg.register(_ExpGen())
+    assets = {
+        w: EtchAsset(name=w, look="early", svg_sha256=f"sha-{w}")
+        for w in ("cow", "dog", "pig", "cat", "hen", "rat", "map:uk")
+    }
+
+    def ctx_factory(store: TemplateStore) -> VerificationContext:
+        snap = store.latest_snapshot("curriculum_bundle")
+        skills: frozenset[str] = frozenset(str(s) for s in snap.payload["skills"]) if snap is not None else frozenset()
+        return VerificationContext(
+            curriculum_skills=skills,
+            input_sources=frozenset({"etch"}),
+            etch_assets=assets,
+            snapshots={"curriculum_bundle": snap.version_hash} if snap is not None else {},
+        )
+
+    try:
+        src_store.save_snapshot("curriculum_bundle", "cur-v1", {"count": 1}, {"skills": ["skill.vocab"]})
+        v_live = src_store.save_version(_spec("live_tpl", title="Live v1"))
+        src_store.publish("live_tpl", v_live.version)
+        src_store.save_version(_spec("live_tpl", title="Draft v2"))
+        src_store.save_version(_spec("draft_tpl", title="Draft only"))
+        src_store.save_version(_spec("rev_tpl", title="Reviewed only"))
+        src_store.set_status("rev_tpl", "reviewed")
+        src_store.save_version(_spec("ret_tpl", title="Retired"))
+        src_store.set_status("ret_tpl", "retired")
+
+        ov_live_v1 = src_ov.save_version(_overlay("ov-live", title="Live story", status="live"))
+        src_ov.publish("ov-live", ov_live_v1.version)
+        src_ov.save_version(_overlay("ov-live", title="Draft story v2"))
+        src_ov.save_version(_overlay("ov-draft", title="Draft story"))
+        src_ov.save_version(_overlay("ov-rev", title="Reviewed story"))
+        src_ov.set_status("ov-rev", "reviewed")
+        src_ov.save_version(_overlay("ov-ret", title="Retired story"))
+        src_ov.set_status("ov-ret", "retired")
+
+        # Default export (include_drafts=False) keeps only live templates and live overlays.
+        live_only = export_release_bundle(src_store, release_id="r-live", overlay_store=src_ov)
+        assert [t["template_id"] for t in live_only["templates"]] == ["live_tpl"]
+        assert "status" not in live_only["templates"][0]
+        assert [o["id"] for o in live_only["overlays"]] == ["ov-live"]
+        assert "status" not in live_only["overlays"][0]
+
+        # Full export (include_drafts=True) includes live, reviewed, and draft (no retired).
+        full = export_release_bundle(
+            src_store,
+            release_id="r-full",
+            asset_lookup=assets,
+            include_drafts=True,
+            overlay_store=src_ov,
+            extra_pictures=lambda spec: [spec.get("generator", {}).get("data", {}).get("extra_pic", "")],
+        )
+        assert [t["template_id"] for t in full["templates"]] == ["draft_tpl", "live_tpl", "rev_tpl"]
+        assert [o["id"] for o in full["overlays"]] == ["ov-draft", "ov-live", "ov-rev"]
+        assert {a["name"] for a in full["etch_assets"]} == {"cow", "dog", "map:uk"}
+
+        # Import into fresh DB preserves statuses and never auto-publishes drafts or reviewed entries.
+        verify_calls: list[str] = []
+
+        def _custom_verify(spec: RoundTemplate, r: GeneratorRegistry, c: VerificationContext, s: int | None) -> Any:
+            from strata_python.templates import verify_template
+
+            verify_calls.append(spec.id)
+            return verify_template(spec, r, c, mode="publish", seeds=s)
+
+        imported = import_release_bundle(
+            dst_store,
+            full,
+            registry=reg,
+            context_factory=lambda: ctx_factory(dst_store),
+            seeds=5,
+            publish=True,
+            overlay_store=dst_ov,
+            verify_fn=_custom_verify,
+        )
+        assert verify_calls == ["live_tpl"]
+        assert imported["published"] == 1
+        assert imported["staged"] == 2
+        assert imported["templates"] == 4
+        assert imported["failed"] == []
+        assert imported["overlays"] == 4
+        assert imported["overlays_published"] == 1
+        assert imported["overlays_staged"] == 2
+        assert imported["overlays_failed"] == []
+
+        live_row = dst_store.get_template("live_tpl")
+        draft_row = dst_store.get_template("draft_tpl")
+        rev_row = dst_store.get_template("rev_tpl")
+        assert live_row is not None
+        assert (live_row.status, live_row.live_version, live_row.latest_version) == (
+            "live",
+            1,
+            2,
+        )
+        assert draft_row is not None
+        assert (draft_row.status, draft_row.live_version, draft_row.latest_version) == (
+            "draft",
+            None,
+            1,
+        )
+        assert rev_row is not None
+        assert (rev_row.status, rev_row.live_version, rev_row.latest_version) == (
+            "reviewed",
+            None,
+            1,
+        )
+
+        ov_live_row = dst_ov.get_overlay("ov-live")
+        ov_draft_row = dst_ov.get_overlay("ov-draft")
+        ov_rev_row = dst_ov.get_overlay("ov-rev")
+        assert ov_live_row is not None
+        assert (
+            ov_live_row.status,
+            ov_live_row.live_version,
+            ov_live_row.latest_version,
+        ) == ("live", 1, 2)
+        assert ov_draft_row is not None
+        assert (
+            ov_draft_row.status,
+            ov_draft_row.live_version,
+            ov_draft_row.latest_version,
+        ) == ("draft", None, 1)
+        assert ov_rev_row is not None
+        assert (ov_rev_row.status, ov_rev_row.live_version, ov_rev_row.latest_version) == (
+            "reviewed",
+            None,
+            1,
+        )
+
+        # Re-import is completely idempotent.
+        again = import_release_bundle(
+            dst_store,
+            full,
+            registry=reg,
+            context_factory=lambda: ctx_factory(dst_store),
+            seeds=5,
+            publish=True,
+            overlay_store=dst_ov,
+        )
+        assert again["templates"] == 0
+        assert again["skipped"] == 4
+        assert again["published"] == 0
+        assert again["overlays"] == 0
+        assert again["overlays_skipped"] == 4
+        assert again["overlays_published"] == 0
+
+        # Draft-only bundle with publish=True does not require registry or context_factory.
+        draft_only_bundle = {
+            "templates": [{"spec": _spec("no_reg_draft").model_dump(mode="json"), "status": "draft"}],
+            # Legacy overlay entry omitting status stays draft even when publish=True.
+            "overlays": [{"spec": _overlay("legacy-ov", title="Legacy").model_dump(mode="json")}],
+        }
+        dr = import_release_bundle(dst_store, draft_only_bundle, publish=True, overlay_store=dst_ov)
+        assert dr["templates"] == 1
+        assert dr["published"] == 0
+        assert dr["staged"] == 1
+        assert dr["overlays"] == 1
+        assert dr["overlays_published"] == 0
+        assert dr["overlays_staged"] == 1
+        legacy_ov_row = dst_ov.get_overlay("legacy-ov")
+        assert legacy_ov_row is not None
+        assert legacy_ov_row.status == "draft"
+        assert legacy_ov_row.live_version is None
+
+        # Existing draft template/overlay upgraded to reviewed; retired destination reported without aborting.
+        dst_ov.save_version(_overlay("ov-retired-dst", title="Old"))
+        dst_ov.set_status("ov-retired-dst", "retired")
+        upgrade_bundle = {
+            "templates": [{"spec": _spec("no_reg_draft").model_dump(mode="json"), "status": "reviewed"}],
+            "overlays": [
+                {"spec": _overlay("ov-retired-dst", title="New").model_dump(mode="json"), "status": "draft"},
+                {"spec": _overlay("legacy-ov", title="Legacy").model_dump(mode="json"), "status": "reviewed"},
+            ],
+        }
+        up = import_release_bundle(dst_store, upgrade_bundle, publish=False, overlay_store=dst_ov)
+        assert up["skipped"] == 1
+        no_reg_row = dst_store.get_template("no_reg_draft")
+        assert no_reg_row is not None
+        assert no_reg_row.status == "reviewed"
+        assert up["overlays_failed"] == ["ov-retired-dst"]
+        assert up["overlays_skipped"] == 1
+        leg_after = dst_ov.get_overlay("legacy-ov")
+        assert leg_after is not None
+        assert leg_after.status == "reviewed"
+
+        # Invalid status values raise ValueError.
+        with pytest.raises(ValueError, match="Unsupported template status"):
+            import_release_bundle(
+                dst_store,
+                {"templates": [{"spec": _spec("bad_st").model_dump(mode="json"), "status": "retired"}]},
+                publish=False,
+            )
+        with pytest.raises(ValueError, match="Unsupported overlay status"):
+            import_release_bundle(
+                dst_store,
+                {"overlays": [{"spec": _overlay("bad-ov-st").model_dump(mode="json"), "status": "retired"}]},
+                publish=False,
+                overlay_store=dst_ov,
+            )
+
+        # Updating a draft entry appends a new revision without publishing.
+        upd_draft = import_release_bundle(
+            dst_store,
+            {
+                "templates": [
+                    {"spec": _spec("draft_tpl", title="Draft v2").model_dump(mode="json"), "status": "draft"}
+                ],
+                "overlays": [
+                    {"spec": _overlay("ov-draft", title="Draft v2").model_dump(mode="json"), "status": "draft"}
+                ],
+            },
+            publish=False,
+            overlay_store=dst_ov,
+        )
+        assert upd_draft["templates"] == 1
+        assert upd_draft["overlays"] == 1
+        assert dst_store.get_template("draft_tpl").status == "draft"  # type: ignore[union-attr]
+        assert dst_ov.get_overlay("ov-draft").status == "draft"  # type: ignore[union-attr]
+        # Updating a live overlay with publish=False stages without advancing live_version.
+        live_stage = import_release_bundle(
+            dst_store,
+            {"overlays": [{"spec": _overlay("ov-live", title="Live v3").model_dump(mode="json"), "status": "live"}]},
+            publish=False,
+            overlay_store=dst_ov,
+        )
+        assert live_stage["overlays"] == 1
+        assert live_stage["overlays_staged"] == 1
+        assert live_stage["overlays_published"] == 0
+        # Re-importing live overlay with matching latest version and publish=True publishes without duplicating.
+        live_pub = import_release_bundle(
+            dst_store,
+            {"overlays": [{"spec": _overlay("ov-live", title="Live v3").model_dump(mode="json"), "status": "live"}]},
+            publish=True,
+            overlay_store=dst_ov,
+        )
+        assert live_pub["overlays"] == 0
+        assert live_pub["overlays_skipped"] == 1
+        assert live_pub["overlays_published"] == 1
+        ov_live_final = dst_ov.get_overlay("ov-live")
+        assert ov_live_final is not None
+        assert ov_live_final.live_version == 3
     finally:
         src_eng.dispose()
         dst_eng.dispose()
