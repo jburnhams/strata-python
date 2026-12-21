@@ -533,7 +533,14 @@ transport needs no adapter-specific object store. `import_release(release)` rest
 `import_snapshot(pinned.export())` handles one entry directly. Both recompute the canonical payload hash and validate
 digests, names, schemas, duplicate region IDs and normalized geometry. Raw manifest and metadata provenance are retained
 (with the internal `picture_id` removed). `meta()`'s spec version and other metadata are available under
-`pinned.payload.assets[name].metadata`.
+`pinned.payload.assets[name].metadata`. A supplied base `VerificationContext` keeps its Etch assets and unrelated
+source pins when snapshots compose. Same-name pictures must have the identical look, SVG digest and regions;
+conflicting identities raise `EtchSnapshotError` instead of silently replacing one.
+
+`VerificationContext.snapshot_pins` records every version hash per source; `VerificationReport.snapshot_pins` reports
+that complete set. Composed asset and pin mappings are immutable. The legacy `snapshots` mapping still contains the
+most recently composed hash per source, so existing consumers' shapes do not change. `TemplateStore.export_release`
+continues to select the latest stored snapshot per source, rather than creating a multi-snapshot release entry.
 
 `EtchAsset.regions` accepts its historical region-ID strings and now also accepts full region dictionaries (or an
 ID-keyed full-region mapping). A pinned load returns canonical full dictionaries for `verify_template`; use

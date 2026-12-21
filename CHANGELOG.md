@@ -15,6 +15,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 - `EtchAsset.regions` accepts full region dictionaries or ID-keyed mappings in addition to its historical region IDs,
   with `region(id)` full-region lookup and `region_ids`. To migrate an ID-only verification context to hotspot geometry,
   load a pinned snapshot with `EtchAssetSnapshots(...).load(hash).verification_context()`.
+- `VerificationContext.snapshot_pins` and `VerificationReport.snapshot_pins` retain every version hash per input source
+  when pinned contexts compose; legacy `snapshots` keeps the most recently composed hash per source. Snapshots merge
+  their pictures idempotently and reject same-name pictures with different look, SVG digest or regional content,
+  instead of silently replacing one. `TemplateStore.export_release` still selects the latest snapshot per source.
 
 ## 1.0.14 (2026-12-21)
 

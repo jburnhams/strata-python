@@ -12,7 +12,10 @@ real bytes, full regional geometry and spec/licence provenance portable after li
   URL is used for replay, and public Etch database IDs are not accepted or persisted.
 - `src/strata_python/templates/model.py`: backward-compatible full-region dictionaries and ID-keyed mappings on
   `EtchAsset`, with `region()` and `region_ids`. Legacy ID-only values still decode but deliberately carry no geometry;
-  migration is to a pinned snapshot context rather than inventing regions.
+  migration is to a pinned snapshot context rather than inventing regions. Review follow-up adds `snapshot_pins` to
+  retain every hash per source in a composed verification context, without changing existing `snapshots` fields.
+- `src/strata_python/templates/verify.py`: report the complete per-source `snapshot_pins` mapping on success and early
+  schema/generator failure, including legacy contexts that populate only `snapshots`.
 - `tests/conftest.py`: a real loopback FastAPI v1-shaped Etch service fixture plus real SQLite store setup; the shared
   client and project `live_app` fixture remain the only HTTP path.
 - `tests/unit/test_templates_etch.py`, `tests/integration/test_etch_snapshot.py` (**new**): live approval/changed
@@ -24,7 +27,13 @@ real bytes, full regional geometry and spec/licence provenance portable after li
   capture previously made inconsistent pinned metadata. It now cross-checks any supplied regions hash, uses the manifest
   only for absent catalogue fields, and fills the authoritative typed fields without keeping database IDs. Imports reject
   non-canonical base64 pad bits and excess padding. Snapshot documentation now describes content-addressed append-only
-  retention rather than the earlier incorrect last-write-wins row.
+  retention rather than the earlier incorrect last-write-wins row. Follow-up PR review coverage also checks merging base
+  contexts without dropping existing Etch assets; binary decoding/digest validation happens only in `decode()`, reusing
+  the existing immutable byte cache and consistent error handling for both formats. Composing snapshots retains all
+  pictures, with immutable asset/pin mappings; an ambiguous same-name look, SVG digest or region change raises instead
+  of silently replacing an asset. Generic verifier tests cover legacy and composed snapshot-pin report fields.
+- `tests/integration/test_etch_snapshot.py`: durable direct release-import SVG/PNG corruption regressions, with a
+  recomputed outer hash proving that binary validation precedes and prevents a fresh-SQLite store write.
 
 ## 2026-12-21 (universal round templates and six-layer verifier)
 

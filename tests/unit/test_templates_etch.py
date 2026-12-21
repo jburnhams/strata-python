@@ -7,6 +7,7 @@ import hashlib
 import json
 import random
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -90,6 +91,7 @@ def test_capture_replay_idempotent_only_from_pinned_bytes(
     assert snapshot.payload.assets[NAME].licence == "Example Licence"
     assert snapshot.payload.assets[NAME].attribution == "Example attribution"
     assert snapshot.verification_context().snapshots == {ETCH_SNAPSHOT_SOURCE: snapshot.version_hash}
+    assert snapshot.verification_context().snapshot_pins[ETCH_SNAPSHOT_SOURCE] == (snapshot.version_hash,)
 
     # The set is canonical and fetch/save are content idempotent, including persisted fetched_at.
     before = len(etch_service.requests)
@@ -147,7 +149,7 @@ def test_portable_release_round_trip_fresh_sqlite_and_full_region_context(
     assert imported.export() == first.export()
     assert imported.svg(NAME) == SVG
     assert imported.png(NAME) == PNG
-    ctx = imported.verification_context()
+    ctx = imported.verification_context(VerificationContext(snapshots={"curriculum_bundle": "hash1"}))
     assert ctx.etch_assets is not None
     assert ctx.etch_assets[NAME].region("waxing") == REGIONS[0]
     assert ctx.snapshots[ETCH_SNAPSHOT_SOURCE] == first.version_hash
@@ -175,10 +177,74 @@ def test_portable_release_round_trip_fresh_sqlite_and_full_region_context(
     registry.register(RegionalGenerator())
     report = verify_template(template, registry, ctx, seeds=12)
     assert report.ok, report.issues
+    assert report.snapshot_pins == {
+        "curriculum_bundle": ("hash1",),
+        ETCH_SNAPSHOT_SOURCE: (first.version_hash,),
+    }
+    other = capture(client, store, (OTHER,))
+    combined = other.verification_context(ctx)
+    combined_report = verify_template(template, registry, combined, seeds=12)
+    assert combined_report.ok, combined_report.issues
+    assert combined.etch_assets.keys() == {NAME, OTHER}
+    assert combined_report.snapshots[ETCH_SNAPSHOT_SOURCE] == other.version_hash
+    assert combined_report.snapshot_pins[ETCH_SNAPSHOT_SOURCE] == tuple(
+        sorted((first.version_hash, other.version_hash))
+    )
+    assert combined_report.snapshot_pins["curriculum_bundle"] == ("hash1",)
+    assert other.verification_context(combined).snapshot_pins == combined.snapshot_pins
     assert ctx.etch_assets[NAME].regions
     assert all(isinstance(region, dict) for region in ctx.etch_assets[NAME].regions)
-    second = open_store(tmp_path / "second.sqlite")
-    assert EtchAssetSnapshots(second).import_snapshot(first.export()).export() == first.export()
+    second_store = open_store(tmp_path / "second.sqlite")
+    assert EtchAssetSnapshots(second_store).import_snapshot(first.export()).export() == first.export()
+
+
+def test_context_merges_base_assets_and_unrelated_sources(client: EtchClient, store: TemplateStore) -> None:
+    pinned = capture(client, store)
+    base_asset = EtchAsset(name="existing-picture", regions=("legacy-region",))
+    base = VerificationContext(
+        etch_assets={base_asset.name: base_asset},
+        input_sources={"existing-source"},
+        snapshots={"existing-source": "existing-hash"},
+    )
+    combined = pinned.verification_context(base)
+    assert combined.etch_assets == {base_asset.name: base_asset, NAME: pinned.asset(NAME)}
+    assert combined.etch_assets is not None
+    assert combined.etch_assets[base_asset.name].region("legacy-region") is None
+    assert combined.etch_assets[NAME].region("waxing") == REGIONS[0]
+    assert combined.input_sources == {"existing-source", ETCH_SNAPSHOT_SOURCE}
+    assert combined.snapshots == {"existing-source": "existing-hash", ETCH_SNAPSHOT_SOURCE: pinned.version_hash}
+    assert combined.snapshot_pins == {
+        "existing-source": ("existing-hash",),
+        ETCH_SNAPSHOT_SOURCE: (pinned.version_hash,),
+    }
+    with pytest.raises(TypeError):
+        combined.etch_assets[NAME] = pinned.asset(NAME)  # type: ignore[index]
+    with pytest.raises(TypeError):
+        combined.snapshot_pins[ETCH_SNAPSHOT_SOURCE] = ("invented",)  # type: ignore[index]
+    assert base.snapshots == {"existing-source": "existing-hash"}
+    assert base.snapshot_pins == {}
+    assert base.etch_assets == {base_asset.name: base_asset}
+
+
+def test_context_rejects_ambiguous_duplicate_asset_names_without_mutating_base(
+    client: EtchClient, store: TemplateStore
+) -> None:
+    pinned = capture(client, store)
+    base = pinned.verification_context()
+    for original in (
+        replace(pinned.asset(NAME), look="other"),
+        replace(pinned.asset(NAME), svg_sha256="0" * 64),
+        replace(pinned.asset(NAME), regions=("legacy-region",)),
+    ):
+        conflicting = replace(base, etch_assets={NAME: original})
+        with pytest.raises(EtchSnapshotError, match=rf"{NAME}.*different look, digest or region content"):
+            pinned.verification_context(conflicting)
+
+    # Repeated composition of the exact same verification identity is idempotent and does not alter the base.
+    combined = pinned.verification_context(base)
+    assert combined.etch_assets == base.etch_assets
+    assert combined.snapshots == base.snapshots
+    assert base.etch_assets == {NAME: pinned.asset(NAME)}
 
 
 def test_capture_normalizes_sparse_meta_from_typed_real_client(

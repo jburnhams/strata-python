@@ -34,6 +34,7 @@ from strata_python.templates.model import (
     VerificationReport,
     VerifyMode,
     WordEntry,
+    all_snapshot_pins,
 )
 
 DRAFT_SEEDS = 200
@@ -896,6 +897,7 @@ def verify_template(
     started = time.monotonic()
     issues: list[VerificationIssue] = []
     snaps = dict(ctx.snapshots)
+    snapshot_pins = all_snapshot_pins(ctx)
 
     # Layer 1: strict envelope schema.
     if isinstance(raw, RoundTemplate):
@@ -910,6 +912,7 @@ def verify_template(
                 ok=False,
                 mode=mode,
                 snapshots=snaps,
+                snapshot_pins=snapshot_pins,
                 duration_ms=int((time.monotonic() - started) * 1000),
                 issues=issues,
             )
@@ -934,6 +937,7 @@ def verify_template(
             template_id=template.id,
             content_hash=digest,
             snapshots=snaps,
+            snapshot_pins=snapshot_pins,
             duration_ms=int((time.monotonic() - started) * 1000),
             issues=issues,
         )
@@ -1032,6 +1036,7 @@ def verify_template(
         template_id=template.id,
         content_hash=digest,
         snapshots=snaps,
+        snapshot_pins=snapshot_pins,
         duration_ms=int((time.monotonic() - started) * 1000),
         steps=step_stats,
         issues=issues,

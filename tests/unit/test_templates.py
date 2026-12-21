@@ -367,6 +367,7 @@ def test_valid_template_passes_hash_and_strip_answer():
     assert rep.ok, rep.issues
     assert rep.template_id == "matching"
     assert rep.snapshots == {"curriculum_bundle": "hash1"}
+    assert rep.snapshot_pins == {"curriculum_bundle": ("hash1",)}
     assert len(rep.steps) == 2
     assert rep.steps[0].distinct_answers >= 3
 
@@ -383,12 +384,14 @@ def test_schema_generator_and_wording_errors():
     reg, ctx = _registry(), _ctx()
     bad_schema = verify_template({**_pick_template(), "extra_key": 1}, reg, ctx)
     assert not bad_schema.ok
+    assert bad_schema.snapshot_pins == {"curriculum_bundle": ("hash1",)}
     assert any(i.code == "SCHEMA_INVALID" for i in bad_schema.issues)
 
     with pytest.raises(ValueError, match=r"manual_choices\.min"):
         ManualChoices(min=5, max=2)
 
     unknown_gen = verify_template(_pick_template(generator={"ref": "nope", "version": 1}), reg, ctx)
+    assert unknown_gen.snapshot_pins == {"curriculum_bundle": ("hash1",)}
     assert any(i.code == "GENERATOR_UNKNOWN" for i in unknown_gen.issues)
 
     disallowed = _pick_template()

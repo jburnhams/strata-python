@@ -49,6 +49,10 @@ def _empty_str_dict() -> dict[str, str]:
     return {}
 
 
+def _empty_pins() -> dict[str, tuple[str, ...]]:
+    return {}
+
+
 def _empty_frozenset() -> frozenset[str]:
     return frozenset()
 
@@ -304,6 +308,20 @@ class VerificationContext:
     wordlists: Mapping[str, Mapping[str, WordEntry]] | None = None
     available_clips: frozenset[str] | None = None
     snapshots: Mapping[str, str] = field(default_factory=_empty_str_dict)
+    # `snapshots` keeps one version per source for existing consumers. This retains every pin when contexts compose.
+    snapshot_pins: Mapping[str, tuple[str, ...]] = field(default_factory=_empty_pins)
+
+
+def all_snapshot_pins(ctx: VerificationContext) -> dict[str, tuple[str, ...]]:
+    """Retain legacy single-source pins and the complete multi-pin set in one deterministic report mapping."""
+    pins: dict[str, tuple[str, ...]] = {}
+    for source in sorted(set(ctx.snapshots) | set(ctx.snapshot_pins)):
+        versions = set(ctx.snapshot_pins.get(source, ()))
+        version = ctx.snapshots.get(source)
+        if version is not None:
+            versions.add(version)
+        pins[source] = tuple(sorted(versions))
+    return pins
 
 
 class VerificationIssue(ApiModel):
@@ -333,6 +351,7 @@ class VerificationReport(ApiModel):
     template_id: str | None = None
     content_hash: str | None = None
     snapshots: dict[str, str] = Field(default_factory=_empty_str_dict)
+    snapshot_pins: dict[str, tuple[str, ...]] = Field(default_factory=_empty_pins)
     duration_ms: int = 0
     steps: list[StepStats] = Field(default_factory=_empty_steps)
     issues: list[VerificationIssue] = Field(default_factory=_empty_issues)

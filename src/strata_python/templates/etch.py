@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, Self, cast
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from strata_python.clients.etch import EtchClient, ManifestItem, PictureMeta
-from strata_python.templates.model import EtchAsset, VerificationContext
+from strata_python.templates.model import EtchAsset, VerificationContext, all_snapshot_pins
 
 if TYPE_CHECKING:
     from strata_python.templates.store import StoredSnapshot, TemplateStore
@@ -83,19 +83,20 @@ def _names(names: Iterable[str]) -> tuple[str, ...]:
     return tuple(sorted({_check_name(name) for name in names}))
 
 
-def _decode_binary(label: str, encoded: str, expected_sha256: str) -> bytes:
+def _decode_binary(label: str, encoded: str, expected_sha256: str, *, kind: Literal["SVG", "PNG"]) -> bytes:
+    prefix = f"{kind}: "
     try:
         data = base64.b64decode(encoded, validate=True)
     except (binascii.Error, ValueError) as exc:
-        raise ValueError(f"{label} is not canonical base64.") from exc
+        raise ValueError(f"{prefix}{label} is not canonical base64.") from exc
     if not data:
-        raise ValueError(f"{label} is empty.")
+        raise ValueError(f"{prefix}{label} is empty.")
     if base64.b64encode(data).decode("ascii") != encoded:
         # Pad bits and excess padding otherwise let two different canonical payloads encode the same bytes.
-        raise ValueError(f"{label} is not canonical base64.")
+        raise ValueError(f"{prefix}{label} is not canonical base64.")
     actual = _sha256(data)
     if actual != expected_sha256:
-        raise ValueError(f"{label} SHA-256 mismatch: expected {expected_sha256}, got {actual}.")
+        raise ValueError(f"{prefix}{label} SHA-256 mismatch: expected {expected_sha256}, got {actual}.")
     return data
 
 
@@ -246,8 +247,6 @@ class EtchSnapshotAsset(_Strict):
         ids = [_region_id(region) for region in self.regions]
         if any(not region_id for region_id in ids) or len(set(ids)) != len(ids):
             raise ValueError(f"Picture {self.name!r} has empty or duplicate region IDs.")
-        _decode_binary(f"SVG for {self.name!r}", self.svg, self.svg_sha256)
-        _decode_binary(f"PNG for {self.name!r}", self.png, self.png_sha256)
         return self
 
     def verification_asset(self) -> EtchAsset:
@@ -352,12 +351,12 @@ def decode(
             raise EtchSnapshotError("Snapshot metadata does not match its immutable payload.")
     svg: dict[str, bytes] = {}
     png: dict[str, bytes] = {}
-    for name, asset in parsed.assets.items():
-        svg[name] = _decode_binary(f"{name}.svg", asset.svg, asset.svg_sha256)
-        try:
-            png[name] = _decode_binary(f"{name}.png", asset.png, asset.png_sha256)
-        except ValueError as exc:
-            raise EtchSnapshotError(str(exc)) from exc
+    try:
+        for name, asset in parsed.assets.items():
+            svg[name] = _decode_binary(f"{name}.svg", asset.svg, asset.svg_sha256, kind="SVG")
+            png[name] = _decode_binary(f"{name}.png", asset.png, asset.png_sha256, kind="PNG")
+    except ValueError as exc:
+        raise EtchSnapshotError(str(exc)) from exc
     assets = {name: asset.verification_asset() for name, asset in parsed.assets.items()}
     return PinnedEtchSnapshot(
         version_hash=actual_hash,
@@ -417,13 +416,24 @@ class PinnedEtchSnapshot:
         return self._png[name]
 
     def verification_context(self, base: VerificationContext | None = None) -> VerificationContext:
-        """Add full-region assets and the snapshot pin while preserving the caller's other pinned inputs."""
+        """Compose this pin without losing base assets or silently replacing a different same-name asset."""
         current = base or VerificationContext()
+        current_assets = current.etch_assets or {}
+        for name, asset in self.assets.items():
+            existing = current_assets.get(name)
+            if existing is not None and existing != asset:
+                raise EtchSnapshotError(
+                    f"Cannot compose Etch snapshots: picture {name!r} has a different look, digest or region content."
+                )
+        pins = all_snapshot_pins(current)
+        pins[ETCH_SNAPSHOT_SOURCE] = tuple(sorted({*pins.get(ETCH_SNAPSHOT_SOURCE, ()), self.version_hash}))
         return replace(
             current,
-            etch_assets=self.assets,
+            # Only the identical verification identity is idempotent; replacing another look or digest is ambiguous.
+            etch_assets=MappingProxyType({**current_assets, **self.assets}),
             input_sources=current.input_sources | {ETCH_SNAPSHOT_SOURCE},
             snapshots={**current.snapshots, ETCH_SNAPSHOT_SOURCE: self.version_hash},
+            snapshot_pins=MappingProxyType(pins),
         )
 
     def export(self) -> dict[str, Any]:
