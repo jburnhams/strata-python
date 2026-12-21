@@ -40,7 +40,7 @@ Common code for the strata Python web server apps (FastAPI + CLI), the Python co
 | `strata_python.clients.models` | The strata-models client, standard library only: `run`, `submit`, `wait`, `role_model`, `role_models` (the models a role can be asked for by key), `run_with_provenance` and `role_settings` (the model and settings a result was made with, for cache keys), `gpu_lease`, a shortcut for every role the service runs (`faces`, `face_kind`, `transcribe`, `ocr`, `speak`, `denoise_audio`, `audio_quality`, `generate_image`, `embed`, `enhance_video`, `shot_boundaries`, and `ask` for the language models) and a typed result for each |
 | `strata_python.montage` | The best N pictures of a person over a date range for a montage of aligned faces: `alignment` (eyes onto the same two points, picture left after the cut), `face_score`, `set_score`, `date_outliers` (dates an age model disagrees with), `pick` (annealing over the set, one picture a day); stdlib only |
 | `strata_python.clients.faces` | strata-models' face store, standard library only: `index` (detect, embed and store a picture's faces; idempotent per app and ref), `search` (every app's faces but opt-in tags, or `tags=` only), `cluster`, identities (`create_identity`, `identity`, `find_identity`, `update_identity`, `set_app_fields`: an app's own fields over the global ones), `assign` and `undo` (batches), `merge`, `unmerge`, `not_same`, `merge_suggestions`, `check` (confirmed faces that look doubtful), `set_tag(..., opt_in=)`, `crop_url`, `picture_url` |
-| `strata_python.clients.etch` | The strata-etch client, standard library only (`STRATA_ETCH_URL`, default `http://127.0.0.1:8375`): `EtchClient` and module-level `available`, `meta`, `svg`, `png`, `manifest`, `request`, resolving illustrations, diagrams and maps by descriptive name with frozen `PictureRegion`, `PictureMeta`, `ManifestItem`, `Manifest` and `PictureRequest` shapes |
+| `strata_python.clients.etch` | The strata-etch client, standard library only (`STRATA_ETCH_URL`, default `http://127.0.0.1:8376`): `EtchClient` and module-level `available`, `meta`, `svg`, `png`, `manifest`, `request`, resolving illustrations, diagrams and maps by descriptive name with frozen `PictureRegion`, `PictureMeta`, `ManifestItem`, `Manifest` and `PictureRequest` shapes. Slashes use the unambiguous `/api/v1/picture?name=` and `/api/v1/picture/meta?name=` forms; other names retain the v1 path routes |
 | `strata_python.templates` | Universal DB-backed round template envelope (`RoundTemplate`), `Generator` protocol + `GeneratorRegistry` (`capabilities()`), `content_hash`, `strip_answer`, and the six-layer programmatic verifier (`verify_template` -> `VerificationReport`). With the `[db]` extra, `templates.store` adds `templates_tables` (`round_templates`, `round_template_versions`, `input_snapshots`) and `TemplateStore` (`save_version`, `publish`, `save_snapshot`, `export_release`) |
 | `strata_python.maths` | Product-neutral MEP maths exercise generators (`strata.maths.*@1`: `number_pyramid`, `bar_model`, `fact_family`, `column_addition`, `missing_equation`, `comparison_signs`, `number_sequence`, `operation_chain`, `fraction_shading`), pure `Verdict` checkers, and `register_maths_generators()` |
 | `strata_python.http_server` / `live` | A real scripted HTTP server and a real uvicorn server on loopback, for tests that make actual requests |
@@ -512,7 +512,9 @@ real `EtchClient` and the existing `TemplateStore`:
 from strata_python.templates.etch import EtchAssetSnapshots
 
 snapshots = EtchAssetSnapshots(store)
-pinned = snapshots.capture(etch, ["map:moon-phases", "map:continents"], look="storybook", png_size=256)
+pinned = snapshots.capture(
+    etch, ["map:moon-phases", "map:continents", "map:moon/phases/waxing"], look="storybook", png_size=256
+)
 replayed = snapshots.load(pinned.version_hash)
 ctx = replayed.verification_context()  # Full region dictionaries, ready for the template verifier.
 svg_bytes = replayed.svg("map:moon-phases")
@@ -526,7 +528,9 @@ SHA-256, a real PNG at the declared size, and complete region/spec/licence/attri
 collapsed into a canonical sorted set. `require_regions=True` additionally refuses names with no regional image
 metadata; ordinary non-hotspot pictures may have no regions. A later live approval change cannot rewrite a saved pin.
 Only capture talks to Etch; `load` reads the immutable stored bytes. Health's `commit` or the manifest's
-`source_commit`/`commit`/`git_commit`, and the service version, are pinned when available.
+`source_commit`/`commit`/`git_commit`, and the service version, are pinned when available. Names containing `/`,
+including names ending `/meta`, use the real client's unambiguous query fallback throughout capture; their manifest
+identity, full regions and exact SVG/PNG bytes replay through precisely the same immutable snapshot contract.
 
 The `export()` entry has the same `version_hash`/`meta`/`payload` shape as
 `TemplateStore.export_release(...).input_snapshots["etch_manifest"]`, so the ordinary JSON release/R2 upload/download

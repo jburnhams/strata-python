@@ -4,6 +4,13 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Changed
+
+- `strata_python.clients.etch`: slash-bearing names use `/api/v1/picture?name=` and `/api/v1/picture/meta?name=`, avoiding both the `/meta` route ambiguity and reverse proxies that reject encoded slashes. Ordinary names retain their existing paths and all public methods/results remain compatible, including raw SVG/PNG bytes.
+- `strata_python.clients.etch.DEFAULT_URL` follows Etch's actual default port `8376`, rather than the superseded `8375` which could point at an unrelated application. Explicit base URLs and `STRATA_ETCH_URL` overrides are unchanged, as are the query/path choices for descriptive picture names.
+
+## 1.0.15 (2026-12-21)
+
 ### Added
 
 - `strata_python.maths`: nine product-neutral MEP maths exercise generators implementing `strata_python.templates.Generator` (`number_pyramid`, `bar_model`, `fact_family`, `column_addition`, `missing_equation`, `comparison_signs`, `number_sequence`, `operation_chain`, `fraction_shading`), pure `Verdict` checkers with misconception `reason` codes, `sample_responses`/`verify_round` hooks, and `register_maths_generators()`.
@@ -12,7 +19,8 @@ What each release adds or changes for an app that depends on strata-python, newe
   source commit when available, SHA-checked SVG/PNG bytes, full regions, spec provenance and licences. Replay reads only
   immutable stored bytes (never a mutable live URL) and creates a full-region verification context. Strict decoding
   validates canonical content hashes, binary digests, names, schemas and regional geometry; ID-keyed legacy region
-  objects remain accepted. Export/import uses the existing portable JSON release/R2 shape, not a new object store.
+  objects remain accepted. Slash-bearing names, including names ending `/meta`, use the merged real client's
+  unambiguous query fallback without changing their pinned binary or replay semantics. Export/import uses the existing portable JSON release/R2 shape, not a new object store.
 - `EtchAsset.regions` accepts full region dictionaries or ID-keyed mappings in addition to its historical region IDs,
   with `region(id)` full-region lookup and `region_ids`. To migrate an ID-only verification context to hotspot geometry,
   load a pinned snapshot with `EtchAssetSnapshots(...).load(hash).verification_context()`.

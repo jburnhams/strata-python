@@ -69,6 +69,12 @@ def etch_service():
             "future_meta": 42,
         },
     }
+    pictures.update(
+        {
+            "cow/calf": {**pictures["cow"], "picture_id": 4, "name": "cow/calf"},
+            "cow/meta": {**pictures["cow"], "picture_id": 5, "name": "cow/meta"},
+        }
+    )
 
     @app.get("/api/health")
     def health():
@@ -102,7 +108,8 @@ def etch_service():
             "extra_manifest": "ok",
         }
 
-    @app.get("/api/v1/pictures/{name}/meta")
+    @app.get("/api/v1/picture/meta")
+    @app.get("/api/v1/pictures/{name:path}/meta")
     def get_meta(name: str, look: str | None = None):
         calls = state["calls"]
         assert isinstance(calls, list)
@@ -112,7 +119,8 @@ def etch_service():
             raise HTTPException(404, f"No picture named {name!r}.")
         return {**row, "look": look or row["look"]}
 
-    @app.get("/api/v1/pictures/{name}")
+    @app.get("/api/v1/picture")
+    @app.get("/api/v1/pictures/{name:path}")
     def get_picture(name: str, look: str | None = None, format: str = "svg", size: int = 256):
         calls = state["calls"]
         assert isinstance(calls, list)
@@ -147,6 +155,12 @@ def etch_service():
         }
 
     return app, state
+
+
+def test_local_default_url_matches_the_server(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("STRATA_ETCH_URL", raising=False)
+    assert etch.DEFAULT_URL == "http://127.0.0.1:8376"
+    assert etch.EtchClient().url() == etch.DEFAULT_URL
 
 
 def test_meta_regions_and_raw_preservation(etch_service, live_app, monkeypatch):
@@ -243,3 +257,19 @@ def test_errors_retry_and_env_url_override(etch_service, live_app, monkeypatch):
     assert not etch.available(timeout=0.5)
     monkeypatch.delenv("STRATA_ETCH_URL")
     assert etch.EtchClient().url() == etch.DEFAULT_URL
+
+
+def test_slashed_names_use_the_unambiguous_query_routes(etch_service, live_app, monkeypatch):
+    app, state = etch_service
+    with live_app(app) as base:
+        monkeypatch.setenv("STRATA_ETCH_URL", base)
+        for name in ("cow/calf", "cow/meta"):
+            assert etch.meta(name, look="flat").name == name
+            assert etch.svg(name) == SVG_COW
+            assert etch.png(name, size=32) == PNG_BYTES + b":32"
+        calls = state["calls"]
+        assert isinstance(calls, list)
+        assert ("meta", "cow/calf", "flat") in calls
+        assert ("meta", "cow/meta", "flat") in calls
+        assert ("picture", "cow/meta", None, "svg", 256) in calls
+        assert ("picture", "cow/calf", None, "png", 32) in calls

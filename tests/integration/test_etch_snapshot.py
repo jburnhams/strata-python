@@ -9,7 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from conftest import LOOK, NAME, OTHER, PNG, REGIONS, SVG, EtchFixture
+from conftest import LOOK, NAME, OTHER, PNG, REGIONS, SLASH_META_NAME, SLASH_NAME, SVG, EtchFixture
 from conftest import open_template_store as store_at
 
 from strata_python.clients.etch import EtchClient
@@ -76,6 +76,45 @@ def test_etch_release_survives_live_approval_change(
     with pytest.raises(EtchSnapshotError, match=rf"{NAME}.*region content"):
         replay.verification_context(replace(loaded, etch_assets={NAME: conflicting_asset}))
     assert loaded.etch_assets == {existing.name: existing, NAME: replay.asset(NAME)}
+
+
+def test_slashed_names_use_real_client_fallback_and_replay_offline(
+    etch_client: EtchClient, etch_store: TemplateStore, etch_service: EtchFixture, tmp_path: Path
+) -> None:
+    names = (SLASH_NAME, SLASH_META_NAME)
+    pinned = EtchAssetSnapshots(etch_store).capture(etch_client, names, look=LOOK, png_size=128)
+    assert pinned.meta.names == tuple(sorted(names))
+    for name in names:
+        assert pinned.svg(name) == SVG
+        assert pinned.png(name) == PNG
+        assert pinned.payload.assets[name].svg_sha256 == hashlib.sha256(SVG).hexdigest()
+        assert pinned.payload.assets[name].png_sha256 == hashlib.sha256(PNG).hexdigest()
+        assert pinned.payload.assets[name].metadata["name"] == name
+        assert pinned.asset(name).region("waxing") == REGIONS[0]
+    expected_routes = [
+        route
+        for name in names
+        for route in (
+            ("meta", "/api/v1/picture/meta", name),
+            ("svg", "/api/v1/picture", name),
+            ("png", "/api/v1/picture", name),
+        )
+    ]
+    assert sorted(etch_service.routes) == sorted(expected_routes)
+
+    release = etch_store.export_release("slashes", app_version="1.0")
+    original = pinned.export()
+    etch_service.names = []
+    for name in names:
+        etch_service.svg[name] = SVG + name.encode()
+        etch_service.regions[name] = []
+    carried = json.loads(json.dumps(release).encode())
+    replay = EtchAssetSnapshots(store_at(tmp_path / "slashes.sqlite")).import_release(carried)
+    assert replay.export() == original
+    for name in names:
+        assert replay.svg(name) == SVG
+        assert replay.png(name) == PNG
+        assert replay.asset(name).region("waxing") == REGIONS[0]
 
 
 @pytest.mark.parametrize(("kind", "corrupted"), [("svg", SVG + b"changed"), ("png", PNG + b"changed")])

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from sqlalchemy import MetaData, create_engine
 from sqlalchemy.engine import Engine
 from starlette.responses import Response
@@ -56,6 +56,9 @@ def tiny_project(tmp_path):
 # these are only the external Etch service's local HTTP fixture, never a replacement client or production service.
 ETCH_NAME = "map:moon-phases"
 ETCH_OTHER_NAME = "city-neighborhood"
+ETCH_SLASH_NAME = "map:moon/phases/waxing"
+ETCH_SLASH_META_NAME = "map:moon/phases/meta"
+ETCH_REGIONAL_NAMES = (ETCH_NAME, ETCH_SLASH_NAME, ETCH_SLASH_META_NAME)
 ETCH_LOOK = "storybook"
 ETCH_SVG = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>'
 ETCH_PNG = base64.b64decode(
@@ -86,21 +89,27 @@ class EtchServiceFixture:
         self.look = ETCH_LOOK
         self.manifest_look = ETCH_LOOK
         self.png_size = 128
-        self.names = [ETCH_OTHER_NAME, ETCH_NAME]
-        self.svg = {ETCH_NAME: ETCH_SVG, ETCH_OTHER_NAME: ETCH_SVG.replace(b"circle", b"rect")}
-        self.png = {ETCH_NAME: ETCH_PNG, ETCH_OTHER_NAME: ETCH_PNG}
-        self.svg_hash = {ETCH_NAME: _sha(ETCH_SVG), ETCH_OTHER_NAME: _sha(self.svg[ETCH_OTHER_NAME])}
-        self.regions: dict[str, list[dict[str, Any]] | None] = {ETCH_NAME: ETCH_REGIONS, ETCH_OTHER_NAME: []}
+        self.names = [ETCH_OTHER_NAME, *ETCH_REGIONAL_NAMES]
+        self.svg = dict.fromkeys(ETCH_REGIONAL_NAMES, ETCH_SVG)
+        self.svg[ETCH_OTHER_NAME] = ETCH_SVG.replace(b"circle", b"rect")
+        self.png = dict.fromkeys(self.names, ETCH_PNG)
+        self.svg_hash = {name: _sha(svg) for name, svg in self.svg.items()}
+        self.regions: dict[str, list[dict[str, Any]] | None] = {
+            name: [{**region} for region in ETCH_REGIONS] if name in ETCH_REGIONAL_NAMES else [] for name in self.names
+        }
         self.meta_extra: dict[str, Any] = {}
         self.minimal_meta = False
         self.requests: list[str] = []
+        self.routes: list[tuple[str, str, str | None]] = []
 
     def app(self) -> FastAPI:
         app = FastAPI()
         app.get("/api/health")(self.health)
         app.get("/api/v1/health")(self.health)
         app.get("/api/v1/manifest")(self.manifest)
+        app.get("/api/v1/picture/meta")(self.picture_meta)
         app.get("/api/v1/pictures/{name}/meta")(self.picture_meta)
+        app.get("/api/v1/picture")(self.picture)
         app.get("/api/v1/pictures/{name}")(self.picture)
         return app
 
@@ -120,10 +129,12 @@ class EtchServiceFixture:
         self.requests.append(name)
         return name in self.names
 
-    def picture_meta(self, name: str) -> Response:
+    def picture_meta(self, request: Request, name: str, look: str | None = None) -> Response:
+        self.routes.append(("meta", request.url.path, request.query_params.get("name")))
         return _json(self.meta(name)) if self._approved(name) else _not_found(name)
 
-    def picture(self, name: str, format: str, size: int = 0, look: str | None = None) -> Response:
+    def picture(self, request: Request, name: str, format: str, size: int = 0, look: str | None = None) -> Response:
+        self.routes.append((format, request.url.path, request.query_params.get("name")))
         if not self._approved(name) or (look is not None and look != self.look):
             return _not_found(name)
         if format == "svg":
@@ -138,7 +149,7 @@ class EtchServiceFixture:
     def item(self, name: str) -> dict[str, str]:
         return {
             "name": name,
-            "heading": "Moon phases" if name == ETCH_NAME else "Neighborhood",
+            "heading": "Moon phases" if name in ETCH_REGIONAL_NAMES else "Neighborhood",
             "kind": "illustration",
             "svg_sha256": self.svg_hash[name],
             "regions_hash": f"regions:{name}:v1",
@@ -160,7 +171,7 @@ class EtchServiceFixture:
             "look": self.look,
             "spec_version": 3,
             "regions": self.regions[name],
-            "alt": "Two labelled moon shapes" if name == ETCH_NAME else "Houses and trees",
+            "alt": "Two labelled moon shapes" if name in ETCH_REGIONAL_NAMES else "Houses and trees",
             "licence": "Example Licence",
             "attribution": "Example attribution",
             **self.meta_extra,
@@ -182,6 +193,8 @@ def etch_client(etch_service: Any, live_app: Any) -> Iterator[EtchClient]:
 EtchFixture = EtchServiceFixture
 NAME = ETCH_NAME
 OTHER = ETCH_OTHER_NAME
+SLASH_NAME = ETCH_SLASH_NAME
+SLASH_META_NAME = ETCH_SLASH_META_NAME
 LOOK = ETCH_LOOK
 SVG = ETCH_SVG
 PNG = ETCH_PNG
