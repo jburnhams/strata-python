@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-21 (reading pen strokes on a worksheet)
+
+**Added `strata_python.ink`.** Asked for: a pen canvas whose strokes become countable things (tally marks, closed shapes, filled regions, joins), hit-tested against printed objects and scored per part with per-part tolerances.
+- `src/strata_python/ink.py` (**new**): the stroke and sheet models, `marks`, `closed_shapes`, `ringed`, `joins`, `coverage`, `score`. Marking is bounded because it reads what a browser sends: points per response, samples compared in `marks` (only strokes in the part's place), and joins compared as pairs, not joined-up names (both from review).
+- `tests/unit/test_ink.py` (**new**): deliberately wobbly lines, near misses, oversized input, hyphenated ids.
+- `CHANGELOG.md`, `AGENTS.md`: the new module.
+
 ## 2026-12-21 (template overlays and `BuiltOption.clock`)
 
 **Added `strata_python.templates.overlay` primitives, `OverlayStore`, overlay-aware `verify_template`, and optional `BuiltOption.clock`.** Refines the story and spoken-lesson `template-overlay` seam so learning apps can collapse per-skill lesson modes and story modes onto reusable `RoundTemplate`s keyed by `(template_id, target_skill)` and attach typed clock specs directly to choice options.

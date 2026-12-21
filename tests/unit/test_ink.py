@@ -173,3 +173,34 @@ def test_a_second_accepted_count_and_free_drawing_that_only_has_to_be_done() -> 
     sticks = [line((100 + 50 * i, 60), (100 + 50 * i, 180)) for i in range(4)]
     assert [r.correct for r in ink.score(free, draw(*sticks))] == [True, True]
     assert [r.reason for r in ink.score(free, draw())] == ["too_few", "empty"]
+
+
+def test_marking_refuses_or_bounds_far_more_drawing_than_a_child_makes() -> None:
+    box = Box(x0=0, y0=0, x1=1000, y1=700)
+    sheet = Worksheet(
+        id="s",
+        title="S",
+        width=1000,
+        height=700,
+        objects=[],
+        parts=[CountMarks(id="n", ask="Draw 2", area=box, expected=2)],
+    )
+    zigzag = Stroke(id="z", brush=Brush(), points=[[1000 * (i % 2), 350] for i in range(200)])
+    with pytest.raises(ValueError, match="too much drawing to count"):
+        ink.marks([zigzag], 1000)
+    [result] = ink.score(sheet, Drawing(width=1000, height=700, strokes=[zigzag]))
+    assert (result.correct, result.reason) == (False, "too_many")
+    dots = [Stroke(id=f"d{i}", brush=Brush(), points=[[1, 1]] * 20_000) for i in range(6)]
+    with pytest.raises(ValueError, match="too much drawing on the sheet"):
+        ink.score(sheet, Drawing(width=1000, height=700, strokes=dots))
+
+
+def test_joins_between_ids_with_hyphens_stay_apart() -> None:
+    objects = [
+        SheetObject(id=key, area=Disc(x=x, y=y, r=20))
+        for key, x, y in (("a-b", 100, 100), ("c", 300, 100), ("a", 100, 300), ("b-c", 300, 300))
+    ]
+    part = JoinObjects(id="j", ask="Join", pairs={"a-b": "c", "a": "b-c"})
+    sheet = Worksheet(id="s", title="S", width=1000, height=700, objects=objects, parts=[part])
+    [result] = ink.score(sheet, Drawing(width=1000, height=700, strokes=[line((100, 100), (300, 100))]))
+    assert (result.correct, result.score, result.reason) == (False, 0.5, "missing_join")

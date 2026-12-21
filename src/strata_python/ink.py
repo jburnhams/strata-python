@@ -25,9 +25,9 @@ from __future__ import annotations
 
 import colorsys
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from itertools import pairwise
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -63,6 +63,11 @@ Point = tuple[float, float]
 
 MAX_STROKES = 3000
 MAX_POINTS = 20000
+# Marking runs while someone waits and reads strokes a browser sent, so the work is bounded: the points in one
+# response, and the samples `marks` compares pair by pair (a sheet's worth of tallies is a few hundred).
+MAX_SCORED_POINTS = 100_000
+MAX_MARK_SAMPLES = 8000
+_K = TypeVar("_K", str, tuple[str, str])
 
 
 class Brush(BaseModel):
@@ -321,11 +326,12 @@ def marks(strokes: Sequence[Stroke], width: float, tolerance: Tolerance | None =
     longer, so the fifth stick struck across four stays a fifth mark."""
     t = tolerance or Tolerance()
     near = t.same_mark * width
-    lines = [
-        (s, _resample(s.xy(), max(near, 1e-6) / 2))
-        for s in strokes
-        if not s.stamp and _length(s.xy()) >= t.shortest * width
-    ]
+    step = max(near, 1e-6) / 2
+    long_enough = [(s, length) for s in strokes if not s.stamp and (length := _length(s.xy())) >= t.shortest * width]
+    # Counted before resampling, so a huge line is refused without being built.
+    if sum(length / step + len(s.points) for s, length in long_enough) > MAX_MARK_SAMPLES:
+        raise ValueError("too much drawing to count as marks")
+    lines = [(s, _resample(s.xy(), step)) for s, _ in long_enough]
     group = list(range(len(lines)))
 
     def root(i: int) -> int:
@@ -498,6 +504,8 @@ def coverage(strokes: Sequence[Stroke], region: Region, grid: int = 24) -> dict[
         for a, b in segments:
             low_x, high_x = min(a[0], b[0]) - half, max(a[0], b[0]) + half
             low_y, high_y = min(a[1], b[1]) - half, max(a[1], b[1]) + half
+            if low_x > x1 or high_x < x0 or low_y > y1 or high_y < y0:
+                continue
             for k, cell in enumerate(cells):
                 if low_x <= cell[0] <= high_x and low_y <= cell[1] <= high_y and _segment_distance(cell, a, b) <= half:
                     painted[k] = name
@@ -520,17 +528,19 @@ def _count_result(part: str, found: list[str], expected: int) -> PartResult:
     return PartResult(part=part, correct=False, score=share, reason=reason, found=found)
 
 
-def _set_result(part: str, found: set[str], wanted: set[str], wrong: str) -> PartResult:
+def _set_result(part: str, found: set[_K], wanted: set[_K], wrong: str, name: Callable[[_K], str]) -> PartResult:
     right = len(found & wanted)
     score_ = right / len(found | wanted) if found | wanted else 1.0
     reason = None if found == wanted else ("too_few" if found < wanted else wrong)
-    return PartResult(part=part, correct=found == wanted, score=score_, reason=reason, found=sorted(found))
+    return PartResult(part=part, correct=found == wanted, score=score_, reason=reason, found=sorted(map(name, found)))
 
 
 def score(sheet: Worksheet, drawing: Drawing) -> list[PartResult]:
     """Marks every part of the sheet from the strokes. The drawing must be in the sheet's units."""
     if (drawing.width, drawing.height) != (sheet.width, sheet.height):
         raise ValueError("the drawing is not the size of the sheet")
+    if sum(len(s.points) for s in drawing.strokes) > MAX_SCORED_POINTS:
+        raise ValueError("there is too much drawing on the sheet to mark")
     strokes = drawing.strokes
     by_id = {o.id: o for o in sheet.objects}
     results: list[PartResult] = []
@@ -538,7 +548,13 @@ def score(sheet: Worksheet, drawing: Drawing) -> list[PartResult]:
         t = part.tolerance
         if isinstance(part, CountMarks):
             region = part.area.region()
-            here = [m for m in marks(strokes, sheet.width, t) if in_region(_centre(m[0].xy()), region)]
+            # Only what is in the part's place is compared, so colouring elsewhere costs nothing here.
+            inside = [s for s in strokes if in_region(_centre(s.xy()), region)]
+            try:
+                here = marks(inside, sheet.width, t)
+            except ValueError:  # a box scribbled over is an answer, and it is not this many marks
+                results.append(PartResult(part=part.id, correct=False, score=0, reason="too_many"))
+                continue
             expected = min([part.expected, *part.also], key=lambda n: abs(n - len(here)))
             results.append(_count_result(part.id, [m[0].id for m in here], expected))
         elif isinstance(part, Done):
@@ -572,12 +588,13 @@ def score(sheet: Worksheet, drawing: Drawing) -> list[PartResult]:
         elif isinstance(part, RingObjects):
             offered = [by_id[key] for key in part.objects]
             found = set(ringed(strokes, offered, sheet.width, t))
-            results.append(_set_result(part.id, found, set(part.correct), "wrong_objects"))
+            results.append(_set_result(part.id, found, set(part.correct), "wrong_objects", str))
         else:
             involved = [by_id[key] for key in dict.fromkeys([*part.pairs, *part.pairs.values()])]
-            made = {f"{a}-{b}" for a, b in joins(strokes, involved, sheet.width, t)}
-            wanted = {"-".join(sorted(pair)) for pair in part.pairs.items()}
-            result = _set_result(part.id, made, wanted, "wrong_join")
+            made = set(joins(strokes, involved, sheet.width, t))
+            # Compared as pairs: ids are free text, so a joined-up name could mean two different pairs.
+            wanted = {(a, b) if a < b else (b, a) for a, b in part.pairs.items()}
+            result = _set_result(part.id, made, wanted, "wrong_join", "-".join)
             if result.reason == "too_few":
                 result = result.model_copy(update={"reason": "missing_join"})
             results.append(result)
