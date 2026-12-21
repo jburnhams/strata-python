@@ -114,19 +114,31 @@ def _registry() -> GeneratorRegistry:
     return reg
 
 
-def test_registry_registers_all_nine_maths_generators() -> None:
+def test_registry_registers_all_maths_generators() -> None:
     reg = _registry()
-    assert len(MATHS_GENERATORS) == 9
+    assert len(MATHS_GENERATORS) == 21
     assert [g.ref for g in reg.list()] == [
         "strata.maths.bar_model",
+        "strata.maths.branching_arrows",
+        "strata.maths.classification",
         "strata.maths.column_addition",
         "strata.maths.comparison_signs",
         "strata.maths.fact_family",
+        "strata.maths.factor_list",
+        "strata.maths.fold_lines",
         "strata.maths.fraction_shading",
+        "strata.maths.measurement_conversion",
+        "strata.maths.missing_digit",
         "strata.maths.missing_equation",
+        "strata.maths.number_grid",
+        "strata.maths.number_order",
         "strata.maths.number_pyramid",
         "strata.maths.number_sequence",
         "strata.maths.operation_chain",
+        "strata.maths.place_value",
+        "strata.maths.prime_list",
+        "strata.maths.roman_numerals",
+        "strata.maths.shape_properties",
     ]
     for cap in reg.capabilities():
         assert cap["allowed_scoring"] == ["verifier_check"]
