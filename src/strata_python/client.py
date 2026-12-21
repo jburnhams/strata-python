@@ -26,9 +26,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping
-from typing import Any, cast
+from typing import Any, TypeVar, cast
 
 Json = dict[str, Any]
+_T = TypeVar("_T")
 IDEMPOTENT = frozenset({"GET", "HEAD", "PUT", "DELETE"})
 
 
@@ -85,10 +86,30 @@ class ServiceClient:
     ) -> Any:
         """Send one request and return the parsed JSON answer (None for an empty body)."""
         method = method.upper()
+        return self._retry(
+            method,
+            lambda: self._once(method, path, body, params, self.timeout if timeout is None else timeout),
+        )
+
+    def get_bytes(
+        self,
+        path: str,
+        *,
+        params: Mapping[str, object] | None = None,
+        accept: str = "*/*",
+        timeout: float | None = None,
+    ) -> tuple[bytes, str]:
+        """Send a GET request and return `(bytes, media_type)` (retried on `Unavailable`)."""
+        return self._retry(
+            "GET",
+            lambda: self._once_raw("GET", path, None, params, self.timeout if timeout is None else timeout, accept),
+        )
+
+    def _retry(self, method: str, fn: Callable[[], _T]) -> _T:
         attempts = 1 + (self.retries if method in IDEMPOTENT else 0)
         for attempt in range(attempts):
             try:
-                return self._once(method, path, body, params, self.timeout if timeout is None else timeout)
+                return fn()
             except Unavailable:
                 if attempt == attempts - 1:
                     raise
@@ -96,11 +117,23 @@ class ServiceClient:
         raise AssertionError("unreachable")  # pragma: no cover - the loop returns or raises
 
     def _once(self, method: str, path: str, body: object, params: Mapping[str, object] | None, timeout: float) -> Any:
+        raw, _ = self._once_raw(method, path, body, params, timeout, "application/json")
+        return _parse(raw) if raw else None
+
+    def _once_raw(
+        self,
+        method: str,
+        path: str,
+        body: object,
+        params: Mapping[str, object] | None,
+        timeout: float,
+        accept: str,
+    ) -> tuple[bytes, str]:
         url = self.url() + path
         if params:
             url += ("&" if "?" in url else "?") + urllib.parse.urlencode({k: str(v) for k, v in params.items()})
         data = None if body is None else json.dumps(body).encode()
-        headers = {"Accept": "application/json"}
+        headers = {"Accept": accept}
         if data is not None:
             headers["Content-Type"] = "application/json"
         if self.app:
@@ -110,6 +143,7 @@ class ServiceClient:
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310
                 raw = r.read()
+                content_type = str(r.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
         except urllib.error.HTTPError as e:
             answer = _parse(e.read())
             detail, payload = _reason(answer, e)
@@ -118,7 +152,7 @@ class ServiceClient:
             raise Unavailable(f"{self.url()} answered {e.code}: {detail}") from None
         except (urllib.error.URLError, OSError) as e:
             raise Unavailable(f"{self.url()} is not reachable: {getattr(e, 'reason', e)}") from None
-        return _parse(raw) if raw else None
+        return raw, content_type
 
     def get(self, path: str, **kw: Any) -> Any:
         return self.call("GET", path, **kw)

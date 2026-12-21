@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-20 (strata-etch client and `get_bytes`)
+
+**Shared standard-library client for `strata-etch`'s `/api/v1/` by-name picture contract.** Apps should not carry private urllib wrappers or numeric Etch IDs; every consumer resolves concise descriptive names (`"cow"`, `"bat (animal)"`, `"map:uk-countries"`) through one client.
+- `src/strata_python/client.py`: added `ServiceClient.get_bytes` returning `(bytes, media_type)`, sharing `_retry` and `_once_raw` with JSON calls.
+- `src/strata_python/clients/etch.py` (**new**): `EtchClient`, frozen dataclasses (`PictureRegion`, `PictureMeta`, `ManifestItem`, `Manifest`, `PictureRequest`), `ENV_URL` (`STRATA_ETCH_URL`, default `http://127.0.0.1:8375`), re-exported `Rejected`/`Unavailable`, and module-level helpers. Standard library only.
+- `src/strata_python/clients/__init__.py`, `README.md`, `AGENTS.md`, `CHANGELOG.md`: documented the new module and `get_bytes`.
+- `tests/unit/test_client.py`, `tests/unit/test_etch_client.py` (**new**): real loopback FastAPI stand-in tests for binary fetches, retries, refusals, regions, specs, and `STRATA_ETCH_URL` overrides.
+
 ## 2026-12-16 (judge preset per score)
 
 **`StoryStore` no longer compares judge readings from different presets** (issue #229). After the judge moved to `story-judge-v5`, re-judging one attempt compared its total with attempts read by v1, and nothing recorded which preset read what.

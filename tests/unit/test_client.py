@@ -2,7 +2,7 @@
 
 import pytest
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
 
 from strata_python.client import Rejected, ServiceClient, Unavailable, env_url
 from strata_python.testing import Sleeper
@@ -59,6 +59,21 @@ def service():
     @app.delete("/api/empty")
     def empty():
         return PlainTextResponse("")
+
+    @app.get("/api/asset.svg")
+    def asset_svg():
+        return Response(b"<svg/>", media_type="image/svg+xml")
+
+    @app.get("/api/asset.png")
+    def asset_png(size: int = 128):
+        return Response(f"PNG:{size}".encode(), media_type="image/png")
+
+    @app.get("/api/flaky.png")
+    def flaky_png():
+        state["flaky"] += 1
+        if state["flaky"] < 2:
+            raise HTTPException(503, "warming")
+        return Response(b"\x89PNG", media_type="image/png")
 
     return app, state
 
@@ -123,6 +138,27 @@ def test_wait_long_polls_until_done_or_timeout(service, live_app):
         state["polls"] = -10
         with pytest.raises(TimeoutError, match="last: running"):
             c.wait("/api/rows/1", lambda r: r["status"] == "done", timeout=0)
+
+
+def test_get_bytes_returns_media_type_retries_and_rejects(service, live_app):
+    app, state = service
+    sleeper = Sleeper()
+    with live_app(app) as base:
+        c = ServiceClient(base, retries=2, backoff_s=0.25, sleep=sleeper)
+        data, media = c.get_bytes("/api/asset.svg", accept="image/svg+xml")
+        assert data == b"<svg/>"
+        assert media == "image/svg+xml"
+        data, media = c.get_bytes("/api/asset.png", params={"size": 64}, accept="image/png")
+        assert data == b"PNG:64"
+        assert media == "image/png"
+        state["flaky"] = 0
+        data, media = c.get_bytes("/api/flaky.png", accept="image/png")
+        assert data == b"\x89PNG"
+        assert media == "image/png"
+        assert sleeper.delays == [0.25]
+        with pytest.raises(Rejected) as e:
+            c.get_bytes("/api/refused")
+        assert e.value.status == 404
 
 
 def test_models_outage_is_a_service_outage():
