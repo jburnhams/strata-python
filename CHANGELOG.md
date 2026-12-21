@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.0.18 (2026-12-21)
+
 ### Added
 
 - `strata_python.templates.runtime`: app-agnostic `RuntimeTemplate`, `candidate_key` / `split_candidate_key`, `templates_from_specs`, `has_db_templates`, `load_runtime_templates`, `expand_candidates`, `resolve_template_spec`, `snapshots_from_version`, `validate_round_bounds`, `build_template_round`, `check_template_response`, `blind_built_round`, `blind_built_round_to_api`, `built_round_to_key`, `built_round_to_api`, and typed `ApiModel` round/check DTOs (`BlindTemplateOptionOut`, `BlindTemplatePlaceOut`, `BlindTemplateRoundOut`, `TemplateOptionOut`, `TemplatePieceOut`, `TemplatePlaceOut`, `TemplateRoundOut`, `TemplateCheckIn`, `TemplateCheckOut`).
