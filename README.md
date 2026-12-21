@@ -503,6 +503,59 @@ Give a `Preset` a new `version` whenever one of its numbers changes, make a deci
 
 Read the `Unreleased` section and each new version in [CHANGELOG.md](CHANGELOG.md) when dependabot raises a bump. A `### Breaking` line ends with what to change. When the app finds code it shares with another app, it belongs here: open a PR on this repo instead of copying it.
 
+## Pinned Etch assets (the `[db]` extra)
+
+`strata_python.templates.etch` pins **descriptive names**, not live Etch URLs or public integer IDs. Capture through the
+real `EtchClient` and the existing `TemplateStore`:
+
+```python
+from strata_python.templates.etch import EtchAssetSnapshots
+
+snapshots = EtchAssetSnapshots(store)
+pinned = snapshots.capture(
+    etch, ["map:moon-phases", "map:continents", "map:moon/phases/waxing"], look="storybook", png_size=256
+)
+replayed = snapshots.load(pinned.version_hash)
+ctx = replayed.verification_context()  # Full region dictionaries, ready for the template verifier.
+svg_bytes = replayed.svg("map:moon-phases")
+png_bytes = replayed.png("map:moon-phases")  # Only the pinned size is available; this never re-renders a live URL.
+```
+
+Etch snapshots are immutable and append-only by `(source, version_hash)` with `source="etch_manifest"`;
+`export_release()` selects the latest snapshot per source. Capture requires each selected descriptive
+name in the current approved manifest and the **exact requested look**. It uses `meta()` (not catalogue labels), SVG
+SHA-256, a real PNG at the declared size, and complete region/spec/licence/attribution metadata. Duplicate selectors are
+collapsed into a canonical sorted set. `require_regions=True` additionally refuses names with no regional image
+metadata; ordinary non-hotspot pictures may have no regions. A later live approval change cannot rewrite a saved pin.
+Only capture talks to Etch; `load` reads the immutable stored bytes. Health's `commit` or the manifest's
+`source_commit`/`commit`/`git_commit`, and the service version, are pinned when available. Names containing `/`,
+including names ending `/meta`, use the real client's unambiguous query fallback throughout capture; their manifest
+identity, full regions and exact SVG/PNG bytes replay through precisely the same immutable snapshot contract.
+
+The `export()` entry has the same `version_hash`/`meta`/`payload` shape as
+`TemplateStore.export_release(...).input_snapshots["etch_manifest"]`, so the ordinary JSON release/R2 upload/download
+transport needs no adapter-specific object store. `import_release(release)` restores that entry, while
+`import_snapshot(pinned.export())` handles one entry directly. Both recompute the canonical payload hash and validate
+digests, names, schemas, duplicate region IDs and normalized geometry. Raw manifest and metadata provenance are retained
+(with the internal `picture_id` removed). `meta()`'s spec version and other metadata are available under
+`pinned.payload.assets[name].metadata`. A supplied base `VerificationContext` keeps its Etch assets and unrelated
+source pins when snapshots compose. Same-name pictures must have the identical look, SVG digest and regions;
+conflicting identities raise `EtchSnapshotError` instead of silently replacing one.
+
+`VerificationContext.snapshot_pins` records every version hash per source; `VerificationReport.snapshot_pins` reports
+that complete set. Composed asset and pin mappings are immutable. The legacy `snapshots` mapping still contains the
+most recently composed hash per source, so existing consumers' shapes do not change. `TemplateStore.export_release`
+continues to select the latest stored snapshot per source, rather than creating a multi-snapshot release entry.
+
+`EtchAsset.regions` accepts its historical region-ID strings and now also accepts full region dictionaries (or an
+ID-keyed full-region mapping). A pinned load returns canonical full dictionaries for `verify_template`; use
+`EtchAsset.region(id)` for full-region lookup and `region_ids` for names. Existing ID-only contexts remain valid but
+have no geometry: **to enable hotspot geometry validation, migrate the context to a pinned snapshot**
+(`EtchAssetSnapshots(...).load(hash).verification_context()`); the adapter does not invent rectangles for legacy IDs.
+The snapshot decoder also accepts legacy ID-keyed regions objects in `regions` and `metadata.regions`, canonicalizing
+full geometry as part of its content hash. New snapshots use schema version 1. The existing generic release export and
+DB schema are unchanged.
+
 ## Develop
 
 `uv sync`, then `scripts/check` (add `--fast` to skip the tests, `--fix` for safe ruff fixes). Integration tests (`uv run pytest tests/integration`) run the gate on a tiny project, `serve` in a separate process and `strata-db` as a command. The database tests use a throwaway Postgres: the private server needs the PostgreSQL server binaries on the machine (initdb refuses to run as root), or point `STRATA_DB_TEST_ADMIN_URL` at a throwaway server. Read [AGENTS.md](AGENTS.md) before changing anything; every change gets a [CHANGELOG.md](CHANGELOG.md) line for the apps and a [DEVLOG.md](DEVLOG.md) entry for us. Merging to main releases: `release.yml` bumps the version through its own PR, tags it and creates the GitHub release, and `pypi-publish.yml` uploads it to PyPI.

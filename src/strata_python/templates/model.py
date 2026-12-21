@@ -49,6 +49,10 @@ def _empty_str_dict() -> dict[str, str]:
     return {}
 
 
+def _empty_pins() -> dict[str, tuple[str, ...]]:
+    return {}
+
+
 def _empty_frozenset() -> frozenset[str]:
     return frozenset()
 
@@ -260,7 +264,25 @@ class EtchAsset:
     name: str
     look: str = ""
     svg_sha256: str = ""
-    regions: tuple[str, ...] = ()
+    # Region-ID tuples from the original context remain valid. Pinned snapshots use complete dictionaries; an older
+    # stored `{id: region}` object is accepted too, so replay does not force a data migration.
+    regions: tuple[str | Mapping[str, Any], ...] | Mapping[str, Mapping[str, Any]] = ()
+
+    @property
+    def region_ids(self) -> tuple[str, ...]:
+        """Stable IDs for callers that only need selection targets, irrespective of the stored region shape."""
+        if isinstance(self.regions, Mapping):
+            return tuple(self.regions)
+        return tuple(r if isinstance(r, str) else str(r["id"]) for r in self.regions)
+
+    def region(self, region_id: str) -> Mapping[str, Any] | None:
+        """Return a full region where one was pinned; legacy ID-only entries deliberately have no invented geometry."""
+        if isinstance(self.regions, Mapping):
+            return self.regions.get(region_id)
+        for region in self.regions:
+            if not isinstance(region, str) and region.get("id") == region_id:
+                return region
+        return None
 
 
 @dataclass(frozen=True)
@@ -286,6 +308,20 @@ class VerificationContext:
     wordlists: Mapping[str, Mapping[str, WordEntry]] | None = None
     available_clips: frozenset[str] | None = None
     snapshots: Mapping[str, str] = field(default_factory=_empty_str_dict)
+    # `snapshots` keeps one version per source for existing consumers. This retains every pin when contexts compose.
+    snapshot_pins: Mapping[str, tuple[str, ...]] = field(default_factory=_empty_pins)
+
+
+def all_snapshot_pins(ctx: VerificationContext) -> dict[str, tuple[str, ...]]:
+    """Retain legacy single-source pins and the complete multi-pin set in one deterministic report mapping."""
+    pins: dict[str, tuple[str, ...]] = {}
+    for source in sorted(set(ctx.snapshots) | set(ctx.snapshot_pins)):
+        versions = set(ctx.snapshot_pins.get(source, ()))
+        version = ctx.snapshots.get(source)
+        if version is not None:
+            versions.add(version)
+        pins[source] = tuple(sorted(versions))
+    return pins
 
 
 class VerificationIssue(ApiModel):
@@ -315,6 +351,7 @@ class VerificationReport(ApiModel):
     template_id: str | None = None
     content_hash: str | None = None
     snapshots: dict[str, str] = Field(default_factory=_empty_str_dict)
+    snapshot_pins: dict[str, tuple[str, ...]] = Field(default_factory=_empty_pins)
     duration_ms: int = 0
     steps: list[StepStats] = Field(default_factory=_empty_steps)
     issues: list[VerificationIssue] = Field(default_factory=_empty_issues)
