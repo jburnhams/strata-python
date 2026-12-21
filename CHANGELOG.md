@@ -6,6 +6,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `strata_python.maths`: nine product-neutral MEP maths exercise generators implementing `strata_python.templates.Generator` (`number_pyramid`, `bar_model`, `fact_family`, `column_addition`, `missing_equation`, `comparison_signs`, `number_sequence`, `operation_chain`, `fraction_shading`), pure `Verdict` checkers with misconception `reason` codes, `sample_responses`/`verify_round` hooks, and `register_maths_generators()`.
 - `strata_python.templates.etch` (`[db]` extra): pin selected **descriptive** Etch names through the real `EtchClient`
   into one immutable `etch_manifest` `TemplateStore` snapshot, with the raw approved manifest, exact look and PNG size,
   source commit when available, SHA-checked SVG/PNG bytes, full regions, spec provenance and licences. Replay reads only

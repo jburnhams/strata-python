@@ -2,6 +2,23 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-21 (reusable MEP maths exercise generators)
+
+**Added `strata_python.maths` with nine native `strata.maths.*@1` generators and pure `Verdict` checkers.** Keeps reusable maths generation, unique-solvability verification, and misconception checking in `strata-python` rather than duplicating logic inside individual learning apps.
+- `src/strata_python/maths/_common.py` (**new**): strict int/list/tenths parsing and wording helpers.
+- `src/strata_python/maths/number_pyramid.py` (**new**): `build_pyramid`, iterative forward/inverse `solve_pyramid`, `check_pyramid`, and `NumberPyramidGenerator` (`given_changed`, `sum_mismatch`).
+- `src/strata_python/maths/bar_model.py` (**new**): `check_bar_model` and `BarModelGenerator` matching `strata-react`'s `BarModel` shape.
+- `src/strata_python/maths/fact_family.py` (**new**): `expected_fact_family`, `check_fact_family`, and `FactFamilyGenerator`.
+- `src/strata_python/maths/column_addition.py` (**new**): `compute_carries`, `sum_without_carries`, `check_column_addition`, and `ColumnAdditionGenerator`.
+- `src/strata_python/maths/missing_equation.py` (**new**): `check_missing_equation` and `MissingEquationGenerator` (exact integer division, unique operands).
+- `src/strata_python/maths/comparison_signs.py` (**new**): `expected_signs`, `check_comparison_signs`, and `ComparisonSignsGenerator` (with `expected_cardinality` for 2-number pairs).
+- `src/strata_python/maths/number_sequence.py` (**new**): `check_number_sequence` and `NumberSequenceGenerator` (whole numbers and exact integer-scaled tenths).
+- `src/strata_python/maths/operation_chain.py` (**new**): `run_chain`, `check_operation_chain`, and `OperationChainGenerator` (strictly reversible when `hide_mode="start"`).
+- `src/strata_python/maths/fraction_shading.py` (**new**): `check_fraction_shading` and `FractionShadingGenerator` (single or multiple distinct arrangements).
+- `src/strata_python/maths/__init__.py` (**new**): `MATHS_GENERATORS`, `register_maths_generators()`, and re-exports.
+- `tests/unit/test_maths_families.py` (**new**): draft (200 seeds) and publish (1000 seeds) `verify_template` sweeps plus checker/validation edge cases. Two subtle trap-collision bugs surfaced by the sweep (`fact_family` `wrong_numbers` colliding with `{a, b, w}` and `operation_chain` `off_by_one` colliding with `order_error`) and were fixed.
+- `README.md`, `AGENTS.md`, `CHANGELOG.md`: documented `strata_python.maths`.
+
 ## 2026-12-21 (immutable Etch asset pins)
 
 **Shared reusable Etch asset snapshot/bundle adapter.** Implements the Etch roadmap's pinned-asset component: keep
