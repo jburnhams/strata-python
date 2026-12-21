@@ -678,7 +678,7 @@ def test_sweep_catches_non_json_key_and_rebuild_crash():
     )
     r1 = verify_template(t1, reg, ctx, seeds=3)
     assert not r1.ok
-    assert any(i.code == "SWEEP_CRASH" for i in r1.issues)
+    assert any(i.code == "SWEEP_CRASH" and "not JSON-serialisable" in i.message for i in r1.issues)
 
     t2 = _pick_template(
         id="crash_reb",

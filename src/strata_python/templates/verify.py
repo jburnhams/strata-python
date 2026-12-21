@@ -663,8 +663,19 @@ def _sweep_step(
 
         if seed < 5 or seed % 25 == 0:
             try:
+                built_sig = _round_signature(built)
+            except Exception as exc:
+                once(
+                    "SWEEP_CRASH",
+                    "sweep",
+                    f"/steps/{step_idx}",
+                    f"Round is not JSON-serialisable ({type(exc).__name__}: {exc})",
+                    seed,
+                )
+                continue
+            try:
                 rebuilt = gen.generate(ctx, params_model, data_model, template.wording, step, random.Random(seed))  # noqa: S311
-                same = _round_signature(built) == _round_signature(rebuilt)
+                same = built_sig == _round_signature(rebuilt)
             except Exception as exc:
                 once(
                     "SWEEP_CRASH",
