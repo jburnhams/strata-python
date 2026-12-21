@@ -2,6 +2,18 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-21 (WIP-capped, easiest-first `trial` canary lifecycle)
+
+**Extended `strata_python.templates` with the five-state `trial` canary lifecycle, pure policy helpers, store transitions, API endpoints, and export/import preservation.** Lets learning apps canary spotless revisions behind a WIP cap without taking already-live revisions offline or blocking routine updates on manual clicks. `trial_meta` is stored as JSON text in a nullable `Text` column to match `review_summary`, `spec`, `meta`, and `payload` across SQLite and Postgres.
+- `src/strata_python/templates/model.py`: added `"trial"` to `STATUSES` and `TemplateStatus`.
+- `src/strata_python/templates/trial.py` (**new**): pure `is_perfect_review`, `band_rank`, `trial_queue_key`, `select_trial_slots`, `initial_trial_meta`, `evaluate_trial_progress`, `TrialCandidate`, `ActiveTrial`, `TrialConfig`, `TrialDecision`, and default constants/types (zero SQLAlchemy/FastAPI imports).
+- `src/strata_python/templates/store.py`: added nullable `trial_version` and `trial_meta` columns and defaulted `StoredTemplate`/`StoredOverlay` fields; shared atomic retired-guarded row helpers `_start_trial_row`, `_update_trial_meta_row`, `_promote_trial_row`, `_quarantine_trial_row`, and `_rollback_live_row` exposed on both `TemplateStore` and `OverlayStore`; updated `publish`/`set_status` guards and `export_release`/`export_overlays` (`include_drafts=True` preserves trial state and older trial specs while default live-only exports remain unchanged).
+- `src/strata_python/templates/api.py`: added `trial_version`/`trial_meta` on `TemplateSummary`, `trial` on `TemplateDetail`, request DTOs (`StartTrialIn`, `PromoteTrialIn`, `QuarantineTrialIn`, `RollbackLiveIn`), `TemplateService` methods, and `make_templates_router` routes (`POST /{id}/trial`, `/trial/promote`, `/trial/quarantine`, `/rollback`).
+- `src/strata_python/templates/export.py`: added `"trial"` to `_EXPORTABLE_STATUSES`, up-front validation of `trial_version`/`trial_meta`, and round-trip restoration for unpublished `"trial"` items (never auto-published even when `publish=True`) and `"live"` refinements across templates and overlays.
+- `src/strata_python/templates/__init__.py`: re-exported new `trial` and `api` symbols.
+- `tests/unit/test_templates_trial.py` (**new**), `tests/unit/test_templates_store.py`, `tests/unit/test_templates_api.py`, `tests/unit/test_templates_export.py`: unit coverage across policy rules, SQLite + Postgres store transitions, API routes, and bundle round-trips.
+- `AGENTS.md`, `README.md`, `CHANGELOG.md`: documented the `trial` lifecycle.
+
 ## 2026-12-21 (template overlays and `BuiltOption.clock`)
 
 **Added `strata_python.templates.overlay` primitives, `OverlayStore`, overlay-aware `verify_template`, and optional `BuiltOption.clock`.** Refines the story and spoken-lesson `template-overlay` seam so learning apps can collapse per-skill lesson modes and story modes onto reusable `RoundTemplate`s keyed by `(template_id, target_skill)` and attach typed clock specs directly to choice options.

@@ -646,3 +646,140 @@ def test_export_and_import_include_drafts_and_overlays(tmp_path: Path) -> None:
     finally:
         src_eng.dispose()
         dst_eng.dispose()
+
+
+def test_export_import_preserves_trial_state(tmp_path: Path) -> None:
+    src_eng = create_engine(f"sqlite:///{tmp_path / 'trial_src.sqlite'}")
+    dst_eng = create_engine(f"sqlite:///{tmp_path / 'trial_dst.sqlite'}")
+    meta = MetaData()
+    src_tpl_t = templates_tables(meta)
+    src_ov_t = overlay_tables(meta)
+    meta.create_all(src_eng)
+    meta.create_all(dst_eng)
+    src_store = TemplateStore(src_eng, src_tpl_t)
+    dst_store = TemplateStore(dst_eng, src_tpl_t)
+    src_ov = OverlayStore(src_eng, src_ov_t)
+    dst_ov = OverlayStore(dst_eng, src_ov_t)
+    reg = GeneratorRegistry()
+    reg.register(_ExpGen())
+    t0 = datetime.datetime(2026, 12, 21, 10, 0, tzinfo=datetime.UTC)
+
+    def _ov(ov_id: str, title: str) -> Any:
+        return _overlay(ov_id, title=title)
+
+    def _ctx() -> VerificationContext:
+        assets = {
+            w: EtchAsset(name=w, look="early", svg_sha256="x")
+            for w in ("cow", "dog", "pig", "cat", "hen", "rat", "map:uk")
+        }
+        return VerificationContext(
+            curriculum_skills=frozenset({"skill.vocab"}),
+            input_sources=frozenset({"etch"}),
+            etch_assets=assets,
+            available_clips=frozenset(),
+            snapshots={"curriculum_bundle": "c1", "etch_manifest": "e1"},
+        )
+
+    try:
+        # Unpublished template & overlay in trial, plus live refinements with trial_version.
+        tv1 = src_store.save_version(_spec("trial_only", title="Trial v1"), at=t0)
+        src_store.start_trial("trial_only", tv1.version, meta={"stage": "calibration", "t1_pass": 1}, at=t0)
+        lv1 = src_store.save_version(_spec("live_ref", title="Live v1"), at=t0)
+        src_store.publish("live_ref", lv1.version, at=t0)
+        lv2 = src_store.save_version(_spec("live_ref", title="Live v2 trial"), at=t0)
+        src_store.start_trial("live_ref", lv2.version, meta={"stage": "ramp", "t2_seen": 2, "t2_right": 2}, at=t0)
+
+        ov_t1 = src_ov.save_version(_ov("ov_trial", "Ov Trial"), at=t0)
+        src_ov.start_trial("ov_trial", ov_t1.version, meta={"stage": "calibration"}, at=t0)
+        ov_l1 = src_ov.save_version(_ov("ov_live_ref", "Ov Live v1"), at=t0)
+        src_ov.publish("ov_live_ref", ov_l1.version, at=t0)
+        ov_l2 = src_ov.save_version(_ov("ov_live_ref", "Ov Live v2 trial"), at=t0)
+        src_ov.start_trial("ov_live_ref", ov_l2.version, meta={"stage": "ramp"}, at=t0)
+
+        # Invalid trial fields fail pre-validation before any writes.
+        with pytest.raises(ValueError, match="trial_version"):
+            import_release_bundle(
+                dst_store,
+                {
+                    "templates": [
+                        {"spec": _spec("bad_t").model_dump(mode="json"), "status": "trial", "trial_version": 0}
+                    ]
+                },
+                publish=False,
+            )
+        with pytest.raises(ValueError, match="trial_version"):
+            import_release_bundle(
+                dst_store,
+                {
+                    "templates": [
+                        {"spec": _spec("bad_b").model_dump(mode="json"), "status": "trial", "trial_version": True}
+                    ]
+                },
+                publish=False,
+            )
+        with pytest.raises(ValueError, match="trial_meta"):
+            import_release_bundle(
+                dst_store,
+                {
+                    "templates": [
+                        {"spec": _spec("bad_m").model_dump(mode="json"), "status": "trial", "trial_meta": ["bad"]}
+                    ]
+                },
+                publish=False,
+            )
+
+        bundle = export_release_bundle(
+            src_store,
+            release_id="rel-trial",
+            created_at=t0,
+            include_drafts=True,
+            overlay_store=src_ov,
+        )
+        res = import_release_bundle(
+            dst_store,
+            bundle,
+            registry=reg,
+            context_factory=_ctx,
+            seeds=5,
+            publish=True,
+            overlay_store=dst_ov,
+        )
+        assert res["failed"] == []
+        assert res["overlays_failed"] == []
+
+        # Unpublished trial entries are NEVER auto-published even when publish=True.
+        t_only = dst_store.get_template("trial_only")
+        assert t_only is not None
+        assert (t_only.status, t_only.live_version, t_only.trial_version) == ("trial", None, 1)
+        assert t_only.trial_meta is not None
+        assert t_only.trial_meta["t1_pass"] == 1
+
+        t_ref = dst_store.get_template("live_ref")
+        assert t_ref is not None
+        assert (t_ref.status, t_ref.live_version, t_ref.trial_version) == ("live", 1, 2)
+        assert t_ref.trial_meta is not None
+        assert t_ref.trial_meta["stage"] == "ramp"
+        assert t_ref.trial_meta["prior_live_version"] is None
+
+        o_only = dst_ov.get_overlay("ov_trial")
+        assert o_only is not None
+        assert (o_only.status, o_only.live_version, o_only.trial_version) == ("trial", None, 1)
+        o_ref = dst_ov.get_overlay("ov_live_ref")
+        assert o_ref is not None
+        assert (o_ref.status, o_ref.live_version, o_ref.trial_version) == ("live", 1, 2)
+
+        # Idempotent re-import leaves trial versions and counters untouched.
+        res2 = import_release_bundle(
+            dst_store,
+            bundle,
+            registry=reg,
+            context_factory=_ctx,
+            seeds=5,
+            publish=True,
+            overlay_store=dst_ov,
+        )
+        assert res2["templates"] == 0
+        assert res2["overlays"] == 0
+    finally:
+        src_eng.dispose()
+        dst_eng.dispose()

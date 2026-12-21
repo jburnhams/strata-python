@@ -4,6 +4,14 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.templates.model`: added `"trial"` to `STATUSES` and `TemplateStatus` (`"draft" | "reviewed" | "trial" | "live" | "retired"`).
+- `strata_python.templates.trial` (re-exported from `strata_python.templates`): pure canary lifecycle policy helpers `is_perfect_review()`, `band_rank()`, `trial_queue_key()`, `select_trial_slots()` (global WIP cap default `4`, optional per-band cap default `2`, live refinements easiest-first `B0 -> B7` then unpublished easiest-first allowing ahead-of-band once earlier bands clear), `initial_trial_meta()`, and `evaluate_trial_progress()` (T1 calibration `3–5`, T2 ramp `6–10`, ahead-of-band direct-T2 fallback, and safety tripwires).
+- `strata_python.templates.store`: added nullable `trial_version` and `trial_meta` (JSON text, matching `review_summary`/`meta`/`payload`) on `round_templates` and `template_overlays` (defaulting to `None` on `StoredTemplate` / `StoredOverlay`), plus atomic retired-guarded `start_trial()`, `update_trial_meta()`, `promote_trial()` (recording `prior_live_version`), `quarantine_trial()`, and `rollback_live()` on both `TemplateStore` and `OverlayStore`. `export_release(..., include_drafts=True)` and `export_overlays(include_drafts=True)` preserve `status="trial"`, `trial_version`, `trial_meta`, and extra `draft_versions` while default live-only exports stay unchanged.
+- `strata_python.templates.api`: exposed `trial_version` and `trial_meta` (default `None`) on `TemplateSummary`, `trial` (default `None`) on `TemplateDetail`, and `start_trial()`, `promote_trial()`, `quarantine_trial()`, `rollback_live()` methods and routes (`/{id}/trial`, `/{id}/trial/promote`, `/{id}/trial/quarantine`, `/{id}/rollback`) on `TemplateService` and `make_templates_router()`.
+- `strata_python.templates.export`: `import_release_bundle()` accepts and restores `status="trial"`, `trial_version`, and `trial_meta` for templates and overlays (including live refinements whose trial spec appears in `draft_versions`), validating trial fields up front and never auto-publishing `"trial"` entries even when `publish=True`.
+
 ## 1.0.19 (2026-12-21)
 
 ### Added

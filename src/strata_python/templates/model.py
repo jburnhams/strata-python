@@ -25,14 +25,14 @@ ROLES = ("practice", "transfer", "placement", "diagnostic")
 SKILL_ROLES = ("primary", "secondary", "confound")
 SCORING_MODES = ("option_match", "arrangement_match", "verifier_check", "capture_only", "rubric")
 SCAFFOLDING_STAGES = ("worked_example", "supported", "independent", "stretch")
-STATUSES = ("draft", "reviewed", "live", "retired")
+STATUSES = ("draft", "reviewed", "trial", "live", "retired")
 AUTHORS = ("human", "strata-agent", "migration")
 
 TemplateRole = Literal["practice", "transfer", "placement", "diagnostic"]
 SkillRole = Literal["primary", "secondary", "confound"]
 ScoringMode = Literal["option_match", "arrangement_match", "verifier_check", "capture_only", "rubric"]
 ScaffoldingStage = Literal["worked_example", "supported", "independent", "stretch"]
-TemplateStatus = Literal["draft", "reviewed", "live", "retired"]
+TemplateStatus = Literal["draft", "reviewed", "trial", "live", "retired"]
 TemplateAuthor = Literal["human", "strata-agent", "migration"]
 VerifyMode = Literal["draft", "publish"]
 IssueSeverity = Literal["error", "warning"]

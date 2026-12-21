@@ -334,5 +334,72 @@ def test_service_and_router_full_lifecycle(tmp_path: Path) -> None:
         with TestClient(plain_app) as plain_client:
             assert plain_client.get("/api/v1/templates/capabilities").status_code == 200
             assert plain_client.get("/api/v1/templates/matching/round?seed=1").status_code == 404
+
+            # Trial start / promote / quarantine / rollback routes and TemplateDetail.trial.
+            trial_raw = _spec("trial_tpl")
+            assert (
+                plain_client.post(
+                    "/api/v1/templates/trial_tpl/versions", json={"spec": trial_raw, "seeds": 5}
+                ).status_code
+                == 201
+            )
+            assert (
+                plain_client.post(
+                    "/api/v1/templates/trial_tpl/versions", json={"spec": {**trial_raw, "title": "V2"}, "seeds": 5}
+                ).status_code
+                == 201
+            )
+            assert plain_client.post("/api/v1/templates/nope/trial", json={"version": 1}).status_code == 404
+            assert plain_client.post("/api/v1/templates/trial_tpl/trial", json={"version": 99}).status_code == 404
+
+            started = plain_client.post(
+                "/api/v1/templates/trial_tpl/trial",
+                json={"version": 1, "meta": {"queue_reason": "B0"}, "note": "t1"},
+            )
+            assert started.status_code == 200
+            assert started.json()["status"] == "trial"
+            assert started.json()["trial_version"] == 1
+            detail = plain_client.get("/api/v1/templates/trial_tpl")
+            assert detail.status_code == 200
+            assert detail.json()["trial"]["version"] == 1
+            assert detail.json()["trial_meta"]["queue_reason"] == "B0"
+
+            quar = plain_client.post(
+                "/api/v1/templates/trial_tpl/trial/quarantine",
+                json={"reason": "mastered_misses", "note": "q"},
+            )
+            assert quar.status_code == 200
+            assert quar.json()["status"] == "draft"
+            assert quar.json()["trial_version"] is None
+            assert plain_client.post("/api/v1/templates/trial_tpl/trial/promote").status_code == 400
+            assert (
+                plain_client.post("/api/v1/templates/trial_tpl/trial/quarantine", json={"reason": "x"}).status_code
+                == 400
+            )
+            assert plain_client.post("/api/v1/templates/nope/trial/promote").status_code == 404
+            assert plain_client.post("/api/v1/templates/nope/trial/quarantine", json={"reason": "x"}).status_code == 404
+            assert plain_client.post("/api/v1/templates/nope/rollback").status_code == 404
+
+            assert plain_client.post("/api/v1/templates/trial_tpl/trial", json={"version": 1}).status_code == 200
+            prom1 = plain_client.post("/api/v1/templates/trial_tpl/trial/promote", json={"note": "p1"})
+            assert prom1.status_code == 200
+            assert (prom1.json()["status"], prom1.json()["live_version"], prom1.json()["trial_version"]) == (
+                "live",
+                1,
+                None,
+            )
+            assert plain_client.post("/api/v1/templates/trial_tpl/rollback").status_code == 400
+
+            ref = plain_client.post("/api/v1/templates/trial_tpl/trial", json={"version": 2})
+            assert ref.status_code == 200
+            assert (ref.json()["status"], ref.json()["live_version"], ref.json()["trial_version"]) == ("live", 1, 2)
+            assert plain_client.post("/api/v1/templates/trial_tpl/trial", json={"version": 1}).status_code == 400
+
+            prom2 = plain_client.post("/api/v1/templates/trial_tpl/trial/promote")
+            assert prom2.status_code == 200
+            assert prom2.json()["live_version"] == 2
+            rb = plain_client.post("/api/v1/templates/trial_tpl/rollback", json={"note": "undo"})
+            assert rb.status_code == 200
+            assert rb.json()["live_version"] == 1
     finally:
         eng.dispose()

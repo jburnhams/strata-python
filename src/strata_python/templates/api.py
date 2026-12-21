@@ -84,6 +84,27 @@ class PublishIn(BaseModel):
     seeds: int | None = Field(default=None, ge=1, le=5000)
 
 
+class StartTrialIn(BaseModel):
+    version: int = Field(ge=1)
+    meta: dict[str, Any] | None = None
+    note: str | None = None
+
+
+class PromoteTrialIn(BaseModel):
+    note: str | None = None
+
+
+class QuarantineTrialIn(BaseModel):
+    reason: str = Field(min_length=1)
+    meta: dict[str, Any] | None = None
+    note: str | None = None
+
+
+class RollbackLiveIn(BaseModel):
+    version: int | None = Field(default=None, ge=1)
+    note: str | None = None
+
+
 class TemplateSummary(ApiModel):
     id: str
     status: TemplateStatus
@@ -91,6 +112,8 @@ class TemplateSummary(ApiModel):
     latest_version: int
     note: str
     updated_at: datetime
+    trial_version: int | None = None
+    trial_meta: dict[str, Any] | None = None
 
 
 class TemplateVersionOut(ApiModel):
@@ -107,6 +130,7 @@ class TemplateVersionOut(ApiModel):
 class TemplateDetail(TemplateSummary):
     live: TemplateVersionOut | None
     latest: TemplateVersionOut | None
+    trial: TemplateVersionOut | None = None
 
 
 class SaveVersionOut(ApiModel):
@@ -127,6 +151,8 @@ def _summary(row: StoredTemplate) -> TemplateSummary:
         latest_version=row.latest_version,
         note=row.note,
         updated_at=row.updated_at,
+        trial_version=row.trial_version,
+        trial_meta=row.trial_meta,
     )
 
 
@@ -200,10 +226,12 @@ class TemplateService:
             return None
         live = self.store.get_version(template_id, row.live_version) if row.live_version is not None else None
         latest = self.store.get_version(template_id, row.latest_version)
+        trial = self.store.get_version(template_id, row.trial_version) if row.trial_version is not None else None
         return TemplateDetail(
             **_summary(row).model_dump(),
             live=None if live is None else _version_out(live),
             latest=None if latest is None else _version_out(latest),
+            trial=None if trial is None else _version_out(trial),
         )
 
     def verify_spec(
@@ -282,6 +310,25 @@ class TemplateService:
             note=body.note,
         )
         return PublishOut(template=_summary(updated), report=report), report
+
+    def start_trial(self, template_id: str, body: StartTrialIn) -> TemplateSummary:
+        """Start a canary trial for `body.version`."""
+        return _summary(self.store.start_trial(template_id, body.version, meta=body.meta, note=body.note))
+
+    def promote_trial(self, template_id: str, body: PromoteTrialIn | None = None) -> TemplateSummary:
+        """Promote the active `trial_version` to `live_version`, keeping `prior_live_version` for rollback."""
+        note = None if body is None else body.note
+        return _summary(self.store.promote_trial(template_id, note=note))
+
+    def quarantine_trial(self, template_id: str, body: QuarantineTrialIn) -> TemplateSummary:
+        """Quarantine an active trial back to `draft` or clear `trial_version` while keeping `live_version` serving."""
+        return _summary(self.store.quarantine_trial(template_id, reason=body.reason, meta=body.meta, note=body.note))
+
+    def rollback_live(self, template_id: str, body: RollbackLiveIn | None = None) -> TemplateSummary:
+        """Roll back `live_version` to `body.version` or the recorded `prior_live_version`."""
+        version = None if body is None else body.version
+        note = None if body is None else body.note
+        return _summary(self.store.rollback_live(template_id, version=version, note=note))
 
     def template_round(
         self,
@@ -470,6 +517,51 @@ def make_templates_router(
         if out is None:
             return JSONResponse(status_code=400, content=report.model_dump(mode="json"))
         return out
+
+    @router.post("/{template_id}/trial", response_model=TemplateSummary)
+    def post_start_trial(template_id: str, body: StartTrialIn) -> TemplateSummary:  # pyright: ignore[reportUnusedFunction]
+        try:
+            return service_factory().start_trial(template_id, body)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @router.post("/{template_id}/trial/promote", response_model=TemplateSummary)
+    def post_promote_trial(  # pyright: ignore[reportUnusedFunction]
+        template_id: str,
+        body: PromoteTrialIn | None = None,
+    ) -> TemplateSummary:
+        try:
+            return service_factory().promote_trial(template_id, body)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @router.post("/{template_id}/trial/quarantine", response_model=TemplateSummary)
+    def post_quarantine_trial(  # pyright: ignore[reportUnusedFunction]
+        template_id: str,
+        body: QuarantineTrialIn,
+    ) -> TemplateSummary:
+        try:
+            return service_factory().quarantine_trial(template_id, body)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @router.post("/{template_id}/rollback", response_model=TemplateSummary)
+    def post_rollback_live(  # pyright: ignore[reportUnusedFunction]
+        template_id: str,
+        body: RollbackLiveIn | None = None,
+    ) -> TemplateSummary:
+        try:
+            return service_factory().rollback_live(template_id, body)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
 
     if include_runtime_routes:
         round_model: Any = BlindTemplateRoundOut if blind_rounds else TemplateRoundOut

@@ -10,7 +10,7 @@ import datetime
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any, TypeGuard, cast
 
 from sqlalchemy import (
     Column,
@@ -47,6 +47,318 @@ def _now() -> datetime.datetime:
     return datetime.datetime.now(datetime.UTC)
 
 
+def _is_strict_int(value: object) -> TypeGuard[int]:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _parse_json_dict(raw: Any) -> dict[str, Any] | None:
+    if raw is None:
+        return None
+    return cast("dict[str, Any]", json.loads(str(raw)))
+
+
+def _eq_nullable(col: Any, value: Any) -> Any:
+    return col.is_(None) if value is None else (col == value)
+
+
+def _primary_skill_from_overlay_spec(raw_spec: Any) -> str | None:
+    spec = TemplateOverlay.model_validate_json(str(raw_spec))
+    return next((s.skill for s in spec.skills if s.role == "primary"), None)
+
+
+def _start_trial_row(
+    engine: Engine,
+    main_table: Table,
+    ver_table: Table,
+    ver_fk_col: str,
+    label: str,
+    item_id: str,
+    version: int,
+    *,
+    meta: Mapping[str, Any] | None = None,
+    note: str | None = None,
+    at: datetime.datetime | None = None,
+) -> Row[Any]:
+    now = _utc(at) if at is not None else _now()
+    with engine.begin() as c:
+        row = c.execute(select(main_table).where(main_table.c.id == item_id)).first()
+        if row is None:
+            raise KeyError(f"Unknown {label.lower()} {item_id!r}.")
+        if row.status == "retired":
+            raise ValueError(f"{label} {item_id!r} is retired and cannot enter trial.")
+        ver = c.execute(
+            select(ver_table).where(ver_table.c[ver_fk_col] == item_id, ver_table.c.version == version)
+        ).first()
+        if ver is None:
+            raise KeyError(f"{label} {item_id!r} has no version {version}.")
+        if row.status == "live" and row.live_version == version:
+            raise ValueError(f"{label} {item_id!r} version {version} is already live.")
+        # Refinements to already-live items keep status='live' so live_version continues serving uninterrupted.
+        # Keep prior_live_version pointing at the version before the *current* live_version; promote_trial updates it.
+        new_status: TemplateStatus = "live" if row.status == "live" and row.live_version is not None else "trial"
+        existing_meta = _parse_json_dict(row.trial_meta) or {}
+        new_meta: dict[str, Any] = dict(meta) if meta is not None else {}
+        new_meta.setdefault("stage", "calibration")
+        new_meta.setdefault("started_at", now.isoformat())
+        if "prior_live_version" not in new_meta and "prior_live_version" in existing_meta:
+            new_meta["prior_live_version"] = existing_meta["prior_live_version"]
+        elif "prior_live_version" not in new_meta:
+            new_meta["prior_live_version"] = None
+        values: dict[str, Any] = {
+            "status": new_status,
+            "trial_version": version,
+            "trial_meta": json.dumps(new_meta, sort_keys=True),
+            "updated_at": now,
+        }
+        if note is not None:
+            values["note"] = note
+        res = c.execute(
+            update(main_table)
+            .where(
+                main_table.c.id == item_id,
+                main_table.c.status != "retired",
+                main_table.c.status == row.status,
+                _eq_nullable(main_table.c.live_version, row.live_version),
+                _eq_nullable(main_table.c.trial_version, row.trial_version),
+            )
+            .values(**values)
+        )
+        if res.rowcount != 1:
+            raise ValueError(f"{label} {item_id!r} changed concurrently; retry start_trial().")
+        return c.execute(select(main_table).where(main_table.c.id == item_id)).one()
+
+
+def _update_trial_meta_row(
+    engine: Engine,
+    main_table: Table,
+    label: str,
+    item_id: str,
+    meta: Mapping[str, Any],
+    *,
+    expected_version: int | None = None,
+    at: datetime.datetime | None = None,
+) -> Row[Any]:
+    now = _utc(at) if at is not None else _now()
+    with engine.begin() as c:
+        row = c.execute(select(main_table).where(main_table.c.id == item_id)).first()
+        if row is None:
+            raise KeyError(f"Unknown {label.lower()} {item_id!r}.")
+        if row.status == "retired":
+            raise ValueError(f"{label} {item_id!r} is retired and cannot update trial_meta.")
+        if row.trial_version is None:
+            raise ValueError(f"{label} {item_id!r} has no active trial_version.")
+        if expected_version is not None and int(row.trial_version) != expected_version:
+            raise ValueError(f"{label} {item_id!r} trial_version is {row.trial_version}, expected {expected_version}.")
+        res = c.execute(
+            update(main_table)
+            .where(
+                main_table.c.id == item_id,
+                main_table.c.status != "retired",
+                main_table.c.trial_version == row.trial_version,
+            )
+            .values(trial_meta=json.dumps(dict(meta), sort_keys=True), updated_at=now)
+        )
+        if res.rowcount != 1:
+            raise ValueError(f"{label} {item_id!r} changed concurrently; retry update_trial_meta().")
+        return c.execute(select(main_table).where(main_table.c.id == item_id)).one()
+
+
+def _promote_trial_row(
+    engine: Engine,
+    main_table: Table,
+    ver_table: Table,
+    ver_fk_col: str,
+    label: str,
+    item_id: str,
+    *,
+    review_summary: Mapping[str, Any] | None = None,
+    note: str | None = None,
+    at: datetime.datetime | None = None,
+    is_overlay: bool = False,
+) -> Row[Any]:
+    now = _utc(at) if at is not None else _now()
+    with engine.begin() as c:
+        row = c.execute(select(main_table).where(main_table.c.id == item_id)).first()
+        if row is None:
+            raise KeyError(f"Unknown {label.lower()} {item_id!r}.")
+        if row.status == "retired":
+            raise ValueError(f"{label} {item_id!r} is retired and cannot be promoted.")
+        if row.trial_version is None:
+            raise ValueError(f"{label} {item_id!r} has no active trial_version.")
+        target_ver = int(row.trial_version)
+        ver = c.execute(
+            select(ver_table).where(ver_table.c[ver_fk_col] == item_id, ver_table.c.version == target_ver)
+        ).first()
+        if ver is None:
+            raise KeyError(f"{label} {item_id!r} has no version {target_ver}.")
+        prior_live = None if row.live_version is None else int(row.live_version)
+        merged_meta = _parse_json_dict(row.trial_meta) or {}
+        merged_meta["prior_live_version"] = prior_live
+        merged_meta["promoted_version"] = target_ver
+        merged_meta["promoted_at"] = now.isoformat()
+        values: dict[str, Any] = {
+            "status": "live",
+            "live_version": target_ver,
+            "trial_version": None,
+            "trial_meta": json.dumps(merged_meta, sort_keys=True),
+            "updated_at": now,
+        }
+        if is_overlay:
+            values["primary_skill"] = _primary_skill_from_overlay_spec(ver.spec)
+        if note is not None:
+            values["note"] = note
+        res = c.execute(
+            update(main_table)
+            .where(
+                main_table.c.id == item_id,
+                main_table.c.status != "retired",
+                main_table.c.trial_version == target_ver,
+                _eq_nullable(main_table.c.live_version, row.live_version),
+            )
+            .values(**values)
+        )
+        if res.rowcount != 1:
+            raise ValueError(f"{label} {item_id!r} changed concurrently; retry promote_trial().")
+        if review_summary is not None and ver.review_summary is None:
+            c.execute(
+                update(ver_table)
+                .where(
+                    ver_table.c[ver_fk_col] == item_id,
+                    ver_table.c.version == target_ver,
+                    ver_table.c.review_summary.is_(None),
+                )
+                .values(review_summary=json.dumps(dict(review_summary), sort_keys=True))
+            )
+        return c.execute(select(main_table).where(main_table.c.id == item_id)).one()
+
+
+def _quarantine_trial_row(
+    engine: Engine,
+    main_table: Table,
+    label: str,
+    item_id: str,
+    *,
+    reason: str,
+    meta: Mapping[str, Any] | None = None,
+    note: str | None = None,
+    at: datetime.datetime | None = None,
+) -> Row[Any]:
+    now = _utc(at) if at is not None else _now()
+    with engine.begin() as c:
+        row = c.execute(select(main_table).where(main_table.c.id == item_id)).first()
+        if row is None:
+            raise KeyError(f"Unknown {label.lower()} {item_id!r}.")
+        if row.status == "retired":
+            raise ValueError(f"{label} {item_id!r} is retired and cannot be quarantined.")
+        if row.trial_version is None and row.status != "trial":
+            raise ValueError(f"{label} {item_id!r} has no active trial to quarantine.")
+        new_status: TemplateStatus = "live" if row.live_version is not None else "draft"
+        merged_meta = _parse_json_dict(row.trial_meta) or {}
+        if meta is not None:
+            merged_meta.update(meta)
+        merged_meta["quarantined_version"] = None if row.trial_version is None else int(row.trial_version)
+        merged_meta["quarantine_reason"] = reason
+        merged_meta["quarantined_at"] = now.isoformat()
+        values: dict[str, Any] = {
+            "status": new_status,
+            "trial_version": None,
+            "trial_meta": json.dumps(merged_meta, sort_keys=True),
+            "updated_at": now,
+        }
+        if note is not None:
+            values["note"] = note
+        res = c.execute(
+            update(main_table)
+            .where(
+                main_table.c.id == item_id,
+                main_table.c.status != "retired",
+                main_table.c.status == row.status,
+                _eq_nullable(main_table.c.live_version, row.live_version),
+                _eq_nullable(main_table.c.trial_version, row.trial_version),
+            )
+            .values(**values)
+        )
+        if res.rowcount != 1:
+            raise ValueError(f"{label} {item_id!r} changed concurrently; retry quarantine_trial().")
+        return c.execute(select(main_table).where(main_table.c.id == item_id)).one()
+
+
+def _rollback_live_row(
+    engine: Engine,
+    main_table: Table,
+    ver_table: Table,
+    ver_fk_col: str,
+    label: str,
+    item_id: str,
+    *,
+    version: int | None = None,
+    note: str | None = None,
+    at: datetime.datetime | None = None,
+    is_overlay: bool = False,
+) -> Row[Any]:
+    now = _utc(at) if at is not None else _now()
+    with engine.begin() as c:
+        row = c.execute(select(main_table).where(main_table.c.id == item_id)).first()
+        if row is None:
+            raise KeyError(f"Unknown {label.lower()} {item_id!r}.")
+        if row.status == "retired":
+            raise ValueError(f"{label} {item_id!r} is retired and cannot be rolled back.")
+        if row.live_version is None:
+            raise ValueError(f"{label} {item_id!r} has no live_version to roll back.")
+        existing_meta = _parse_json_dict(row.trial_meta) or {}
+        if version is None:
+            prior = existing_meta.get("prior_live_version")
+            if not _is_strict_int(prior) or prior < 1:
+                raise ValueError(f"{label} {item_id!r} has no recorded prior_live_version to roll back to.")
+            target_ver = prior
+        else:
+            target_ver = version
+        ver = c.execute(
+            select(ver_table).where(ver_table.c[ver_fk_col] == item_id, ver_table.c.version == target_ver)
+        ).first()
+        if ver is None:
+            raise KeyError(f"{label} {item_id!r} has no version {target_ver}.")
+        old_live = int(row.live_version)
+        merged_meta = dict(existing_meta)
+        merged_meta["prior_live_version"] = old_live
+        merged_meta["rolled_back_from"] = old_live
+        merged_meta["rolled_back_to"] = target_ver
+        merged_meta["rolled_back_at"] = now.isoformat()
+        values: dict[str, Any] = {
+            "status": "live",
+            "live_version": target_ver,
+            "trial_meta": json.dumps(merged_meta, sort_keys=True),
+            "updated_at": now,
+        }
+        if row.trial_version == target_ver:
+            values["trial_version"] = None
+        if is_overlay:
+            values["primary_skill"] = _primary_skill_from_overlay_spec(ver.spec)
+        if note is not None:
+            values["note"] = note
+        res = c.execute(
+            update(main_table)
+            .where(
+                main_table.c.id == item_id,
+                main_table.c.status != "retired",
+                main_table.c.live_version == old_live,
+                _eq_nullable(main_table.c.trial_version, row.trial_version),
+            )
+            .values(**values)
+        )
+        if res.rowcount != 1:
+            raise ValueError(f"{label} {item_id!r} changed concurrently; retry rollback_live().")
+        return c.execute(select(main_table).where(main_table.c.id == item_id)).one()
+
+
+def _export_version_target(status: str, live_ver: int | None, trial_ver: int | None, latest_ver: int) -> int:
+    if status == "live" and live_ver is not None:
+        return live_ver
+    if status == "trial" and trial_ver is not None:
+        return trial_ver
+    return latest_ver
+
+
 @dataclass(frozen=True)
 class TemplateTables:
     templates: Table
@@ -70,6 +382,8 @@ def templates_tables(metadata: MetaData, prefix: str = "round") -> TemplateTable
         Column("created_at", DateTime(timezone=True), nullable=False),
         Column("updated_at", DateTime(timezone=True), nullable=False),
         Column("note", String(300), nullable=False, default=""),
+        Column("trial_version", Integer, nullable=True),
+        Column("trial_meta", Text, nullable=True),
     )
     versions = Table(
         ver_name,
@@ -104,6 +418,8 @@ class StoredTemplate:
     created_at: datetime.datetime
     updated_at: datetime.datetime
     note: str
+    trial_version: int | None = None
+    trial_meta: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -136,6 +452,8 @@ def _row_template(r: Row[Any]) -> StoredTemplate:
         created_at=_utc(r.created_at),
         updated_at=_utc(r.updated_at),
         note=str(r.note),
+        trial_version=None if r.trial_version is None else int(r.trial_version),
+        trial_meta=_parse_json_dict(r.trial_meta),
     )
 
 
@@ -287,6 +605,9 @@ class TemplateStore:
             if ver is None:
                 raise KeyError(f"Template {template_id!r} has no version {version}.")
             values: dict[str, Any] = {"status": "live", "live_version": version, "updated_at": now}
+            if tpl.status == "trial" or tpl.trial_version == version:
+                values["trial_version"] = None
+                values["trial_meta"] = None
             if note is not None:
                 values["note"] = note
             c.execute(update(self.t.templates).where(self.t.templates.c.id == template_id).values(**values))
@@ -302,6 +623,121 @@ class TemplateStore:
             updated = c.execute(select(self.t.templates).where(self.t.templates.c.id == template_id)).one()
         return _row_template(updated)
 
+    def start_trial(
+        self,
+        template_id: str,
+        version: int,
+        *,
+        meta: Mapping[str, Any] | None = None,
+        note: str | None = None,
+        at: datetime.datetime | None = None,
+    ) -> StoredTemplate:
+        """Start a canary trial for `version`, keeping `status='live'` for refinements to already-live templates."""
+        return _row_template(
+            _start_trial_row(
+                self.engine,
+                self.t.templates,
+                self.t.versions,
+                "template_id",
+                "Template",
+                template_id,
+                version,
+                meta=meta,
+                note=note,
+                at=at,
+            )
+        )
+
+    def update_trial_meta(
+        self,
+        template_id: str,
+        meta: Mapping[str, Any],
+        *,
+        expected_version: int | None = None,
+        at: datetime.datetime | None = None,
+    ) -> StoredTemplate:
+        """Atomically replace `trial_meta` for an active trial."""
+        return _row_template(
+            _update_trial_meta_row(
+                self.engine,
+                self.t.templates,
+                "Template",
+                template_id,
+                meta,
+                expected_version=expected_version,
+                at=at,
+            )
+        )
+
+    def promote_trial(
+        self,
+        template_id: str,
+        *,
+        review_summary: Mapping[str, Any] | None = None,
+        note: str | None = None,
+        at: datetime.datetime | None = None,
+    ) -> StoredTemplate:
+        """Promote the active `trial_version` to `live_version`, retaining `prior_live_version` for rollback."""
+        return _row_template(
+            _promote_trial_row(
+                self.engine,
+                self.t.templates,
+                self.t.versions,
+                "template_id",
+                "Template",
+                template_id,
+                review_summary=review_summary,
+                note=note,
+                at=at,
+            )
+        )
+
+    def quarantine_trial(
+        self,
+        template_id: str,
+        *,
+        reason: str,
+        meta: Mapping[str, Any] | None = None,
+        note: str | None = None,
+        at: datetime.datetime | None = None,
+    ) -> StoredTemplate:
+        """Pull back an active trial to `draft` (unpublished) or clear `trial_version` (keeping `live_version` live)."""
+        return _row_template(
+            _quarantine_trial_row(
+                self.engine,
+                self.t.templates,
+                "Template",
+                template_id,
+                reason=reason,
+                meta=meta,
+                note=note,
+                at=at,
+            )
+        )
+
+    def rollback_live(
+        self,
+        template_id: str,
+        *,
+        version: int | None = None,
+        note: str | None = None,
+        at: datetime.datetime | None = None,
+    ) -> StoredTemplate:
+        """Roll back `live_version` to `version` (or the recorded `prior_live_version` in `trial_meta`)."""
+        return _row_template(
+            _rollback_live_row(
+                self.engine,
+                self.t.templates,
+                self.t.versions,
+                "template_id",
+                "Template",
+                template_id,
+                version=version,
+                note=note,
+                at=at,
+            )
+        )
+
     def set_status(
         self,
         template_id: str,
@@ -310,7 +746,7 @@ class TemplateStore:
         note: str | None = None,
         at: datetime.datetime | None = None,
     ) -> StoredTemplate:
-        """Move a template's lifecycle status (`draft`, `reviewed`, `live`, `retired`)."""
+        """Move a template's lifecycle status (`draft`, `reviewed`, `trial`, `live`, `retired`)."""
         if status not in STATUSES:
             raise ValueError(f"Template status must be one of {', '.join(STATUSES)}; not {status!r}.")
         now = _utc(at) if at is not None else _now()
@@ -320,9 +756,13 @@ class TemplateStore:
                 raise KeyError(f"Unknown template {template_id!r}.")
             if tpl.status == "retired" and status != "retired":
                 raise ValueError(f"Template {template_id!r} is retired and cannot change status.")
+            if status == "trial" and tpl.trial_version is None:
+                raise ValueError(f"Template {template_id!r} has no trial_version; call start_trial() first.")
             if status == "live" and tpl.live_version is None:
                 raise ValueError(f"Template {template_id!r} has no live_version; call publish() first.")
             values: dict[str, Any] = {"status": status, "updated_at": now}
+            if status == "retired" or (tpl.status == "trial" and status in ("draft", "reviewed")):
+                values["trial_version"] = None
             if note is not None:
                 values["note"] = note
             c.execute(update(self.t.templates).where(self.t.templates.c.id == template_id).values(**values))
@@ -393,8 +833,8 @@ class TemplateStore:
         """Export template versions and the latest snapshot per source as a portable D1/R2 bundle.
 
         When `include_drafts=False` (the default), exports only `live` templates with a `live_version`.
-        When `include_drafts=True`, exports all non-retired templates (`live`, `reviewed`, `draft`), preserving
-        `status`, `live_version`, and any newer unpublished `draft_versions` on live templates."""
+        When `include_drafts=True`, exports all non-retired templates (`live`, `trial`, `reviewed`, `draft`),
+        preserving `status`, `live_version`, `trial_version`, `trial_meta`, and any extra unpublished `draft_versions`."""
         ts = _utc(created_at) if created_at is not None else _now()
         with self.engine.connect() as c:
             if include_drafts:
@@ -404,6 +844,8 @@ class TemplateStore:
                         self.t.templates.c.status,
                         self.t.templates.c.live_version,
                         self.t.templates.c.latest_version,
+                        self.t.templates.c.trial_version,
+                        self.t.templates.c.trial_meta,
                     )
                     .where(self.t.templates.c.status != "retired")
                     .order_by(self.t.templates.c.id)
@@ -415,13 +857,17 @@ class TemplateStore:
                         self.t.templates.c.status,
                         self.t.templates.c.live_version,
                         self.t.templates.c.latest_version,
+                        self.t.templates.c.trial_version,
+                        self.t.templates.c.trial_meta,
                     )
                     .where(self.t.templates.c.status == "live", self.t.templates.c.live_version.is_not(None))
                     .order_by(self.t.templates.c.id)
                 ).all()
             templates_out: list[dict[str, Any]] = []
-            for tid, status, live_ver, latest_ver in rows:
-                target_ver = int(live_ver) if status == "live" and live_ver is not None else int(latest_ver)
+            for tid, status, live_ver, latest_ver, trial_ver, trial_meta in rows:
+                live_int = None if live_ver is None else int(live_ver)
+                trial_int = None if trial_ver is None else int(trial_ver)
+                target_ver = _export_version_target(str(status), live_int, trial_int, int(latest_ver))
                 vr = c.execute(
                     select(self.t.versions).where(
                         self.t.versions.c.template_id == tid,
@@ -436,25 +882,35 @@ class TemplateStore:
                 }
                 if include_drafts:
                     entry["status"] = str(status)
-                    entry["live_version"] = None if live_ver is None else int(live_ver)
-                    if status == "live" and live_ver is not None and int(latest_ver) > int(live_ver):
-                        draft_rows = c.execute(
-                            select(self.t.versions)
-                            .where(
+                    entry["live_version"] = live_int
+                    entry["trial_version"] = trial_int
+                    entry["trial_meta"] = _parse_json_dict(trial_meta)
+                    extra_rows = c.execute(
+                        select(self.t.versions)
+                        .where(
+                            self.t.versions.c.template_id == tid,
+                            self.t.versions.c.version > target_ver,
+                        )
+                        .order_by(self.t.versions.c.version)
+                    ).all()
+                    if trial_int is not None and trial_int < target_ver:
+                        trial_row = c.execute(
+                            select(self.t.versions).where(
                                 self.t.versions.c.template_id == tid,
-                                self.t.versions.c.version > int(live_ver),
+                                self.t.versions.c.version == trial_int,
                             )
-                            .order_by(self.t.versions.c.version)
-                        ).all()
-                        if draft_rows:
-                            entry["draft_versions"] = [
-                                {
-                                    "version": int(dr.version),
-                                    "content_hash": str(dr.content_hash),
-                                    "spec": json.loads(str(dr.spec)),
-                                }
-                                for dr in draft_rows
-                            ]
+                        ).first()
+                        if trial_row is not None:
+                            extra_rows = [trial_row, *extra_rows]
+                    if extra_rows:
+                        entry["draft_versions"] = [
+                            {
+                                "version": int(dr.version),
+                                "content_hash": str(dr.content_hash),
+                                "spec": json.loads(str(dr.spec)),
+                            }
+                            for dr in extra_rows
+                        ]
                 templates_out.append(entry)
             sources = [str(s) for s in c.scalars(select(func.distinct(self.t.snapshots.c.source))).all()]
             snaps_out: dict[str, dict[str, Any]] = {}
@@ -501,6 +957,8 @@ def overlay_tables(metadata: MetaData, prefix: str = "template") -> OverlayTable
         Column("created_at", DateTime(timezone=True), nullable=False),
         Column("updated_at", DateTime(timezone=True), nullable=False),
         Column("note", String(300), nullable=False, default=""),
+        Column("trial_version", Integer, nullable=True),
+        Column("trial_meta", Text, nullable=True),
     )
     versions = Table(
         ver_name,
@@ -530,6 +988,8 @@ class StoredOverlay:
     created_at: datetime.datetime
     updated_at: datetime.datetime
     note: str
+    trial_version: int | None = None
+    trial_meta: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -557,6 +1017,8 @@ def _row_overlay(r: Row[Any]) -> StoredOverlay:
         created_at=_utc(r.created_at),
         updated_at=_utc(r.updated_at),
         note=str(r.note),
+        trial_version=None if r.trial_version is None else int(r.trial_version),
+        trial_meta=_parse_json_dict(r.trial_meta),
     )
 
 
@@ -754,6 +1216,9 @@ class OverlayStore:
                 "primary_skill": primary_skill,
                 "updated_at": now,
             }
+            if ov.status == "trial" or ov.trial_version == version:
+                values["trial_version"] = None
+                values["trial_meta"] = None
             if note is not None:
                 values["note"] = note
             res = c.execute(
@@ -779,6 +1244,123 @@ class OverlayStore:
             updated = c.execute(select(self.t.overlays).where(self.t.overlays.c.id == overlay_id)).one()
         return _row_overlay(updated)
 
+    def start_trial(
+        self,
+        overlay_id: str,
+        version: int,
+        *,
+        meta: Mapping[str, Any] | None = None,
+        note: str | None = None,
+        at: datetime.datetime | None = None,
+    ) -> StoredOverlay:
+        """Start a canary trial for `version`, keeping `status='live'` for refinements to already-live overlays."""
+        return _row_overlay(
+            _start_trial_row(
+                self.engine,
+                self.t.overlays,
+                self.t.versions,
+                "overlay_id",
+                "Overlay",
+                overlay_id,
+                version,
+                meta=meta,
+                note=note,
+                at=at,
+            )
+        )
+
+    def update_trial_meta(
+        self,
+        overlay_id: str,
+        meta: Mapping[str, Any],
+        *,
+        expected_version: int | None = None,
+        at: datetime.datetime | None = None,
+    ) -> StoredOverlay:
+        """Atomically replace `trial_meta` for an active overlay trial."""
+        return _row_overlay(
+            _update_trial_meta_row(
+                self.engine,
+                self.t.overlays,
+                "Overlay",
+                overlay_id,
+                meta,
+                expected_version=expected_version,
+                at=at,
+            )
+        )
+
+    def promote_trial(
+        self,
+        overlay_id: str,
+        *,
+        review_summary: Mapping[str, Any] | None = None,
+        note: str | None = None,
+        at: datetime.datetime | None = None,
+    ) -> StoredOverlay:
+        """Promote the active `trial_version` to `live_version`, retaining `prior_live_version` for rollback."""
+        return _row_overlay(
+            _promote_trial_row(
+                self.engine,
+                self.t.overlays,
+                self.t.versions,
+                "overlay_id",
+                "Overlay",
+                overlay_id,
+                review_summary=review_summary,
+                note=note,
+                at=at,
+                is_overlay=True,
+            )
+        )
+
+    def quarantine_trial(
+        self,
+        overlay_id: str,
+        *,
+        reason: str,
+        meta: Mapping[str, Any] | None = None,
+        note: str | None = None,
+        at: datetime.datetime | None = None,
+    ) -> StoredOverlay:
+        """Pull back an active overlay trial to `draft` (unpublished) or clear `trial_version` (keeping `live_version`)."""
+        return _row_overlay(
+            _quarantine_trial_row(
+                self.engine,
+                self.t.overlays,
+                "Overlay",
+                overlay_id,
+                reason=reason,
+                meta=meta,
+                note=note,
+                at=at,
+            )
+        )
+
+    def rollback_live(
+        self,
+        overlay_id: str,
+        *,
+        version: int | None = None,
+        note: str | None = None,
+        at: datetime.datetime | None = None,
+    ) -> StoredOverlay:
+        """Roll back `live_version` to `version` (or the recorded `prior_live_version` in `trial_meta`)."""
+        return _row_overlay(
+            _rollback_live_row(
+                self.engine,
+                self.t.overlays,
+                self.t.versions,
+                "overlay_id",
+                "Overlay",
+                overlay_id,
+                version=version,
+                note=note,
+                at=at,
+                is_overlay=True,
+            )
+        )
+
     def set_status(
         self,
         overlay_id: str,
@@ -787,7 +1369,7 @@ class OverlayStore:
         note: str | None = None,
         at: datetime.datetime | None = None,
     ) -> StoredOverlay:
-        """Move an overlay's lifecycle status (`draft`, `reviewed`, `live`, `retired`)."""
+        """Move an overlay's lifecycle status (`draft`, `reviewed`, `trial`, `live`, `retired`)."""
         if status not in STATUSES:
             raise ValueError(f"Overlay status must be one of {', '.join(STATUSES)}; not {status!r}.")
         now = _utc(at) if at is not None else _now()
@@ -797,6 +1379,8 @@ class OverlayStore:
                 raise KeyError(f"Unknown overlay {overlay_id!r}.")
             if ov.status == "retired" and status != "retired":
                 raise ValueError(f"Overlay {overlay_id!r} is retired and cannot change status.")
+            if status == "trial" and ov.trial_version is None:
+                raise ValueError(f"Overlay {overlay_id!r} has no trial_version; call start_trial() first.")
             if status == "live" and ov.live_version is None:
                 raise ValueError(f"Overlay {overlay_id!r} has no live_version; call publish() first.")
             target_version = (
@@ -813,6 +1397,8 @@ class OverlayStore:
                 spec = TemplateOverlay.model_validate_json(str(ver.spec))
                 primary_skill = next((s.skill for s in spec.skills if s.role == "primary"), None)
             values: dict[str, Any] = {"status": status, "primary_skill": primary_skill, "updated_at": now}
+            if status == "retired" or (ov.status == "trial" and status in ("draft", "reviewed")):
+                values["trial_version"] = None
             if note is not None:
                 values["note"] = note
             where_clauses: list[Any] = [self.t.overlays.c.id == overlay_id]
@@ -863,8 +1449,8 @@ class OverlayStore:
         """Export overlay versions for a portable bundle.
 
         When `include_drafts=False` (the default), exports only `live` overlays with a `live_version`.
-        When `include_drafts=True`, exports all non-retired overlays (`live`, `reviewed`, `draft`), preserving
-        `status`, `live_version`, and any newer unpublished `draft_versions` on live overlays."""
+        When `include_drafts=True`, exports all non-retired overlays (`live`, `trial`, `reviewed`, `draft`),
+        preserving `status`, `live_version`, `trial_version`, `trial_meta`, and any extra unpublished `draft_versions`."""
         with self.engine.connect() as c:
             if include_drafts:
                 rows = c.execute(
@@ -873,6 +1459,8 @@ class OverlayStore:
                         self.t.overlays.c.status,
                         self.t.overlays.c.live_version,
                         self.t.overlays.c.latest_version,
+                        self.t.overlays.c.trial_version,
+                        self.t.overlays.c.trial_meta,
                     )
                     .where(self.t.overlays.c.status != "retired")
                     .order_by(self.t.overlays.c.id)
@@ -884,13 +1472,17 @@ class OverlayStore:
                         self.t.overlays.c.status,
                         self.t.overlays.c.live_version,
                         self.t.overlays.c.latest_version,
+                        self.t.overlays.c.trial_version,
+                        self.t.overlays.c.trial_meta,
                     )
                     .where(self.t.overlays.c.status == "live", self.t.overlays.c.live_version.is_not(None))
                     .order_by(self.t.overlays.c.id)
                 ).all()
             out: list[dict[str, Any]] = []
-            for oid, status, live_ver, latest_ver in rows:
-                target_ver = int(live_ver) if status == "live" and live_ver is not None else int(latest_ver)
+            for oid, status, live_ver, latest_ver, trial_ver, trial_meta in rows:
+                live_int = None if live_ver is None else int(live_ver)
+                trial_int = None if trial_ver is None else int(trial_ver)
+                target_ver = _export_version_target(str(status), live_int, trial_int, int(latest_ver))
                 vr = c.execute(
                     select(self.t.versions).where(
                         self.t.versions.c.overlay_id == oid,
@@ -905,24 +1497,34 @@ class OverlayStore:
                 }
                 if include_drafts:
                     entry["status"] = str(status)
-                    entry["live_version"] = None if live_ver is None else int(live_ver)
-                    if status == "live" and live_ver is not None and int(latest_ver) > int(live_ver):
-                        draft_rows = c.execute(
-                            select(self.t.versions)
-                            .where(
+                    entry["live_version"] = live_int
+                    entry["trial_version"] = trial_int
+                    entry["trial_meta"] = _parse_json_dict(trial_meta)
+                    extra_rows = c.execute(
+                        select(self.t.versions)
+                        .where(
+                            self.t.versions.c.overlay_id == oid,
+                            self.t.versions.c.version > target_ver,
+                        )
+                        .order_by(self.t.versions.c.version)
+                    ).all()
+                    if trial_int is not None and trial_int < target_ver:
+                        trial_row = c.execute(
+                            select(self.t.versions).where(
                                 self.t.versions.c.overlay_id == oid,
-                                self.t.versions.c.version > int(live_ver),
+                                self.t.versions.c.version == trial_int,
                             )
-                            .order_by(self.t.versions.c.version)
-                        ).all()
-                        if draft_rows:
-                            entry["draft_versions"] = [
-                                {
-                                    "version": int(dr.version),
-                                    "content_hash": str(dr.content_hash),
-                                    "spec": json.loads(str(dr.spec)),
-                                }
-                                for dr in draft_rows
-                            ]
+                        ).first()
+                        if trial_row is not None:
+                            extra_rows = [trial_row, *extra_rows]
+                    if extra_rows:
+                        entry["draft_versions"] = [
+                            {
+                                "version": int(dr.version),
+                                "content_hash": str(dr.content_hash),
+                                "spec": json.loads(str(dr.spec)),
+                            }
+                            for dr in extra_rows
+                        ]
                 out.append(entry)
         return out

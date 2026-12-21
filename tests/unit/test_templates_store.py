@@ -25,7 +25,7 @@ from strata_python.templates import (
     StimulusSpec,
     Wording,
 )
-from strata_python.templates.store import TemplateStore, templates_tables
+from strata_python.templates.store import OverlayStore, TemplateStore, overlay_tables, templates_tables
 
 PG = (
     os.environ.get("STRATA_TEST_PG") == "1"
@@ -153,3 +153,210 @@ def test_snapshots_and_release_export(store: TemplateStore) -> None:
     assert by_id["reviewed_only"]["status"] == "reviewed"
     assert by_id["reviewed_only"]["version"] == vr.version
     assert by_id["reviewed_only"]["live_version"] is None
+
+
+def test_trial_lifecycle_and_rollback(store: TemplateStore) -> None:
+    t0 = datetime.datetime(2026, 12, 21, 7, 0, tzinfo=datetime.UTC)
+    v1 = store.save_version(_tpl("alpha", title="V1"), at=t0)
+    v2 = store.save_version(_tpl("alpha", title="V2"), at=t0 + datetime.timedelta(minutes=1))
+    v3 = store.save_version(_tpl("alpha", title="V3"), at=t0 + datetime.timedelta(minutes=2))
+
+    with pytest.raises(KeyError, match="Unknown template"):
+        store.start_trial("missing", 1, at=t0)
+    with pytest.raises(KeyError, match="has no version 99"):
+        store.start_trial("alpha", 99, at=t0)
+    with pytest.raises(ValueError, match="no trial_version"):
+        store.set_status("alpha", "trial", at=t0)
+    with pytest.raises(ValueError, match="no active trial_version"):
+        store.promote_trial("alpha", at=t0)
+    with pytest.raises(ValueError, match="no active trial to quarantine"):
+        store.quarantine_trial("alpha", reason="oops", at=t0)
+    with pytest.raises(ValueError, match="no live_version"):
+        store.rollback_live("alpha", at=t0)
+    with pytest.raises(ValueError, match="no active trial_version"):
+        store.update_trial_meta("alpha", {"stage": "ramp"}, at=t0)
+
+    # Unpublished template enters status="trial" and quarantines back to "draft".
+    tri = store.start_trial("alpha", v1.version, meta={"queue_reason": "B0"}, at=t0)
+    assert (tri.status, tri.live_version, tri.trial_version) == ("trial", None, 1)
+    assert tri.trial_meta is not None
+    assert tri.trial_meta["stage"] == "calibration"
+    assert tri.trial_meta["prior_live_version"] is None
+
+    upd = store.update_trial_meta("alpha", {**tri.trial_meta, "t1_pass": 3}, expected_version=1, at=t0)
+    assert upd.trial_meta is not None
+    assert upd.trial_meta["t1_pass"] == 3
+    with pytest.raises(ValueError, match="expected 2"):
+        store.update_trial_meta("alpha", {}, expected_version=2, at=t0)
+
+    quar = store.quarantine_trial("alpha", reason="mastered_misses", note="needs fix", at=t0)
+    assert (quar.status, quar.live_version, quar.trial_version, quar.note) == ("draft", None, None, "needs fix")
+    assert quar.trial_meta is not None
+    assert quar.trial_meta["quarantine_reason"] == "mastered_misses"
+
+    # Re-enter trial and promote unpublished -> live (prior_live_version is None).
+    store.start_trial("alpha", v1.version, at=t0)
+    promoted = store.promote_trial("alpha", review_summary={"ok": True}, note="auto", at=t0)
+    assert (promoted.status, promoted.live_version, promoted.trial_version) == ("live", 1, None)
+    assert promoted.trial_meta is not None
+    assert promoted.trial_meta["prior_live_version"] is None
+    got_v1 = store.get_version("alpha", 1)
+    assert got_v1 is not None
+    assert got_v1.review_summary == {"ok": True}
+
+    with pytest.raises(ValueError, match="no recorded prior_live_version"):
+        store.rollback_live("alpha", at=t0)
+
+    # Live refinement keeps status="live" and live_version=1 while trialling v2; prior_live_version stays None until promote.
+    with pytest.raises(ValueError, match="already live"):
+        store.start_trial("alpha", v1.version, at=t0)
+    ref = store.start_trial("alpha", v2.version, meta={"queue_reason": "live_ref"}, at=t0)
+    assert (ref.status, ref.live_version, ref.trial_version) == ("live", 1, 2)
+    assert ref.trial_meta is not None
+    assert ref.trial_meta["prior_live_version"] is None
+
+    # Quarantining a live refinement keeps live_version serving uninterrupted.
+    qref = store.quarantine_trial("alpha", reason="answer_leak", at=t0)
+    assert (qref.status, qref.live_version, qref.trial_version) == ("live", 1, None)
+
+    # Export with include_drafts=True preserves trial_version, trial_meta, and older trial_version specs.
+    store.start_trial("alpha", v2.version, meta={"stage": "ramp"}, at=t0)
+    live_only = store.export_release("rel-live", created_at=t0)
+    assert "trial_version" not in live_only["templates"][0]
+    full = store.export_release("rel-full", created_at=t0, include_drafts=True)
+    entry = full["templates"][0]
+    assert entry["status"] == "live"
+    assert entry["live_version"] == 1
+    assert entry["trial_version"] == 2
+    assert entry["trial_meta"]["stage"] == "ramp"
+    assert [d["version"] for d in entry["draft_versions"]] == [2, 3]
+
+    # Promote v2 -> live, then 1-click rollback to prior_live_version (1).
+    prom2 = store.promote_trial("alpha", at=t0)
+    assert (prom2.status, prom2.live_version, prom2.trial_version) == ("live", 2, None)
+    assert prom2.trial_meta is not None
+    assert prom2.trial_meta["prior_live_version"] == 1
+
+    # Explicit rollback to v3, then back via prior_live_version, and clear trial_version if matching target.
+    store.start_trial("alpha", v1.version, at=t0)
+    rb_explicit = store.rollback_live("alpha", version=1, note="revert", at=t0)
+    assert (rb_explicit.status, rb_explicit.live_version, rb_explicit.trial_version) == ("live", 1, None)
+    assert rb_explicit.trial_meta is not None
+    assert rb_explicit.trial_meta["prior_live_version"] == 2
+
+    rb_prior = store.rollback_live("alpha", at=t0)
+    assert rb_prior.live_version == 2
+    assert rb_prior.trial_meta is not None
+    assert rb_prior.trial_meta["rolled_back_to"] == 2
+
+    # Export when status=="trial" and trial_version < latest_version includes extra draft_versions.
+    store.save_version(_tpl("beta", title="B1"), at=t0)
+    store.save_version(_tpl("beta", title="B2"), at=t0)
+    store.start_trial("beta", 1, at=t0)
+    full_beta = {
+        t["template_id"]: t for t in store.export_release("rel-b", created_at=t0, include_drafts=True)["templates"]
+    }
+    assert full_beta["beta"]["status"] == "trial"
+    assert full_beta["beta"]["version"] == 1
+    assert full_beta["beta"]["trial_version"] == 1
+    assert [d["version"] for d in full_beta["beta"]["draft_versions"]] == [2]
+
+    # Export when live_version > trial_version preserves the older trial_version inside draft_versions.
+    store.publish("alpha", v3.version, at=t0)
+    store.start_trial("alpha", v1.version, at=t0)
+    full_alpha = {
+        t["template_id"]: t for t in store.export_release("rel-a", created_at=t0, include_drafts=True)["templates"]
+    }
+    assert full_alpha["alpha"]["live_version"] == 3
+    assert full_alpha["alpha"]["trial_version"] == 1
+    assert [d["version"] for d in full_alpha["alpha"]["draft_versions"]] == [1]
+
+    # Publishing the active trial version clears trial_version/trial_meta; set_status clears trial_version from trial.
+    pub_trial = store.publish("alpha", v1.version, at=t0)
+    assert (pub_trial.live_version, pub_trial.trial_version, pub_trial.trial_meta) == (1, None, None)
+    assert store.set_status("beta", "draft").trial_version is None
+
+    # Retired terminal guard on all trial/rollback methods.
+    store.set_status("alpha", "retired")
+    with pytest.raises(ValueError, match="retired"):
+        store.start_trial("alpha", v2.version)
+    with pytest.raises(ValueError, match="retired"):
+        store.update_trial_meta("alpha", {})
+    with pytest.raises(ValueError, match="retired"):
+        store.promote_trial("alpha")
+    with pytest.raises(ValueError, match="retired"):
+        store.quarantine_trial("alpha", reason="x")
+    with pytest.raises(ValueError, match="retired"):
+        store.rollback_live("alpha", version=1)
+
+    with pytest.raises(KeyError, match="Unknown template"):
+        store.promote_trial("nope")
+    with pytest.raises(KeyError, match="Unknown template"):
+        store.quarantine_trial("nope", reason="x")
+    with pytest.raises(KeyError, match="Unknown template"):
+        store.rollback_live("nope")
+    with pytest.raises(KeyError, match="Unknown template"):
+        store.update_trial_meta("nope", {})
+    assert store.publish("beta", 1).live_version == 1
+    with pytest.raises(KeyError, match="has no version 99"):
+        store.rollback_live("beta", version=99)
+
+
+def test_overlay_trial_lifecycle(store: TemplateStore) -> None:
+    from strata_python.templates.overlay import TemplateOverlay
+
+    meta = MetaData(naming_convention=db.NAMING_CONVENTION)
+    ov_tables = overlay_tables(meta)
+    meta.create_all(store.engine)
+    ov_store = OverlayStore(store.engine, ov_tables)
+    t0 = datetime.datetime(2026, 12, 21, 8, 0, tzinfo=datetime.UTC)
+
+    def _ov(skill: str) -> TemplateOverlay:
+        return TemplateOverlay.model_validate(
+            {
+                "schema_version": 1,
+                "id": "story_one",
+                "overlay_kind": "story",
+                "title": "Story One",
+                "level": "L0.2",
+                "skills": [{"skill": skill, "role": "primary"}],
+                "content": {"sentences": [{"text": "The cat sat."}]},
+            }
+        )
+
+    v1 = ov_store.save_version(_ov("skill.one"), at=t0)
+    v2 = ov_store.save_version(_ov("skill.two"), at=t0)
+    assert ov_store.start_trial("story_one", v1.version, at=t0).status == "trial"
+    ov_store.update_trial_meta("story_one", {"stage": "ramp"}, expected_version=1, at=t0)
+    prom1 = ov_store.promote_trial("story_one", review_summary={"ok": True}, at=t0)
+    assert (prom1.status, prom1.live_version, prom1.trial_version, prom1.primary_skill) == (
+        "live",
+        1,
+        None,
+        "skill.one",
+    )
+
+    ref = ov_store.start_trial("story_one", v2.version, at=t0)
+    assert (ref.status, ref.live_version, ref.trial_version, ref.primary_skill) == ("live", 1, 2, "skill.one")
+    ov_store.quarantine_trial("story_one", reason="bad", at=t0)
+    assert ov_store.get_overlay("story_one") is not None
+    assert ov_store.start_trial("story_one", v2.version, at=t0).trial_version == 2
+    prom2 = ov_store.promote_trial("story_one", at=t0)
+    assert (prom2.live_version, prom2.primary_skill) == (2, "skill.two")
+
+    # Export with live_version > trial_version includes older trial spec in draft_versions.
+    ov_store.start_trial("story_one", v1.version, at=t0)
+    exported = ov_store.export_overlays(include_drafts=True)
+    assert exported[0]["trial_version"] == 1
+    assert [d["version"] for d in exported[0]["draft_versions"]] == [1]
+
+    rb = ov_store.rollback_live("story_one", at=t0)
+    assert (rb.live_version, rb.primary_skill, rb.trial_version) == (1, "skill.one", None)
+
+    ov_store.start_trial("story_one", v2.version, at=t0)
+    ov_store.set_status("story_one", "retired", at=t0)
+    retired = ov_store.get_overlay("story_one")
+    assert retired is not None
+    assert retired.trial_version is None
+    with pytest.raises(ValueError, match="retired"):
+        ov_store.start_trial("story_one", v1.version)
