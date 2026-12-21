@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.0.14 (2026-12-21)
+
 ### Added
 
 - `strata_python.templates`: shared `RoundTemplate` envelope (`extra="forbid"`, frozen), `Generator` protocol and `GeneratorRegistry` (`capabilities()` JSON Schemas), `content_hash`, `strip_answer`, and the six-layer programmatic verifier `verify_template()` returning `VerificationReport` with stable issue codes across `schema`, `generator`, `references`, `sweep`, `distribution` and `assets` (supporting `option_match`, `arrangement_match`, `verifier_check` valid/invalid/trap proof, and `capture_only`/`rubric`).
