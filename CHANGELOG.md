@@ -7,6 +7,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 ### Added
 
 - `strata_python.ink`: reads pen strokes drawn on a printed sheet (marks, rings and ticks, joins, colouring) and scores worksheet parts (`CountMarks`, `ColourObjects`, `RingObjects`, `JoinObjects`, `Done`) with per-part tolerances; `Drawing` and `Stroke` models for the strokes strata-react's `SketchPad` records.
+- `strata_python.templates.store`: `TemplateStore.export_release(..., include_drafts=False)` and `OverlayStore.export_overlays(*, include_drafts=False)` so portable bundles can export all non-retired templates and overlays with `status`, `live_version`, and unpublished `draft_versions` while keeping default exports strictly `live`-only.
+- `strata_python.templates.export`: `include_drafts` and optional `overlay_store` on `export_release_bundle()`, plus optional `overlay_store` and `verify_fn` on `import_release_bundle()`. Entries marked `draft` or `reviewed` (and legacy overlay entries without an explicit `status`) are never auto-published even when `publish=True`.
 
 ## 1.0.18 (2026-12-21)
 

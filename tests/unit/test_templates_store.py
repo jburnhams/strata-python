@@ -131,4 +131,25 @@ def test_snapshots_and_release_export(store: TemplateStore) -> None:
     assert release["app_version"] == "0.124.0"
     assert [t["template_id"] for t in release["templates"]] == ["matching"]
     assert release["templates"][0]["content_hash"] == v1.content_hash
+    assert "status" not in release["templates"][0]
     assert release["input_snapshots"]["curriculum_bundle"]["version_hash"] == "h2"
+
+    # include_drafts=True exports live, reviewed, and draft templates (excluding retired) plus draft_versions.
+    v2_draft = store.save_version(_tpl("matching", title="Draft v2"), at=t0)
+    vr = store.save_version(_tpl("reviewed_only", title="Reviewed"), at=t0)
+    store.set_status("reviewed_only", "reviewed", at=t0)
+    store.save_version(_tpl("retired_only", title="Retired"), at=t0)
+    store.set_status("retired_only", "retired", at=t0)
+
+    full = store.export_release("rel-full", app_version="0.124.0", created_at=t0, include_drafts=True)
+    by_id = {t["template_id"]: t for t in full["templates"]}
+    assert sorted(by_id) == ["draft_only", "matching", "reviewed_only"]
+    assert by_id["matching"]["status"] == "live"
+    assert by_id["matching"]["live_version"] == v1.version
+    assert by_id["matching"]["content_hash"] == v1.content_hash
+    assert [d["version"] for d in by_id["matching"]["draft_versions"]] == [v2_draft.version]
+    assert by_id["draft_only"]["status"] == "draft"
+    assert by_id["draft_only"]["live_version"] is None
+    assert by_id["reviewed_only"]["status"] == "reviewed"
+    assert by_id["reviewed_only"]["version"] == vr.version
+    assert by_id["reviewed_only"]["live_version"] is None
