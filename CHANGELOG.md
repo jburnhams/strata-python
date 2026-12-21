@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.ink`: reads pen strokes drawn on a printed sheet (marks, rings and ticks, joins, colouring) and scores worksheet parts (`CountMarks`, `ColourObjects`, `RingObjects`, `JoinObjects`, `Done`) with per-part tolerances; `Drawing` and `Stroke` models for the strokes strata-react's `SketchPad` records.
+
 ## 1.0.18 (2026-12-21)
 
 ### Added
