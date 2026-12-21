@@ -1,0 +1,318 @@
+"""Reusable two-group number classification generator and `Verdict` checker (`strata.maths.classification@1`).
+
+Matches the `classification` exercise family: partition distinct whole numbers into matching and complementary groups
+according to one explicit predicate (order within groups is immaterial)."""
+
+from __future__ import annotations
+
+import random
+from collections.abc import Mapping, Sequence
+from typing import Any, Literal, cast
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from strata_python.exercises import Verdict
+from strata_python.maths._common import format_text, parse_int_list
+from strata_python.templates.model import (
+    BuiltRound,
+    EmptyModel,
+    SampleResponses,
+    Step,
+    TrapResponse,
+    VerificationContext,
+    Wording,
+)
+
+__all__ = [
+    "ClassificationGenerator",
+    "ClassificationParams",
+    "check_classification",
+    "describe_predicate",
+    "eval_predicate",
+]
+
+PredicateKind = Literal["even", "odd", "two_digit", "contains_digit", "lt", "le", "gt", "ge", "multiple_of"]
+
+
+class ClassificationParams(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    count: int = Field(default=8, ge=4, le=16)
+    min_value: int = Field(default=0, ge=0, le=999)
+    max_value: int = Field(default=100, ge=1, le=999)
+    predicates: tuple[PredicateKind, ...] = ("even", "odd", "multiple_of", "lt", "contains_digit")
+    require_both_nonempty: bool = True
+
+    @model_validator(mode="after")
+    def _check_bounds(self) -> ClassificationParams:
+        if not self.predicates:
+            raise ValueError("predicates must not be empty.")
+        if self.min_value > self.max_value:
+            raise ValueError(f"min_value ({self.min_value}) must be <= max_value ({self.max_value}).")
+        if self.max_value - self.min_value + 1 < self.count:
+            raise ValueError("Not enough distinct values in range for count.")
+        if self.require_both_nonempty:
+            universe = range(self.min_value, self.max_value + 1)
+            for op in self.predicates:
+                if not _feasible_predicates_for_op(op, self.min_value, self.max_value, universe):
+                    raise ValueError(
+                        f"Predicate {op!r} cannot produce both non-empty groups on [{self.min_value}, {self.max_value}]."
+                    )
+        return self
+
+
+def eval_predicate(value: int, predicate: Mapping[str, Any]) -> bool:
+    """Evaluate one structured predicate dict (`{"op": ..., "value": ...}`) against `value`."""
+    op = str(predicate["op"])
+    arg = predicate.get("value")
+    if op == "even":
+        return value % 2 == 0
+    if op == "odd":
+        return value % 2 == 1
+    if op == "two_digit":
+        return 10 <= value <= 99
+    if op == "contains_digit":
+        return str(int(cast("int", arg))) in str(abs(value))
+    if op == "lt":
+        return value < int(cast("int", arg))
+    if op == "le":
+        return value <= int(cast("int", arg))
+    if op == "gt":
+        return value > int(cast("int", arg))
+    if op == "ge":
+        return value >= int(cast("int", arg))
+    if op == "multiple_of":
+        divisor = int(cast("int", arg))
+        if divisor <= 0:
+            raise ValueError("multiple_of divisor must be positive.")
+        return value % divisor == 0
+    raise ValueError(f"Unknown predicate op: {op!r}.")
+
+
+def describe_predicate(predicate: Mapping[str, Any]) -> str:
+    """Render a concise learner-facing label for a classification predicate."""
+    op = str(predicate["op"])
+    arg = predicate.get("value")
+    labels = {
+        "even": "even numbers",
+        "odd": "odd numbers",
+        "two_digit": "two-digit numbers",
+        "contains_digit": f"numbers containing the digit {arg}",
+        "lt": f"numbers less than {arg}",
+        "le": f"numbers less than or equal to {arg}",
+        "gt": f"numbers greater than {arg}",
+        "ge": f"numbers greater than or equal to {arg}",
+        "multiple_of": f"multiples of {arg}",
+    }
+    if op not in labels:
+        raise ValueError(f"Unknown predicate op: {op!r}.")
+    return labels[op]
+
+
+def _candidate_predicates_for_op(op: PredicateKind, min_value: int, max_value: int) -> list[dict[str, Any]]:
+    if op in ("even", "odd", "two_digit"):
+        return [{"op": op}]
+    if op == "contains_digit":
+        return [{"op": op, "value": d} for d in range(1, 10)]
+    if op == "multiple_of":
+        return [{"op": op, "value": d} for d in (2, 3, 4, 5, 10)]
+    lo = min_value + 1 if op in ("lt", "ge") else min_value
+    hi = max_value - 1 if op in ("le", "gt") else max_value
+    if lo > hi:
+        lo, hi = min_value, max_value
+    return [{"op": op, "value": t} for t in range(lo, hi + 1)]
+
+
+def _feasible_predicates_for_op(
+    op: PredicateKind, min_value: int, max_value: int, universe: Sequence[int]
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for pred in _candidate_predicates_for_op(op, min_value, max_value):
+        has_in = any(eval_predicate(v, pred) for v in universe)
+        has_out = any(not eval_predicate(v, pred) for v in universe)
+        if has_in and has_out:
+            out.append(pred)
+    return out
+
+
+def _choose_predicate(p: ClassificationParams, rng: random.Random) -> dict[str, Any]:
+    universe = range(p.min_value, p.max_value + 1)
+    op = rng.choice(p.predicates)
+    options = (
+        _feasible_predicates_for_op(op, p.min_value, p.max_value, universe)
+        if p.require_both_nonempty
+        else _candidate_predicates_for_op(op, p.min_value, p.max_value)
+    )
+    return rng.choice(options)
+
+
+def check_classification(
+    source_values: Sequence[int],
+    predicate: Mapping[str, Any],
+    matching: object,
+    complement: object,
+) -> Verdict:
+    """Check a two-group partition of distinct `source_values` (order inside groups ignored)."""
+    m_list = parse_int_list(matching)
+    c_list = parse_int_list(complement)
+    if m_list is None or c_list is None:
+        return Verdict(False, 0.0, "invalid_value")
+    combined = [*m_list, *c_list]
+    if len(combined) != len(set(combined)):
+        return Verdict(False, 0.0, "duplicate_item")
+    source_set = set(source_values)
+    combined_set = set(combined)
+    if source_set - combined_set:
+        return Verdict(False, 0.0, "missing_item")
+    if combined_set - source_set:
+        return Verdict(False, 0.0, "extra_item")
+
+    exp_match = {v for v in source_values if eval_predicate(v, predicate)}
+    exp_comp = source_set - exp_match
+    got_match = set(m_list)
+    got_comp = set(c_list)
+    if got_match == exp_match and got_comp == exp_comp:
+        return Verdict(True, 1.0)
+    if got_match == exp_comp and got_comp == exp_match:
+        return Verdict(False, 0.0, "swapped_groups")
+    correct_count = len(got_match & exp_match) + len(got_comp & exp_comp)
+    return Verdict(False, correct_count / len(source_values), "wrong_group")
+
+
+_PLACEHOLDERS = frozenset({"count", "rule"})
+
+
+class ClassificationGenerator:
+    """Native generator for `strata.maths.classification@1`."""
+
+    ref = "strata.maths.classification"
+    version = 1
+
+    @property
+    def ParamsModel(self) -> type[BaseModel]:
+        return ClassificationParams
+
+    @property
+    def DataModel(self) -> type[BaseModel]:
+        return EmptyModel
+
+    @property
+    def ExtensionsModel(self) -> type[BaseModel]:
+        return EmptyModel
+
+    @property
+    def allowed_mechanics(self) -> frozenset[str]:
+        return frozenset({"place_sort", "encode_compose"})
+
+    @property
+    def allowed_scoring(self) -> frozenset[str]:
+        return frozenset({"verifier_check"})
+
+    def placeholders(self, params: BaseModel, data: BaseModel) -> frozenset[str]:
+        del params, data
+        return _PLACEHOLDERS
+
+    def generate(
+        self,
+        ctx: VerificationContext,
+        params: BaseModel,
+        data: BaseModel,
+        wording: Wording,
+        step: Step,
+        rng: random.Random,
+    ) -> BuiltRound:
+        del ctx, data, step
+        p = cast("ClassificationParams", params)
+        universe = list(range(p.min_value, p.max_value + 1))
+        predicate = _choose_predicate(p, rng)
+        values: list[int] = []
+        matching: list[int] = []
+        complement: list[int] = []
+        if p.require_both_nonempty:
+            in_set = [v for v in universe if eval_predicate(v, predicate)]
+            out_set = [v for v in universe if not eval_predicate(v, predicate)]
+            pick_in = min(max(1, rng.randint(1, p.count - 1)), len(in_set))
+            pick_out = p.count - pick_in
+            if pick_out > len(out_set):
+                pick_out = len(out_set)
+                pick_in = p.count - pick_out
+            values = rng.sample(in_set, pick_in) + rng.sample(out_set, pick_out)
+            rng.shuffle(values)
+        else:
+            values = rng.sample(universe, p.count)
+        matching = [v for v in values if eval_predicate(v, predicate)]
+        complement = [v for v in values if not eval_predicate(v, predicate)]
+        rule = describe_predicate(predicate)
+        fmt = {"count": p.count, "rule": rule}
+        prompt = format_text(wording.prompt, "Sort the numbers into {rule} and not {rule}.", fmt)
+        say = format_text(wording.say, prompt, fmt)
+        return BuiltRound(
+            prompt=prompt,
+            say=say,
+            answer=",".join(str(v) for v in sorted(matching)),
+            stimulus={
+                "kind": "classification",
+                "values": values,
+                "predicate": predicate,
+                "matching_label": rule,
+                "complement_label": f"not {rule}",
+            },
+            key={
+                "values": values,
+                "predicate": predicate,
+                "matching": matching,
+                "complement": complement,
+            },
+        )
+
+    def check(self, key: Mapping[str, Any], response: Mapping[str, Any]) -> Verdict:
+        return check_classification(
+            cast("Sequence[int]", key["values"]),
+            cast("Mapping[str, Any]", key["predicate"]),
+            response.get("matching"),
+            response.get("complement"),
+        )
+
+    def sample_responses(self, built: BuiltRound, key: Mapping[str, Any]) -> SampleResponses:
+        del built
+        matching = list(cast("Sequence[int]", key["matching"]))
+        complement = list(cast("Sequence[int]", key["complement"]))
+        valid: list[dict[str, Any]] = [{"matching": matching, "complement": complement}]
+        if len(matching) >= 2:
+            valid.append({"matching": list(reversed(matching)), "complement": complement})
+        traps: list[TrapResponse] = []
+        if matching != complement:
+            traps.append(
+                TrapResponse(response={"matching": complement, "complement": matching}, misconception="swapped_groups")
+            )
+        if matching and complement:
+            traps.append(
+                TrapResponse(
+                    response={"matching": [*matching, matching[0]], "complement": complement},
+                    misconception="duplicate_item",
+                )
+            )
+            traps.append(
+                TrapResponse(
+                    response={"matching": matching[:-1], "complement": complement},
+                    misconception="missing_item",
+                )
+            )
+        return SampleResponses(
+            valid=tuple(valid),
+            invalid=({"matching": "bad", "complement": []},),
+            traps=tuple(traps),
+        )
+
+    def verify_round(self, built: BuiltRound, key: Mapping[str, Any]) -> list[str]:
+        issues: list[str] = []
+        values = list(cast("Sequence[int]", key["values"]))
+        matching = list(cast("Sequence[int]", key["matching"]))
+        complement = list(cast("Sequence[int]", key["complement"]))
+        if len(values) != len(set(values)):
+            issues.append("Source values must be distinct.")
+        if set(matching) | set(complement) != set(values) or set(matching) & set(complement):
+            issues.append("Expected groups must partition source values.")
+        if "matching" in built.stimulus or "complement" in built.stimulus:
+            issues.append("Stimulus must not leak group assignments.")
+        return issues
