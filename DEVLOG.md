@@ -2,6 +2,26 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-21 (reusable MEP maths exercise generators — Wave 2)
+
+**Added 12 KS1/LKS2/geometry `strata.maths.*@1` generators and `all_generators()` (Phase 5B).** Extends `strata_python.maths` from 9 to 21 native generators implementing `strata_python.templates.Generator` (`sample_responses`, `verify_round`, misconception `Verdict.reason` codes) without touching `strata_python.templates`. Selected 10 non-overlapping arithmetic/number/measures families plus 2 geometry families (`shape_properties` from `learning-research#88` and `fold_lines`), deferring `compare_groups` (closely overlaps wave 1 `comparison_signs`) and `compound_classification` (natural follow-on after `classification`).
+
+- `src/strata_python/maths/number_grid.py` (**new**): `build_number_grid`, `check_number_grid`, `NumberGridGenerator` (`scattered`/`row`/`column`/`adjacent` hiding; `reversed_step`, `off_by_one_step`, `counted_by_one`).
+- `src/strata_python/maths/place_value.py` (**new**): `value_to_digits`, `expanded_form`, `check_place_value`, `PlaceValueGenerator` (`blank_leading_zero`, `require_internal_zero`, `digit_in_wrong_column`, `leading_blank_disallowed`).
+- `src/strata_python/maths/number_order.py` (**new**): `check_number_order`, `NumberOrderGenerator` (multiplicities/ties, signed integers, `reversed_order`, `magnitude_ignores_sign`, `lost_duplicate`).
+- `src/strata_python/maths/classification.py` (**new**): `eval_predicate`, `describe_predicate`, `check_classification`, `ClassificationGenerator` (order-immaterial partition; `swapped_groups`, `duplicate_item`, `missing_item`, `extra_item`).
+- `src/strata_python/maths/branching_arrows.py` (**new**): `apply_branch_op`, `check_branching_arrows`, `BranchingArrowsGenerator` (`chained_instead_of_branched`, exact integer division).
+- `src/strata_python/maths/missing_digit.py` (**new**): `solve_missing_digit`, `check_missing_digit`, `MissingDigitGenerator` (accepts any valid completion, `use_all_digits` 0–9 pandigital mode, `missing_carry`, `leading_zero`, `repeated_or_missing_digit`).
+- `src/strata_python/maths/measurement_conversion.py` (**new**): `UNITS`, `convert_amount`, `format_decimal`, `check_measurement_conversion`, `MeasurementConversionGenerator` (exact `Decimal` checks with exponent guard; `inverse_conversion`, `wrong_power_of_ten`).
+- `src/strata_python/maths/roman_numerals.py` (**new**): `int_to_roman`, `roman_to_int`, `check_roman_numerals`, `RomanNumeralsGenerator` (`1..3999` bidirectional; `non_subtractive`, `non_canonical`, `added_subtractive_pair`).
+- `src/strata_python/maths/factor_list.py` (**new**): `positive_factors`, `check_factor_list`, `FactorListGenerator` (order-immaterial complete divisors; `duplicate_factor`, `non_factor`, `missing_endpoint`, `missing_factor`).
+- `src/strata_python/maths/prime_list.py` (**new**): `is_prime`, `primes_in_range`, `check_prime_list`, `PrimeListGenerator` (excludes `1`; `included_one`, `included_composite`, `not_increasing`, `missing_prime`).
+- `src/strata_python/maths/shape_properties.py` (**new**): `SOLID_SHAPES`, `GRID_SEEDS`, `solid_property_count`, `validate_grid_rows`, `grid_property_count`, `check_shape_property`, `ShapePropertiesGenerator` (prism/pyramid topology + tight 4-neighbour connected unit-grid area/perimeter including cavity edges; `confused_with_*`, `confused_area_and_perimeter`, `bounding_box_*`).
+- `src/strata_python/maths/fold_lines.py` (**new**): `SYMMETRY_STEPS`, `expected_fold_angles`, `check_fold_lines`, `FoldLinesGenerator` (reflection axes modulo 180° + red/blue halves; `duplicate_axis`, `invalid_axis`, `invalid_colours`).
+- `src/strata_python/maths/__init__.py`: added `all_generators()`, registered and re-exported all 21 generators, params, checkers, and helpers.
+- `tests/unit/test_maths_wave2.py` (**new**), `tests/unit/test_maths_families.py`: draft (200 seeds) and publish (1000 seeds) `verify_template` sweeps, updated registry count/list test, validation and misconception edge-case coverage.
+- `AGENTS.md`, `README.md`, `CHANGELOG.md`: documented the expanded `strata_python.maths` registry.
+
 ## 2026-12-21 (Etch client's local default URL)
 
 **Match the default client URL to the Etch service's current port.** Etch already runs on 8376; the older fallback could contact an unrelated application instead. An explicitly configured `STRATA_ETCH_URL` remains authoritative.
