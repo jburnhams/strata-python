@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.0.19 (2026-12-21)
+
 ### Added
 
 - `strata_python.templates.store`: `TemplateStore.export_release(..., include_drafts=False)` and `OverlayStore.export_overlays(*, include_drafts=False)` so portable bundles can export all non-retired templates and overlays with `status`, `live_version`, and unpublished `draft_versions` while keeping default exports strictly `live`-only.
