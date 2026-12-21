@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.maths`: nine product-neutral MEP maths exercise generators implementing `strata_python.templates.Generator` (`number_pyramid`, `bar_model`, `fact_family`, `column_addition`, `missing_equation`, `comparison_signs`, `number_sequence`, `operation_chain`, `fraction_shading`), pure `Verdict` checkers with misconception `reason` codes, `sample_responses`/`verify_round` hooks, and `register_maths_generators()`.
+
 ## 1.0.14 (2026-12-21)
 
 ### Added
