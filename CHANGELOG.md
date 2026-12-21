@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.0.16 (2026-12-21)
+
 ### Changed
 
 - `strata_python.clients.etch`: slash-bearing names use `/api/v1/picture?name=` and `/api/v1/picture/meta?name=`, avoiding both the `/meta` route ambiguity and reverse proxies that reject encoded slashes. Ordinary names retain their existing paths and all public methods/results remain compatible, including raw SVG/PNG bytes.
