@@ -157,6 +157,12 @@ def etch_service():
     return app, state
 
 
+def test_local_default_url_matches_the_server(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("STRATA_ETCH_URL", raising=False)
+    assert etch.DEFAULT_URL == "http://127.0.0.1:8376"
+    assert etch.EtchClient().url() == etch.DEFAULT_URL
+
+
 def test_meta_regions_and_raw_preservation(etch_service, live_app, monkeypatch):
     app, state = etch_service
     with live_app(app) as base:

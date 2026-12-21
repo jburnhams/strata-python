@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-21 (Etch client's local default URL)
+
+**Match the default client URL to the Etch service's current port.** Etch already runs on 8376; the older fallback could contact an unrelated application instead. An explicitly configured `STRATA_ETCH_URL` remains authoritative.
+
+- `src/strata_python/clients/etch.py`: `DEFAULT_URL` follows the server's current default from 8375 to 8376. No client method, result type or query routing changes.
+- `tests/unit/test_etch_client.py`: asserting a default `EtchClient` targets 8376 now covers the configuration mismatch; existing override and HTTP tests remain.
+- `README.md`, `DEVLOG.md`, `CHANGELOG.md`: record the corrected default and that explicit host configuration is unchanged. This does not introduce a model/drawing call.
+
 ## 2026-12-21 (slash-bearing Etch picture names)
 
 **Etch client: use unambiguous query routes for slashes without breaking existing callers.** The real-client review showed ASGI decodes `%2F` before routing, and a picture name ending `/meta` collides with the metadata suffix. Existing descriptive names keep their original `/api/v1/pictures/{name}` path; names containing `/` use `/api/v1/picture?name=` or `/api/v1/picture/meta?name=`.

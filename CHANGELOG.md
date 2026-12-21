@@ -4,6 +4,12 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## Unreleased
+
+### Changed
+
+- `strata_python.clients.etch.DEFAULT_URL` follows Etch's actual default port `8376`, rather than the superseded `8375` which could point at an unrelated application. Explicit base URLs and `STRATA_ETCH_URL` overrides are unchanged, as are the query/path choices for descriptive picture names.
+
 ## 1.0.14 (2026-12-21)
 
 ### Added

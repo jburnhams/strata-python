@@ -23,7 +23,7 @@ from typing import Any, cast
 
 from strata_python.client import Json, Rejected, ServiceClient, Unavailable, env_url
 
-DEFAULT_URL = "http://127.0.0.1:8375"
+DEFAULT_URL = "http://127.0.0.1:8376"
 ENV_URL = env_url("STRATA_ETCH_URL", DEFAULT_URL)
 
 __all__ = [
