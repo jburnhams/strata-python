@@ -4,11 +4,14 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
-## Unreleased
-
 ### Changed
 
+- `strata_python.clients.etch`: slash-bearing names use `/api/v1/picture?name=` and `/api/v1/picture/meta?name=`, avoiding both the `/meta` route ambiguity and reverse proxies that reject encoded slashes. Ordinary names retain their existing paths and all public methods/results remain compatible, including raw SVG/PNG bytes.
 - `strata_python.clients.etch.DEFAULT_URL` follows Etch's actual default port `8376`, rather than the superseded `8375` which could point at an unrelated application. Explicit base URLs and `STRATA_ETCH_URL` overrides are unchanged, as are the query/path choices for descriptive picture names.
+
+### Added
+
+- `strata_python.maths`: nine product-neutral MEP maths exercise generators implementing `strata_python.templates.Generator` (`number_pyramid`, `bar_model`, `fact_family`, `column_addition`, `missing_equation`, `comparison_signs`, `number_sequence`, `operation_chain`, `fraction_shading`), pure `Verdict` checkers with misconception `reason` codes, `sample_responses`/`verify_round` hooks, and `register_maths_generators()`.
 
 ## 1.0.14 (2026-12-21)
 
@@ -18,7 +21,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 - `strata_python.templates.store` (`[db]` extra): `templates_tables(metadata, prefix="round")` (`round_templates`, `round_template_versions`, `input_snapshots`) and `TemplateStore` (`save_version`, `get_template`, `list_templates`, `get_version`, `list_versions`, `publish`, `set_status`, `save_snapshot`, `get_snapshot`, `latest_snapshot`, `export_release`) for SQLite and Postgres.
 
 - `ServiceClient.get_bytes(path, *, params=None, accept="*/*", timeout=None)` returns `(bytes, media_type)` for non-JSON GET endpoints, sharing URL/query building, headers, 4xx `Rejected`, and GET retry on `Unavailable`.
-- `strata_python.clients.etch`: slash-bearing names use `/api/v1/picture?name=` and `/api/v1/picture/meta?name=`, avoiding both the `/meta` route ambiguity and reverse proxies that reject encoded slashes. Existing names keep their original paths and all existing callers keep the same standard-library `EtchClient`/module methods and frozen result models; SVG and PNG still return raw bytes.
+- `strata_python.clients.etch`: standard-library-only client for strata-etch's `/api/v1/` contract (`EtchClient` and module-level `available`, `meta`, `svg`, `png`, `manifest`, `request`, reading `STRATA_ETCH_URL` on each call). Frozen result shapes (`PictureRegion`, `PictureMeta`, `ManifestItem`, `Manifest`, `PictureRequest`) keep the full decoded payload in `raw`.
 
 ## 1.0.13 (2026-12-19)
 

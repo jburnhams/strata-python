@@ -49,6 +49,7 @@ src/strata_python/   oslib, settings, web, cli, contracts, client, files, links,
   captures/          store (the [db] extra: CaptureStore, rated speech and ink, retention)
   recommend/         model, policy (the decision engine, stdlib only) and store (the [db] extra: DecisionLog, snapshots)
   templates/         model (RoundTemplate envelope, Generator protocol, GeneratorRegistry), verify (six-layer programmatic verifier, VerificationReport, content_hash, strip_answer), and store (the [db] extra: templates_tables, TemplateStore, release export)
+  maths/             product-neutral MEP maths exercise generators (strata.maths.*@1: number_pyramid, bar_model, fact_family, column_addition, missing_equation, comparison_signs, number_sequence, operation_chain, fraction_shading), pure Verdict checkers, and register_maths_generators()
   pages/             model (the page description, plain data) and render (the [pdf] extra: ReportLab writes, pdfium reads back)
 tests/unit/          one test module per module; tests/conftest.py loads the plugin and holds the tiny_project fixture
 tests/integration/   the gate on a tiny project; serve in a separate process

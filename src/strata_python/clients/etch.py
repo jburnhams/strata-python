@@ -9,7 +9,7 @@ with `strata-python` and no extra install.
     snap = etch.manifest(look="flat")
     req = etch.request("diagram:plant-parts", spec={"kind": "diagram", "labels": ["leaf", "stem"]})
 
-The service URL is `STRATA_ETCH_URL` (default `http://127.0.0.1:8375`), read on each call. Errors are `Rejected`
+The service URL is `STRATA_ETCH_URL` (default `http://127.0.0.1:8376`), read on each call. Errors are `Rejected`
 (4xx) and `Unavailable` (down or 5xx), re-exported from `strata_python.client`. Every result shape keeps the whole
 decoded answer in `raw`, so fields added by a newer server stay accessible before this client knows their names."""
 
