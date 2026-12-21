@@ -260,7 +260,25 @@ class EtchAsset:
     name: str
     look: str = ""
     svg_sha256: str = ""
-    regions: tuple[str, ...] = ()
+    # Region-ID tuples from the original context remain valid. Pinned snapshots use complete dictionaries; an older
+    # stored `{id: region}` object is accepted too, so replay does not force a data migration.
+    regions: tuple[str | Mapping[str, Any], ...] | Mapping[str, Mapping[str, Any]] = ()
+
+    @property
+    def region_ids(self) -> tuple[str, ...]:
+        """Stable IDs for callers that only need selection targets, irrespective of the stored region shape."""
+        if isinstance(self.regions, Mapping):
+            return tuple(self.regions)
+        return tuple(r if isinstance(r, str) else str(r["id"]) for r in self.regions)
+
+    def region(self, region_id: str) -> Mapping[str, Any] | None:
+        """Return a full region where one was pinned; legacy ID-only entries deliberately have no invented geometry."""
+        if isinstance(self.regions, Mapping):
+            return self.regions.get(region_id)
+        for region in self.regions:
+            if not isinstance(region, str) and region.get("id") == region_id:
+                return region
+        return None
 
 
 @dataclass(frozen=True)

@@ -2,6 +2,24 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-21 (immutable Etch asset pins)
+
+**Shared reusable Etch asset snapshot/bundle adapter.** Implements the Etch roadmap's pinned-asset component: keep
+real bytes, full regional geometry and spec/licence provenance portable after live approval or content changes.
+- `src/strata_python/templates/etch.py` (**new**): named-only `EtchAssetSnapshots` capture/replay through the real
+  `EtchClient` and `TemplateStore`; canonical schema/content hashes; SHA-validated binary capture; raw manifest and
+  metadata export; strict decoder; full-region `VerificationContext`; portable release import/export. No live service
+  URL is used for replay, and public Etch database IDs are not accepted or persisted.
+- `src/strata_python/templates/model.py`: backward-compatible full-region dictionaries and ID-keyed mappings on
+  `EtchAsset`, with `region()` and `region_ids`. Legacy ID-only values still decode but deliberately carry no geometry;
+  migration is to a pinned snapshot context rather than inventing regions.
+- `tests/conftest.py`: a real loopback FastAPI v1-shaped Etch service fixture plus real SQLite store setup; the shared
+  client and project `live_app` fixture remain the only HTTP path.
+- `tests/unit/test_templates_etch.py`, `tests/integration/test_etch_snapshot.py` (**new**): live approval/changed
+  content immunity, selectors/looks/regions, digests, strict schema, duplicate selectors, legacy region objects,
+  real-verifier regional context and offline fresh-SQLite release round trip.
+- `README.md`, `CHANGELOG.md`, `AGENTS.md`, `DEVLOG.md`: public usage, full-region migration and development layout.
+
 ## 2026-12-21 (universal round templates and six-layer verifier)
 
 **Shared `RoundTemplate` schema, `Generator` protocol, programmatic verifier, and `[db]` versioned store (Phase 3A).** Implements the shared-library half of `docs/tech/code/learning-architecture/round-templates.md` and `verification.md` so apps and `strata-agent` share one template contract and fast draft/publish gate.
