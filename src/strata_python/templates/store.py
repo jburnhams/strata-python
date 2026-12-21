@@ -388,31 +388,74 @@ class TemplateStore:
         *,
         app_version: str = "",
         created_at: datetime.datetime | None = None,
+        include_drafts: bool = False,
     ) -> dict[str, Any]:
-        """Export all live template versions and the latest snapshot per source as a portable D1/R2 bundle."""
+        """Export template versions and the latest snapshot per source as a portable D1/R2 bundle.
+
+        When `include_drafts=False` (the default), exports only `live` templates with a `live_version`.
+        When `include_drafts=True`, exports all non-retired templates (`live`, `reviewed`, `draft`), preserving
+        `status`, `live_version`, and any newer unpublished `draft_versions` on live templates."""
         ts = _utc(created_at) if created_at is not None else _now()
         with self.engine.connect() as c:
-            live_rows = c.execute(
-                select(self.t.templates.c.id, self.t.templates.c.live_version)
-                .where(self.t.templates.c.status == "live", self.t.templates.c.live_version.is_not(None))
-                .order_by(self.t.templates.c.id)
-            ).all()
+            if include_drafts:
+                rows = c.execute(
+                    select(
+                        self.t.templates.c.id,
+                        self.t.templates.c.status,
+                        self.t.templates.c.live_version,
+                        self.t.templates.c.latest_version,
+                    )
+                    .where(self.t.templates.c.status != "retired")
+                    .order_by(self.t.templates.c.id)
+                ).all()
+            else:
+                rows = c.execute(
+                    select(
+                        self.t.templates.c.id,
+                        self.t.templates.c.status,
+                        self.t.templates.c.live_version,
+                        self.t.templates.c.latest_version,
+                    )
+                    .where(self.t.templates.c.status == "live", self.t.templates.c.live_version.is_not(None))
+                    .order_by(self.t.templates.c.id)
+                ).all()
             templates_out: list[dict[str, Any]] = []
-            for tid, ver_num in live_rows:
+            for tid, status, live_ver, latest_ver in rows:
+                target_ver = int(live_ver) if status == "live" and live_ver is not None else int(latest_ver)
                 vr = c.execute(
                     select(self.t.versions).where(
                         self.t.versions.c.template_id == tid,
-                        self.t.versions.c.version == ver_num,
+                        self.t.versions.c.version == target_ver,
                     )
                 ).one()
-                templates_out.append(
-                    {
-                        "template_id": str(vr.template_id),
-                        "version": int(vr.version),
-                        "content_hash": str(vr.content_hash),
-                        "spec": json.loads(str(vr.spec)),
-                    }
-                )
+                entry: dict[str, Any] = {
+                    "template_id": str(vr.template_id),
+                    "version": int(vr.version),
+                    "content_hash": str(vr.content_hash),
+                    "spec": json.loads(str(vr.spec)),
+                }
+                if include_drafts:
+                    entry["status"] = str(status)
+                    entry["live_version"] = None if live_ver is None else int(live_ver)
+                    if status == "live" and live_ver is not None and int(latest_ver) > int(live_ver):
+                        draft_rows = c.execute(
+                            select(self.t.versions)
+                            .where(
+                                self.t.versions.c.template_id == tid,
+                                self.t.versions.c.version > int(live_ver),
+                            )
+                            .order_by(self.t.versions.c.version)
+                        ).all()
+                        if draft_rows:
+                            entry["draft_versions"] = [
+                                {
+                                    "version": int(dr.version),
+                                    "content_hash": str(dr.content_hash),
+                                    "spec": json.loads(str(dr.spec)),
+                                }
+                                for dr in draft_rows
+                            ]
+                templates_out.append(entry)
             sources = [str(s) for s in c.scalars(select(func.distinct(self.t.snapshots.c.source))).all()]
             snaps_out: dict[str, dict[str, Any]] = {}
             for src in sorted(sources):
@@ -815,3 +858,71 @@ class OverlayStore:
                 pairs.append((TemplateOverlay.model_validate_json(str(vr.spec)), int(vr.version)))
         manifest = overlay_manifest(pairs)
         return manifest, overlay_manifest_hash(manifest)
+
+    def export_overlays(self, *, include_drafts: bool = False) -> list[dict[str, Any]]:
+        """Export overlay versions for a portable bundle.
+
+        When `include_drafts=False` (the default), exports only `live` overlays with a `live_version`.
+        When `include_drafts=True`, exports all non-retired overlays (`live`, `reviewed`, `draft`), preserving
+        `status`, `live_version`, and any newer unpublished `draft_versions` on live overlays."""
+        with self.engine.connect() as c:
+            if include_drafts:
+                rows = c.execute(
+                    select(
+                        self.t.overlays.c.id,
+                        self.t.overlays.c.status,
+                        self.t.overlays.c.live_version,
+                        self.t.overlays.c.latest_version,
+                    )
+                    .where(self.t.overlays.c.status != "retired")
+                    .order_by(self.t.overlays.c.id)
+                ).all()
+            else:
+                rows = c.execute(
+                    select(
+                        self.t.overlays.c.id,
+                        self.t.overlays.c.status,
+                        self.t.overlays.c.live_version,
+                        self.t.overlays.c.latest_version,
+                    )
+                    .where(self.t.overlays.c.status == "live", self.t.overlays.c.live_version.is_not(None))
+                    .order_by(self.t.overlays.c.id)
+                ).all()
+            out: list[dict[str, Any]] = []
+            for oid, status, live_ver, latest_ver in rows:
+                target_ver = int(live_ver) if status == "live" and live_ver is not None else int(latest_ver)
+                vr = c.execute(
+                    select(self.t.versions).where(
+                        self.t.versions.c.overlay_id == oid,
+                        self.t.versions.c.version == target_ver,
+                    )
+                ).one()
+                entry: dict[str, Any] = {
+                    "id": str(vr.overlay_id),
+                    "version": int(vr.version),
+                    "content_hash": str(vr.content_hash),
+                    "spec": json.loads(str(vr.spec)),
+                }
+                if include_drafts:
+                    entry["status"] = str(status)
+                    entry["live_version"] = None if live_ver is None else int(live_ver)
+                    if status == "live" and live_ver is not None and int(latest_ver) > int(live_ver):
+                        draft_rows = c.execute(
+                            select(self.t.versions)
+                            .where(
+                                self.t.versions.c.overlay_id == oid,
+                                self.t.versions.c.version > int(live_ver),
+                            )
+                            .order_by(self.t.versions.c.version)
+                        ).all()
+                        if draft_rows:
+                            entry["draft_versions"] = [
+                                {
+                                    "version": int(dr.version),
+                                    "content_hash": str(dr.content_hash),
+                                    "spec": json.loads(str(dr.spec)),
+                                }
+                                for dr in draft_rows
+                            ]
+                out.append(entry)
+        return out
