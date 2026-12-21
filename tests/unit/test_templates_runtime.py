@@ -25,6 +25,7 @@ from strata_python.templates import (
     VerificationContext,
     Wording,
     blind_built_round,
+    blind_built_round_to_api,
     build_template_round,
     built_round_to_api,
     built_round_to_key,
@@ -38,6 +39,7 @@ from strata_python.templates import (
     snapshots_from_version,
     split_candidate_key,
     templates_from_specs,
+    validate_round_bounds,
 )
 from strata_python.templates.store import TemplateStore, templates_tables
 
@@ -376,5 +378,23 @@ def test_build_check_blind_and_api_conversion(tmp_path: Path) -> None:
         assert ver_key["kind"] == "verifier_check"
         assert built_round_to_api(b_ver).stimulus == {"custom": 1}
         assert blind_built_round(BuiltRound(prompt="Plain", stimulus={}))["stimulus"] == {}
+
+        # Blind HTTP conversion strips answer keys, option correctness/feedback, place rules, and done_feedback.
+        blind_opt = blind_built_round_to_api(b_opt, tries=2).model_dump(mode="json")
+        assert "answer" not in blind_opt
+        assert "done_feedback" not in blind_opt
+        assert "mixes" not in blind_opt["stimulus"]["mixer"]
+        assert "round" not in blind_opt["stimulus"]
+        for opt in blind_opt["options"]:
+            assert not ({"correct", "feedback", "distractor", "reveal"} & opt.keys())
+        blind_place = blind_built_round_to_api(b_place).model_dump(mode="json")
+        for plc in blind_place["places"]:
+            assert not ({"takes", "holds"} & plc.keys())
+
+        # Shared bounds validation rejects out-of-range choices and seed.
+        with pytest.raises(ValueError, match="choices must be between"):
+            validate_round_bounds(choices=5, min_choices=2, max_choices=4)
+        with pytest.raises(ValueError, match="seed must be in"):
+            validate_round_bounds(seed=10, seed_limit=10)
     finally:
         eng.dispose()

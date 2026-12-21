@@ -63,6 +63,9 @@ from strata_python.templates.runtime import (
     DEFAULT_MIN_CHOICES,
     DEFAULT_SEED_LIMIT,
     KEY_SEP,
+    BlindTemplateOptionOut,
+    BlindTemplatePlaceOut,
+    BlindTemplateRoundOut,
     BuiltTemplateRound,
     RuntimeTemplate,
     TemplateCheckIn,
@@ -72,6 +75,7 @@ from strata_python.templates.runtime import (
     TemplatePlaceOut,
     TemplateRoundOut,
     blind_built_round,
+    blind_built_round_to_api,
     build_template_round,
     built_round_to_api,
     built_round_to_key,
@@ -84,6 +88,7 @@ from strata_python.templates.runtime import (
     snapshots_from_version,
     split_candidate_key,
     templates_from_specs,
+    validate_round_bounds,
 )
 from strata_python.templates.verify import DRAFT_SEEDS, PUBLISH_SEEDS, content_hash, strip_answer, verify_template
 
@@ -100,6 +105,9 @@ __all__ = [
     "SCHEMA_VERSION",
     "SCORING_MODES",
     "STATUSES",
+    "BlindTemplateOptionOut",
+    "BlindTemplatePlaceOut",
+    "BlindTemplateRoundOut",
     "BuiltOption",
     "BuiltPiece",
     "BuiltPlace",
@@ -150,6 +158,7 @@ __all__ = [
     "WordEntry",
     "Wording",
     "blind_built_round",
+    "blind_built_round_to_api",
     "build_template_round",
     "built_round_to_api",
     "built_round_to_key",
@@ -167,6 +176,7 @@ __all__ = [
     "split_candidate_key",
     "strip_answer",
     "templates_from_specs",
+    "validate_round_bounds",
     "verification_summary",
     "verify_template",
 ]

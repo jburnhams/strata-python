@@ -356,11 +356,69 @@ class TemplateRoundOut(ApiModel):
     tries: int | None = None
 
 
+def _empty_blind_options() -> list[BlindTemplateOptionOut]:
+    return []
+
+
+def _empty_blind_places() -> list[BlindTemplatePlaceOut]:
+    return []
+
+
+class BlindTemplateOptionOut(ApiModel):
+    """Learner-facing option view with correctness and feedback stripped."""
+
+    id: str
+    label: str
+    word: str
+    picture: str | None = None
+    caption: str = ""
+    clock: dict[str, Any] | None = None
+    fraction: dict[str, Any] | None = None
+    drawing: dict[str, Any] | None = None
+
+
+class BlindTemplatePlaceOut(ApiModel):
+    """Learner-facing drop-zone view with accepted piece rules stripped."""
+
+    id: str
+    label: str
+    word: str
+    picture: str | None = None
+
+
+class BlindTemplateRoundOut(ApiModel):
+    """Learner-facing round view with answer key, option correctness, place rules, and done feedback stripped."""
+
+    template_id: str
+    template_version: int
+    content_hash: str
+    snapshots: dict[str, str]
+    seed: int
+    level: int | None
+    choices: int
+    scoring: str
+    interaction: str
+    option_renderer: str | None = None
+    skills: list[SkillLink]
+    prompt: str
+    say: str
+    lead: list[str] = Field(default_factory=_empty_str_list)
+    hear: str = ""
+    pictures: list[str] = Field(default_factory=_empty_str_list)
+    options: list[BlindTemplateOptionOut] = Field(default_factory=_empty_blind_options)
+    pieces: list[TemplatePieceOut] = Field(default_factory=_empty_pieces)
+    places: list[BlindTemplatePlaceOut] = Field(default_factory=_empty_blind_places)
+    stimulus: dict[str, Any] = Field(default_factory=_empty_dict)
+    read_aloud: bool = False
+    say_on_hover: bool = False
+    tries: int | None = None
+
+
 class TemplateCheckIn(BaseModel):
     version: int | None = Field(default=None, ge=1)
     level: int | None = Field(default=None, ge=0)
-    choices: int | None = Field(default=None, ge=DEFAULT_MIN_CHOICES, le=DEFAULT_MAX_CHOICES)
-    seed: int = Field(ge=0, lt=DEFAULT_SEED_LIMIT)
+    choices: int | None = None
+    seed: int
     response: dict[str, Any]
 
 
@@ -428,6 +486,21 @@ def _effective_step(
     return base, effective_choices
 
 
+def validate_round_bounds(
+    *,
+    choices: int | None = None,
+    seed: int | None = None,
+    min_choices: int = DEFAULT_MIN_CHOICES,
+    max_choices: int = DEFAULT_MAX_CHOICES,
+    seed_limit: int = DEFAULT_SEED_LIMIT,
+) -> None:
+    """Validate optional `choices` and `seed` against one shared set of bounds across `/round` and `/check`."""
+    if choices is not None and not min_choices <= choices <= max_choices:
+        raise ValueError(f"choices must be between {min_choices} and {max_choices}, got {choices}.")
+    if seed is not None and not 0 <= seed < seed_limit:
+        raise ValueError(f"seed must be in [0, {seed_limit}), got {seed}.")
+
+
 def build_template_round(
     store: TemplateStore | None,
     registry: GeneratorRegistry,
@@ -440,11 +513,19 @@ def build_template_round(
     seed: int | None = None,
     seed_limit: int = DEFAULT_SEED_LIMIT,
     min_choices: int = DEFAULT_MIN_CHOICES,
+    max_choices: int = DEFAULT_MAX_CHOICES,
     include_draft: bool = True,
     spec_override: RoundTemplate | None = None,
     fallback: Mapping[str, RuntimeTemplate] | None = None,
 ) -> BuiltTemplateRound:
     """Build one round deterministically from a DB template (or `spec_override`) and pinned snapshot context."""
+    validate_round_bounds(
+        choices=choices,
+        seed=seed,
+        min_choices=min_choices,
+        max_choices=max_choices,
+        seed_limit=seed_limit,
+    )
     if level is not None and choices is not None:
         raise ValueError("A step of difficulty sets the number of choices: send level or choices, not both.")
     if spec_override is not None:
@@ -496,6 +577,7 @@ def check_template_response(
     response: Mapping[str, Any],
     seed_limit: int = DEFAULT_SEED_LIMIT,
     min_choices: int = DEFAULT_MIN_CHOICES,
+    max_choices: int = DEFAULT_MAX_CHOICES,
     include_draft: bool = True,
     fallback: Mapping[str, RuntimeTemplate] | None = None,
 ) -> Verdict:
@@ -511,6 +593,7 @@ def check_template_response(
         seed=seed,
         seed_limit=seed_limit,
         min_choices=min_choices,
+        max_choices=max_choices,
         include_draft=include_draft,
         fallback=fallback,
     )
@@ -591,13 +674,89 @@ def _str_mapping(stim: Mapping[str, Any], key: str) -> Mapping[str, str]:
     return cast("Mapping[str, str]", raw) if isinstance(raw, Mapping) else {}
 
 
+def blind_built_round_to_api(
+    b: BuiltTemplateRound,
+    *,
+    tries: int | None = None,
+    strip_stimulus_keys: Collection[str] = ("round",),
+) -> BlindTemplateRoundOut:
+    """Convert a `BuiltTemplateRound` into its blinded learner-facing HTTP response (`BlindTemplateRoundOut`)."""
+    built = b.built
+    step = b.spec.steps[b.level] if b.level is not None and 0 <= b.level < len(b.spec.steps) else b.spec.steps[0]
+    stim = _strip_stimulus(built.stimulus, strip_stimulus_keys)
+    opt_captions = _str_mapping(stim, "option_captions")
+    opt_clocks = _dict_mapping(stim, "option_clocks")
+    opt_fractions = _dict_mapping(stim, "option_fractions")
+    opt_drawings = _dict_mapping(stim, "option_drawings")
+    piece_captions = _str_mapping(stim, "piece_captions")
+    piece_drawings = _dict_mapping(stim, "piece_drawings")
+    return BlindTemplateRoundOut(
+        template_id=b.template_id,
+        template_version=b.template_version,
+        content_hash=b.content_hash,
+        snapshots=dict(b.snapshots),
+        seed=b.seed,
+        level=b.level,
+        choices=b.choices,
+        scoring=b.spec.mechanics.scoring,
+        interaction=b.spec.mechanics.interaction,
+        option_renderer=b.spec.mechanics.option_renderer,
+        skills=list(b.spec.curriculum.skills),
+        prompt=built.prompt,
+        say=built.say,
+        lead=list(built.lead),
+        hear=built.hear,
+        pictures=list(built.pictures),
+        options=[
+            BlindTemplateOptionOut(
+                id=o.id,
+                label=o.label,
+                word=o.word,
+                picture=o.picture,
+                caption=opt_captions.get(o.id, ""),
+                clock=opt_clocks.get(o.id),
+                fraction=opt_fractions.get(o.id),
+                drawing=opt_drawings.get(o.id),
+            )
+            for o in built.options
+        ],
+        pieces=[
+            TemplatePieceOut(
+                id=pc.id,
+                label=pc.label,
+                word=pc.word,
+                picture=pc.picture,
+                caption=piece_captions.get(pc.id, ""),
+                drawing=piece_drawings.get(pc.id),
+            )
+            for pc in built.pieces
+        ],
+        places=[
+            BlindTemplatePlaceOut(
+                id=pl.id,
+                label=pl.label,
+                word=pl.word,
+                picture=pl.picture,
+            )
+            for pl in built.places
+        ],
+        stimulus=stim,
+        read_aloud=step.aids.read_aloud,
+        say_on_hover=step.aids.say_on_hover,
+        tries=tries,
+    )
+
+
 def built_round_to_api(
     b: BuiltTemplateRound,
     *,
     tries: int | None = None,
     strip_stimulus_keys: Collection[str] = ("round",),
 ) -> TemplateRoundOut:
-    """Convert a `BuiltTemplateRound` into its typed HTTP response (`TemplateRoundOut`)."""
+    """Convert a `BuiltTemplateRound` into its full unblinded response (`TemplateRoundOut`, with keys/feedback).
+
+    Intended for trusted review/authoring previews or offline-feedback bundles; learner-facing routes should use
+    `blind_built_round_to_api`."""
     built = b.built
     step = b.spec.steps[b.level] if b.level is not None and 0 <= b.level < len(b.spec.steps) else b.spec.steps[0]
     stim = _strip_stimulus(built.stimulus, strip_stimulus_keys)

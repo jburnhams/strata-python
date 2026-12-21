@@ -150,6 +150,9 @@ def test_service_and_router_full_lifecycle(tmp_path: Path) -> None:
             lambda: svc,
             include_runtime_routes=True,
             runtime_fallback=lambda: fb_catalog,
+            min_choices=2,
+            max_choices=4,
+            seed_limit=100,
             tries_factory=lambda: 3,
         )
     )
@@ -162,17 +165,40 @@ def test_service_and_router_full_lifecycle(tmp_path: Path) -> None:
             assert caps.json()["input_sources"] == ["etch", "procedural"]
             assert [g["ref"] for g in caps.json()["generators"]] == ["demo.api"]
 
-            # Runtime fallback works before DB has rows.
+            # Runtime fallback works before DB has rows and is blinded by default.
             fb_round = client.get("/api/v1/templates/fallback_tpl/round?seed=4")
             assert fb_round.status_code == 200
-            assert fb_round.json()["tries"] == 3
-            fb_ans = fb_round.json()["answer"]
+            fb_json = fb_round.json()
+            assert fb_json["tries"] == 3
+            assert "answer" not in fb_json
+            assert "done_feedback" not in fb_json
+            for opt in fb_json["options"]:
+                assert not ({"correct", "feedback", "distractor", "reveal"} & opt.keys())
+            fb_ans = svc.template_round("fallback_tpl", seed=4, fallback=fb_catalog).answer
+            assert fb_ans is not None
             chk_ok = client.post(
                 "/api/v1/templates/fallback_tpl/check",
                 json={"seed": 4, "response": {"option_id": fb_ans}},
             )
             assert chk_ok.status_code == 200
             assert chk_ok.json() == {"correct": True, "score": 1.0, "reason": None}
+            # Configured min/max choices and seed_limit apply equally to /round and /check (422).
+            assert client.get("/api/v1/templates/fallback_tpl/round?choices=6&seed=1").status_code == 422
+            assert client.get("/api/v1/templates/fallback_tpl/round?seed=100").status_code == 422
+            assert (
+                client.post(
+                    "/api/v1/templates/fallback_tpl/check",
+                    json={"choices": 6, "seed": 1, "response": {"option_id": "x"}},
+                ).status_code
+                == 422
+            )
+            assert (
+                client.post(
+                    "/api/v1/templates/fallback_tpl/check",
+                    json={"seed": 100, "response": {"option_id": "x"}},
+                ).status_code
+                == 422
+            )
             assert client.get("/api/v1/templates/missing/round?seed=1").status_code == 404
             assert client.get("/api/v1/templates/fallback_tpl/round?level=0&choices=2&seed=1").status_code == 400
             assert (
@@ -273,6 +299,34 @@ def test_service_and_router_full_lifecycle(tmp_path: Path) -> None:
                 svc.check_response("matching", TemplateCheckIn(seed=4, response={"option_id": "bad"})).correct is False
             )
             assert svc.publish_version("matching", PublishIn(version=99, seeds=5)) == (None, None)
+
+            # Publishing a retired template maps ValueError to HTTP 400 (never 500).
+            retired_spec = _spec("retired_tpl")
+            assert (
+                client.post(
+                    "/api/v1/templates/retired_tpl/versions", json={"spec": retired_spec, "seeds": 5}
+                ).status_code
+                == 201
+            )
+            store.set_status("retired_tpl", "retired")
+            retired_pub = client.post("/api/v1/templates/retired_tpl/publish", json={"version": 1, "seeds": 5})
+            assert retired_pub.status_code == 400
+            assert "retired" in retired_pub.json()["detail"]
+
+        # Opt-in blind_rounds=False returns TemplateRoundOut with answer/feedback fields for trusted previews.
+        preview_app = FastAPI()
+        preview_app.include_router(
+            make_templates_router(
+                lambda: svc,
+                include_runtime_routes=True,
+                blind_rounds=False,
+                runtime_fallback=lambda: fb_catalog,
+            )
+        )
+        with TestClient(preview_app) as preview_client:
+            unblind = preview_client.get("/api/v1/templates/fallback_tpl/round?seed=4")
+            assert unblind.status_code == 200
+            assert unblind.json()["answer"] is not None
 
         # Default router omits runtime /round and /check routes.
         plain_app = FastAPI()

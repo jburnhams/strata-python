@@ -26,14 +26,17 @@ from strata_python.templates.runtime import (
     DEFAULT_MAX_CHOICES,
     DEFAULT_MIN_CHOICES,
     DEFAULT_SEED_LIMIT,
+    BlindTemplateRoundOut,
     RuntimeTemplate,
     TemplateCheckIn,
     TemplateCheckOut,
     TemplateRoundOut,
+    blind_built_round_to_api,
     build_template_round,
     built_round_to_api,
     check_template_response,
     has_db_templates,
+    validate_round_bounds,
 )
 from strata_python.templates.verify import verify_template
 
@@ -293,6 +296,7 @@ class TemplateService:
         fallback: Mapping[str, RuntimeTemplate] | None = None,
         seed_limit: int = DEFAULT_SEED_LIMIT,
         min_choices: int = DEFAULT_MIN_CHOICES,
+        max_choices: int = DEFAULT_MAX_CHOICES,
         strip_stimulus_keys: Collection[str] = ("round",),
     ) -> TemplateRoundOut:
         ctx = self.context_factory("draft")
@@ -307,10 +311,46 @@ class TemplateService:
             seed=seed,
             seed_limit=seed_limit,
             min_choices=min_choices,
+            max_choices=max_choices,
             include_draft=include_draft,
             fallback=fallback,
         )
         return built_round_to_api(built, tries=tries or None, strip_stimulus_keys=strip_stimulus_keys)
+
+    def blind_template_round(
+        self,
+        template_id: str,
+        *,
+        version: int | None = None,
+        level: int | None = None,
+        choices: int | None = None,
+        seed: int | None = None,
+        tries: int | None = None,
+        include_draft: bool = True,
+        fallback: Mapping[str, RuntimeTemplate] | None = None,
+        seed_limit: int = DEFAULT_SEED_LIMIT,
+        min_choices: int = DEFAULT_MIN_CHOICES,
+        max_choices: int = DEFAULT_MAX_CHOICES,
+        strip_stimulus_keys: Collection[str] = ("round",),
+    ) -> BlindTemplateRoundOut:
+        """Build a round with answer key, correctness flags, feedback, and place rules stripped."""
+        ctx = self.context_factory("draft")
+        built = build_template_round(
+            self.store,
+            self.registry,
+            ctx,
+            template_id,
+            version=version,
+            level=level,
+            choices=choices,
+            seed=seed,
+            seed_limit=seed_limit,
+            min_choices=min_choices,
+            max_choices=max_choices,
+            include_draft=include_draft,
+            fallback=fallback,
+        )
+        return blind_built_round_to_api(built, tries=tries or None, strip_stimulus_keys=strip_stimulus_keys)
 
     def check_response(
         self,
@@ -321,6 +361,7 @@ class TemplateService:
         fallback: Mapping[str, RuntimeTemplate] | None = None,
         seed_limit: int = DEFAULT_SEED_LIMIT,
         min_choices: int = DEFAULT_MIN_CHOICES,
+        max_choices: int = DEFAULT_MAX_CHOICES,
     ) -> TemplateCheckOut:
         ctx = self.context_factory("draft")
         verdict = check_template_response(
@@ -335,6 +376,7 @@ class TemplateService:
             response=body.response,
             seed_limit=seed_limit,
             min_choices=min_choices,
+            max_choices=max_choices,
             include_draft=include_draft,
             fallback=fallback,
         )
@@ -348,6 +390,7 @@ def make_templates_router(
     dependencies: Sequence[Depends] | None = None,
     tags: Sequence[str] = ("templates",),
     include_runtime_routes: bool = False,
+    blind_rounds: bool = True,
     include_draft: bool = True,
     runtime_fallback: Callable[[], Mapping[str, RuntimeTemplate]] | None = None,
     seed_limit: int = DEFAULT_SEED_LIMIT,
@@ -359,7 +402,9 @@ def make_templates_router(
     """Build a FastAPI `APIRouter` implementing the shared `/api/v1/templates` contract.
 
     `service_factory` is called per request so apps with lazy database initialization or per-request dependencies stay
-    clean. Pass `include_runtime_routes=True` to mount `GET /{template_id}/round` and `POST /{template_id}/check`."""
+    clean. Pass `include_runtime_routes=True` to mount `GET /{template_id}/round` and `POST /{template_id}/check`.
+    `/round` returns `BlindTemplateRoundOut` (no answer key or correctness flags) by default; pass
+    `blind_rounds=False` only for trusted preview or offline-feedback deployments."""
     from fastapi import APIRouter, HTTPException, Query
     from fastapi.responses import JSONResponse
 
@@ -416,7 +461,10 @@ def make_templates_router(
 
     @router.post("/{template_id}/publish", response_model=PublishOut)
     def post_publish(template_id: str, body: PublishIn) -> Any:  # pyright: ignore[reportUnusedFunction]
-        out, report = service_factory().publish_version(template_id, body)
+        try:
+            out, report = service_factory().publish_version(template_id, body)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
         if report is None:
             raise HTTPException(404, f"no version {body.version} for template {template_id}")
         if out is None:
@@ -424,17 +472,20 @@ def make_templates_router(
         return out
 
     if include_runtime_routes:
+        round_model: Any = BlindTemplateRoundOut if blind_rounds else TemplateRoundOut
 
-        @router.get("/{template_id}/round", response_model=TemplateRoundOut)
+        @router.get("/{template_id}/round", response_model=round_model)
         def get_round(  # pyright: ignore[reportUnusedFunction]
             template_id: str,
             version: int | None = Query(default=None, ge=1),
             level: int | None = Query(default=None, ge=0),
             choices: int | None = Query(default=None, ge=min_choices, le=max_choices),
             seed: int | None = Query(default=None, ge=0, lt=seed_limit),
-        ) -> TemplateRoundOut:
+        ) -> Any:
+            svc = service_factory()
+            builder = svc.blind_template_round if blind_rounds else svc.template_round
             try:
-                return service_factory().template_round(
+                return builder(
                     template_id,
                     version=version,
                     level=level,
@@ -445,6 +496,7 @@ def make_templates_router(
                     fallback=None if runtime_fallback is None else runtime_fallback(),
                     seed_limit=seed_limit,
                     min_choices=min_choices,
+                    max_choices=max_choices,
                     strip_stimulus_keys=strip_stimulus_keys,
                 )
             except KeyError as exc:
@@ -455,6 +507,16 @@ def make_templates_router(
         @router.post("/{template_id}/check", response_model=TemplateCheckOut)
         def post_check(template_id: str, body: TemplateCheckIn) -> TemplateCheckOut:  # pyright: ignore[reportUnusedFunction]
             try:
+                validate_round_bounds(
+                    choices=body.choices,
+                    seed=body.seed,
+                    min_choices=min_choices,
+                    max_choices=max_choices,
+                    seed_limit=seed_limit,
+                )
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            try:
                 return service_factory().check_response(
                     template_id,
                     body,
@@ -462,6 +524,7 @@ def make_templates_router(
                     fallback=None if runtime_fallback is None else runtime_fallback(),
                     seed_limit=seed_limit,
                     min_choices=min_choices,
+                    max_choices=max_choices,
                 )
             except KeyError as exc:
                 raise HTTPException(404, str(exc)) from exc

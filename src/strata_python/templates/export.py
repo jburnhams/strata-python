@@ -96,17 +96,21 @@ def import_release_bundle(
     *,
     registry: GeneratorRegistry | None = None,
     context_factory: Callable[[], VerificationContext] | None = None,
+    snapshot_validator: Callable[[str, str, Mapping[str, Any], Any], None] | None = None,
     seeds: int | None = None,
     publish: bool = True,
     author: TemplateAuthor = "migration",
     note: str = "imported release",
 ) -> dict[str, Any]:
-    """Idempotently import snapshots and template revisions from a portable release bundle.
+    """Import snapshots and template revisions sequentially from a portable release bundle.
 
-    Rejects `seeds < 1`. Computes the canonical SHA-256 digest from `spec` (never trusting an unverified bundle hash)
-    and skips entries already matching the live revision without appending a revision or moving either pointer. When
-    `publish=True`, runs destination `publish`-mode verification before promoting live; failures stay staged and are
-    listed in `failed`."""
+    Entries are persisted one at a time (not in a single cross-template transaction). Rejects `seeds < 1`. Computes the
+    canonical SHA-256 digest from `spec` (never trusting an unverified template hash) and skips entries already
+    matching the live revision without appending a revision or moving either pointer. Generic `input_snapshots` hashes
+    are stored as given unless `snapshot_validator(source, version_hash, meta, payload)` verifies them (for example
+    via `strata_python.templates.etch`). Retired destination templates whose spec differs from the live revision are
+    left untouched and reported in `failed` rather than aborting mid-import. When `publish=True`, runs destination
+    `publish`-mode verification before promoting live; failures stay staged and are listed in `failed`."""
     if seeds is not None and seeds < 1:
         raise ValueError(f"seeds must be at least 1, got {seeds}")
     if publish and (registry is None or context_factory is None):
@@ -114,12 +118,12 @@ def import_release_bundle(
 
     snaps_imported = 0
     for source, raw_snap in cast("Mapping[str, Mapping[str, Any]]", bundle_data.get("input_snapshots", {})).items():
-        store.save_snapshot(
-            source,
-            str(raw_snap["version_hash"]),
-            cast("Mapping[str, Any]", raw_snap.get("meta", {})),
-            raw_snap.get("payload", {}),
-        )
+        version_hash = str(raw_snap["version_hash"])
+        meta = cast("Mapping[str, Any]", raw_snap.get("meta", {}))
+        payload = raw_snap.get("payload", {})
+        if snapshot_validator is not None:
+            snapshot_validator(source, version_hash, meta, payload)
+        store.save_snapshot(source, version_hash, meta, payload)
         snaps_imported += 1
 
     # Build verification context after snapshots are saved so newly imported snapshots are visible.
@@ -139,6 +143,9 @@ def import_release_bundle(
             if live is not None and live.content_hash == digest:
                 tpls_skipped += 1
                 continue
+        if existing is not None and existing.status == "retired":
+            failed.append(spec.id)
+            continue
         if existing is not None:
             latest = store.get_version(spec.id, existing.latest_version)
             if latest is not None and latest.content_hash == digest:

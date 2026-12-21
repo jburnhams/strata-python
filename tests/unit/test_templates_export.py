@@ -288,6 +288,36 @@ def test_export_and_import_release_bundle(tmp_path: Path) -> None:
         nc = dst_store.get_template("needs_clips")
         assert nc is not None
         assert nc.live_version is None
+
+        # Retired destination template does not abort import mid-loop; healthy templates still import.
+        ret_v1 = dst_store.save_version(_spec("retired_dst", title="Old"))
+        assert ret_v1.version == 1
+        dst_store.set_status("retired_dst", "retired")
+        ret_bundle = {
+            "input_snapshots": exported["input_snapshots"],
+            "templates": [
+                {"spec": _spec("retired_dst", title="New").model_dump(mode="json")},
+                {"spec": _spec("after_retired").model_dump(mode="json")},
+            ],
+        }
+        ret_res = import_release_bundle(dst_store, ret_bundle, publish=False)
+        assert ret_res["templates"] == 1
+        assert ret_res["failed"] == ["retired_dst"]
+        assert dst_store.get_template("after_retired") is not None
+
+        # Optional snapshot_validator rejects tampered snapshot hashes before storing.
+        def _reject_bad(source: str, version_hash: str, meta: Mapping[str, Any], payload: Any) -> None:
+            if version_hash == "bad-hash":
+                raise ValueError(f"hash mismatch for {source}")
+
+        with pytest.raises(ValueError, match="hash mismatch"):
+            import_release_bundle(
+                dst_store,
+                {"input_snapshots": {"curriculum_bundle": {"version_hash": "bad-hash", "meta": {}, "payload": {}}}},
+                snapshot_validator=_reject_bad,
+                publish=False,
+            )
+        assert dst_store.get_snapshot("curriculum_bundle", "bad-hash") is None
     finally:
         src_eng.dispose()
         dst_eng.dispose()
