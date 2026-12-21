@@ -6,20 +6,21 @@ in one turn before spending time on screenshots or blind `round-review`."""
 
 from __future__ import annotations
 
-import hashlib
 import json
 import random
 import re
 import string
 import time
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import asdict
 from typing import Any, cast
 
 from pydantic import BaseModel, ValidationError
 
 from strata_python.templates.model import (
+    FORBIDDEN_PHRASES,
+    RAW_ICON_PREFIXES,
     BuiltRound,
     Generator,
     GeneratorRegistry,
@@ -35,16 +36,20 @@ from strata_python.templates.model import (
     VerifyMode,
     WordEntry,
     all_snapshot_pins,
+    canonical_model_hash,
+)
+from strata_python.templates.overlay import (
+    TemplateOverlay,
+    bind_overlay,
+    check_overlay_eligibility,
+    extract_overlay_binding,
+    overlay_input_kinds,
 )
 
 DRAFT_SEEDS = 200
 PUBLISH_SEEDS = 1000
-_RAW_ICON_PREFIXES = ("noto:", "lucide:")
-_FORBIDDEN_PHRASES: tuple[re.Pattern[str], ...] = (
-    re.compile(r"\b\d{1,2}[- ]years?[- ]old\b", re.IGNORECASE),
-    re.compile(r"\b(?:one|two|three|four|five|six|seven|eight|nine|ten)[- ]years?[- ]old\b", re.IGNORECASE),
-    re.compile(r"\bdate of birth\b|\bbirthday\b|\bdob\s*[:=]", re.IGNORECASE),
-)
+_RAW_ICON_PREFIXES = RAW_ICON_PREFIXES
+_FORBIDDEN_PHRASES = FORBIDDEN_PHRASES
 _UNEXPANDED_BRACE_RE = re.compile(r"\{[a-zA-Z_][a-zA-Z0-9_]*\}")
 _FORMATTER = string.Formatter()
 _SECRET_KEYS = ("answer", "key", "done_feedback", "trap")
@@ -54,9 +59,7 @@ _PLACE_SECRET_KEYS = ("takes", "holds")
 
 def content_hash(template: RoundTemplate) -> str:
     """SHA-256 hex digest of the canonical JSON representation of a validated `RoundTemplate`."""
-    payload = template.model_dump(mode="json")
-    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    return hashlib.sha256(canonical).hexdigest()
+    return canonical_model_hash(template)
 
 
 def _round_signature(built: BuiltRound) -> str:
@@ -234,6 +237,7 @@ def _check_references(
     data_model: BaseModel,
     ctx: VerificationContext,
     issues: list[VerificationIssue],
+    overlays: Collection[TemplateOverlay] | None = None,
 ) -> None:
     cur = template.curriculum
     own_skills = {link.skill for link in cur.skills}
@@ -255,7 +259,11 @@ def _check_references(
                 f"/curriculum/misconceptions/{idx}",
                 f"Misconception {misc!r} is not in the pinned curriculum_bundle.",
             )
-    if template.role == "transfer" and not cur.transfer_for:
+    if (
+        template.role == "transfer"
+        and not cur.transfer_for
+        and not _has_resolvable_dynamic_transfer(template, overlays)
+    ):
         _issue(
             issues,
             "REF_TRANSFER_MISMATCH",
@@ -356,6 +364,94 @@ def _check_references(
                 issues,
                 require_regions=is_hotspot,
             )
+    _check_overlay_references(template, overlays, issues)
+
+
+def _has_resolvable_dynamic_transfer(
+    template: RoundTemplate,
+    overlays: Collection[TemplateOverlay] | None,
+) -> bool:
+    if not template.curriculum.dynamic_skills:
+        return False
+    try:
+        binding = extract_overlay_binding(template)
+    except ValidationError:
+        return False
+    if binding is None:
+        return False
+    input_kinds = overlay_input_kinds(template)
+    if len(input_kinds) > 1 or (len(input_kinds) == 1 and input_kinds[0] != binding.overlay_kind):
+        return False
+    if overlays is None:
+        return True
+    return any(
+        check_overlay_eligibility(template, ov, binding=binding).eligible
+        and bool(bind_overlay(template, ov, binding=binding).transfer_for)
+        for ov in overlays
+    )
+
+
+def _check_overlay_references(
+    template: RoundTemplate,
+    overlays: Collection[TemplateOverlay] | None,
+    issues: list[VerificationIssue],
+) -> None:
+    try:
+        binding = extract_overlay_binding(template)
+    except ValidationError as exc:
+        for err in exc.errors():
+            _issue(
+                issues,
+                "REF_OVERLAY_KIND_MISMATCH",
+                "references",
+                f"/extensions/overlay{_pointer(err['loc']).rstrip('/')}",
+                err["msg"],
+            )
+        return
+    input_kinds = overlay_input_kinds(template)
+    if len(input_kinds) > 1:
+        _issue(
+            issues,
+            "REF_OVERLAY_KIND_MISMATCH",
+            "references",
+            "/inputs",
+            f"Template declares conflicting overlay input kinds: {', '.join(input_kinds)}.",
+        )
+        return
+    input_kind = input_kinds[0] if input_kinds else None
+    if binding is None and input_kind is None:
+        return
+    if binding is not None and input_kind is not None and binding.overlay_kind != input_kind:
+        _issue(
+            issues,
+            "REF_OVERLAY_KIND_MISMATCH",
+            "references",
+            "/extensions/overlay/overlay_kind",
+            f"Overlay binding kind {binding.overlay_kind!r} disagrees with input source kind {input_kind!r}.",
+        )
+        return
+    if overlays is None:
+        return
+    expected_kind = binding.overlay_kind if binding is not None else input_kind
+    same_kind = [ov for ov in overlays if ov.overlay_kind == expected_kind]
+    if not same_kind:
+        _issue(
+            issues,
+            "REF_OVERLAY_KIND_MISMATCH",
+            "references",
+            "/extensions/overlay" if binding is not None else "/inputs",
+            f"No overlay of kind {expected_kind!r} is available in the provided overlay pool.",
+        )
+        return
+    if not any(check_overlay_eligibility(template, ov, binding=binding).eligible for ov in same_kind):
+        req = ", ".join(binding.required_affordances) if binding is not None else ""
+        _issue(
+            issues,
+            "REF_OVERLAY_AFFORDANCE_UNMET",
+            "references",
+            "/extensions/overlay/required_affordances",
+            f"No {expected_kind!r} overlay satisfies required affordances: {req}.",
+        )
 
 
 def _wordlist_lookup(ctx: VerificationContext, template: RoundTemplate) -> dict[str, WordEntry]:
@@ -892,6 +988,7 @@ def verify_template(
     *,
     mode: VerifyMode = "draft",
     seeds: int | None = None,
+    overlays: Collection[TemplateOverlay] | None = None,
 ) -> VerificationReport:
     """Verify a candidate `RoundTemplate` across all six layers and return a structured `VerificationReport`."""
     started = time.monotonic()
@@ -1000,9 +1097,9 @@ def verify_template(
     if base_params is not None and data_model is not None:
         _check_wording(template, gen.placeholders(base_params, data_model), issues)
 
-    # Layer 3: cross-system references (curriculum, scales, inputs, Etch manifest, hotspot regions).
+    # Layer 3: cross-system references (curriculum, scales, inputs, Etch manifest, hotspot regions, overlays).
     if base_params is not None and data_model is not None:
-        _check_references(template, gen, base_params, data_model, ctx, issues)
+        _check_references(template, gen, base_params, data_model, ctx, issues, overlays=overlays)
 
     # Check adjacent step differentiation even when sweep cannot run.
     for idx in range(1, len(template.steps)):

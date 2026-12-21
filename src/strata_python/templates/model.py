@@ -7,7 +7,10 @@ Keeps Python code in code (`Generator`s and pure `Verdict` checkers) and round d
 from __future__ import annotations
 
 import builtins
+import hashlib
+import json
 import random
+import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol, runtime_checkable
@@ -35,6 +38,36 @@ VerifyMode = Literal["draft", "publish"]
 IssueSeverity = Literal["error", "warning"]
 IssueStage = Literal["schema", "generator", "references", "sweep", "distribution", "assets"]
 Text = str | dict[str, str]
+CLOCK_NUMBERS = ("all", "quarters", "none")
+CLOCK_FACES = (
+    "teaching",
+    "railway",
+    "classic",
+    "bauhaus",
+    "aviator",
+    "modern",
+    "minimal",
+    "segments",
+    "flip",
+    "plain",
+)
+ClockNumbers = Literal["all", "quarters", "none"]
+ClockFace = Literal[
+    "teaching", "railway", "classic", "bauhaus", "aviator", "modern", "minimal", "segments", "flip", "plain"
+]
+RAW_ICON_PREFIXES = ("noto:", "lucide:")
+FORBIDDEN_PHRASES: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\b\d{1,2}[- ]years?[- ]old\b", re.IGNORECASE),
+    re.compile(r"\b(?:one|two|three|four|five|six|seven|eight|nine|ten)[- ]years?[- ]old\b", re.IGNORECASE),
+    re.compile(r"\bdate of birth\b|\bbirthday\b|\bdob\s*[:=]", re.IGNORECASE),
+)
+
+
+def canonical_model_hash(model: BaseModel) -> str:
+    """SHA-256 hex digest of the canonical JSON representation of a Pydantic model."""
+    payload = model.model_dump(mode="json")
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
 
 
 def _empty_dict() -> dict[str, Any]:
@@ -192,6 +225,37 @@ class RoundTemplate(_Frozen):
     extensions: dict[str, Any] = Field(default_factory=_empty_dict)
 
 
+def _is_strict_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+@dataclass(frozen=True)
+class BuiltClock:
+    """Learner-facing clock face configuration attached directly to a `BuiltOption` tile."""
+
+    hours: int
+    minutes: int
+    numbers: ClockNumbers = "all"
+    face: ClockFace = "teaching"
+    hour12: bool = True
+    period: bool = False
+    minute_numbers: bool = False
+    digits: bool = False
+    step: int | None = None
+
+    def __post_init__(self) -> None:
+        if not _is_strict_int(self.hours) or not 0 <= self.hours <= 23:
+            raise ValueError(f"clock.hours must be an int in 0..23, got {self.hours!r}.")
+        if not _is_strict_int(self.minutes) or not 0 <= self.minutes <= 59:
+            raise ValueError(f"clock.minutes must be an int in 0..59, got {self.minutes!r}.")
+        if self.numbers not in CLOCK_NUMBERS:
+            raise ValueError(f"clock.numbers must be one of {', '.join(CLOCK_NUMBERS)}, got {self.numbers!r}.")
+        if self.face not in CLOCK_FACES:
+            raise ValueError(f"clock.face must be one of {', '.join(CLOCK_FACES)}, got {self.face!r}.")
+        if self.step is not None and (not _is_strict_int(self.step) or not 1 <= self.step <= 30):
+            raise ValueError(f"clock.step must be None or an int in 1..30, got {self.step!r}.")
+
+
 @dataclass(frozen=True)
 class BuiltOption:
     id: str
@@ -202,6 +266,7 @@ class BuiltOption:
     feedback: str = ""
     distractor: str | None = None
     reveal: str | None = None
+    clock: BuiltClock | None = None
 
 
 @dataclass(frozen=True)
