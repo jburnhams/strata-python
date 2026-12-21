@@ -4,6 +4,12 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.templates.runtime`: app-agnostic `RuntimeTemplate`, `candidate_key` / `split_candidate_key`, `templates_from_specs`, `has_db_templates`, `load_runtime_templates`, `expand_candidates`, `resolve_template_spec`, `snapshots_from_version`, `build_template_round`, `check_template_response`, `blind_built_round`, `built_round_to_key`, `built_round_to_api`, and typed `ApiModel` round/check DTOs (`TemplateOptionOut`, `TemplatePieceOut`, `TemplatePlaceOut`, `TemplateRoundOut`, `TemplateCheckIn`, `TemplateCheckOut`).
+- `strata_python.templates.api`: shared Pydantic DTOs (`CapabilitiesOut`, `VerifyIn`, `VerifyVersionIn`, `SaveVersionIn`, `PublishIn`, `TemplateSummary`, `TemplateVersionOut`, `TemplateDetail`, `SaveVersionOut`, `PublishOut`), `verification_summary()`, `TemplateConflictError(Conflict)`, store-backed `TemplateService` (with 3-attempt `IntegrityError` retry on `save_version` and `publish`-mode verification gating `publish_version`), and `make_templates_router()` FastAPI `APIRouter` factory (optional runtime `/round` and `/check` routes; `fastapi` and `sqlalchemy` stay lazy at module import time).
+- `strata_python.templates.export`: portable D1/R2 `release.json` bundle `export_release_bundle()` (fail-closed `voice_manifest` allowlist, optional `asset_lookup` and `extra_pictures` hooks) and `import_release_bundle()` (rejects `seeds < 1`, verifies canonical `content_hash(spec)` against live revisions before appending, and runs `publish`-mode verification before promoting live). All public names are re-exported from `strata_python.templates`.
+
 ## 1.0.16 (2026-12-21)
 
 ### Changed

@@ -2,6 +2,16 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-21 (shared template runtime, API service, and release bundle export)
+
+**Extracted app-agnostic `runtime.py`, `api.py`, and `export.py` into `strata_python.templates`.** Moves the reusable DB-backed template runtime, CRUD/verify/publish API contract, and portable D1/R2 release export/import helpers out of `flashtap` so future learning apps and `strata-agent` share one typed contract. All three modules keep SQLAlchemy (and FastAPI in `api.py`) out of module import time so callers without `[db]` stay lightweight.
+- `src/strata_python/templates/runtime.py` (**new**): `candidate_key` / `split_candidate_key`, generic `RuntimeTemplate`, `snapshots_from_version`, `has_db_templates`, `templates_from_specs`, `load_runtime_templates`, `expand_candidates`, `resolve_template_spec`, `build_template_round`, `check_template_response`, `blind_built_round`, `built_round_to_key`, `built_round_to_api`, and `ApiModel` round/check DTOs (preserving `mixer.mixes` and extra stimulus-key stripping).
+- `src/strata_python/templates/api.py` (**new**): DTOs (`CapabilitiesOut`, `VerifyIn`, `VerifyVersionIn`, `SaveVersionIn`, `PublishIn`, `TemplateSummary`, `TemplateVersionOut`, `TemplateDetail`, `SaveVersionOut`, `PublishOut`), `verification_summary`, `TemplateConflictError(Conflict)`, `TemplateService` (3-attempt `IntegrityError` retry on `save_version`, `publish`-mode gate on `publish_version`), and `make_templates_router` FastAPI router factory (with optional `/round` and `/check` routes).
+- `src/strata_python/templates/export.py` (**new**): `export_release_bundle` (fail-closed `voice_manifest` requiring explicit `allowed_voice_lines`, optional `asset_lookup` and `extra_pictures` hooks) and `import_release_bundle` (rejects `seeds < 1`, requires `registry` and `context_factory` when `publish=True`, computes canonical `content_hash(spec)` instead of trusting unverified bundle hashes, checks live revisions before appending, and runs destination `publish`-mode verification before promoting live).
+- `src/strata_python/templates/__init__.py`: re-exports the new public symbols without importing SQLAlchemy or FastAPI.
+- `tests/unit/test_templates_runtime.py`, `tests/unit/test_templates_api.py`, `tests/unit/test_templates_export.py` (**new**): unit tests over real SQLite `TemplateStore` and FastAPI `TestClient`.
+- `AGENTS.md`, `README.md`, `CHANGELOG.md`: documented the new modules and public exports.
+
 ## 2026-12-21 (Etch client's local default URL)
 
 **Match the default client URL to the Etch service's current port.** Etch already runs on 8376; the older fallback could contact an unrelated application instead. An explicitly configured `STRATA_ETCH_URL` remains authoritative.
