@@ -12,6 +12,16 @@ Why each change was made and which files it touched, newest day first. For what 
 - `tests/unit/test_templates_runtime.py`, `tests/unit/test_templates_api.py`, `tests/unit/test_templates_export.py` (**new**): unit tests over real SQLite `TemplateStore` and FastAPI `TestClient`.
 - `AGENTS.md`, `README.md`, `CHANGELOG.md`: documented the new modules and public exports.
 
+## 2026-12-21 (current Etch client with pinned assets)
+
+**Prove the merged slash-name client through capture and offline replay.** Merging #283 preserves the existing pinned asset implementation; its query fallback is now exercised by the same real-client, loopback-HTTP and fresh-SQLite integration path as ordinary names, including the otherwise ambiguous `/meta` suffix.
+
+- Merged `origin/main` (`2ca8269`) with no unresolved paths, retaining its `1.0.15` version, lockfile and corrected Etch default URL alongside this branch's pinned snapshots, composition and decode-only binary validation.
+- `tests/conftest.py`: the local service exposes both the legacy path endpoints and `/api/v1/picture` query fallbacks, records their actual route usage and provides slash-bearing regional pictures.
+- `tests/integration/test_etch_snapshot.py`: capture two slash-bearing names through the real `EtchClient`, assert query routing, names, full regions and SVG/PNG SHA-256 digests, then verify unchanged replay from an exported release after live approval and content changes.
+- `README.md`, `CHANGELOG.md`, `DEVLOG.md`: remove the former pending-client qualification and describe the tested fallback and immutable replay behavior. No snapshot schema, database schema or production code change was needed.
+- Validation on the merged tree: `scripts/check` passed **1,617 unit tests**, one pre-existing `CAP_SYS_NICE` skip, **96.70% coverage**, Ruff/format, strict Pyright and ty; all **15 integration tests** passed. The focused client/template/snapshot run passed **56 tests**. `git diff --check` passed.
+
 ## 2026-12-21 (Etch client's local default URL)
 
 **Match the default client URL to the Etch service's current port.** Etch already runs on 8376; the older fallback could contact an unrelated application instead. An explicitly configured `STRATA_ETCH_URL` remains authoritative.
@@ -45,6 +55,39 @@ Why each change was made and which files it touched, newest day first. For what 
 - `src/strata_python/maths/__init__.py` (**new**): `MATHS_GENERATORS`, `register_maths_generators()`, and re-exports.
 - `tests/unit/test_maths_families.py` (**new**): draft (200 seeds) and publish (1000 seeds) `verify_template` sweeps plus checker/validation edge cases. Two subtle trap-collision bugs surfaced by the sweep (`fact_family` `wrong_numbers` colliding with `{a, b, w}` and `operation_chain` `off_by_one` colliding with `order_error`) and were fixed.
 - `README.md`, `AGENTS.md`, `CHANGELOG.md`: documented `strata_python.maths`.
+
+## 2026-12-21 (immutable Etch asset pins)
+
+**Shared reusable Etch asset snapshot/bundle adapter.** Implements the Etch roadmap's pinned-asset component: keep
+real bytes, full regional geometry and spec/licence provenance portable after live approval or content changes.
+- `src/strata_python/templates/etch.py` (**new**): named-only `EtchAssetSnapshots` capture/replay through the real
+  `EtchClient` and `TemplateStore`; canonical schema/content hashes; SHA-validated binary capture; raw manifest and
+  metadata export; strict decoder; full-region `VerificationContext`; portable release import/export. No live service
+  URL is used for replay, and public Etch database IDs are not accepted or persisted.
+- `src/strata_python/templates/model.py`: backward-compatible full-region dictionaries and ID-keyed mappings on
+  `EtchAsset`, with `region()` and `region_ids`. Legacy ID-only values still decode but deliberately carry no geometry;
+  migration is to a pinned snapshot context rather than inventing regions. Review follow-up adds `snapshot_pins` to
+  retain every hash per source in a composed verification context, without changing existing `snapshots` fields.
+- `src/strata_python/templates/verify.py`: report the complete per-source `snapshot_pins` mapping on success and early
+  schema/generator failure, including legacy contexts that populate only `snapshots`.
+- `tests/conftest.py`: a real loopback FastAPI v1-shaped Etch service fixture plus real SQLite store setup; the shared
+  client and project `live_app` fixture remain the only HTTP path.
+- `tests/unit/test_templates_etch.py`, `tests/integration/test_etch_snapshot.py` (**new**): live approval/changed
+  content immunity, selectors/looks/regions, digests, strict schema, duplicate selectors, legacy region objects,
+  real-verifier regional context and offline fresh-SQLite release round trip.
+- `README.md`, `CHANGELOG.md`, `AGENTS.md`, `DEVLOG.md`: public usage, full-region migration and development layout.
+- **Correction after current-client review** (`src/strata_python/templates/etch.py`, `tests/conftest.py`,
+  `tests/unit/test_templates_etch.py`, `README.md`): real `meta()` can omit `regions_hash` and defaulted optional fields;
+  capture previously made inconsistent pinned metadata. It now cross-checks any supplied regions hash, uses the manifest
+  only for absent catalogue fields, and fills the authoritative typed fields without keeping database IDs. Imports reject
+  non-canonical base64 pad bits and excess padding. Snapshot documentation now describes content-addressed append-only
+  retention rather than the earlier incorrect last-write-wins row. Follow-up PR review coverage also checks merging base
+  contexts without dropping existing Etch assets; binary decoding/digest validation happens only in `decode()`, reusing
+  the existing immutable byte cache and consistent error handling for both formats. Composing snapshots retains all
+  pictures, with immutable asset/pin mappings; an ambiguous same-name look, SVG digest or region change raises instead
+  of silently replacing an asset. Generic verifier tests cover legacy and composed snapshot-pin report fields.
+- `tests/integration/test_etch_snapshot.py`: durable direct release-import SVG/PNG corruption regressions, with a
+  recomputed outer hash proving that binary validation precedes and prevents a fresh-SQLite store write.
 
 ## 2026-12-21 (universal round templates and six-layer verifier)
 
