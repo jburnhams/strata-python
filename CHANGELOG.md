@@ -4,7 +4,12 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.0.14 (2026-12-21)
+
 ### Added
+
+- `strata_python.templates`: shared `RoundTemplate` envelope (`extra="forbid"`, frozen), `Generator` protocol and `GeneratorRegistry` (`capabilities()` JSON Schemas), `content_hash`, `strip_answer`, and the six-layer programmatic verifier `verify_template()` returning `VerificationReport` with stable issue codes across `schema`, `generator`, `references`, `sweep`, `distribution` and `assets` (supporting `option_match`, `arrangement_match`, `verifier_check` valid/invalid/trap proof, and `capture_only`/`rubric`).
+- `strata_python.templates.store` (`[db]` extra): `templates_tables(metadata, prefix="round")` (`round_templates`, `round_template_versions`, `input_snapshots`) and `TemplateStore` (`save_version`, `get_template`, `list_templates`, `get_version`, `list_versions`, `publish`, `set_status`, `save_snapshot`, `get_snapshot`, `latest_snapshot`, `export_release`) for SQLite and Postgres.
 
 - `ServiceClient.get_bytes(path, *, params=None, accept="*/*", timeout=None)` returns `(bytes, media_type)` for non-JSON GET endpoints, sharing URL/query building, headers, 4xx `Rejected`, and GET retry on `Unavailable`.
 - `strata_python.clients.etch`: slash-bearing names use `/api/v1/picture?name=` and `/api/v1/picture/meta?name=`, avoiding both the `/meta` route ambiguity and reverse proxies that reject encoded slashes. Existing names keep their original paths and all existing callers keep the same standard-library `EtchClient`/module methods and frozen result models; SVG and PNG still return raw bytes.

@@ -8,9 +8,17 @@ Why each change was made and which files it touched, newest day first. For what 
 - `src/strata_python/clients/etch.py`: internal `_picture_endpoint` chooses the path versus query form. `meta`, `svg` and `png` use it, so their signatures and returned raw bytes/result models do not change. URL encoding happens once through `ServiceClient`.
 - `tests/unit/test_etch_client.py`: real-loopback tests for `cow/calf` and especially `cow/meta`, for metadata, SVG and PNG; existing name/retry/error tests remain.
 - `CHANGELOG.md`: document the protocol fix; `DEVLOG.md`: record why it is needed and the validation. `README.md`: list both ways of addressing a descriptive name.
-- Validation: `scripts/check`: 1,549 unit tests passed, 96.57% coverage, with one pre-existing CAP_SYS_NICE skip. Direct client tests: 4 passed. Etch's live-server interoperability suite: 12 passed with this change on PYTHONPATH, before pinning the resulting commit.
+- Validation before the upstream merge: `scripts/check` passed 1,549 tests, 96.57% coverage, with one existing CAP_SYS_NICE skip; 4 focus tests and 12 real Etch HTTP interoperability tests passed.
+- After merging current main without changes to the client implementation: 30 client/template focused tests pass against the new base. The final full gate and PR checks remain those reported on the merge pull request, not an earlier commit's result.
 
+## 2026-12-21 (universal round templates and six-layer verifier)
 
+**Shared `RoundTemplate` schema, `Generator` protocol, programmatic verifier, and `[db]` versioned store (Phase 3A).** Implements the shared-library half of `docs/tech/code/learning-architecture/round-templates.md` and `verification.md` so apps and `strata-agent` share one template contract and fast draft/publish gate.
+- `src/strata_python/templates/model.py` (**new**): strict frozen Pydantic `RoundTemplate` envelope, round/context/issue/report shapes, `Generator` protocol (with optional `expected_cardinality`, `sample_responses`, `verify_round`, `picture_refs` hooks), and `GeneratorRegistry` (`capabilities()`).
+- `src/strata_python/templates/verify.py` (**new**): `content_hash`, `strip_answer`, and `verify_template` covering all six layers (`schema`, `generator`, `references`, `sweep`, `distribution`, `assets`) and stable issue codes.
+- `src/strata_python/templates/store.py` (**new**, `[db]` extra): `templates_tables` and `TemplateStore` (immutable revisions, lifecycle status, content-addressed `input_snapshots`, portable `export_release`).
+- `src/strata_python/templates/__init__.py` (**new**): exports `model` and `verify` without importing SQLAlchemy.
+- `tests/unit/test_templates.py`, `tests/unit/test_templates_store.py` (**new**): full layer/error-code tests plus SQLite and Postgres store tests. `README.md`, `AGENTS.md`, `CHANGELOG.md` updated.
 
 ## 2026-12-20 (strata-etch client and `get_bytes`)
 
