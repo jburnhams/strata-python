@@ -67,7 +67,7 @@ MAX_POINTS = 20000
 # response, and the samples `marks` compares pair by pair (a sheet's worth of tallies is a few hundred).
 MAX_SCORED_POINTS = 100_000
 MAX_MARK_SAMPLES = 8000
-MAX_COVERAGE_SEGMENTS = 20_000  # per object, newest first; a coloured-in apple is a few thousand
+MAX_COVERAGE_CHECKS = 5_000_000  # segment against blank cell, per object; a coloured-in apple is under a million
 _K = TypeVar("_K", str, tuple[str, str])
 
 
@@ -493,11 +493,12 @@ def coverage(strokes: Sequence[Stroke], region: Region, grid: int = 24) -> dict[
     ]
     painted: list[str | None] = [None] * len(cells)
     # Newest first: a cell takes the first colour that reaches it and is not looked at again, so going over a
-    # shape many times costs little. The segment budget bounds what never covers anything.
+    # shape many times costs little. Running out of the budget is an error, never a part-read answer: older
+    # colours not yet reached would read as not there.
     blank = list(range(len(cells)))
-    budget = MAX_COVERAGE_SEGMENTS
+    budget = MAX_COVERAGE_CHECKS
     for s in reversed(strokes):
-        if not blank or not budget:
+        if not blank:
             break
         if s.stamp:
             continue
@@ -513,6 +514,9 @@ def coverage(strokes: Sequence[Stroke], region: Region, grid: int = 24) -> dict[
             low_y, high_y = min(a[1], b[1]) - half, max(a[1], b[1]) + half
             if low_x > x1 or high_x < x0 or low_y > y1 or high_y < y0:
                 continue
+            budget -= len(blank)
+            if budget < 0:
+                raise ValueError("too much drawing to read the colouring")
             left: list[int] = []
             for k in blank:
                 cell = cells[k]
@@ -521,8 +525,7 @@ def coverage(strokes: Sequence[Stroke], region: Region, grid: int = 24) -> dict[
                 else:
                     left.append(k)
             blank = left
-            budget -= 1
-            if not blank or not budget:
+            if not blank:
                 break
     shares: dict[str, float] = {}
     for name in painted:
@@ -585,10 +588,15 @@ def score(sheet: Worksheet, drawing: Drawing) -> list[PartResult]:
                 )
             )
         elif isinstance(part, ColourObjects):
+            try:
+                shares_of = {key: coverage(strokes, by_id[key].area.region()) for key in part.objects}
+            except ValueError:  # scribbled over far more than colouring in takes
+                results.append(PartResult(part=part.id, correct=False, score=0, reason="too_many"))
+                continue
             filled = {
                 key: max(shares, key=lambda name: shares[name])
-                for key in part.objects
-                if (shares := coverage(strokes, by_id[key].area.region())) and sum(shares.values()) >= t.fill
+                for key, shares in shares_of.items()
+                if shares and sum(shares.values()) >= t.fill
             }
             right = [key for key, name in filled.items() if name == part.colour]
             if len(right) != part.count and len(filled) == part.count:

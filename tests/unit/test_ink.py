@@ -211,7 +211,17 @@ def test_colouring_keeps_the_newest_colour_and_looks_at_a_bounded_number_of_segm
     red = Stroke(id="r", brush=Brush(colour="#dc2626", width=200), points=[[100, 100], [101, 100]])
     blue = Stroke(id="b", brush=Brush(colour="#2563eb", width=200), points=[[100, 100], [101, 100]])
     assert list(ink.coverage([red, blue], disc)) == ["blue"]
-    # Far more segments than a child draws, none of them covering anything, on top of an older red.
-    half = ink.MAX_COVERAGE_SEGMENTS // 2 + 1
-    idle = [Stroke(id=f"i{n}", brush=Brush(width=0.001), points=[[100, 100]] * (half + 1)) for n in range(2)]
-    assert ink.coverage([red, *idle], disc) == {}
+
+
+def test_colouring_refuses_rather_than_half_reading_far_more_drawing_than_colouring_takes() -> None:
+    # An older red under a great many newer segments that cover nothing: the red is never reached.
+    disc = Disc(x=100, y=100, r=30)
+    red = Stroke(id="r", brush=Brush(colour="#dc2626", width=200), points=[[100, 100], [101, 100]])
+    idle = Stroke(id="i", brush=Brush(width=0.001), points=[[100, 100]] * 12_000)
+    with pytest.raises(ValueError, match="too much drawing to read"):
+        ink.coverage([red, idle], disc.region())
+    part = ColourObjects(id="c", ask="Colour it red", objects=["a"], count=1, colour="red")
+    objects = [SheetObject(id="a", area=disc)]
+    sheet = Worksheet(id="s", title="S", width=1000, height=700, objects=objects, parts=[part])
+    [result] = ink.score(sheet, Drawing(width=1000, height=700, strokes=[red, idle]))
+    assert (result.correct, result.reason) == (False, "too_many")
