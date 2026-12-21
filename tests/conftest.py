@@ -92,6 +92,7 @@ class EtchServiceFixture:
         self.svg_hash = {ETCH_NAME: _sha(ETCH_SVG), ETCH_OTHER_NAME: _sha(self.svg[ETCH_OTHER_NAME])}
         self.regions: dict[str, list[dict[str, Any]] | None] = {ETCH_NAME: ETCH_REGIONS, ETCH_OTHER_NAME: []}
         self.meta_extra: dict[str, Any] = {}
+        self.minimal_meta = False
         self.requests: list[str] = []
 
     def app(self) -> FastAPI:
@@ -144,6 +145,15 @@ class EtchServiceFixture:
         }
 
     def meta(self, name: str) -> dict[str, Any]:
+        if self.minimal_meta:
+            return {
+                "picture_id": 7 if name == ETCH_NAME else 8,
+                "name": name,
+                "look": self.look,
+                "svg_sha256": self.svg_hash[name],
+                "regions": self.regions[name],
+                **self.meta_extra,
+            }
         return {
             **self.item(name),
             "picture_id": 7 if name == ETCH_NAME else 8,

@@ -518,7 +518,8 @@ svg_bytes = replayed.svg("map:moon-phases")
 png_bytes = replayed.png("map:moon-phases")  # Only the pinned size is available; this never re-renders a live URL.
 ```
 
-The one last-write-wins `input_snapshots` row has `source="etch_manifest"`. Capture requires each selected descriptive
+Etch snapshots are immutable and append-only by `(source, version_hash)` with `source="etch_manifest"`;
+`export_release()` selects the latest snapshot per source. Capture requires each selected descriptive
 name in the current approved manifest and the **exact requested look**. It uses `meta()` (not catalogue labels), SVG
 SHA-256, a real PNG at the declared size, and complete region/spec/licence/attribution metadata. Duplicate selectors are
 collapsed into a canonical sorted set. `require_regions=True` additionally refuses names with no regional image

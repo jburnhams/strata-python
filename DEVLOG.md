@@ -19,6 +19,12 @@ real bytes, full regional geometry and spec/licence provenance portable after li
   content immunity, selectors/looks/regions, digests, strict schema, duplicate selectors, legacy region objects,
   real-verifier regional context and offline fresh-SQLite release round trip.
 - `README.md`, `CHANGELOG.md`, `AGENTS.md`, `DEVLOG.md`: public usage, full-region migration and development layout.
+- **Correction after current-client review** (`src/strata_python/templates/etch.py`, `tests/conftest.py`,
+  `tests/unit/test_templates_etch.py`, `README.md`): real `meta()` can omit `regions_hash` and defaulted optional fields;
+  capture previously made inconsistent pinned metadata. It now cross-checks any supplied regions hash, uses the manifest
+  only for absent catalogue fields, and fills the authoritative typed fields without keeping database IDs. Imports reject
+  non-canonical base64 pad bits and excess padding. Snapshot documentation now describes content-addressed append-only
+  retention rather than the earlier incorrect last-write-wins row.
 
 ## 2026-12-21 (universal round templates and six-layer verifier)
 

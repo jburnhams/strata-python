@@ -90,6 +90,9 @@ def _decode_binary(label: str, encoded: str, expected_sha256: str) -> bytes:
         raise ValueError(f"{label} is not canonical base64.") from exc
     if not data:
         raise ValueError(f"{label} is empty.")
+    if base64.b64encode(data).decode("ascii") != encoded:
+        # Pad bits and excess padding otherwise let two different canonical payloads encode the same bytes.
+        raise ValueError(f"{label} is not canonical base64.")
     actual = _sha256(data)
     if actual != expected_sha256:
         raise ValueError(f"{label} SHA-256 mismatch: expected {expected_sha256}, got {actual}.")
@@ -472,7 +475,14 @@ def _capture_asset(
     meta: PictureMeta = client.meta(name, look=look)
     if meta.name != name or meta.look != look:
         raise EtchSnapshotError(f"Etch metadata for {name!r} does not exactly match the selected name and look.")
-    if (meta.heading, meta.kind, meta.svg_sha256) != (item.heading, item.kind, item.svg_sha256):
+    # The manifest is the fallback for absent catalogue fields, but explicit stale metadata still fails.
+    heading = meta.heading if "heading" in meta.raw else item.heading
+    kind = meta.kind if "kind" in meta.raw else item.kind
+    if (
+        ("heading" in meta.raw and meta.heading != item.heading)
+        or ("kind" in meta.raw and meta.kind != item.kind)
+        or meta.svg_sha256 != item.svg_sha256
+    ):
         raise EtchSnapshotError(f"Etch metadata for {name!r} changed after the manifest was captured.")
     svg = client.svg(name, look=look)
     actual_svg_hash = _sha256(svg)
@@ -487,15 +497,29 @@ def _capture_asset(
     if require_regions and not regions:
         raise EtchSnapshotError(f"Etch picture {name!r} has no regional image metadata for a hotspot template.")
     metadata = dict(meta.raw)
-    # IDs are an internal database concern; every public reference and lookup key stays the descriptive name.
-    metadata.pop("picture_id", None)
     upstream_regions_hash = metadata.get("regions_hash")
     if upstream_regions_hash is not None and upstream_regions_hash != item.regions_hash:
         raise EtchSnapshotError(f"Etch regions_hash for {name!r} disagrees with the captured manifest.")
+    # meta.raw may omit regions_hash and defaulted fields; the typed client is authoritative for those defaults.
+    # IDs are an internal database concern; every public reference and lookup key stays the descriptive name.
+    metadata.pop("picture_id", None)
+    metadata.update(
+        name=meta.name,
+        heading=heading,
+        kind=kind,
+        look=meta.look,
+        svg_sha256=actual_svg_hash,
+        regions_hash=item.regions_hash,
+        spec_version=meta.spec_version,
+        regions=regions,
+        alt=meta.alt,
+        licence=meta.licence,
+        attribution=meta.attribution,
+    )
     return {
         "name": name,
-        "heading": meta.heading,
-        "kind": meta.kind,
+        "heading": heading,
+        "kind": kind,
         "look": meta.look,
         "svg_sha256": actual_svg_hash,
         "regions_hash": item.regions_hash,

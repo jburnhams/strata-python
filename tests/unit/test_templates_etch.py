@@ -181,6 +181,35 @@ def test_portable_release_round_trip_fresh_sqlite_and_full_region_context(
     assert EtchAssetSnapshots(second).import_snapshot(first.export()).export() == first.export()
 
 
+def test_capture_normalizes_sparse_meta_from_typed_real_client(
+    client: EtchClient, etch_service: EtchFixture, store: TemplateStore
+) -> None:
+    etch_service.minimal_meta = True
+    pinned = capture(client, store)
+    asset = pinned.payload.assets[NAME]
+    assert asset.regions_hash == f"regions:{NAME}:v1"
+    assert asset.spec_version is None
+    assert (asset.alt, asset.licence, asset.attribution) == ("", "", "")
+    assert asset.metadata["regions_hash"] == asset.regions_hash
+    assert asset.metadata["spec_version"] is None
+    assert asset.metadata["look"] == LOOK
+    assert (asset.heading, asset.kind) == ("Moon phases", "illustration")
+    assert (asset.metadata["heading"], asset.metadata["kind"]) == (asset.heading, asset.kind)
+    assert "picture_id" not in asset.metadata
+    assert pinned.svg(NAME) == SVG
+    assert pinned.png(NAME) == PNG
+
+
+@pytest.mark.parametrize("field", ["heading", "kind", "svg_sha256"])
+def test_capture_still_rejects_explicit_sparse_meta_disagreement(
+    client: EtchClient, etch_service: EtchFixture, store: TemplateStore, field: str
+) -> None:
+    etch_service.minimal_meta = True
+    etch_service.meta_extra[field] = "different"
+    with pytest.raises(EtchSnapshotError, match=r"does not exactly match|changed after"):
+        capture(client, store)
+
+
 def payload(client: EtchClient, store: TemplateStore) -> dict[str, Any]:
     return capture(client, store).export()["payload"]
 
@@ -229,6 +258,17 @@ def test_decode_validates_digests_hash_meta_shape_and_extra_fields(client: EtchC
         decode(raw, meta=bad_meta)
     with pytest.raises(EtchSnapshotError, match=r"version_hash|Invalid portable"):
         EtchAssetSnapshots(store).import_snapshot({"version_hash": original.version_hash, "payload": raw})
+
+
+@pytest.mark.parametrize("encoded", ["3x==", "3w==="])
+def test_decode_rejects_noncanonical_base64_pad_bits_and_padding(
+    client: EtchClient, store: TemplateStore, encoded: str
+) -> None:
+    broken = json.loads(json.dumps(payload(client, store)))
+    broken["assets"][NAME]["png"] = encoded
+    broken["assets"][NAME]["png_sha256"] = hashlib.sha256(b"\xdf").hexdigest()
+    with pytest.raises(ValueError, match="canonical base64"):
+        decode(broken)
 
 
 class RegionalGenerator:
