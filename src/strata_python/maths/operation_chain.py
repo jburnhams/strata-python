@@ -28,6 +28,37 @@ __all__ = ["OperationChainGenerator", "OperationChainParams", "check_operation_c
 ChainOp = Literal["+", "-", "*", "/"]
 
 
+def _reachable_chain(
+    start_values: range,
+    operations: tuple[ChainOp, ...],
+    max_operand: int,
+    steps_left: int,
+) -> list[int]:
+    """Return every start value in `start_values` that has at least one exact chain of length `steps_left`."""
+    memo: dict[tuple[int, int], bool] = {}
+
+    def can_finish(cur: int, left: int) -> bool:
+        if left == 0:
+            return True
+        key = (cur, left)
+        if key in memo:
+            return memo[key]
+        if "-" in operations and cur > 1:
+            for d in range(1, min(max_operand, cur) + 1):
+                if can_finish(cur - d, left - 1):
+                    memo[key] = True
+                    return True
+        if "/" in operations:
+            for d in range(2, min(max_operand, cur) + 1):
+                if cur % d == 0 and can_finish(cur // d, left - 1):
+                    memo[key] = True
+                    return True
+        memo[key] = False
+        return False
+
+    return [s for s in start_values if can_finish(s, steps_left)]
+
+
 class OperationChainParams(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -44,15 +75,20 @@ class OperationChainParams(BaseModel):
             raise ValueError("operations must not be empty.")
         if self.min_start > self.max_start:
             raise ValueError(f"min_start ({self.min_start}) must be <= max_start ({self.max_start}).")
-        if "+" not in self.operations and "*" not in self.operations:
-            if "-" not in self.operations and self.max_start < 2**self.chain_length:
-                raise ValueError(
-                    f"Division-only chains of length {self.chain_length} require max_start >= {2**self.chain_length}."
-                )
-            if self.max_start < self.chain_length + 1:
-                raise ValueError(
-                    f"Decreasing chains of length {self.chain_length} require max_start >= {self.chain_length + 1}."
-                )
+        if (
+            "+" not in self.operations
+            and "*" not in self.operations
+            and not _reachable_chain(
+                range(self.min_start, self.max_start + 1),
+                self.operations,
+                self.max_operand,
+                self.chain_length,
+            )
+        ):
+            raise ValueError(
+                f"No valid chain of length {self.chain_length} exists for operations={self.operations} "
+                f"with start in [{self.min_start}, {self.max_start}] and max_operand={self.max_operand}."
+            )
         return self
 
 
@@ -115,8 +151,13 @@ def check_operation_chain(
 
 
 def _sample_chain(p: OperationChainParams, rng: random.Random) -> tuple[list[int], list[tuple[ChainOp, int]]]:
+    starts = (
+        list(range(p.min_start, p.max_start + 1))
+        if ("+" in p.operations or "*" in p.operations)
+        else _reachable_chain(range(p.min_start, p.max_start + 1), p.operations, p.max_operand, p.chain_length)
+    )
     for _ in range(200):
-        cur = rng.randint(p.min_start, p.max_start)
+        cur = rng.choice(starts)
         nodes = [cur]
         ops: list[tuple[ChainOp, int]] = []
         ok = True

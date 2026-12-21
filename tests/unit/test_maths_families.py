@@ -613,17 +613,30 @@ def test_operation_chain_checker_and_validation() -> None:
         OperationChainParams(operations=("-",), min_start=2, max_start=2, chain_length=2)
     with pytest.raises(ValidationError):
         OperationChainParams(operations=("/",), min_start=1, max_start=3, chain_length=2)
+    with pytest.raises(ValidationError):
+        OperationChainParams(operations=("/",), min_start=5, max_start=5, chain_length=2)
+    # Sparse division-only range where only a few starts support length 2.
     div_gen = OperationChainGenerator()
     for seed in range(20):
         div_round = div_gen.generate(
             _ctx(),
-            OperationChainParams(operations=("/",), min_start=4, max_start=16, chain_length=2),
+            OperationChainParams(operations=("/",), min_start=5, max_start=16, chain_length=2),
             div_gen.DataModel(),
             Wording(),
             Step(label="s", scaffolding="supported"),
             random.Random(seed),  # noqa: S311
         )
         assert all(pair[0] == "/" for pair in div_round.key["operations"])
+    # Exercise subtraction-only reachability branch.
+    sub_round = div_gen.generate(
+        _ctx(),
+        OperationChainParams(operations=("-",), min_start=3, max_start=5, chain_length=2),
+        div_gen.DataModel(),
+        Wording(),
+        Step(label="s", scaffolding="supported"),
+        random.Random(0),  # noqa: S311
+    )
+    assert all(pair[0] == "-" for pair in sub_round.key["operations"])
     assert run_chain(4, [("+", 3), ("*", 2), ("/", 2), ("-", 1)]) == [4, 7, 14, 7, 6]
     assert check_operation_chain([7, 14], [("+", 3), ("*", 2)], None, [1, 2], [7, 14]).correct is True
     assert check_operation_chain([7], [("+", 3)], None, [1], "bad").reason == "invalid_value"
