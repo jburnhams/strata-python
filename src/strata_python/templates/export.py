@@ -136,22 +136,57 @@ def _validate_trial_fields(
     )
 
 
+def _strict_pos_int(raw: Any) -> int | None:
+    if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 1:
+        return int(raw)
+    return None
+
+
 def _resolve_trial_digest(
     entry: Mapping[str, Any],
     trial_ver: int,
     primary_digest: str,
     draft_digests: Mapping[int, str],
-) -> str | None:
-    entry_ver = entry.get("version")
-    if isinstance(entry_ver, int) and not isinstance(entry_ver, bool) and entry_ver == trial_ver:
+    *,
+    kind: str,
+    item_id: str,
+) -> str:
+    entry_ver = _strict_pos_int(entry.get("version"))
+    if entry_ver is not None and entry_ver == trial_ver:
         return primary_digest
-    return draft_digests.get(trial_ver)
+    if trial_ver in draft_digests:
+        return draft_digests[trial_ver]
+    raise ValueError(f"Unresolved {kind} trial_version {trial_ver} for {item_id!r}.")
+
+
+def _translate_trial_meta(
+    trial_meta: dict[str, Any] | None,
+    src_ver_to_dst_ver: Mapping[int, int],
+) -> dict[str, Any] | None:
+    if trial_meta is None:
+        return None
+    out = dict(trial_meta)
+    if "prior_live_version" in out:
+        src_prior = _strict_pos_int(out["prior_live_version"])
+        if src_prior is not None and src_prior in src_ver_to_dst_ver:
+            out["prior_live_version"] = src_ver_to_dst_ver[src_prior]
+        else:
+            out.pop("prior_live_version", None)
+    return out
 
 
 def _import_overlays(
     overlay_store: OverlayStore,
     parsed_overlays: Iterable[
-        tuple[TemplateOverlay, str, list[tuple[int | None, TemplateOverlay]], str | None, dict[str, Any] | None]
+        tuple[
+            TemplateOverlay,
+            str,
+            int | None,
+            int | None,
+            list[tuple[int | None, TemplateOverlay]],
+            str | None,
+            dict[str, Any] | None,
+        ]
     ],
     *,
     publish: bool,
@@ -164,13 +199,22 @@ def _import_overlays(
     staged = 0
     failed: list[str] = []
 
-    for ov_spec, target_status, draft_specs, trial_digest, trial_meta in parsed_overlays:
+    for (
+        ov_spec,
+        target_status,
+        src_primary_ver,
+        src_trial_ver,
+        draft_specs,
+        trial_digest,
+        trial_meta,
+    ) in parsed_overlays:
         ov_digest = overlay_content_hash(ov_spec)
         existing = overlay_store.get_overlay(ov_spec.id)
         if existing is not None and existing.status == "retired":
             failed.append(ov_spec.id)
             continue
 
+        existing_versions = overlay_store.list_versions(ov_spec.id)
         target_version: int | None = None
         if target_status == "live":
             already_live = False
@@ -199,9 +243,13 @@ def _import_overlays(
                     staged += 1
         else:
             if existing is not None:
-                latest = overlay_store.get_version(ov_spec.id, existing.latest_version)
-                if latest is not None and latest.content_hash == ov_digest:
-                    target_version = latest.version
+                match = (
+                    next((v for v in existing_versions if v.content_hash == ov_digest), None)
+                    if target_status == "trial"
+                    else overlay_store.get_version(ov_spec.id, existing.latest_version)
+                )
+                if match is not None and match.content_hash == ov_digest:
+                    target_version = match.version
                     skipped += 1
                 else:
                     target_version = overlay_store.save_version(ov_spec, author=author, note=note).version
@@ -215,38 +263,71 @@ def _import_overlays(
                     overlay_store.set_status(ov_spec.id, "reviewed", note=note)
             staged += 1
 
-        digest_to_ver = {v.content_hash: v.version for v in overlay_store.list_versions(ov_spec.id)}
+        all_versions = overlay_store.list_versions(ov_spec.id)
+        digest_to_ver: dict[str, int] = {}
+        for v in all_versions:
+            digest_to_ver.setdefault(v.content_hash, v.version)
+        src_ver_to_dst_ver: dict[int, int] = {}
+        if src_primary_ver is not None and target_version is not None:
+            src_ver_to_dst_ver[src_primary_ver] = target_version
+
+        dst_live_ver = target_version if target_status == "live" else None
+        distinct_trial_src = src_trial_ver is not None and target_status == "live" and src_primary_ver != src_trial_ver
         if draft_specs:
-            for _src_ver, dv_spec in draft_specs:
+            for src_ver, dv_spec in draft_specs:
                 dv_digest = overlay_content_hash(dv_spec)
+                needs_distinct = (
+                    distinct_trial_src
+                    and src_ver == src_trial_ver
+                    and dst_live_ver is not None
+                    and dv_digest == ov_digest
+                )
+                if needs_distinct:
+                    alt = next(
+                        (v for v in all_versions if v.content_hash == dv_digest and v.version != dst_live_ver),
+                        None,
+                    )
+                    if alt is not None:
+                        skipped += 1
+                        if src_ver is not None:
+                            src_ver_to_dst_ver[src_ver] = alt.version
+                        continue
+                    saved_dv = overlay_store.save_version(dv_spec, author=author, note=note)
+                    all_versions.append(saved_dv)
+                    if src_ver is not None:
+                        src_ver_to_dst_ver[src_ver] = saved_dv.version
+                    imported += 1
+                    continue
                 if dv_digest in digest_to_ver:
                     skipped += 1
+                    if src_ver is not None:
+                        src_ver_to_dst_ver[src_ver] = digest_to_ver[dv_digest]
                     continue
                 saved_dv = overlay_store.save_version(dv_spec, author=author, note=note)
+                all_versions.append(saved_dv)
                 digest_to_ver[dv_digest] = saved_dv.version
+                if src_ver is not None:
+                    src_ver_to_dst_ver[src_ver] = saved_dv.version
                 imported += 1
 
-        if trial_digest is not None and trial_digest in digest_to_ver:
+        translated_meta = _translate_trial_meta(trial_meta, src_ver_to_dst_ver)
+        trial_target: int | None = None
+        if src_trial_ver is not None and src_trial_ver in src_ver_to_dst_ver:
+            trial_target = src_ver_to_dst_ver[src_trial_ver]
+        elif trial_digest is not None and trial_digest in digest_to_ver:
             trial_target = digest_to_ver[trial_digest]
+        elif target_status == "trial" and src_trial_ver is None:
+            trial_target = target_version
+
+        if trial_target is not None:
             current = overlay_store.get_overlay(ov_spec.id)
             can_start = current is not None and (
                 (target_status == "trial" and current.live_version is None)
                 or (target_status == "live" and current.status == "live" and current.live_version != trial_target)
             )
-            if (
-                can_start
-                and current is not None
-                and not (current.trial_version == trial_target and current.trial_meta == trial_meta)
-            ):
-                overlay_store.start_trial(ov_spec.id, trial_target, meta=trial_meta, note=note)
-        elif target_status == "trial" and target_version is not None:
-            current = overlay_store.get_overlay(ov_spec.id)
-            if (
-                current is not None
-                and current.live_version is None
-                and not (current.trial_version == target_version and current.trial_meta == trial_meta)
-            ):
-                overlay_store.start_trial(ov_spec.id, target_version, meta=trial_meta, note=note)
+            # Keep destination trial progress when re-importing the same active trial version.
+            if can_start and current is not None and current.trial_version != trial_target:
+                overlay_store.start_trial(ov_spec.id, trial_target, meta=translated_meta, note=note)
 
     return {
         "overlays": imported,
@@ -283,9 +364,13 @@ def import_release_bundle(
 
     Entries marked `status: "draft"`, `"reviewed"`, or `"trial"` are **never** auto-published even when `publish=True`;
     `trial_version` and `trial_meta` are restored for `"trial"` entries and for `"live"` refinements whose trial spec
-    is present in `draft_versions`. Entries marked `status: "live"` (or legacy entries omitting `status`) run destination
-    `publish`-mode verification before promoting live when `publish=True`; failures stay staged and are listed in
-    `failed`. Overlay entries without an explicit `status` default to `"draft"` so they are never auto-published."""
+    is present in `draft_versions`. When re-importing an already-active `trial_version`, destination `trial_meta`
+    progress takes precedence and is left untouched. `prior_live_version` is translated through destination revision
+    numbers (never copied as a raw source-local integer). Explicit unresolved `trial_version` references fail during
+    pre-validation before any snapshots or revisions are written. Entries marked `status: "live"` (or legacy entries
+    omitting `status`) run destination `publish`-mode verification before promoting live when `publish=True`; failures
+    stay staged and are listed in `failed`. Overlay entries without an explicit `status` default to `"draft"` so they
+    are never auto-published."""
     if seeds is not None and seeds < 1:
         raise ValueError(f"seeds must be at least 1, got {seeds}")
     raw_templates = cast("list[Mapping[str, Any]]", bundle_data.get("templates", []))
@@ -295,30 +380,53 @@ def import_release_bundle(
 
     # Pre-validate all template and overlay entries before writing any snapshots or revisions.
     parsed_templates: list[
-        tuple[RoundTemplate, str | None, list[tuple[int | None, RoundTemplate]], str | None, dict[str, Any] | None]
+        tuple[
+            RoundTemplate,
+            str | None,
+            int | None,
+            int | None,
+            list[tuple[int | None, RoundTemplate]],
+            str | None,
+            dict[str, Any] | None,
+        ]
     ] = []
     for entry in raw_templates:
         spec = RoundTemplate.model_validate(entry["spec"])
         raw_status = _validate_status(entry.get("status"), kind="template", item_id=spec.id)
         trial_ver, trial_meta = _validate_trial_fields(entry, kind="template", item_id=spec.id)
+        src_primary_ver = _strict_pos_int(entry.get("version"))
         draft_specs: list[tuple[int | None, RoundTemplate]] = []
         draft_digests: dict[int, str] = {}
         for dv in cast("list[Mapping[str, Any]]", entry.get("draft_versions", ())):
             dv_spec = RoundTemplate.model_validate(dv["spec"])
-            src_ver = dv.get("version")
-            src_ver_int = src_ver if isinstance(src_ver, int) and not isinstance(src_ver, bool) else None
+            src_ver_int = _strict_pos_int(dv.get("version"))
             draft_specs.append((src_ver_int, dv_spec))
             if src_ver_int is not None:
                 draft_digests[src_ver_int] = content_hash(dv_spec)
         trial_digest = (
-            _resolve_trial_digest(entry, trial_ver, content_hash(spec), draft_digests)
+            _resolve_trial_digest(
+                entry,
+                trial_ver,
+                content_hash(spec),
+                draft_digests,
+                kind="template",
+                item_id=spec.id,
+            )
             if trial_ver is not None
             else None
         )
-        parsed_templates.append((spec, raw_status, draft_specs, trial_digest, trial_meta))
+        parsed_templates.append((spec, raw_status, src_primary_ver, trial_ver, draft_specs, trial_digest, trial_meta))
 
     parsed_overlays: list[
-        tuple[TemplateOverlay, str, list[tuple[int | None, TemplateOverlay]], str | None, dict[str, Any] | None]
+        tuple[
+            TemplateOverlay,
+            str,
+            int | None,
+            int | None,
+            list[tuple[int | None, TemplateOverlay]],
+            str | None,
+            dict[str, Any] | None,
+        ]
     ] = []
     if overlay_store is not None:
         for ov_entry in cast("list[Mapping[str, Any]]", bundle_data.get("overlays", [])):
@@ -327,21 +435,38 @@ def import_release_bundle(
             # Legacy overlay entries without an explicit status stay staged as draft (never auto-published).
             target_ov_status = "draft" if raw_ov_status is None else raw_ov_status
             ov_trial_ver, ov_trial_meta = _validate_trial_fields(ov_entry, kind="overlay", item_id=ov_spec.id)
+            ov_src_primary_ver = _strict_pos_int(ov_entry.get("version"))
             ov_draft_specs: list[tuple[int | None, TemplateOverlay]] = []
             ov_draft_digests: dict[int, str] = {}
             for dv in cast("list[Mapping[str, Any]]", ov_entry.get("draft_versions", ())):
                 dv_spec = TemplateOverlay.model_validate(dv["spec"])
-                src_ver = dv.get("version")
-                src_ver_int = src_ver if isinstance(src_ver, int) and not isinstance(src_ver, bool) else None
+                src_ver_int = _strict_pos_int(dv.get("version"))
                 ov_draft_specs.append((src_ver_int, dv_spec))
                 if src_ver_int is not None:
                     ov_draft_digests[src_ver_int] = overlay_content_hash(dv_spec)
             ov_trial_digest = (
-                _resolve_trial_digest(ov_entry, ov_trial_ver, overlay_content_hash(ov_spec), ov_draft_digests)
+                _resolve_trial_digest(
+                    ov_entry,
+                    ov_trial_ver,
+                    overlay_content_hash(ov_spec),
+                    ov_draft_digests,
+                    kind="overlay",
+                    item_id=ov_spec.id,
+                )
                 if ov_trial_ver is not None
                 else None
             )
-            parsed_overlays.append((ov_spec, target_ov_status, ov_draft_specs, ov_trial_digest, ov_trial_meta))
+            parsed_overlays.append(
+                (
+                    ov_spec,
+                    target_ov_status,
+                    ov_src_primary_ver,
+                    ov_trial_ver,
+                    ov_draft_specs,
+                    ov_trial_digest,
+                    ov_trial_meta,
+                )
+            )
 
     snaps_imported = 0
     for source, raw_snap in cast("Mapping[str, Mapping[str, Any]]", bundle_data.get("input_snapshots", {})).items():
@@ -371,7 +496,7 @@ def import_release_bundle(
     staged = 0
     failed: list[str] = []
 
-    for spec, raw_status, draft_specs, trial_digest, trial_meta in parsed_templates:
+    for spec, raw_status, src_primary_ver, src_trial_ver, draft_specs, trial_digest, trial_meta in parsed_templates:
         digest = content_hash(spec)
         is_live_entry = raw_status is None or raw_status == "live"
         existing = store.get_template(spec.id)
@@ -379,6 +504,7 @@ def import_release_bundle(
             failed.append(spec.id)
             continue
 
+        existing_versions = store.list_versions(spec.id)
         target_version: int | None = None
         if is_live_entry:
             already_live = False
@@ -420,9 +546,13 @@ def import_release_bundle(
         else:
             # Draft / reviewed / trial entry: never auto-publish even when `publish=True`.
             if existing is not None:
-                latest = store.get_version(spec.id, existing.latest_version)
-                if latest is not None and latest.content_hash == digest:
-                    target_version = latest.version
+                match = (
+                    next((v for v in existing_versions if v.content_hash == digest), None)
+                    if raw_status == "trial"
+                    else store.get_version(spec.id, existing.latest_version)
+                )
+                if match is not None and match.content_hash == digest:
+                    target_version = match.version
                     tpls_skipped += 1
                 else:
                     target_version = store.save_version(spec, author=author, note=note).version
@@ -436,38 +566,68 @@ def import_release_bundle(
                     store.set_status(spec.id, "reviewed", note=note)
             staged += 1
 
-        digest_to_ver = {v.content_hash: v.version for v in store.list_versions(spec.id)}
+        all_versions = store.list_versions(spec.id)
+        digest_to_ver: dict[str, int] = {}
+        for v in all_versions:
+            digest_to_ver.setdefault(v.content_hash, v.version)
+        src_ver_to_dst_ver: dict[int, int] = {}
+        if src_primary_ver is not None and target_version is not None:
+            src_ver_to_dst_ver[src_primary_ver] = target_version
+
+        dst_live_ver = target_version if is_live_entry else None
+        distinct_trial_src = src_trial_ver is not None and is_live_entry and src_primary_ver != src_trial_ver
         if draft_specs:
-            for _src_ver, dv_spec in draft_specs:
+            for src_ver, dv_spec in draft_specs:
                 dv_digest = content_hash(dv_spec)
+                needs_distinct = (
+                    distinct_trial_src and src_ver == src_trial_ver and dst_live_ver is not None and dv_digest == digest
+                )
+                if needs_distinct:
+                    alt = next(
+                        (v for v in all_versions if v.content_hash == dv_digest and v.version != dst_live_ver),
+                        None,
+                    )
+                    if alt is not None:
+                        tpls_skipped += 1
+                        if src_ver is not None:
+                            src_ver_to_dst_ver[src_ver] = alt.version
+                        continue
+                    saved_dv = store.save_version(dv_spec, author=author, note=note)
+                    all_versions.append(saved_dv)
+                    if src_ver is not None:
+                        src_ver_to_dst_ver[src_ver] = saved_dv.version
+                    tpls_imported += 1
+                    continue
                 if dv_digest in digest_to_ver:
                     tpls_skipped += 1
+                    if src_ver is not None:
+                        src_ver_to_dst_ver[src_ver] = digest_to_ver[dv_digest]
                     continue
                 saved_dv = store.save_version(dv_spec, author=author, note=note)
+                all_versions.append(saved_dv)
                 digest_to_ver[dv_digest] = saved_dv.version
+                if src_ver is not None:
+                    src_ver_to_dst_ver[src_ver] = saved_dv.version
                 tpls_imported += 1
 
-        if trial_digest is not None and trial_digest in digest_to_ver:
+        translated_meta = _translate_trial_meta(trial_meta, src_ver_to_dst_ver)
+        trial_target: int | None = None
+        if src_trial_ver is not None and src_trial_ver in src_ver_to_dst_ver:
+            trial_target = src_ver_to_dst_ver[src_trial_ver]
+        elif trial_digest is not None and trial_digest in digest_to_ver:
             trial_target = digest_to_ver[trial_digest]
+        elif raw_status == "trial" and src_trial_ver is None:
+            trial_target = target_version
+
+        if trial_target is not None:
             current = store.get_template(spec.id)
             can_start = current is not None and (
                 (raw_status == "trial" and current.live_version is None)
                 or (is_live_entry and current.status == "live" and current.live_version != trial_target)
             )
-            if (
-                can_start
-                and current is not None
-                and not (current.trial_version == trial_target and current.trial_meta == trial_meta)
-            ):
-                store.start_trial(spec.id, trial_target, meta=trial_meta, note=note)
-        elif raw_status == "trial" and target_version is not None:
-            current = store.get_template(spec.id)
-            if (
-                current is not None
-                and current.live_version is None
-                and not (current.trial_version == target_version and current.trial_meta == trial_meta)
-            ):
-                store.start_trial(spec.id, target_version, meta=trial_meta, note=note)
+            # Keep destination trial progress when re-importing the same active trial version.
+            if can_start and current is not None and current.trial_version != trial_target:
+                store.start_trial(spec.id, trial_target, meta=translated_meta, note=note)
 
     result: dict[str, Any] = {
         "snapshots": snaps_imported,

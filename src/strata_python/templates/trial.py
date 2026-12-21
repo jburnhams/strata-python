@@ -1,11 +1,14 @@
 """Pure policy helpers for the WIP-capped, easiest-first `trial` canary lifecycle.
 
 Zero SQLAlchemy or FastAPI imports so schedulers, authoring tools, and tests can share the same gate, queue ordering,
-and T1/T2 evaluation rules."""
+and T1/T2 evaluation rules. Exports shared ecosystem defaults (exposure rates, learner mastery thresholds, and triage
+bucket labels) consumed by learning-app schedulers alongside `TrialConfig`; note `DEFAULT_T1_MASTERY_THRESHOLD` gates
+learner eligibility (`p(primary_skill) >= 0.80`), distinct from `DEFAULT_T1_PASS_RATE` (step-0 pass accuracy)."""
 
 from __future__ import annotations
 
 import datetime
+import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -108,8 +111,6 @@ def _band_key(band: int | str | None) -> str:
     rank = band_rank(band)
     if rank != _UNKNOWN_BAND_RANK:
         return f"B{rank}"
-    if isinstance(band, str) and band.strip():
-        return band.strip().upper()
     return "unknown"
 
 
@@ -327,6 +328,11 @@ def evaluate_trial_progress(
     if isinstance(raw_chance, bool) or not isinstance(raw_chance, int | float) or not 0.0 <= raw_chance <= 1.0:
         raise ValueError(f"trial_meta['novice_chance_rate'] must be in [0.0, 1.0], got {raw_chance!r}.")
     chance_rate = float(raw_chance)
+    raw_expected = meta.get("t2_expected_right")
+    if raw_expected is not None and (
+        isinstance(raw_expected, bool) or not isinstance(raw_expected, int | float) or raw_expected < 0
+    ):
+        raise ValueError(f"trial_meta['t2_expected_right'] must be non-negative numeric, got {raw_expected!r}.")
     novice_leak = False
     if novice_hard_seen >= cfg.novice_leak_min_attempts:
         novice_rate = novice_hard_right / novice_hard_seen
@@ -351,11 +357,10 @@ def evaluate_trial_progress(
     if t2_seen < cfg.t2_min_attempts:
         return TrialDecision(action="continue", stage="ramp")
     t2_rate = t2_right / t2_seen
-    raw_expected = meta.get("t2_expected_right")
     if raw_expected is not None:
-        if isinstance(raw_expected, bool) or not isinstance(raw_expected, int | float) or raw_expected < 0:
-            raise ValueError(f"trial_meta['t2_expected_right'] must be non-negative numeric, got {raw_expected!r}.")
-        accuracy_ok = (t2_rate - (float(raw_expected) / t2_seen)) >= cfg.t2_min_accuracy_gap
+        expected_rate = float(raw_expected) / t2_seen
+        gap = t2_rate - expected_rate
+        accuracy_ok = gap >= cfg.t2_min_accuracy_gap or math.isclose(gap, cfg.t2_min_accuracy_gap, abs_tol=1e-12)
     else:
         accuracy_ok = t2_rate >= cfg.t2_min_accuracy
     if accuracy_ok:

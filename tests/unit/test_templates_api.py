@@ -381,25 +381,78 @@ def test_service_and_router_full_lifecycle(tmp_path: Path) -> None:
             assert plain_client.post("/api/v1/templates/nope/rollback").status_code == 404
 
             assert plain_client.post("/api/v1/templates/trial_tpl/trial", json={"version": 1}).status_code == 200
-            prom1 = plain_client.post("/api/v1/templates/trial_tpl/trial/promote", json={"note": "p1"})
-            assert prom1.status_code == 200
-            assert (prom1.json()["status"], prom1.json()["live_version"], prom1.json()["trial_version"]) == (
-                "live",
-                1,
-                None,
+            started_detail = plain_client.get("/api/v1/templates/trial_tpl").json()
+            run_id = started_detail["trial_meta"]["run_id"]
+            assert isinstance(run_id, str)
+            assert (
+                plain_client.post(
+                    "/api/v1/templates/trial_tpl/trial/promote",
+                    json={"expected_version": 2, "seeds": 5},
+                ).status_code
+                == 400
             )
-            assert plain_client.post("/api/v1/templates/trial_tpl/rollback").status_code == 400
+            assert (
+                plain_client.post(
+                    "/api/v1/templates/trial_tpl/trial/promote",
+                    json={"expected_run_id": "stale-run", "seeds": 5},
+                ).status_code
+                == 400
+            )
+            prom1 = plain_client.post(
+                "/api/v1/templates/trial_tpl/trial/promote",
+                json={"note": "p1", "expected_version": 1, "expected_run_id": run_id, "seeds": 5},
+            )
+            assert prom1.status_code == 200
+            assert prom1.json()["report"]["ok"] is True
+            assert (
+                prom1.json()["template"]["status"],
+                prom1.json()["template"]["live_version"],
+                prom1.json()["template"]["trial_version"],
+            ) == ("live", 1, None)
+            assert plain_client.post("/api/v1/templates/trial_tpl/rollback", json={"seeds": 5}).status_code == 400
 
             ref = plain_client.post("/api/v1/templates/trial_tpl/trial", json={"version": 2})
             assert ref.status_code == 200
             assert (ref.json()["status"], ref.json()["live_version"], ref.json()["trial_version"]) == ("live", 1, 2)
             assert plain_client.post("/api/v1/templates/trial_tpl/trial", json={"version": 1}).status_code == 400
 
-            prom2 = plain_client.post("/api/v1/templates/trial_tpl/trial/promote")
+            prom2 = plain_client.post("/api/v1/templates/trial_tpl/trial/promote", json={"seeds": 5})
             assert prom2.status_code == 200
-            assert prom2.json()["live_version"] == 2
-            rb = plain_client.post("/api/v1/templates/trial_tpl/rollback", json={"note": "undo"})
+            assert prom2.json()["template"]["live_version"] == 2
+            assert (
+                plain_client.post(
+                    "/api/v1/templates/trial_tpl/rollback",
+                    json={"expected_live_version": 99, "seeds": 5},
+                ).status_code
+                == 400
+            )
+            rb = plain_client.post(
+                "/api/v1/templates/trial_tpl/rollback",
+                json={"note": "undo", "expected_live_version": 2, "seeds": 5},
+            )
             assert rb.status_code == 200
-            assert rb.json()["live_version"] == 1
+            assert rb.json()["report"]["ok"] is True
+            assert rb.json()["template"]["live_version"] == 1
+
+            # Publish-mode verification blocks promoting or explicitly rolling back to a version missing clips.
+            assert plain_client.post("/api/v1/templates/needs_clips/trial", json={"version": 1}).status_code == 200
+            fail_prom = plain_client.post("/api/v1/templates/needs_clips/trial/promote", json={"seeds": 5})
+            assert fail_prom.status_code == 400
+            assert fail_prom.json()["ok"] is False
+            bad_v3 = plain_client.post(
+                "/api/v1/templates/trial_tpl/versions",
+                json={"spec": _spec("trial_tpl", requires_clips=True), "seeds": 5},
+            )
+            assert bad_v3.status_code == 201
+            fail_rb = plain_client.post(
+                "/api/v1/templates/trial_tpl/rollback",
+                json={"version": 3, "seeds": 5},
+            )
+            assert fail_rb.status_code == 400
+            assert fail_rb.json()["ok"] is False
+            assert (
+                plain_client.post("/api/v1/templates/trial_tpl/rollback", json={"version": 99, "seeds": 5}).status_code
+                == 404
+            )
     finally:
         eng.dispose()

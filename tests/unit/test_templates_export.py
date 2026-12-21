@@ -768,7 +768,10 @@ def test_export_import_preserves_trial_state(tmp_path: Path) -> None:
         assert o_ref is not None
         assert (o_ref.status, o_ref.live_version, o_ref.trial_version) == ("live", 1, 2)
 
-        # Idempotent re-import leaves trial versions and counters untouched.
+        # Idempotent re-import leaves trial versions and advanced destination counters untouched.
+        dst_store.update_trial_meta(
+            "trial_only", {**(t_only.trial_meta or {}), "t1_pass": 2}, expected_version=1, at=t0
+        )
         res2 = import_release_bundle(
             dst_store,
             bundle,
@@ -780,6 +783,140 @@ def test_export_import_preserves_trial_state(tmp_path: Path) -> None:
         )
         assert res2["templates"] == 0
         assert res2["overlays"] == 0
+        t_only_after = dst_store.get_template("trial_only")
+        assert t_only_after is not None
+        assert t_only_after.trial_meta is not None
+        assert t_only_after.trial_meta["t1_pass"] == 2
+        t_ref_after = dst_store.get_template("live_ref")
+        assert t_ref_after is not None
+        assert t_ref_after.trial_meta == t_ref.trial_meta
+        o_ref_after = dst_ov.get_overlay("ov_live_ref")
+        assert o_ref_after is not None
+        assert o_ref_after.trial_meta == o_ref.trial_meta
+
+        # Unresolved explicit trial_version fails pre-validation before any writes.
+        with pytest.raises(ValueError, match="Unresolved template trial_version"):
+            import_release_bundle(
+                dst_store,
+                {
+                    "templates": [
+                        {
+                            "spec": _spec("unres_t").model_dump(mode="json"),
+                            "version": 1,
+                            "status": "trial",
+                            "trial_version": 99,
+                        }
+                    ]
+                },
+                publish=False,
+            )
+        assert dst_store.get_template("unres_t") is None
+        with pytest.raises(ValueError, match="Unresolved overlay trial_version"):
+            import_release_bundle(
+                dst_store,
+                {
+                    "overlays": [
+                        {
+                            "spec": _ov("unres_ov", "U").model_dump(mode="json"),
+                            "version": 1,
+                            "status": "trial",
+                            "trial_version": 99,
+                        }
+                    ]
+                },
+                publish=False,
+                overlay_store=dst_ov,
+            )
+        assert dst_ov.get_overlay("unres_ov") is None
+
+        # Trial entry A@1 with newer draft B@2 replays without creating A@3 or moving trial_version.
+        src_store.save_version(_spec("trial_only", title="Draft v2 newer"), at=t0)
+        src_ov.save_version(_ov("ov_trial", "Ov Draft v2 newer"), at=t0)
+        b_newer = export_release_bundle(
+            src_store, release_id="rel-newer", created_at=t0, include_drafts=True, overlay_store=src_ov
+        )
+        import_release_bundle(
+            dst_store, b_newer, registry=reg, context_factory=_ctx, seeds=5, publish=True, overlay_store=dst_ov
+        )
+        count_t = len(dst_store.list_versions("trial_only"))
+        count_o = len(dst_ov.list_versions("ov_trial"))
+        import_release_bundle(
+            dst_store, b_newer, registry=reg, context_factory=_ctx, seeds=5, publish=True, overlay_store=dst_ov
+        )
+        assert len(dst_store.list_versions("trial_only")) == count_t
+        assert len(dst_ov.list_versions("ov_trial")) == count_o
+        t_chk = dst_store.get_template("trial_only")
+        assert t_chk is not None
+        assert t_chk.trial_version == 1
+
+        # Distinct live and trial revisions sharing identical content hashes remain separate (and replay idempotently).
+        eq_eng = create_engine(f"sqlite:///{tmp_path / 'eq_src.sqlite'}")
+        eq_dst_eng = create_engine(f"sqlite:///{tmp_path / 'eq_dst.sqlite'}")
+        meta2 = MetaData()
+        eq_tt = templates_tables(meta2)
+        eq_ot = overlay_tables(meta2)
+        meta2.create_all(eq_eng)
+        meta2.create_all(eq_dst_eng)
+        try:
+            es = TemplateStore(eq_eng, eq_tt)
+            ed = TemplateStore(eq_dst_eng, eq_tt)
+            eos = OverlayStore(eq_eng, eq_ot)
+            eod = OverlayStore(eq_dst_eng, eq_ot)
+            s_same = _spec("same_hash", title="Same")
+            ev1 = es.save_version(s_same, at=t0)
+            es.publish("same_hash", ev1.version, at=t0)
+            ev2 = es.save_version(s_same, at=t0)
+            es.start_trial("same_hash", ev2.version, meta={"stage": "calibration"}, at=t0)
+            ov_same = _ov("ov_same", "Same Ov")
+            o1 = eos.save_version(ov_same, at=t0)
+            eos.publish("ov_same", o1.version, at=t0)
+            o2 = eos.save_version(ov_same, at=t0)
+            eos.start_trial("ov_same", o2.version, meta={"stage": "calibration"}, at=t0)
+            eq_bundle = export_release_bundle(es, release_id="rel-eq", include_drafts=True, overlay_store=eos)
+            import_release_bundle(
+                ed, eq_bundle, registry=reg, context_factory=_ctx, seeds=5, publish=True, overlay_store=eod
+            )
+            got_eq = ed.get_template("same_hash")
+            got_oeq = eod.get_overlay("ov_same")
+            assert got_eq is not None
+            assert (got_eq.live_version, got_eq.trial_version) == (1, 2)
+            assert got_oeq is not None
+            assert (got_oeq.live_version, got_oeq.trial_version) == (1, 2)
+            import_release_bundle(
+                ed, eq_bundle, registry=reg, context_factory=_ctx, seeds=5, publish=True, overlay_store=eod
+            )
+            assert len(ed.list_versions("same_hash")) == 2
+            assert len(eod.list_versions("ov_same")) == 2
+
+            # prior_live_version translates through destination version numbers (never raw source integer 1).
+            rb_src = TemplateStore(eq_eng, eq_tt)
+            a_spec = _spec("rb_map", title="A")
+            b_spec = _spec("rb_map", title="B")
+            c_spec = _spec("rb_map", title="C")
+            x_spec = _spec("rb_map", title="X")
+            ra1 = rb_src.save_version(a_spec, at=t0)
+            rb_src.publish("rb_map", ra1.version, at=t0)
+            rb2 = rb_src.save_version(b_spec, at=t0)
+            rb_src.start_trial("rb_map", rb2.version, at=t0)
+            rb_src.promote_trial("rb_map", at=t0)
+            rc3 = rb_src.save_version(c_spec, at=t0)
+            rb_src.start_trial("rb_map", rc3.version, at=t0)
+            rb_bundle = export_release_bundle(rb_src, release_id="rel-rb-map", include_drafts=True)
+            # Destination has unrelated X@1, A@2, B@3.
+            ed.save_version(x_spec, at=t0)
+            da2 = ed.save_version(a_spec, at=t0)
+            db3 = ed.save_version(b_spec, at=t0)
+            ed.publish("rb_map", db3.version, at=t0)
+            import_release_bundle(ed, rb_bundle, registry=reg, context_factory=_ctx, seeds=5, publish=True)
+            rb_dst = ed.get_template("rb_map")
+            assert rb_dst is not None
+            assert rb_dst.trial_meta is not None
+            assert rb_dst.trial_meta["prior_live_version"] == da2.version
+            rolled = ed.rollback_live("rb_map", at=t0)
+            assert rolled.live_version == da2.version
+        finally:
+            eq_eng.dispose()
+            eq_dst_eng.dispose()
     finally:
         src_eng.dispose()
         dst_eng.dispose()

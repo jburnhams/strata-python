@@ -24,6 +24,7 @@ from strata_python.templates import (
     Step,
     StimulusSpec,
     Wording,
+    initial_trial_meta,
 )
 from strata_python.templates.store import OverlayStore, TemplateStore, overlay_tables, templates_tables
 
@@ -231,15 +232,36 @@ def test_trial_lifecycle_and_rollback(store: TemplateStore) -> None:
     assert entry["trial_meta"]["stage"] == "ramp"
     assert [d["version"] for d in entry["draft_versions"]] == [2, 3]
 
-    # Promote v2 -> live, then 1-click rollback to prior_live_version (1).
+    # Promote v2 -> live, then verify start_trial with initial_trial_meta() preserves prior_live_version=1.
     prom2 = store.promote_trial("alpha", at=t0)
     assert (prom2.status, prom2.live_version, prom2.trial_version) == ("live", 2, None)
     assert prom2.trial_meta is not None
     assert prom2.trial_meta["prior_live_version"] == 1
 
-    # Explicit rollback to v3, then back via prior_live_version, and clear trial_version if matching target.
+    # Export with live=2, trial=3, prior_live_version=1 includes v1 rollback revision without duplicates.
+    t_v3 = store.start_trial("alpha", v3.version, meta=initial_trial_meta(started_at=t0), at=t0)
+    assert t_v3.trial_meta is not None
+    assert t_v3.trial_meta["prior_live_version"] == 1
+    run3 = t_v3.trial_meta["run_id"]
+    with pytest.raises(ValueError, match="trial_version is 3"):
+        store.promote_trial("alpha", expected_version=2, at=t0)
+    with pytest.raises(ValueError, match="run_id"):
+        store.promote_trial("alpha", expected_run_id="wrong-run", at=t0)
+    with pytest.raises(ValueError, match="trial_version is 3"):
+        store.quarantine_trial("alpha", reason="x", expected_version=2, at=t0)
+    with pytest.raises(ValueError, match="run_id"):
+        store.quarantine_trial("alpha", reason="x", expected_run_id="wrong-run", at=t0)
+    exp_rb = {
+        t["template_id"]: t for t in store.export_release("rel-rb", created_at=t0, include_drafts=True)["templates"]
+    }
+    assert [d["version"] for d in exp_rb["alpha"]["draft_versions"]] == [1, 3]
+    store.quarantine_trial("alpha", reason="reset", expected_version=3, expected_run_id=run3, at=t0)
+
+    # Explicit rollback to v1 (clearing matching trial_version), then back via prior_live_version.
     store.start_trial("alpha", v1.version, at=t0)
-    rb_explicit = store.rollback_live("alpha", version=1, note="revert", at=t0)
+    with pytest.raises(ValueError, match="live_version is 2"):
+        store.rollback_live("alpha", version=1, expected_live_version=99, at=t0)
+    rb_explicit = store.rollback_live("alpha", version=1, expected_live_version=2, note="revert", at=t0)
     assert (rb_explicit.status, rb_explicit.live_version, rb_explicit.trial_version) == ("live", 1, None)
     assert rb_explicit.trial_meta is not None
     assert rb_explicit.trial_meta["prior_live_version"] == 2
@@ -249,10 +271,12 @@ def test_trial_lifecycle_and_rollback(store: TemplateStore) -> None:
     assert rb_prior.trial_meta is not None
     assert rb_prior.trial_meta["rolled_back_to"] == 2
 
-    # Export when status=="trial" and trial_version < latest_version includes extra draft_versions.
+    # Publishing a different version on an unpublished trial preserves its trial_version and evidence.
     store.save_version(_tpl("beta", title="B1"), at=t0)
     store.save_version(_tpl("beta", title="B2"), at=t0)
-    store.start_trial("beta", 1, at=t0)
+    tb = store.start_trial("beta", 1, meta={"t1_pass": 2}, at=t0)
+    assert tb.trial_meta is not None
+    first_run = tb.trial_meta["run_id"]
     full_beta = {
         t["template_id"]: t for t in store.export_release("rel-b", created_at=t0, include_drafts=True)["templates"]
     }
@@ -260,6 +284,14 @@ def test_trial_lifecycle_and_rollback(store: TemplateStore) -> None:
     assert full_beta["beta"]["version"] == 1
     assert full_beta["beta"]["trial_version"] == 1
     assert [d["version"] for d in full_beta["beta"]["draft_versions"]] == [2]
+    pub_other = store.publish("beta", 2, at=t0)
+    assert (pub_other.status, pub_other.live_version, pub_other.trial_version) == ("live", 2, 1)
+    assert pub_other.trial_meta is not None
+    assert pub_other.trial_meta["t1_pass"] == 2
+    store.quarantine_trial("beta", reason="restart", at=t0)
+    tb_restart = store.start_trial("beta", 1, at=t0)
+    assert tb_restart.trial_meta is not None
+    assert tb_restart.trial_meta["run_id"] != first_run
 
     # Export when live_version > trial_version preserves the older trial_version inside draft_versions.
     store.publish("alpha", v3.version, at=t0)
@@ -269,12 +301,25 @@ def test_trial_lifecycle_and_rollback(store: TemplateStore) -> None:
     }
     assert full_alpha["alpha"]["live_version"] == 3
     assert full_alpha["alpha"]["trial_version"] == 1
-    assert [d["version"] for d in full_alpha["alpha"]["draft_versions"]] == [1]
+    assert [d["version"] for d in full_alpha["alpha"]["draft_versions"]] == [1, 2]
 
-    # Publishing the active trial version clears trial_version/trial_meta; set_status clears trial_version from trial.
+    # Publishing the active trial version clears trial_version while updating prior_live_version to the outgoing live (3).
     pub_trial = store.publish("alpha", v1.version, at=t0)
-    assert (pub_trial.live_version, pub_trial.trial_version, pub_trial.trial_meta) == (1, None, None)
+    assert (pub_trial.live_version, pub_trial.trial_version) == (1, None)
+    assert pub_trial.trial_meta is not None
+    assert pub_trial.trial_meta["prior_live_version"] == 3
+    # update_trial_meta preserves store-owned prior_live_version, run_id, and started_at on live refinements.
+    live_ref = store.start_trial("alpha", v2.version, at=t0)
+    assert live_ref.trial_meta is not None
+    ref_run_id = live_ref.trial_meta["run_id"]
+    ref_upd = store.update_trial_meta("alpha", {"stage": "ramp", "t2_seen": 1}, expected_version=2, at=t0)
+    assert ref_upd.trial_meta is not None
+    assert ref_upd.trial_meta["prior_live_version"] == 3
+    assert ref_upd.trial_meta["run_id"] == ref_run_id
+    assert ref_upd.trial_meta["started_at"] == t0.isoformat()
+    assert ref_upd.trial_meta["t2_seen"] == 1
     assert store.set_status("beta", "draft").trial_version is None
+    assert store.publish("beta", 1).live_version == 1
 
     # Retired terminal guard on all trial/rollback methods.
     store.set_status("alpha", "retired")

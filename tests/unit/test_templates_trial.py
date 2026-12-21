@@ -130,7 +130,7 @@ def test_select_trial_slots_wip_and_easiest_first() -> None:
     )
     assert [c.template_id for c in picked_capped] == ["b0_a", "b1_a", "b7_ahead"]
 
-    # Ahead-of-band claims a slot once easier bands clear; unknown bands sort last and share a cap.
+    # Ahead-of-band claims a slot once easier bands clear; all unrecognised bands share the "unknown" cap bucket.
     picked_ahead = select_trial_slots(
         [
             TrialCandidate("b_unknown_a", 1, band=None),
@@ -141,7 +141,7 @@ def test_select_trial_slots_wip_and_easiest_first() -> None:
         max_active=4,
         max_per_band=2,
     )
-    assert [c.template_id for c in picked_ahead] == ["b5_ahead", "b_unknown_a", "b_unknown_b", "b_unknown_c"]
+    assert [c.template_id for c in picked_ahead] == ["b5_ahead", "b_unknown_a", "b_unknown_b"]
 
     # No per-band cap when max_per_band=None; zero caps or full queue return [].
     assert len(select_trial_slots(candidates, active, max_active=4, max_per_band=None)) == 3
@@ -221,6 +221,11 @@ def test_evaluate_trial_progress_calibration_ramp_and_tripwires() -> None:
     assert (d.action, d.stage, d.reason) == ("promote", "ramp", "ramp_passed")
     d = evaluate_trial_progress({"stage": "ramp", "t2_seen": 10, "t2_right": 3, "t2_expected_right": 8.0})
     assert (d.action, d.stage, d.reason) == ("quarantine", "ramp", "ramp_accuracy_below_threshold")
+    # Exact float boundary (-0.25) is inclusive even when binary float subtraction yields -0.25000000000000006.
+    d = evaluate_trial_progress({"stage": "ramp", "t2_seen": 10, "t2_right": 3, "t2_expected_right": 5.5})
+    assert (d.action, d.stage, d.reason) == ("promote", "ramp", "ramp_passed")
+    d = evaluate_trial_progress({"stage": "ramp", "t2_seen": 10, "t2_right": 3, "t2_expected_right": 5.51})
+    assert (d.action, d.stage, d.reason) == ("quarantine", "ramp", "ramp_accuracy_below_threshold")
 
     # Tripwires always preempt promotion or waiting.
     assert evaluate_trial_progress({"stage": "ramp", "t2_seen": 6, "t2_right": 6, "runtime_errors": 1}).reason == (
@@ -262,4 +267,4 @@ def test_evaluate_trial_progress_calibration_ramp_and_tripwires() -> None:
     with pytest.raises(ValueError, match="novice_chance_rate"):
         evaluate_trial_progress({"novice_chance_rate": 1.2})
     with pytest.raises(ValueError, match="t2_expected_right"):
-        evaluate_trial_progress({"stage": "ramp", "t2_seen": 6, "t2_right": 4, "t2_expected_right": -1})
+        evaluate_trial_progress({"stage": "ramp", "t2_seen": 1, "t2_right": 1, "t2_expected_right": -1})
