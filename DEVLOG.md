@@ -2,6 +2,23 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-21 (Etch client's local default URL)
+
+**Match the default client URL to the Etch service's current port.** Etch already runs on 8376; the older fallback could contact an unrelated application instead. An explicitly configured `STRATA_ETCH_URL` remains authoritative.
+
+- `src/strata_python/clients/etch.py`: `DEFAULT_URL` and its module documentation follow the server's current default from 8375 to 8376. No client method, result type or query routing changes.
+- `tests/unit/test_etch_client.py`: asserting a default `EtchClient` targets 8376 now covers the configuration mismatch; existing override and HTTP tests remain.
+- `README.md`, `DEVLOG.md`, `CHANGELOG.md`: record the corrected default and that explicit host configuration is unchanged. This does not introduce a model/drawing call.
+
+## 2026-12-21 (slash-bearing Etch picture names)
+
+**Etch client: use unambiguous query routes for slashes without breaking existing callers.** The real-client review showed ASGI decodes `%2F` before routing, and a picture name ending `/meta` collides with the metadata suffix. Existing descriptive names keep their original `/api/v1/pictures/{name}` path; names containing `/` use `/api/v1/picture?name=` or `/api/v1/picture/meta?name=`.
+- `src/strata_python/clients/etch.py`: internal `_picture_endpoint` chooses the path versus query form. `meta`, `svg` and `png` use it, so their signatures and returned raw bytes/result models do not change. URL encoding happens once through `ServiceClient`.
+- `tests/unit/test_etch_client.py`: real-loopback tests for `cow/calf` and especially `cow/meta`, for metadata, SVG and PNG; existing name/retry/error tests remain.
+- `CHANGELOG.md`: document the protocol fix; `DEVLOG.md`: record why it is needed and the validation. `README.md`: list both ways of addressing a descriptive name.
+- Validation before the upstream merge: `scripts/check` passed 1,549 tests, 96.57% coverage, with one existing CAP_SYS_NICE skip; 4 focus tests and 12 real Etch HTTP interoperability tests passed.
+- After merging current main without changes to the client implementation: 30 client/template focused tests pass against the new base. The final full gate and PR checks remain those reported on the merge pull request, not an earlier commit's result.
+
 ## 2026-12-21 (reusable MEP maths exercise generators)
 
 **Added `strata_python.maths` with nine native `strata.maths.*@1` generators and pure `Verdict` checkers.** Keeps reusable maths generation, unique-solvability verification, and misconception checking in `strata-python` rather than duplicating logic inside individual learning apps.
