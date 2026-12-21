@@ -115,9 +115,15 @@ def export_release_bundle(
     return bundle
 
 
+def _validate_status(raw_status: Any, *, kind: str, item_id: str) -> str | None:
+    if raw_status is not None and raw_status not in _EXPORTABLE_STATUSES:
+        raise ValueError(f"Unsupported {kind} status {raw_status!r} for {item_id!r}.")
+    return None if raw_status is None else str(raw_status)
+
+
 def _import_overlays(
     overlay_store: OverlayStore,
-    entries: Iterable[Mapping[str, Any]],
+    parsed_overlays: Iterable[tuple[TemplateOverlay, str, list[TemplateOverlay]]],
     *,
     publish: bool,
     author: TemplateAuthor,
@@ -129,14 +135,8 @@ def _import_overlays(
     staged = 0
     failed: list[str] = []
 
-    for ov_entry in entries:
-        ov_spec = TemplateOverlay.model_validate(ov_entry["spec"])
+    for ov_spec, target_status, draft_specs in parsed_overlays:
         ov_digest = overlay_content_hash(ov_spec)
-        raw_status = ov_entry.get("status")
-        if raw_status is not None and raw_status not in _EXPORTABLE_STATUSES:
-            raise ValueError(f"Unsupported overlay status {raw_status!r} for {ov_spec.id!r}.")
-        # Legacy overlay entries without an explicit status stay staged as draft (never auto-published).
-        target_status = "draft" if raw_status is None else str(raw_status)
         existing = overlay_store.get_overlay(ov_spec.id)
         if existing is not None and existing.status == "retired":
             failed.append(ov_spec.id)
@@ -144,7 +144,7 @@ def _import_overlays(
 
         if target_status == "live":
             already_live = False
-            if existing is not None and existing.status == "live" and existing.live_version is not None:
+            if existing is not None and existing.live_version is not None:
                 live = overlay_store.get_version(ov_spec.id, existing.live_version)
                 if live is not None and live.content_hash == ov_digest:
                     already_live = True
@@ -184,11 +184,9 @@ def _import_overlays(
                     overlay_store.set_status(ov_spec.id, "reviewed", note=note)
             staged += 1
 
-        draft_versions = cast("list[Mapping[str, Any]]", ov_entry.get("draft_versions", ()))
-        if draft_versions:
+        if draft_specs:
             seen_hashes = {v.content_hash for v in overlay_store.list_versions(ov_spec.id)}
-            for dv in draft_versions:
-                dv_spec = TemplateOverlay.model_validate(dv["spec"])
+            for dv_spec in draft_specs:
                 dv_digest = overlay_content_hash(dv_spec)
                 if dv_digest in seen_hashes:
                     skipped += 1
@@ -241,6 +239,30 @@ def import_release_bundle(
     if needs_publish and (registry is None or context_factory is None):
         raise ValueError("registry and context_factory are required when publish=True")
 
+    # Pre-validate all template and overlay entries before writing any snapshots or revisions.
+    parsed_templates: list[tuple[RoundTemplate, str | None, list[RoundTemplate]]] = []
+    for entry in raw_templates:
+        spec = RoundTemplate.model_validate(entry["spec"])
+        raw_status = _validate_status(entry.get("status"), kind="template", item_id=spec.id)
+        draft_specs = [
+            RoundTemplate.model_validate(dv["spec"])
+            for dv in cast("list[Mapping[str, Any]]", entry.get("draft_versions", ()))
+        ]
+        parsed_templates.append((spec, raw_status, draft_specs))
+
+    parsed_overlays: list[tuple[TemplateOverlay, str, list[TemplateOverlay]]] = []
+    if overlay_store is not None:
+        for ov_entry in cast("list[Mapping[str, Any]]", bundle_data.get("overlays", [])):
+            ov_spec = TemplateOverlay.model_validate(ov_entry["spec"])
+            raw_ov_status = _validate_status(ov_entry.get("status"), kind="overlay", item_id=ov_spec.id)
+            # Legacy overlay entries without an explicit status stay staged as draft (never auto-published).
+            target_ov_status = "draft" if raw_ov_status is None else raw_ov_status
+            ov_draft_specs = [
+                TemplateOverlay.model_validate(dv["spec"])
+                for dv in cast("list[Mapping[str, Any]]", ov_entry.get("draft_versions", ()))
+            ]
+            parsed_overlays.append((ov_spec, target_ov_status, ov_draft_specs))
+
     snaps_imported = 0
     for source, raw_snap in cast("Mapping[str, Mapping[str, Any]]", bundle_data.get("input_snapshots", {})).items():
         version_hash = str(raw_snap["version_hash"])
@@ -255,7 +277,7 @@ def import_release_bundle(
     if overlay_store is not None:
         overlay_counts = _import_overlays(
             overlay_store,
-            cast("list[Mapping[str, Any]]", bundle_data.get("overlays", [])),
+            parsed_overlays,
             publish=publish,
             author=author,
             note=note,
@@ -269,12 +291,8 @@ def import_release_bundle(
     staged = 0
     failed: list[str] = []
 
-    for entry in raw_templates:
-        spec = RoundTemplate.model_validate(entry["spec"])
+    for spec, raw_status, draft_specs in parsed_templates:
         digest = content_hash(spec)
-        raw_status = entry.get("status")
-        if raw_status is not None and raw_status not in _EXPORTABLE_STATUSES:
-            raise ValueError(f"Unsupported template status {raw_status!r} for {spec.id!r}.")
         is_live_entry = raw_status is None or raw_status == "live"
         existing = store.get_template(spec.id)
         if existing is not None and existing.status == "retired":
@@ -283,7 +301,7 @@ def import_release_bundle(
 
         if is_live_entry:
             already_live = False
-            if existing is not None and existing.status == "live" and existing.live_version is not None:
+            if existing is not None and existing.live_version is not None:
                 live = store.get_version(spec.id, existing.live_version)
                 if live is not None and live.content_hash == digest:
                     already_live = True
@@ -335,11 +353,9 @@ def import_release_bundle(
                     store.set_status(spec.id, "reviewed", note=note)
             staged += 1
 
-        draft_versions = cast("list[Mapping[str, Any]]", entry.get("draft_versions", ()))
-        if draft_versions:
+        if draft_specs:
             seen_hashes = {v.content_hash for v in store.list_versions(spec.id)}
-            for dv in draft_versions:
-                dv_spec = RoundTemplate.model_validate(dv["spec"])
+            for dv_spec in draft_specs:
                 dv_digest = content_hash(dv_spec)
                 if dv_digest in seen_hashes:
                     tpls_skipped += 1

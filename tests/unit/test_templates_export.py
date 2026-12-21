@@ -550,20 +550,57 @@ def test_export_and_import_include_drafts_and_overlays(tmp_path: Path) -> None:
         assert leg_after is not None
         assert leg_after.status == "reviewed"
 
-        # Invalid status values raise ValueError.
+        # Invalid status values raise ValueError without writing earlier entries in the same bundle.
         with pytest.raises(ValueError, match="Unsupported template status"):
             import_release_bundle(
                 dst_store,
-                {"templates": [{"spec": _spec("bad_st").model_dump(mode="json"), "status": "retired"}]},
+                {
+                    "templates": [
+                        {"spec": _spec("should_not_write").model_dump(mode="json"), "status": "draft"},
+                        {"spec": _spec("bad_st").model_dump(mode="json"), "status": "retired"},
+                    ]
+                },
                 publish=False,
             )
+        assert dst_store.get_template("should_not_write") is None
         with pytest.raises(ValueError, match="Unsupported overlay status"):
             import_release_bundle(
                 dst_store,
-                {"overlays": [{"spec": _overlay("bad-ov-st").model_dump(mode="json"), "status": "retired"}]},
+                {
+                    "overlays": [
+                        {"spec": _overlay("should-not-write").model_dump(mode="json"), "status": "draft"},
+                        {"spec": _overlay("bad-ov-st").model_dump(mode="json"), "status": "retired"},
+                    ]
+                },
                 publish=False,
                 overlay_store=dst_ov,
             )
+        assert dst_ov.get_overlay("should-not-write") is None
+
+        # Demoted destination template/overlay whose live_version already matches is skipped (not re-published).
+        dst_store.set_status("live_tpl", "draft")
+        dst_ov.set_status("ov-live", "draft")
+        demoted = import_release_bundle(
+            dst_store,
+            full,
+            registry=reg,
+            context_factory=lambda: ctx_factory(dst_store),
+            seeds=5,
+            publish=True,
+            overlay_store=dst_ov,
+        )
+        assert demoted["templates"] == 0
+        assert demoted["published"] == 0
+        assert demoted["overlays"] == 0
+        assert demoted["overlays_published"] == 0
+        demoted_tpl = dst_store.get_template("live_tpl")
+        assert demoted_tpl is not None
+        assert demoted_tpl.status == "draft"
+        demoted_ov = dst_ov.get_overlay("ov-live")
+        assert demoted_ov is not None
+        assert demoted_ov.status == "draft"
+        dst_store.set_status("live_tpl", "live")
+        dst_ov.set_status("ov-live", "live")
 
         # Updating a draft entry appends a new revision without publishing.
         upd_draft = import_release_bundle(
