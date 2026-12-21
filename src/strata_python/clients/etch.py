@@ -74,6 +74,15 @@ def _encode_name(name: str) -> str:
     return urllib.parse.quote(name, safe=":")
 
 
+def _picture_endpoint(name: str, *, meta: bool = False) -> tuple[str, dict[str, object]]:
+    # A slash-bearing name ending `/meta` is ambiguous with the metadata suffix after ASGI decodes the path.
+    # Query values preserve every character and avoid proxies that reject percent-encoded slashes.
+    if "/" in name:
+        return ("/api/v1/picture/meta" if meta else "/api/v1/picture"), {"name": name}
+    path = f"/api/v1/pictures/{_encode_name(name)}"
+    return (path + "/meta" if meta else path), {}
+
+
 @dataclass(frozen=True)
 class PictureRegion:
     """One named interactive region on a picture in normalised `0..1` coordinates (`polygon`, `rect` or `circle`)."""
@@ -257,27 +266,31 @@ class EtchClient:
         return self._http.available(timeout=timeout)
 
     def meta(self, name: str, *, look: str | None = None) -> PictureMeta:
-        params = {"look": look} if look is not None else None
-        data = cast("Json", self._http.get(f"/api/v1/pictures/{_encode_name(name)}/meta", params=params))
+        path, params = _picture_endpoint(name, meta=True)
+        if look is not None:
+            params["look"] = look
+        data = cast("Json", self._http.get(path, params=params))
         return PictureMeta.from_json(data)
 
     def svg(self, name: str, *, look: str | None = None) -> bytes:
-        params: dict[str, object] = {"format": "svg"}
+        path, params = _picture_endpoint(name)
+        params["format"] = "svg"
         if look is not None:
             params["look"] = look
         data, _ = self._http.get_bytes(
-            f"/api/v1/pictures/{_encode_name(name)}",
+            path,
             params=params,
             accept="image/svg+xml",
         )
         return data
 
     def png(self, name: str, *, look: str | None = None, size: int = 256) -> bytes:
-        params: dict[str, object] = {"format": "png", "size": size}
+        path, params = _picture_endpoint(name)
+        params.update({"format": "png", "size": size})
         if look is not None:
             params["look"] = look
         data, _ = self._http.get_bytes(
-            f"/api/v1/pictures/{_encode_name(name)}",
+            path,
             params=params,
             accept="image/png",
         )

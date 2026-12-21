@@ -2,6 +2,16 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-21 (slash-bearing Etch picture names)
+
+**Etch client: use unambiguous query routes for slashes without breaking existing callers.** The real-client review showed ASGI decodes `%2F` before routing, and a picture name ending `/meta` collides with the metadata suffix. Existing descriptive names keep their original `/api/v1/pictures/{name}` path; names containing `/` use `/api/v1/picture?name=` or `/api/v1/picture/meta?name=`.
+- `src/strata_python/clients/etch.py`: internal `_picture_endpoint` chooses the path versus query form. `meta`, `svg` and `png` use it, so their signatures and returned raw bytes/result models do not change. URL encoding happens once through `ServiceClient`.
+- `tests/unit/test_etch_client.py`: real-loopback tests for `cow/calf` and especially `cow/meta`, for metadata, SVG and PNG; existing name/retry/error tests remain.
+- `CHANGELOG.md`: document the protocol fix; `DEVLOG.md`: record why it is needed and the validation. `README.md`: list both ways of addressing a descriptive name.
+- Validation: `scripts/check`: 1,549 unit tests passed, 96.57% coverage, with one pre-existing CAP_SYS_NICE skip. Direct client tests: 4 passed. Etch's live-server interoperability suite: 12 passed with this change on PYTHONPATH, before pinning the resulting commit.
+
+
+
 ## 2026-12-20 (strata-etch client and `get_bytes`)
 
 **Shared standard-library client for `strata-etch`'s `/api/v1/` by-name picture contract.** Apps should not carry private urllib wrappers or numeric Etch IDs; every consumer resolves concise descriptive names (`"cow"`, `"bat (animal)"`, `"map:uk-countries"`) through one client.
