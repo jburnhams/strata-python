@@ -4,13 +4,16 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
-## 1.0.17 (2026-12-21)
-
 ### Added
 
 - `strata_python.templates.runtime`: app-agnostic `RuntimeTemplate`, `candidate_key` / `split_candidate_key`, `templates_from_specs`, `has_db_templates`, `load_runtime_templates`, `expand_candidates`, `resolve_template_spec`, `snapshots_from_version`, `validate_round_bounds`, `build_template_round`, `check_template_response`, `blind_built_round`, `blind_built_round_to_api`, `built_round_to_key`, `built_round_to_api`, and typed `ApiModel` round/check DTOs (`BlindTemplateOptionOut`, `BlindTemplatePlaceOut`, `BlindTemplateRoundOut`, `TemplateOptionOut`, `TemplatePieceOut`, `TemplatePlaceOut`, `TemplateRoundOut`, `TemplateCheckIn`, `TemplateCheckOut`).
 - `strata_python.templates.api`: shared Pydantic DTOs (`CapabilitiesOut`, `VerifyIn`, `VerifyVersionIn`, `SaveVersionIn`, `PublishIn`, `TemplateSummary`, `TemplateVersionOut`, `TemplateDetail`, `SaveVersionOut`, `PublishOut`), `verification_summary()`, `TemplateConflictError(Conflict)`, store-backed `TemplateService` (with 3-attempt `IntegrityError` retry on `save_version` and `publish`-mode verification gating `publish_version`), and `make_templates_router()` FastAPI `APIRouter` factory (optional runtime `/round` and `/check` routes; `/round` is blinded by default via `blind_rounds=True`, both routes share `min_choices`/`max_choices`/`seed_limit`, `fastapi` and `sqlalchemy` stay lazy at module import time).
 - `strata_python.templates.export`: portable D1/R2 `release.json` bundle `export_release_bundle()` (fail-closed `voice_manifest` allowlist, optional `asset_lookup` and `extra_pictures` hooks) and `import_release_bundle()` (rejects `seeds < 1`, verifies canonical `content_hash(spec)` for template revisions, supports optional `snapshot_validator` for generic snapshot hashes, checks live revisions before appending, records retired destination templates in `failed` instead of aborting mid-loop, and runs `publish`-mode verification before promoting live). All public names are re-exported from `strata_python.templates`.
+
+## 1.0.17 (2026-12-21)
+
+### Added
+
 - `strata_python.maths`: twelve additional product-neutral KS1/LKS2/geometry MEP maths exercise generators (`number_grid`, `place_value`, `number_order`, `classification`, `branching_arrows`, `missing_digit`, `measurement_conversion`, `roman_numerals`, `factor_list`, `prime_list`, `shape_properties`, `fold_lines`), pure `Verdict` checkers with misconception `reason` codes, `sample_responses`/`verify_round` hooks, and `all_generators()` (bringing the built-in registry to 21 `strata.maths.*@1` generators).
 - `strata_python.templates.etch` (`[db]` extra): pin selected **descriptive** Etch names through the real `EtchClient`
   into one immutable `etch_manifest` `TemplateStore` snapshot, with the raw approved manifest, exact look and PNG size,
