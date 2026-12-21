@@ -225,6 +225,10 @@ class RoundTemplate(_Frozen):
     extensions: dict[str, Any] = Field(default_factory=_empty_dict)
 
 
+def _is_strict_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 @dataclass(frozen=True)
 class BuiltClock:
     """Learner-facing clock face configuration attached directly to a `BuiltOption` tile."""
@@ -240,15 +244,15 @@ class BuiltClock:
     step: int | None = None
 
     def __post_init__(self) -> None:
-        if isinstance(self.hours, bool) or not 0 <= self.hours <= 23:
+        if not _is_strict_int(self.hours) or not 0 <= self.hours <= 23:
             raise ValueError(f"clock.hours must be an int in 0..23, got {self.hours!r}.")
-        if isinstance(self.minutes, bool) or not 0 <= self.minutes <= 59:
+        if not _is_strict_int(self.minutes) or not 0 <= self.minutes <= 59:
             raise ValueError(f"clock.minutes must be an int in 0..59, got {self.minutes!r}.")
         if self.numbers not in CLOCK_NUMBERS:
             raise ValueError(f"clock.numbers must be one of {', '.join(CLOCK_NUMBERS)}, got {self.numbers!r}.")
         if self.face not in CLOCK_FACES:
             raise ValueError(f"clock.face must be one of {', '.join(CLOCK_FACES)}, got {self.face!r}.")
-        if self.step is not None and (isinstance(self.step, bool) or not 1 <= self.step <= 30):
+        if self.step is not None and (not _is_strict_int(self.step) or not 1 <= self.step <= 30):
             raise ValueError(f"clock.step must be None or an int in 1..30, got {self.step!r}.")
 
 

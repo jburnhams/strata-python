@@ -40,9 +40,10 @@ from strata_python.templates.model import (
 )
 from strata_python.templates.overlay import (
     TemplateOverlay,
+    bind_overlay,
     check_overlay_eligibility,
     extract_overlay_binding,
-    overlay_input_kind,
+    overlay_input_kinds,
 )
 
 DRAFT_SEEDS = 200
@@ -258,7 +259,11 @@ def _check_references(
                 f"/curriculum/misconceptions/{idx}",
                 f"Misconception {misc!r} is not in the pinned curriculum_bundle.",
             )
-    if template.role == "transfer" and not cur.transfer_for and not cur.dynamic_skills:
+    if (
+        template.role == "transfer"
+        and not cur.transfer_for
+        and not _has_resolvable_dynamic_transfer(template, overlays)
+    ):
         _issue(
             issues,
             "REF_TRANSFER_MISMATCH",
@@ -362,6 +367,30 @@ def _check_references(
     _check_overlay_references(template, overlays, issues)
 
 
+def _has_resolvable_dynamic_transfer(
+    template: RoundTemplate,
+    overlays: Collection[TemplateOverlay] | None,
+) -> bool:
+    if not template.curriculum.dynamic_skills:
+        return False
+    try:
+        binding = extract_overlay_binding(template)
+    except ValidationError:
+        return False
+    if binding is None:
+        return False
+    input_kinds = overlay_input_kinds(template)
+    if len(input_kinds) > 1 or (len(input_kinds) == 1 and input_kinds[0] != binding.overlay_kind):
+        return False
+    if overlays is None:
+        return True
+    return any(
+        check_overlay_eligibility(template, ov, binding=binding).eligible
+        and bool(bind_overlay(template, ov, binding=binding).transfer_for)
+        for ov in overlays
+    )
+
+
 def _check_overlay_references(
     template: RoundTemplate,
     overlays: Collection[TemplateOverlay] | None,
@@ -379,7 +408,17 @@ def _check_overlay_references(
                 err["msg"],
             )
         return
-    input_kind = overlay_input_kind(template)
+    input_kinds = overlay_input_kinds(template)
+    if len(input_kinds) > 1:
+        _issue(
+            issues,
+            "REF_OVERLAY_KIND_MISMATCH",
+            "references",
+            "/inputs",
+            f"Template declares conflicting overlay input kinds: {', '.join(input_kinds)}.",
+        )
+        return
+    input_kind = input_kinds[0] if input_kinds else None
     if binding is None and input_kind is None:
         return
     if binding is not None and input_kind is not None and binding.overlay_kind != input_kind:

@@ -46,6 +46,7 @@ from strata_python.templates import (
     overlay_from_lesson,
     overlay_from_story,
     overlay_input_kind,
+    overlay_input_kinds,
     overlay_manifest,
     overlay_manifest_hash,
     strip_answer,
@@ -304,12 +305,15 @@ def test_built_clock_and_option_field() -> None:
         (
             {"hours": -1, "minutes": 0},
             {"hours": True, "minutes": 0},
+            {"hours": 1.5, "minutes": 0},
             {"hours": 1, "minutes": 60},
             {"hours": 1, "minutes": False},
+            {"hours": 1, "minutes": 2.5},
             {"hours": 1, "minutes": 0, "numbers": "some"},
             {"hours": 1, "minutes": 0, "face": "sundial"},
             {"hours": 1, "minutes": 0, "step": 0},
             {"hours": 1, "minutes": 0, "step": True},
+            {"hours": 1, "minutes": 0, "step": 1.5},
         ),
     ):
         with pytest.raises(ValueError, match=r"clock\."):
@@ -654,9 +658,42 @@ def test_overlay_aware_verify_template() -> None:
     )
     assert any(i.code == "REF_OVERLAY_AFFORDANCE_UNMET" for i in unmet.issues)
 
-    # Binding with an input source only (no extensions.overlay) passes when overlay kind matches.
-    input_only = _lesson_template(extra_ext={})
+    # Binding with an input source only (no extensions.overlay) passes for practice when overlay kind matches,
+    # and does NOT waive transfer_for on a transfer template without an OverlayBinding.
+    input_only = _lesson_template(role="practice", extra_ext={})
     assert verify_template(input_only, reg, ctx, seeds=5, overlays=[lesson_ov]).ok
+    transfer_no_binding = _lesson_template(role="transfer", extra_ext={})
+    assert any(
+        i.code == "REF_TRANSFER_MISMATCH"
+        for i in verify_template(transfer_no_binding, reg, ctx, seeds=0, overlays=[lesson_ov]).issues
+    )
+
+    # Dynamic transfer template with only an empty-skill overlay cannot resolve transfer_for.
+    no_skill_lesson = lesson_ov.model_copy(update={"skills": ()})
+    assert any(
+        i.code == "REF_TRANSFER_MISMATCH"
+        for i in verify_template(tpl, reg, ctx, seeds=0, overlays=[no_skill_lesson]).issues
+    )
+
+    # Conflicting overlay input kinds are rejected regardless of dict order, with or without OverlayBinding.
+    for pair in (
+        {"a": {"source": "overlay:spoken_lesson"}, "b": {"source": "overlay:story"}},
+        {"a": {"source": "overlay:story"}, "b": {"source": "overlay:spoken_lesson"}},
+    ):
+        conflict_with_binding = {**_lesson_template(), "inputs": pair}
+        conflict_no_binding = {**_lesson_template(role="practice", extra_ext={}), "inputs": pair}
+        assert overlay_input_kinds(RoundTemplate.model_validate(conflict_with_binding)) == ("spoken_lesson", "story")
+        assert overlay_input_kind(RoundTemplate.model_validate(conflict_with_binding)) is None
+        assert not check_overlay_eligibility(RoundTemplate.model_validate(conflict_with_binding), lesson_ov).eligible
+        assert not check_overlay_eligibility(RoundTemplate.model_validate(conflict_no_binding), lesson_ov).eligible
+        assert any(
+            i.code == "REF_OVERLAY_KIND_MISMATCH" and i.path == "/inputs"
+            for i in verify_template(conflict_with_binding, reg, ctx, seeds=0, overlays=[lesson_ov]).issues
+        )
+        assert any(
+            i.code == "REF_OVERLAY_KIND_MISMATCH" and i.path == "/inputs"
+            for i in verify_template(conflict_no_binding, reg, ctx, seeds=0, overlays=[lesson_ov]).issues
+        )
 
     # Verify _merge_skills handles duplicate skill between template & overlay, and bind_overlay preserves static transfer_for.
     dup_skill_tpl = RoundTemplate.model_validate(
@@ -766,3 +803,154 @@ def test_overlay_store_lifecycle_and_manifest_pinning(overlay_store: tuple[Overl
         ov_store.publish("lesson-plant-parts", 2)
     with pytest.raises(ValueError, match="retired"):
         ov_store.set_status("lesson-plant-parts", "draft")
+
+
+def test_verify_overlay_sentence_reconciliation_and_snapshot_pins() -> None:
+    pins_ctx = VerificationContext(
+        curriculum_skills=frozenset({"language.listening.story", "science.biology.plant_parts"}),
+        input_sources=frozenset({"overlay:story", "overlay:spoken_lesson", "etch"}),
+        available_clips=frozenset(),
+        snapshots={"etch_manifest": "hash-b"},
+        snapshot_pins={"etch_manifest": ("hash-a", "hash-b"), "curriculum_bundle": ("cur-1",)},
+    )
+    # Schema-error report retains all snapshot_pins.
+    bad_rep = verify_overlay({"overlay_kind": "story", "extra": 1}, pins_ctx, mode="publish")
+    assert not bad_rep.ok
+    assert bad_rep.snapshot_pins == {"etch_manifest": ("hash-a", "hash-b"), "curriculum_bundle": ("cur-1",)}
+
+    # Stripping envelope sentences on a story or lesson without clips still fails both reconciliation and clip check.
+    for ov in (
+        overlay_from_story(_sample_story(with_clips=False)).model_copy(update={"sentences": ()}),
+        overlay_from_lesson(_sample_lesson(with_clips=False)).model_copy(update={"sentences": ()}),
+    ):
+        rep = verify_overlay(ov, pins_ctx, mode="publish")
+        assert not rep.ok
+        assert rep.snapshot_pins == {"etch_manifest": ("hash-a", "hash-b"), "curriculum_bundle": ("cur-1",)}
+        assert any(i.code == "OVERLAY_CONTENT_INVALID" and i.path == "/sentences" for i in rep.issues)
+        assert any(i.code == "OVERLAY_CLIP_MISSING" and i.path.startswith("/content/sentences/") for i in rep.issues)
+
+
+def test_overlay_store_long_skill_primary_skill_indexing_and_review_summary(
+    overlay_store: tuple[OverlayStore, TemplateStore],
+) -> None:
+    ov_store, _ = overlay_store
+    t0 = datetime.datetime(2026, 12, 21, 15, 0, tzinfo=datetime.UTC)
+    long_skill = "a" * 150
+    base = overlay_from_lesson(_sample_lesson())
+    v1_spec = base.model_copy(update={"id": "long-and-order", "skills": (SkillLink(skill=long_skill, role="primary"),)})
+    v2_spec = base.model_copy(update={"id": "long-and-order", "skills": (SkillLink(skill="skill.b", role="primary"),)})
+
+    # Persisting & querying primary_skill > 120 chars succeeds.
+    ov_store.save_version(v1_spec, at=t0)
+    assert [o.id for o in ov_store.list_overlays(primary_skill=long_skill)] == ["long-and-order"]
+
+    # Publish v1, then save v2 draft: primary_skill stays aligned with live v1.
+    ov_store.publish("long-and-order", 1, review_summary={"first": True}, at=t0)
+    ov_store.save_version(v2_spec, at=t0 + datetime.timedelta(minutes=1))
+    live = ov_store.get_overlay("long-and-order")
+    assert live is not None
+    assert live.primary_skill == long_skill
+    assert [o.id for o in ov_store.list_overlays(status="live", primary_skill=long_skill)] == ["long-and-order"]
+    assert ov_store.list_overlays(status="live", primary_skill="skill.b") == []
+
+    # Re-publishing v1 with a second summary preserves the first summary.
+    ov_store.publish("long-and-order", 1, review_summary={"second": True}, at=t0 + datetime.timedelta(minutes=2))
+    got_v1 = ov_store.get_version("long-and-order", 1)
+    assert got_v1 is not None
+    assert got_v1.review_summary == {"first": True}
+
+    # Unpublishing switches primary_skill to latest v2; re-marking live switches back to live v1.
+    draft = ov_store.set_status("long-and-order", "draft", at=t0 + datetime.timedelta(minutes=3))
+    assert draft.primary_skill == "skill.b"
+    relive = ov_store.set_status("long-and-order", "live", at=t0 + datetime.timedelta(minutes=4))
+    assert relive.primary_skill == long_skill
+
+    # Save both versions before publishing v1 yields the same live primary_skill.
+    s1 = base.model_copy(update={"id": "save-first", "skills": (SkillLink(skill=long_skill, role="primary"),)})
+    s2 = base.model_copy(update={"id": "save-first", "skills": (SkillLink(skill="skill.b", role="primary"),)})
+    ov_store.save_version(s1, at=t0)
+    ov_store.save_version(s2, at=t0 + datetime.timedelta(minutes=1))
+    ov_store.publish("save-first", 1, at=t0 + datetime.timedelta(minutes=2))
+    got_sf = ov_store.get_overlay("save-first")
+    assert got_sf is not None
+    assert got_sf.primary_skill == long_skill
+
+
+def test_overlay_store_conditional_write_guards(overlay_store: tuple[OverlayStore, TemplateStore]) -> None:
+    """Simulated concurrent retirement right before UPDATE must block save_version, publish, and set_status."""
+    ov_store, _ = overlay_store
+    t0 = datetime.datetime(2026, 12, 21, 15, 30, tzinfo=datetime.UTC)
+    ov = overlay_from_lesson(_sample_lesson()).model_copy(update={"id": "race-ov"})
+    ov_store.save_version(ov, at=t0)
+
+    class _ZeroRowConn:
+        def __init__(self, inner: Any, force_retired: bool) -> None:
+            self._inner = inner
+            self._force_retired = force_retired
+            self._reads = 0
+
+        def execute(self, stmt: Any, *args: Any, **kwargs: Any) -> Any:
+            if stmt.is_update:
+
+                class _Res:
+                    rowcount = 0
+
+                return _Res()
+            self._reads += 1
+            res = self._inner.execute(stmt, *args, **kwargs)
+            if self._force_retired and self._reads >= 2:
+                return _RetiredResult(res.first())
+            return res
+
+    class _RetiredResult:
+        def __init__(self, row: Any) -> None:
+            self._row = row
+
+        def first(self) -> Any:
+            if self._row is None:
+                return None
+
+            class _Proxy:
+                def __getattr__(self, name: str) -> Any:
+                    if name == "status":
+                        return "retired"
+                    return getattr(self._r, name)
+
+                def __init__(self, r: Any) -> None:
+                    self._r = r
+
+            return _Proxy(self._row)
+
+    class _FakeBegin:
+        def __init__(self, real_engine: Any, force_retired: bool) -> None:
+            self._cm = real_engine.begin()
+            self._force_retired = force_retired
+
+        def __enter__(self) -> Any:
+            return _ZeroRowConn(self._cm.__enter__(), self._force_retired)
+
+        def __exit__(self, *exc: Any) -> Any:
+            return self._cm.__exit__(*exc)
+
+    class _FakeEngine:
+        def __init__(self, real_engine: Any, force_retired: bool) -> None:
+            self._real = real_engine
+            self._force_retired = force_retired
+
+        def begin(self) -> _FakeBegin:
+            return _FakeBegin(self._real, self._force_retired)
+
+    race_store = OverlayStore(cast("Any", _FakeEngine(ov_store.engine, True)), ov_store.t)
+    with pytest.raises(ValueError, match="retired"):
+        race_store.save_version(ov, at=t0)
+    assert len(ov_store.list_versions("race-ov")) == 1
+    with pytest.raises(ValueError, match="retired"):
+        race_store.publish("race-ov", 1, at=t0)
+    with pytest.raises(ValueError, match="retired"):
+        race_store.set_status("race-ov", "reviewed", at=t0)
+
+    stale_store = OverlayStore(cast("Any", _FakeEngine(ov_store.engine, False)), ov_store.t)
+    with pytest.raises(ValueError, match="changed concurrently"):
+        stale_store.save_version(ov, at=t0)
+    with pytest.raises(ValueError, match="changed concurrently"):
+        stale_store.set_status("race-ov", "reviewed", at=t0)

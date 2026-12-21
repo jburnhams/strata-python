@@ -32,6 +32,7 @@ from strata_python.templates.model import (
     VerificationIssue,
     VerificationReport,
     VerifyMode,
+    all_snapshot_pins,
     canonical_model_hash,
 )
 
@@ -385,14 +386,21 @@ def overlay_from_lesson(
     )
 
 
-def overlay_input_kind(template: RoundTemplate) -> OverlayKind | None:
-    """Return the overlay kind referenced by `template.inputs` (`overlay:story` / `overlay:spoken_lesson`), if any."""
+def overlay_input_kinds(template: RoundTemplate) -> tuple[OverlayKind, ...]:
+    """Return all distinct overlay kinds referenced by `template.inputs`, sorted deterministically."""
+    kinds: set[OverlayKind] = set()
     for inp in template.inputs.values():
         if inp.source.startswith(OVERLAY_INPUT_PREFIX):
             kind = inp.source[len(OVERLAY_INPUT_PREFIX) :]
-            if kind in ("story", "spoken_lesson"):
-                return kind
-    return None
+            if kind == "story" or kind == "spoken_lesson":
+                kinds.add(kind)
+    return tuple(sorted(kinds))
+
+
+def overlay_input_kind(template: RoundTemplate) -> OverlayKind | None:
+    """Return the single overlay kind referenced by `template.inputs` (`overlay:story` / `overlay:spoken_lesson`), if any."""
+    kinds = overlay_input_kinds(template)
+    return kinds[0] if len(kinds) == 1 else None
 
 
 def extract_overlay_binding(template: RoundTemplate) -> OverlayBinding | None:
@@ -413,8 +421,15 @@ def check_overlay_eligibility(
 ) -> OverlayEligibility:
     """Check whether `overlay` satisfies `template`'s overlay kind and required affordances."""
     resolved = binding if binding is not None else extract_overlay_binding(template)
+    input_kinds = overlay_input_kinds(template)
+    if len(input_kinds) > 1:
+        return OverlayEligibility(
+            False,
+            (),
+            f"Template {template.id!r} declares conflicting overlay input kinds: {', '.join(input_kinds)}.",
+        )
+    input_kind = input_kinds[0] if input_kinds else None
     if resolved is None:
-        input_kind = overlay_input_kind(template)
         if input_kind is None:
             return OverlayEligibility(False, (), f"Template {template.id!r} does not declare an overlay binding.")
         if overlay.overlay_kind != input_kind:
@@ -425,7 +440,6 @@ def check_overlay_eligibility(
             )
         return OverlayEligibility(True)
 
-    input_kind = overlay_input_kind(template)
     if input_kind is not None and input_kind != resolved.overlay_kind:
         return OverlayEligibility(
             False,
@@ -633,6 +647,7 @@ def verify_overlay(
     started = time.monotonic()
     issues: list[VerificationIssue] = []
     snaps = dict(ctx.snapshots)
+    pins = all_snapshot_pins(ctx)
 
     if isinstance(raw, TemplateOverlay):
         overlay = raw
@@ -647,6 +662,7 @@ def verify_overlay(
                 ok=False,
                 mode=mode,
                 snapshots=snaps,
+                snapshot_pins=pins,
                 duration_ms=int((time.monotonic() - started) * 1000),
                 issues=issues,
             )
@@ -654,6 +670,7 @@ def verify_overlay(
     digest = overlay_content_hash(overlay)
     texts: list[tuple[str, str]] = [("/title", overlay.title)]
     texts.extend((f"/sentences/{idx}/text", s.text) for idx, s in enumerate(overlay.sentences))
+    decoded_sentences: tuple[_readaloud.Sentence, ...] | None = None
 
     if overlay.overlay_kind == "story":
         try:
@@ -662,6 +679,7 @@ def verify_overlay(
             _ov_issue(issues, "OVERLAY_CONTENT_INVALID", "schema", "/content", str(exc))
             story = None
         if story is not None:
+            decoded_sentences = story.sentences
             for problem in _stories_model.problems(story):
                 _ov_issue(issues, "OVERLAY_CONTENT_INVALID", "schema", "/content", problem)
             texts.extend((f"/content/facts/{i}/text", f.text) for i, f in enumerate(story.facts))
@@ -713,6 +731,7 @@ def verify_overlay(
             _ov_issue(issues, "OVERLAY_CONTENT_INVALID", "schema", "/content", str(exc))
             lesson = None
         if lesson is not None:
+            decoded_sentences = lesson.sentences
             for problem in _lessons.problems(lesson):
                 _ov_issue(issues, "OVERLAY_CONTENT_INVALID", "schema", "/content", problem)
             texts.extend((f"/content/claims/{i}/text", c.text) for i, c in enumerate(lesson.claims))
@@ -807,25 +826,48 @@ def verify_overlay(
     for m_idx, media_ref in enumerate(overlay.media):
         _check_overlay_picture(media_ref.picture, f"/media/{m_idx}/picture", ctx, issues, regions=media_ref.regions)
 
+    sentences_match = True
+    if decoded_sentences is not None:
+        env_sig = [(s.id, s.text, s.clips) for s in overlay.sentences]
+        dec_sig = [(s.id, s.text, s.clips) for s in decoded_sentences]
+        if env_sig != dec_sig:
+            sentences_match = False
+            _ov_issue(
+                issues,
+                "OVERLAY_CONTENT_INVALID",
+                "schema",
+                "/sentences",
+                "Envelope sentences do not match decoded content sentences.",
+                hint="Regenerate the envelope with `overlay_from_story()` / `overlay_from_lesson()` so ids, texts, and clips agree.",
+            )
+
     if mode == "publish" and ctx.available_clips is not None:
-        for s_idx, sent in enumerate(overlay.sentences):
-            if not sent.clips:
+        clip_checks: list[tuple[str, str, tuple[str, ...]]] = []
+        if decoded_sentences is not None:
+            base_path = "/sentences" if sentences_match else "/content/sentences"
+            for s_idx, sent in enumerate(decoded_sentences):
+                clip_checks.append((f"{base_path}/{s_idx}/clips", sent.id, sent.clips))
+        if not sentences_match or decoded_sentences is None:
+            for s_idx, sent in enumerate(overlay.sentences):
+                clip_checks.append((f"/sentences/{s_idx}/clips", sent.id, sent.clips))
+        for path, sid, clips in clip_checks:
+            if not clips:
                 _ov_issue(
                     issues,
                     "OVERLAY_CLIP_MISSING",
                     "assets",
-                    f"/sentences/{s_idx}/clips",
-                    f"Sentence {sent.id!r} has no built voice clips.",
+                    path,
+                    f"Sentence {sid!r} has no built voice clips.",
                 )
             else:
-                for c_idx, clip in enumerate(sent.clips):
+                for c_idx, clip in enumerate(clips):
                     if clip not in ctx.available_clips:
                         _ov_issue(
                             issues,
                             "OVERLAY_CLIP_MISSING",
                             "assets",
-                            f"/sentences/{s_idx}/clips/{c_idx}",
-                            f"Voice clip {clip!r} for sentence {sent.id!r} is missing.",
+                            f"{path}/{c_idx}",
+                            f"Voice clip {clip!r} for sentence {sid!r} is missing.",
                         )
 
     ok = not any(i.severity == "error" for i in issues)
@@ -835,6 +877,7 @@ def verify_overlay(
         template_id=overlay.id,
         content_hash=digest,
         snapshots=snaps,
+        snapshot_pins=pins,
         duration_ms=int((time.monotonic() - started) * 1000),
         issues=issues,
     )

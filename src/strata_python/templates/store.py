@@ -454,7 +454,7 @@ def overlay_tables(metadata: MetaData, prefix: str = "template") -> OverlayTable
         Column("status", String(16), nullable=False),
         Column("live_version", Integer, nullable=True),
         Column("latest_version", Integer, nullable=False),
-        Column("primary_skill", String(120), nullable=True, index=True),
+        Column("primary_skill", Text, nullable=True, index=True),
         Column("created_at", DateTime(timezone=True), nullable=False),
         Column("updated_at", DateTime(timezone=True), nullable=False),
         Column("note", String(300), nullable=False, default=""),
@@ -581,15 +581,35 @@ class OverlayStore:
                     raise ValueError(
                         f"Overlay {spec.id!r} has kind {row.overlay_kind!r}, cannot save {spec.overlay_kind!r}."
                     )
-                version = int(row.latest_version) + 1
+                expected_latest = int(row.latest_version)
+                version = expected_latest + 1
                 values: dict[str, Any] = {
                     "latest_version": version,
-                    "primary_skill": primary_skill,
                     "updated_at": now,
                 }
+                if row.status != "live":
+                    values["primary_skill"] = primary_skill
                 if note is not None:
                     values["note"] = note
-                c.execute(update(self.t.overlays).where(self.t.overlays.c.id == spec.id).values(**values))
+                res = c.execute(
+                    update(self.t.overlays)
+                    .where(
+                        self.t.overlays.c.id == spec.id,
+                        self.t.overlays.c.status != "retired",
+                        self.t.overlays.c.overlay_kind == spec.overlay_kind,
+                        self.t.overlays.c.latest_version == expected_latest,
+                    )
+                    .values(**values)
+                )
+                if res.rowcount != 1:
+                    latest_row = c.execute(select(self.t.overlays).where(self.t.overlays.c.id == spec.id)).first()
+                    if latest_row is not None and latest_row.status == "retired":
+                        raise ValueError(f"Overlay {spec.id!r} is retired and cannot accept new revisions.")
+                    if latest_row is not None and str(latest_row.overlay_kind) != spec.overlay_kind:
+                        raise ValueError(
+                            f"Overlay {spec.id!r} has kind {latest_row.overlay_kind!r}, cannot save {spec.overlay_kind!r}."
+                        )
+                    raise ValueError(f"Overlay {spec.id!r} changed concurrently; retry save_version().")
             c.execute(
                 insert(self.t.versions).values(
                     overlay_id=spec.id,
@@ -693,13 +713,23 @@ class OverlayStore:
             }
             if note is not None:
                 values["note"] = note
-            c.execute(update(self.t.overlays).where(self.t.overlays.c.id == overlay_id).values(**values))
+            res = c.execute(
+                update(self.t.overlays)
+                .where(
+                    self.t.overlays.c.id == overlay_id,
+                    self.t.overlays.c.status != "retired",
+                )
+                .values(**values)
+            )
+            if res.rowcount != 1:
+                raise ValueError(f"Overlay {overlay_id!r} is retired and cannot be published.")
             if review_summary is not None and ver.review_summary is None:
                 c.execute(
                     update(self.t.versions)
                     .where(
                         self.t.versions.c.overlay_id == overlay_id,
                         self.t.versions.c.version == version,
+                        self.t.versions.c.review_summary.is_(None),
                     )
                     .values(review_summary=json.dumps(dict(review_summary), sort_keys=True))
                 )
@@ -726,10 +756,38 @@ class OverlayStore:
                 raise ValueError(f"Overlay {overlay_id!r} is retired and cannot change status.")
             if status == "live" and ov.live_version is None:
                 raise ValueError(f"Overlay {overlay_id!r} has no live_version; call publish() first.")
-            values: dict[str, Any] = {"status": status, "updated_at": now}
+            target_version = (
+                int(ov.live_version) if status == "live" and ov.live_version is not None else int(ov.latest_version)
+            )
+            ver = c.execute(
+                select(self.t.versions.c.spec).where(
+                    self.t.versions.c.overlay_id == overlay_id,
+                    self.t.versions.c.version == target_version,
+                )
+            ).first()
+            primary_skill: str | None = None
+            if ver is not None:
+                spec = TemplateOverlay.model_validate_json(str(ver.spec))
+                primary_skill = next((s.skill for s in spec.skills if s.role == "primary"), None)
+            values: dict[str, Any] = {"status": status, "primary_skill": primary_skill, "updated_at": now}
             if note is not None:
                 values["note"] = note
-            c.execute(update(self.t.overlays).where(self.t.overlays.c.id == overlay_id).values(**values))
+            where_clauses: list[Any] = [self.t.overlays.c.id == overlay_id]
+            if status != "retired":
+                where_clauses.append(self.t.overlays.c.status != "retired")
+            if status == "live":
+                where_clauses.append(self.t.overlays.c.live_version.is_not(None))
+                where_clauses.append(self.t.overlays.c.live_version == target_version)
+            else:
+                where_clauses.append(self.t.overlays.c.latest_version == target_version)
+            res = c.execute(update(self.t.overlays).where(*where_clauses).values(**values))
+            if res.rowcount != 1:
+                latest_row = c.execute(select(self.t.overlays).where(self.t.overlays.c.id == overlay_id)).first()
+                if latest_row is not None and latest_row.status == "retired" and status != "retired":
+                    raise ValueError(f"Overlay {overlay_id!r} is retired and cannot change status.")
+                if status == "live" and latest_row is not None and latest_row.live_version is None:
+                    raise ValueError(f"Overlay {overlay_id!r} has no live_version; call publish() first.")
+                raise ValueError(f"Overlay {overlay_id!r} changed concurrently; retry set_status().")
             updated = c.execute(select(self.t.overlays).where(self.t.overlays.c.id == overlay_id)).one()
         return _row_overlay(updated)
 

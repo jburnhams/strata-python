@@ -6,6 +6,19 @@ JSON-serialisable `BuiltRound` payloads whose `stimulus` never leaks answer keys
 from __future__ import annotations
 
 from strata_python.maths.bar_model import BarModelGenerator, BarModelParams, check_bar_model
+from strata_python.maths.branching_arrows import (
+    BranchingArrowsGenerator,
+    BranchingArrowsParams,
+    apply_branch_op,
+    check_branching_arrows,
+)
+from strata_python.maths.classification import (
+    ClassificationGenerator,
+    ClassificationParams,
+    check_classification,
+    describe_predicate,
+    eval_predicate,
+)
 from strata_python.maths.column_addition import (
     ColumnAdditionGenerator,
     ColumnAdditionParams,
@@ -25,15 +38,53 @@ from strata_python.maths.fact_family import (
     check_fact_family,
     expected_fact_family,
 )
+from strata_python.maths.factor_list import (
+    FactorListGenerator,
+    FactorListParams,
+    check_factor_list,
+    positive_factors,
+)
+from strata_python.maths.fold_lines import (
+    SYMMETRY_STEPS,
+    FoldLinesGenerator,
+    FoldLinesParams,
+    check_fold_lines,
+    expected_fold_angles,
+)
 from strata_python.maths.fraction_shading import (
     FractionShadingGenerator,
     FractionShadingParams,
     check_fraction_shading,
 )
+from strata_python.maths.measurement_conversion import (
+    UNITS,
+    MeasurementConversionGenerator,
+    MeasurementConversionParams,
+    check_measurement_conversion,
+    convert_amount,
+    format_decimal,
+)
+from strata_python.maths.missing_digit import (
+    MissingDigitGenerator,
+    MissingDigitParams,
+    check_missing_digit,
+    solve_missing_digit,
+)
 from strata_python.maths.missing_equation import (
     MissingEquationGenerator,
     MissingEquationParams,
     check_missing_equation,
+)
+from strata_python.maths.number_grid import (
+    NumberGridGenerator,
+    NumberGridParams,
+    build_number_grid,
+    check_number_grid,
+)
+from strata_python.maths.number_order import (
+    NumberOrderGenerator,
+    NumberOrderParams,
+    check_number_order,
 )
 from strata_python.maths.number_pyramid import (
     NumberPyramidGenerator,
@@ -53,6 +104,37 @@ from strata_python.maths.operation_chain import (
     check_operation_chain,
     run_chain,
 )
+from strata_python.maths.place_value import (
+    PlaceValueGenerator,
+    PlaceValueParams,
+    check_place_value,
+    expanded_form,
+    value_to_digits,
+)
+from strata_python.maths.prime_list import (
+    PrimeListGenerator,
+    PrimeListParams,
+    check_prime_list,
+    is_prime,
+    primes_in_range,
+)
+from strata_python.maths.roman_numerals import (
+    RomanNumeralsGenerator,
+    RomanNumeralsParams,
+    check_roman_numerals,
+    int_to_roman,
+    roman_to_int,
+)
+from strata_python.maths.shape_properties import (
+    GRID_SEEDS,
+    SOLID_SHAPES,
+    ShapePropertiesGenerator,
+    ShapePropertiesParams,
+    check_shape_property,
+    grid_property_count,
+    solid_property_count,
+    validate_grid_rows,
+)
 from strata_python.templates.model import Generator, GeneratorRegistry
 
 MATHS_GENERATORS: tuple[Generator, ...] = (
@@ -65,7 +147,24 @@ MATHS_GENERATORS: tuple[Generator, ...] = (
     NumberSequenceGenerator(),
     OperationChainGenerator(),
     FractionShadingGenerator(),
+    NumberGridGenerator(),
+    PlaceValueGenerator(),
+    NumberOrderGenerator(),
+    ClassificationGenerator(),
+    BranchingArrowsGenerator(),
+    MissingDigitGenerator(),
+    MeasurementConversionGenerator(),
+    RomanNumeralsGenerator(),
+    FactorListGenerator(),
+    PrimeListGenerator(),
+    ShapePropertiesGenerator(),
+    FoldLinesGenerator(),
 )
+
+
+def all_generators() -> tuple[Generator, ...]:
+    """Return every built-in `strata.maths.*@1` generator."""
+    return MATHS_GENERATORS
 
 
 def register_maths_generators(registry: GeneratorRegistry) -> None:
@@ -75,40 +174,99 @@ def register_maths_generators(registry: GeneratorRegistry) -> None:
 
 
 __all__ = [
+    "GRID_SEEDS",
     "MATHS_GENERATORS",
+    "SOLID_SHAPES",
+    "SYMMETRY_STEPS",
+    "UNITS",
     "BarModelGenerator",
     "BarModelParams",
+    "BranchingArrowsGenerator",
+    "BranchingArrowsParams",
+    "ClassificationGenerator",
+    "ClassificationParams",
     "ColumnAdditionGenerator",
     "ColumnAdditionParams",
     "ComparisonSignsGenerator",
     "ComparisonSignsParams",
     "FactFamilyGenerator",
     "FactFamilyParams",
+    "FactorListGenerator",
+    "FactorListParams",
+    "FoldLinesGenerator",
+    "FoldLinesParams",
     "FractionShadingGenerator",
     "FractionShadingParams",
+    "MeasurementConversionGenerator",
+    "MeasurementConversionParams",
+    "MissingDigitGenerator",
+    "MissingDigitParams",
     "MissingEquationGenerator",
     "MissingEquationParams",
+    "NumberGridGenerator",
+    "NumberGridParams",
+    "NumberOrderGenerator",
+    "NumberOrderParams",
     "NumberPyramidGenerator",
     "NumberPyramidParams",
     "NumberSequenceGenerator",
     "NumberSequenceParams",
     "OperationChainGenerator",
     "OperationChainParams",
+    "PlaceValueGenerator",
+    "PlaceValueParams",
+    "PrimeListGenerator",
+    "PrimeListParams",
+    "RomanNumeralsGenerator",
+    "RomanNumeralsParams",
+    "ShapePropertiesGenerator",
+    "ShapePropertiesParams",
+    "all_generators",
+    "apply_branch_op",
+    "build_number_grid",
     "build_pyramid",
     "check_bar_model",
+    "check_branching_arrows",
+    "check_classification",
     "check_column_addition",
     "check_comparison_signs",
     "check_fact_family",
+    "check_factor_list",
+    "check_fold_lines",
     "check_fraction_shading",
+    "check_measurement_conversion",
+    "check_missing_digit",
     "check_missing_equation",
+    "check_number_grid",
+    "check_number_order",
     "check_number_sequence",
     "check_operation_chain",
+    "check_place_value",
+    "check_prime_list",
     "check_pyramid",
+    "check_roman_numerals",
+    "check_shape_property",
     "compute_carries",
+    "convert_amount",
+    "describe_predicate",
+    "eval_predicate",
+    "expanded_form",
     "expected_fact_family",
+    "expected_fold_angles",
     "expected_signs",
+    "format_decimal",
+    "grid_property_count",
+    "int_to_roman",
+    "is_prime",
+    "positive_factors",
+    "primes_in_range",
     "register_maths_generators",
+    "roman_to_int",
     "run_chain",
+    "solid_property_count",
+    "solve_missing_digit",
     "solve_pyramid",
     "sum_without_carries",
+    "validate_grid_rows",
+    "value_to_digits",
 ]
