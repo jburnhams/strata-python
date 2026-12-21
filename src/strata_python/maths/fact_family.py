@@ -98,10 +98,12 @@ def check_fact_family(a: int, b: int, equations: object) -> Verdict:
         if actual != result:
             return Verdict(False, len(seen & want) / len(want), "false_equation")
 
-    score = len(seen & want) / len(want)
-    if seen == set(want):
+    want_set = set(want)
+    if seen == want_set:
         return Verdict(True, 1.0)
-    return Verdict(False, score, "incomplete")
+    if seen > want_set:
+        return Verdict(False, len(want_set) / len(seen), "extra_equation")
+    return Verdict(False, len(seen & want_set) / len(want_set), "incomplete")
 
 
 _PLACEHOLDERS = frozenset({"a", "b", "whole", "count"})

@@ -44,6 +44,15 @@ class OperationChainParams(BaseModel):
             raise ValueError("operations must not be empty.")
         if self.min_start > self.max_start:
             raise ValueError(f"min_start ({self.min_start}) must be <= max_start ({self.max_start}).")
+        if "+" not in self.operations and "*" not in self.operations:
+            if "-" not in self.operations and self.max_start < 2**self.chain_length:
+                raise ValueError(
+                    f"Division-only chains of length {self.chain_length} require max_start >= {2**self.chain_length}."
+                )
+            if self.max_start < self.chain_length + 1:
+                raise ValueError(
+                    f"Decreasing chains of length {self.chain_length} require max_start >= {self.chain_length + 1}."
+                )
         return self
 
 
@@ -112,28 +121,30 @@ def _sample_chain(p: OperationChainParams, rng: random.Random) -> tuple[list[int
         ops: list[tuple[ChainOp, int]] = []
         ok = True
         for _ in range(p.chain_length):
-            op = rng.choice(p.operations)
+            divisors = [d for d in range(2, min(p.max_operand, cur) + 1) if cur % d == 0]
+            allowed_ops: list[ChainOp] = []
+            for cand in p.operations:
+                if cand == "-" and cur <= 1:
+                    continue
+                if cand == "/" and not divisors:
+                    continue
+                allowed_ops.append(cand)
+            if not allowed_ops:
+                ok = False
+                break
+            op = rng.choice(allowed_ops)
             if op == "+":
                 operand = rng.randint(1, p.max_operand)
                 nxt = cur + operand
             elif op == "-":
-                if cur <= 1:
-                    ok = False
-                    break
                 operand = rng.randint(1, min(p.max_operand, cur))
                 nxt = cur - operand
             elif op == "*":
                 operand = rng.randint(2, min(p.max_operand, 6))
                 nxt = cur * operand
             else:
-                divisors = [d for d in range(2, min(p.max_operand, cur) + 1) if cur % d == 0]
-                if not divisors:
-                    operand = rng.randint(1, p.max_operand)
-                    op = "+"
-                    nxt = cur + operand
-                else:
-                    operand = rng.choice(divisors)
-                    nxt = cur // operand
+                operand = rng.choice(divisors)
+                nxt = cur // operand
             ops.append((op, operand))
             nodes.append(nxt)
             cur = nxt

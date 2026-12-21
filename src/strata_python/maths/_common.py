@@ -57,8 +57,11 @@ def parse_tenths(raw: object) -> int | None:
         return None
     if not dec.is_finite():
         return None
+    # Bound the exponent before scaling/converting to int so crafted strings like "1E+999999999" cannot allocate huge ints.
+    if dec != 0 and abs(dec.adjusted()) > 9:
+        return None
     scaled = dec * 10
-    if scaled != int(scaled):
+    if scaled != scaled.to_integral_value():
         return None
     return int(scaled)
 

@@ -144,6 +144,7 @@ def test_common_helpers_edge_cases() -> None:
     assert parse_tenths("abc") is None
     assert parse_tenths("NaN") is None
     assert parse_tenths("1.25") is None
+    assert parse_tenths("1E+999999999") is None
     assert parse_tenths(" 1.5 ") == 15
     assert pick_text({"other": "hi"}, "default") == "hi"
     assert pick_text({"default": "ok", "other": "no"}, "default") == "ok"
@@ -418,6 +419,14 @@ def test_fact_family_checker_and_validation() -> None:
     assert check_fact_family(3, 5, [{"left": 9, "op": "+", "right": 3, "result": 12}]).reason == "wrong_numbers"
     assert check_fact_family(3, 5, [{"left": 3, "op": "-", "right": 8, "result": 5}]).reason == "false_equation"
     assert check_fact_family(3, 5, eqs[:2]).reason == "incomplete"
+    extra_eqs = [
+        {"left": left, "op": op, "right": r, "result": res} for left, op, r, res in sorted(expected_fact_family(4, 2))
+    ]
+    extra_eqs.append({"left": 4, "op": "-", "right": 2, "result": 2})
+    extra_verdict = check_fact_family(4, 2, extra_eqs)
+    assert extra_verdict.correct is False
+    assert extra_verdict.reason == "extra_equation"
+    assert extra_verdict.score < 1.0
     gen = FactFamilyGenerator()
     r = gen.generate(
         _ctx(),
@@ -600,6 +609,21 @@ def test_operation_chain_checker_and_validation() -> None:
         OperationChainParams(operations=())
     with pytest.raises(ValidationError):
         OperationChainParams(min_start=10, max_start=5)
+    with pytest.raises(ValidationError):
+        OperationChainParams(operations=("-",), min_start=2, max_start=2, chain_length=2)
+    with pytest.raises(ValidationError):
+        OperationChainParams(operations=("/",), min_start=1, max_start=3, chain_length=2)
+    div_gen = OperationChainGenerator()
+    for seed in range(20):
+        div_round = div_gen.generate(
+            _ctx(),
+            OperationChainParams(operations=("/",), min_start=4, max_start=16, chain_length=2),
+            div_gen.DataModel(),
+            Wording(),
+            Step(label="s", scaffolding="supported"),
+            random.Random(seed),  # noqa: S311
+        )
+        assert all(pair[0] == "/" for pair in div_round.key["operations"])
     assert run_chain(4, [("+", 3), ("*", 2), ("/", 2), ("-", 1)]) == [4, 7, 14, 7, 6]
     assert check_operation_chain([7, 14], [("+", 3), ("*", 2)], None, [1, 2], [7, 14]).correct is True
     assert check_operation_chain([7], [("+", 3)], None, [1], "bad").reason == "invalid_value"
