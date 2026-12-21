@@ -641,7 +641,8 @@ def _sweep_step(
     trap_hits: Counter[str] = Counter()
     seen_issues: set[tuple[str, str]] = set()
     missing_clips: set[str] = set()
-    names_mode = str(template.generator.params.get("names_mode", ""))
+    merged_params = {**template.generator.params, **step.params}
+    names_mode = str(merged_params.get("names_mode", ""))
     expected_fn = getattr(gen, "expected_cardinality", None)
     expected_card: int | None = (
         cast("int | None", expected_fn(params_model, data_model, step)) if callable(expected_fn) else None
@@ -661,8 +662,19 @@ def _sweep_step(
             continue
 
         if seed < 5 or seed % 25 == 0:
-            rebuilt = gen.generate(ctx, params_model, data_model, template.wording, step, random.Random(seed))  # noqa: S311
-            if _round_signature(built) != _round_signature(rebuilt):
+            try:
+                rebuilt = gen.generate(ctx, params_model, data_model, template.wording, step, random.Random(seed))  # noqa: S311
+                same = _round_signature(built) == _round_signature(rebuilt)
+            except Exception as exc:
+                once(
+                    "SWEEP_CRASH",
+                    "sweep",
+                    f"/steps/{step_idx}",
+                    f"Rebuild raised {type(exc).__name__}: {exc}",
+                    seed,
+                )
+                continue
+            if not same:
                 once("SWEEP_NONDETERMINISTIC", "sweep", f"/steps/{step_idx}", "Same seed produced two rounds.", seed)
 
         if not built.prompt.strip():
@@ -723,7 +735,17 @@ def _sweep_step(
                     )
 
         step_issues_before = len(issues)
-        ans = _check_scoring(template, gen, built, step_idx, seed, issues)
+        try:
+            ans = _check_scoring(template, gen, built, step_idx, seed, issues)
+        except Exception as exc:
+            once(
+                "SWEEP_CRASH",
+                "sweep",
+                f"/steps/{step_idx}",
+                f"Scoring raised {type(exc).__name__}: {exc}",
+                seed,
+            )
+            continue
         # Keep duplicate sweep findings quiet on subsequent seeds.
         if len(issues) > step_issues_before:
             kept: list[VerificationIssue] = issues[:step_issues_before]

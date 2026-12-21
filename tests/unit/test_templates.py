@@ -587,3 +587,106 @@ def test_arrangement_verifier_and_capture_scoring_modes():
         "steps": [{"label": "empty", "scaffolding": "supported", "params": {"break_kind": "empty_capture"}}],
     }
     assert any(i.code == "SWEEP_ROUND_INVALID" for i in verify_template(cap_bad, reg, ctx, seeds=5).issues)
+
+
+def test_step_names_mode_override_controls_confusable_check():
+    reg, ctx = _registry(), _ctx()
+
+    # Template default is "unnamed", step overrides to "told" -> confusable check MUST fire.
+    tpl_told = _pick_template()
+    tpl_told["generator"]["params"] = {"names_mode": "unnamed"}
+    tpl_told["steps"] = [
+        {
+            "label": "Told override",
+            "scaffolding": "supported",
+            "choices": 2,
+            "params": {"names_mode": "told", "break_kind": "confusable"},
+        }
+    ]
+    rep_told = verify_template(tpl_told, reg, ctx, seeds=5)
+    assert any(i.code == "SWEEP_CONFUSABLE_OPTION" for i in rep_told.issues)
+
+    # Template default is "told", step overrides to "inferred" -> confusable check MUST NOT fire.
+    tpl_inf = _pick_template()
+    tpl_inf["generator"]["params"] = {"names_mode": "told"}
+    tpl_inf["steps"] = [
+        {
+            "label": "Inferred override",
+            "scaffolding": "supported",
+            "choices": 2,
+            "params": {"names_mode": "inferred", "break_kind": "confusable"},
+        }
+    ]
+    rep_inf = verify_template(tpl_inf, reg, ctx, seeds=5)
+    assert not any(i.code == "SWEEP_CONFUSABLE_OPTION" for i in rep_inf.issues)
+
+
+def test_sweep_catches_non_json_key_and_rebuild_crash():
+    class NonJsonGen:
+        ref = "demo.nonjson"
+        version = 1
+        ParamsModel: type[BaseModel] = EmptyModel
+        DataModel: type[BaseModel] = EmptyModel
+        ExtensionsModel: type[BaseModel] = EmptyModel
+        allowed_mechanics = frozenset({"adjust_instrument"})
+        allowed_scoring = frozenset({"capture_only"})
+
+        def placeholders(self, params: Any, data: Any) -> frozenset[str]:
+            return frozenset()
+
+        def generate(self, ctx: Any, params: Any, data: Any, wording: Any, step: Any, rng: Any) -> BuiltRound:
+            return BuiltRound(prompt="Go", key={"bad": object()})
+
+        def check(self, key: Mapping[str, Any], response: Mapping[str, Any]) -> Verdict:
+            return Verdict(True, 1.0)
+
+    class CrashRebuildGen:
+        ref = "demo.crash_rebuild"
+        version = 1
+        ParamsModel: type[BaseModel] = EmptyModel
+        DataModel: type[BaseModel] = EmptyModel
+        ExtensionsModel: type[BaseModel] = EmptyModel
+        allowed_mechanics = frozenset({"adjust_instrument"})
+        allowed_scoring = frozenset({"capture_only"})
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def placeholders(self, params: Any, data: Any) -> frozenset[str]:
+            return frozenset()
+
+        def generate(self, ctx: Any, params: Any, data: Any, wording: Any, step: Any, rng: Any) -> BuiltRound:
+            self.calls += 1
+            if self.calls % 2 == 0:
+                raise RuntimeError("rebuild failed")
+            return BuiltRound(prompt="Go", key={"ok": True})
+
+        def check(self, key: Mapping[str, Any], response: Mapping[str, Any]) -> Verdict:
+            return Verdict(True, 1.0)
+
+    reg = GeneratorRegistry()
+    reg.register(NonJsonGen())
+    reg.register(CrashRebuildGen())
+    ctx = _ctx()
+
+    t1 = _pick_template(
+        id="non_json",
+        mechanics={"stimulus": {}, "interaction": "adjust_instrument", "scoring": "capture_only"},
+        generator={"ref": "demo.nonjson", "version": 1},
+        wording={"prompt": "Go"},
+        steps=[{"label": "Only", "scaffolding": "supported"}],
+    )
+    r1 = verify_template(t1, reg, ctx, seeds=3)
+    assert not r1.ok
+    assert any(i.code == "SWEEP_CRASH" for i in r1.issues)
+
+    t2 = _pick_template(
+        id="crash_reb",
+        mechanics={"stimulus": {}, "interaction": "adjust_instrument", "scoring": "capture_only"},
+        generator={"ref": "demo.crash_rebuild", "version": 1},
+        wording={"prompt": "Go"},
+        steps=[{"label": "Only", "scaffolding": "supported"}],
+    )
+    r2 = verify_template(t2, reg, ctx, seeds=3)
+    assert not r2.ok
+    assert any(i.code == "SWEEP_CRASH" and "Rebuild raised" in i.message for i in r2.issues)

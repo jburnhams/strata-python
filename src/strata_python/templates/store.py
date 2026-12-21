@@ -269,6 +269,8 @@ class TemplateStore:
             tpl = c.execute(select(self.t.templates).where(self.t.templates.c.id == template_id)).first()
             if tpl is None:
                 raise KeyError(f"Unknown template {template_id!r}.")
+            if tpl.status == "retired":
+                raise ValueError(f"Template {template_id!r} is retired and cannot be published.")
             ver = c.execute(
                 select(self.t.versions).where(
                     self.t.versions.c.template_id == template_id,
@@ -309,6 +311,8 @@ class TemplateStore:
             tpl = c.execute(select(self.t.templates).where(self.t.templates.c.id == template_id)).first()
             if tpl is None:
                 raise KeyError(f"Unknown template {template_id!r}.")
+            if tpl.status == "retired" and status != "retired":
+                raise ValueError(f"Template {template_id!r} is retired and cannot change status.")
             if status == "live" and tpl.live_version is None:
                 raise ValueError(f"Template {template_id!r} has no live_version; call publish() first.")
             values: dict[str, Any] = {"status": status, "updated_at": now}

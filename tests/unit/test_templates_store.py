@@ -104,6 +104,10 @@ def test_versions_publish_status_and_retired_guard(store: TemplateStore) -> None
     assert retired.status == "retired"
     with pytest.raises(ValueError, match="retired"):
         store.save_version(_tpl(title="V3"))
+    with pytest.raises(ValueError, match="retired"):
+        store.publish("matching", 2)
+    with pytest.raises(ValueError, match="retired"):
+        store.set_status("matching", "draft")
 
 
 def test_snapshots_and_release_export(store: TemplateStore) -> None:
