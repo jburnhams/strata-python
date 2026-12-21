@@ -29,6 +29,13 @@ from sqlalchemy import (
 from sqlalchemy.engine import Engine, Row
 
 from strata_python.templates.model import STATUSES, RoundTemplate, TemplateAuthor, TemplateStatus
+from strata_python.templates.overlay import (
+    OverlayKind,
+    TemplateOverlay,
+    overlay_content_hash,
+    overlay_manifest,
+    overlay_manifest_hash,
+)
 from strata_python.templates.verify import content_hash
 
 
@@ -427,3 +434,326 @@ class TemplateStore:
             "templates": templates_out,
             "input_snapshots": snaps_out,
         }
+
+
+@dataclass(frozen=True)
+class OverlayTables:
+    overlays: Table
+    versions: Table
+
+
+def overlay_tables(metadata: MetaData, prefix: str = "template") -> OverlayTables:
+    """Create `{prefix}_overlays` and `{prefix}_overlay_versions` tables on `metadata`."""
+    ov_name = f"{prefix}_overlays"
+    ver_name = f"{prefix}_overlay_versions"
+    overlays = Table(
+        ov_name,
+        metadata,
+        Column("id", String(120), primary_key=True),
+        Column("overlay_kind", String(24), nullable=False),
+        Column("status", String(16), nullable=False),
+        Column("live_version", Integer, nullable=True),
+        Column("latest_version", Integer, nullable=False),
+        Column("primary_skill", String(120), nullable=True, index=True),
+        Column("created_at", DateTime(timezone=True), nullable=False),
+        Column("updated_at", DateTime(timezone=True), nullable=False),
+        Column("note", String(300), nullable=False, default=""),
+    )
+    versions = Table(
+        ver_name,
+        metadata,
+        Column("overlay_id", String(120), ForeignKey(f"{ov_name}.id", ondelete="CASCADE"), primary_key=True),
+        Column("version", Integer, primary_key=True),
+        Column("content_hash", String(64), nullable=False),
+        Column("spec", Text, nullable=False),
+        Column("affordances", Text, nullable=False),
+        Column("skills", Text, nullable=False),
+        Column("author", String(24), nullable=False),
+        Column("author_run_id", String(64), nullable=True),
+        Column("review_summary", Text, nullable=True),
+        Column("created_at", DateTime(timezone=True), nullable=False),
+    )
+    return OverlayTables(overlays, versions)
+
+
+@dataclass(frozen=True)
+class StoredOverlay:
+    id: str
+    overlay_kind: OverlayKind
+    status: TemplateStatus
+    live_version: int | None
+    latest_version: int
+    primary_skill: str | None
+    created_at: datetime.datetime
+    updated_at: datetime.datetime
+    note: str
+
+
+@dataclass(frozen=True)
+class StoredOverlayVersion:
+    overlay_id: str
+    version: int
+    content_hash: str
+    spec: TemplateOverlay
+    affordances: tuple[str, ...]
+    skills: tuple[dict[str, Any], ...]
+    author: str
+    author_run_id: str | None
+    review_summary: dict[str, Any] | None
+    created_at: datetime.datetime
+
+
+def _row_overlay(r: Row[Any]) -> StoredOverlay:
+    return StoredOverlay(
+        id=str(r.id),
+        overlay_kind=cast("OverlayKind", str(r.overlay_kind)),
+        status=cast("TemplateStatus", str(r.status)),
+        live_version=None if r.live_version is None else int(r.live_version),
+        latest_version=int(r.latest_version),
+        primary_skill=None if r.primary_skill is None else str(r.primary_skill),
+        created_at=_utc(r.created_at),
+        updated_at=_utc(r.updated_at),
+        note=str(r.note),
+    )
+
+
+def _row_overlay_version(r: Row[Any]) -> StoredOverlayVersion:
+    return StoredOverlayVersion(
+        overlay_id=str(r.overlay_id),
+        version=int(r.version),
+        content_hash=str(r.content_hash),
+        spec=TemplateOverlay.model_validate_json(str(r.spec)),
+        affordances=tuple(str(a) for a in json.loads(str(r.affordances))),
+        skills=tuple(cast("dict[str, Any]", s) for s in json.loads(str(r.skills))),
+        author=str(r.author),
+        author_run_id=None if r.author_run_id is None else str(r.author_run_id),
+        review_summary=None if r.review_summary is None else cast("dict[str, Any]", json.loads(str(r.review_summary))),
+        created_at=_utc(r.created_at),
+    )
+
+
+class OverlayStore:
+    """Append-only versioned store over `OverlayTables`, compatible with SQLite and Postgres."""
+
+    def __init__(self, engine: Engine, tables: OverlayTables) -> None:
+        self.engine = engine
+        self.t = tables
+
+    def save_version(
+        self,
+        spec: TemplateOverlay,
+        *,
+        author: TemplateAuthor = "human",
+        author_run_id: str | None = None,
+        review_summary: Mapping[str, Any] | None = None,
+        note: str | None = None,
+        at: datetime.datetime | None = None,
+    ) -> StoredOverlayVersion:
+        """Append the next immutable revision for `spec.id`."""
+        now = _utc(at) if at is not None else _now()
+        digest = overlay_content_hash(spec)
+        primary_skill = next((s.skill for s in spec.skills if s.role == "primary"), None)
+        affordances_json = json.dumps(list(spec.affordances))
+        skills_list = [s.model_dump(mode="json") for s in spec.skills]
+        skills_json = json.dumps(skills_list)
+        summary_json = None if review_summary is None else json.dumps(dict(review_summary), sort_keys=True)
+        with self.engine.begin() as c:
+            row = c.execute(select(self.t.overlays).where(self.t.overlays.c.id == spec.id)).first()
+            if row is None:
+                version = 1
+                c.execute(
+                    insert(self.t.overlays).values(
+                        id=spec.id,
+                        overlay_kind=spec.overlay_kind,
+                        status="draft",
+                        live_version=None,
+                        latest_version=version,
+                        primary_skill=primary_skill,
+                        created_at=now,
+                        updated_at=now,
+                        note=note or "",
+                    )
+                )
+            else:
+                if row.status == "retired":
+                    raise ValueError(f"Overlay {spec.id!r} is retired and cannot accept new revisions.")
+                if str(row.overlay_kind) != spec.overlay_kind:
+                    raise ValueError(
+                        f"Overlay {spec.id!r} has kind {row.overlay_kind!r}, cannot save {spec.overlay_kind!r}."
+                    )
+                version = int(row.latest_version) + 1
+                values: dict[str, Any] = {
+                    "latest_version": version,
+                    "primary_skill": primary_skill,
+                    "updated_at": now,
+                }
+                if note is not None:
+                    values["note"] = note
+                c.execute(update(self.t.overlays).where(self.t.overlays.c.id == spec.id).values(**values))
+            c.execute(
+                insert(self.t.versions).values(
+                    overlay_id=spec.id,
+                    version=version,
+                    content_hash=digest,
+                    spec=spec.model_dump_json(),
+                    affordances=affordances_json,
+                    skills=skills_json,
+                    author=author,
+                    author_run_id=author_run_id,
+                    review_summary=summary_json,
+                    created_at=now,
+                )
+            )
+        return StoredOverlayVersion(
+            overlay_id=spec.id,
+            version=version,
+            content_hash=digest,
+            spec=spec,
+            affordances=spec.affordances,
+            skills=tuple(skills_list),
+            author=author,
+            author_run_id=author_run_id,
+            review_summary=None if review_summary is None else dict(review_summary),
+            created_at=now,
+        )
+
+    def get_overlay(self, overlay_id: str) -> StoredOverlay | None:
+        with self.engine.connect() as c:
+            row = c.execute(select(self.t.overlays).where(self.t.overlays.c.id == overlay_id)).first()
+        return None if row is None else _row_overlay(row)
+
+    def list_overlays(
+        self,
+        *,
+        overlay_kind: OverlayKind | None = None,
+        status: TemplateStatus | None = None,
+        primary_skill: str | None = None,
+    ) -> list[StoredOverlay]:
+        stmt = select(self.t.overlays).order_by(self.t.overlays.c.id)
+        if overlay_kind is not None:
+            stmt = stmt.where(self.t.overlays.c.overlay_kind == overlay_kind)
+        if status is not None:
+            stmt = stmt.where(self.t.overlays.c.status == status)
+        if primary_skill is not None:
+            stmt = stmt.where(self.t.overlays.c.primary_skill == primary_skill)
+        with self.engine.connect() as c:
+            return [_row_overlay(r) for r in c.execute(stmt)]
+
+    def get_version(self, overlay_id: str, version: int) -> StoredOverlayVersion | None:
+        with self.engine.connect() as c:
+            row = c.execute(
+                select(self.t.versions).where(
+                    self.t.versions.c.overlay_id == overlay_id,
+                    self.t.versions.c.version == version,
+                )
+            ).first()
+        return None if row is None else _row_overlay_version(row)
+
+    def list_versions(self, overlay_id: str) -> list[StoredOverlayVersion]:
+        with self.engine.connect() as c:
+            rows = c.execute(
+                select(self.t.versions)
+                .where(self.t.versions.c.overlay_id == overlay_id)
+                .order_by(self.t.versions.c.version)
+            )
+            return [_row_overlay_version(r) for r in rows]
+
+    def publish(
+        self,
+        overlay_id: str,
+        version: int,
+        *,
+        review_summary: Mapping[str, Any] | None = None,
+        note: str | None = None,
+        at: datetime.datetime | None = None,
+    ) -> StoredOverlay:
+        """Promote `version` to `live_version` and mark the overlay `live`."""
+        now = _utc(at) if at is not None else _now()
+        with self.engine.begin() as c:
+            ov = c.execute(select(self.t.overlays).where(self.t.overlays.c.id == overlay_id)).first()
+            if ov is None:
+                raise KeyError(f"Unknown overlay {overlay_id!r}.")
+            if ov.status == "retired":
+                raise ValueError(f"Overlay {overlay_id!r} is retired and cannot be published.")
+            ver = c.execute(
+                select(self.t.versions).where(
+                    self.t.versions.c.overlay_id == overlay_id,
+                    self.t.versions.c.version == version,
+                )
+            ).first()
+            if ver is None:
+                raise KeyError(f"Overlay {overlay_id!r} has no version {version}.")
+            spec = TemplateOverlay.model_validate_json(str(ver.spec))
+            primary_skill = next((s.skill for s in spec.skills if s.role == "primary"), None)
+            values: dict[str, Any] = {
+                "status": "live",
+                "live_version": version,
+                "primary_skill": primary_skill,
+                "updated_at": now,
+            }
+            if note is not None:
+                values["note"] = note
+            c.execute(update(self.t.overlays).where(self.t.overlays.c.id == overlay_id).values(**values))
+            if review_summary is not None and ver.review_summary is None:
+                c.execute(
+                    update(self.t.versions)
+                    .where(
+                        self.t.versions.c.overlay_id == overlay_id,
+                        self.t.versions.c.version == version,
+                    )
+                    .values(review_summary=json.dumps(dict(review_summary), sort_keys=True))
+                )
+            updated = c.execute(select(self.t.overlays).where(self.t.overlays.c.id == overlay_id)).one()
+        return _row_overlay(updated)
+
+    def set_status(
+        self,
+        overlay_id: str,
+        status: TemplateStatus,
+        *,
+        note: str | None = None,
+        at: datetime.datetime | None = None,
+    ) -> StoredOverlay:
+        """Move an overlay's lifecycle status (`draft`, `reviewed`, `live`, `retired`)."""
+        if status not in STATUSES:
+            raise ValueError(f"Overlay status must be one of {', '.join(STATUSES)}; not {status!r}.")
+        now = _utc(at) if at is not None else _now()
+        with self.engine.begin() as c:
+            ov = c.execute(select(self.t.overlays).where(self.t.overlays.c.id == overlay_id)).first()
+            if ov is None:
+                raise KeyError(f"Unknown overlay {overlay_id!r}.")
+            if ov.status == "retired" and status != "retired":
+                raise ValueError(f"Overlay {overlay_id!r} is retired and cannot change status.")
+            if status == "live" and ov.live_version is None:
+                raise ValueError(f"Overlay {overlay_id!r} has no live_version; call publish() first.")
+            values: dict[str, Any] = {"status": status, "updated_at": now}
+            if note is not None:
+                values["note"] = note
+            c.execute(update(self.t.overlays).where(self.t.overlays.c.id == overlay_id).values(**values))
+            updated = c.execute(select(self.t.overlays).where(self.t.overlays.c.id == overlay_id)).one()
+        return _row_overlay(updated)
+
+    def export_manifest(
+        self, overlay_kind: OverlayKind, *, status: TemplateStatus = "live"
+    ) -> tuple[dict[str, Any], str]:
+        """Return `(manifest, version_hash)` for overlays of `overlay_kind` ready to pin in `input_snapshots`."""
+        pairs: list[tuple[TemplateOverlay, int]] = []
+        with self.engine.connect() as c:
+            rows = c.execute(
+                select(self.t.overlays.c.id, self.t.overlays.c.live_version, self.t.overlays.c.latest_version)
+                .where(self.t.overlays.c.overlay_kind == overlay_kind, self.t.overlays.c.status == status)
+                .order_by(self.t.overlays.c.id)
+            ).all()
+            for oid, live_ver, latest_ver in rows:
+                target_ver = live_ver if status == "live" else latest_ver
+                if target_ver is None:
+                    continue
+                vr = c.execute(
+                    select(self.t.versions).where(
+                        self.t.versions.c.overlay_id == oid,
+                        self.t.versions.c.version == target_ver,
+                    )
+                ).one()
+                pairs.append((TemplateOverlay.model_validate_json(str(vr.spec)), int(vr.version)))
+        manifest = overlay_manifest(pairs)
+        return manifest, overlay_manifest_hash(manifest)

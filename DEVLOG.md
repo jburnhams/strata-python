@@ -2,6 +2,17 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-21 (template overlays and `BuiltOption.clock`)
+
+**Added `strata_python.templates.overlay` primitives, `OverlayStore`, overlay-aware `verify_template`, and optional `BuiltOption.clock`.** Refines the story and spoken-lesson `template-overlay` seam so learning apps can collapse per-skill lesson modes and story modes onto reusable `RoundTemplate`s keyed by `(template_id, target_skill)` and attach typed clock specs directly to choice options.
+- `src/strata_python/templates/model.py`: added `CLOCK_NUMBERS`, `CLOCK_FACES`, `BuiltClock` (frozen dataclass with `__post_init__` bounds validation for JSON-safe `asdict()`), optional `BuiltOption.clock: BuiltClock | None = None`, and shared `RAW_ICON_PREFIXES` / `FORBIDDEN_PHRASES` / `canonical_model_hash` helpers to avoid circular imports with `overlay.py`.
+- `src/strata_python/templates/overlay.py` (**new**): added `TemplateOverlay`, `OverlaySentence`, `OverlayWordTiming`, `OverlayMediaRef`, `OverlayAudio`, `OverlayProvenance`, `OverlayBinding`, `OverlayEligibility`, `BoundTemplateOverlay`, `compute_overlay_affordances`, `overlay_from_story`, `overlay_from_lesson`, `check_overlay_eligibility`, `bind_overlay`, `overlay_manifest`/`overlay_manifest_hash`, and `verify_overlay` (reusing `strata_python.stories`, `strata_python.lessons`, and `strata_python.readaloud`).
+- `src/strata_python/templates/verify.py`: reused `canonical_model_hash` / shared regex constants, allowed empty static `transfer_for` when `role == "transfer"` and `dynamic_skills=True`, and added optional `overlays=` pool validation (`REF_OVERLAY_KIND_MISMATCH`, `REF_OVERLAY_AFFORDANCE_UNMET`).
+- `src/strata_python/templates/store.py`: added `OverlayTables`, `overlay_tables()` (`template_overlays`, `template_overlay_versions`), `StoredOverlay`, `StoredOverlayVersion`, and `OverlayStore` with `export_manifest()` for pinning in `input_snapshots`.
+- `src/strata_python/templates/__init__.py`: re-exported overlay types/helpers and `BuiltClock` without importing SQLAlchemy.
+- `tests/unit/test_templates_overlay.py` (**new**): tests `BuiltClock`/`BuiltOption.clock`, story/lesson adapters, affordances, binding/eligibility, `verify_overlay` issue codes (draft and publish), overlay-aware `verify_template`, and `OverlayStore` on SQLite (and Postgres when available).
+- `AGENTS.md`, `README.md`, `CHANGELOG.md`: documented the new overlay primitives and `BuiltOption.clock`.
+
 ## 2026-12-21 (current Etch client with pinned assets)
 
 **Prove the merged slash-name client through capture and offline replay.** Merging #283 preserves the existing pinned asset implementation; its query fallback is now exercised by the same real-client, loopback-HTTP and fresh-SQLite integration path as ordinary names, including the otherwise ambiguous `/meta` suffix.

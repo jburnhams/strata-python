@@ -20,6 +20,10 @@ What each release adds or changes for an app that depends on strata-python, newe
   when pinned contexts compose; legacy `snapshots` keeps the most recently composed hash per source. Snapshots merge
   their pictures idempotently and reject same-name pictures with different look, SVG digest or regional content,
   instead of silently replacing one. `TemplateStore.export_release` still selects the latest snapshot per source.
+- `strata_python.templates.overlay` (re-exported from `strata_python.templates`): `TemplateOverlay` envelope for stories and spoken lessons (`overlay_kind: "story" | "spoken_lesson"`), `OverlayBinding`, `overlay_from_story()`, `overlay_from_lesson()`, `compute_overlay_affordances()`, `check_overlay_eligibility()`, `bind_overlay()` (resolving `(template_id, target_skill)` / `(template_id, overlay_id, target_skill)` and dynamic `transfer_for`), `overlay_manifest()` / `overlay_manifest_hash()`, and `verify_overlay()` returning `VerificationReport` with stable `OVERLAY_*` codes.
+- `strata_python.templates.model`: optional typed `BuiltClock` dataclass and `BuiltOption.clock: BuiltClock | None = None` (defaulting to `None` for full backward compatibility), allowing clock-choice generators to attach clock faces directly to options instead of stashing them in `stimulus["option_clocks"]`.
+- `strata_python.templates.verify`: optional `overlays=` keyword argument on `verify_template()` validating `extensions["overlay"]` bindings, `overlay:*` input compatibility, required affordances, and dynamic `transfer_for` for `role="transfer"` templates with `dynamic_skills=True`.
+- `strata_python.templates.store` (`[db]` extra): `overlay_tables(metadata, prefix="template")` (`template_overlays`, `template_overlay_versions`) and `OverlayStore` (`save_version`, `get_overlay`, `list_overlays`, `get_version`, `list_versions`, `publish`, `set_status`, `export_manifest`).
 
 ## 1.0.16 (2026-12-21)
 
