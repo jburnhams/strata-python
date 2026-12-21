@@ -9,6 +9,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 - `strata_python.clients.etch`: slash-bearing names use `/api/v1/picture?name=` and `/api/v1/picture/meta?name=`, avoiding both the `/meta` route ambiguity and reverse proxies that reject encoded slashes. Ordinary names retain their existing paths and all public methods/results remain compatible, including raw SVG/PNG bytes.
 - `strata_python.clients.etch.DEFAULT_URL` follows Etch's actual default port `8376`, rather than the superseded `8375` which could point at an unrelated application. Explicit base URLs and `STRATA_ETCH_URL` overrides are unchanged, as are the query/path choices for descriptive picture names.
 
+## 1.0.15 (2026-12-21)
+
 ### Added
 
 - `strata_python.maths`: nine product-neutral MEP maths exercise generators implementing `strata_python.templates.Generator` (`number_pyramid`, `bar_model`, `fact_family`, `column_addition`, `missing_equation`, `comparison_signs`, `number_sequence`, `operation_chain`, `fraction_shading`), pure `Verdict` checkers with misconception `reason` codes, `sample_responses`/`verify_round` hooks, and `register_maths_generators()`.
