@@ -2,6 +2,15 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-21 (universal round templates and six-layer verifier)
+
+**Shared `RoundTemplate` schema, `Generator` protocol, programmatic verifier, and `[db]` versioned store (Phase 3A).** Implements the shared-library half of `docs/tech/code/learning-architecture/round-templates.md` and `verification.md` so apps and `strata-agent` share one template contract and fast draft/publish gate.
+- `src/strata_python/templates/model.py` (**new**): strict frozen Pydantic `RoundTemplate` envelope, round/context/issue/report shapes, `Generator` protocol (with optional `expected_cardinality`, `sample_responses`, `verify_round`, `picture_refs` hooks), and `GeneratorRegistry` (`capabilities()`).
+- `src/strata_python/templates/verify.py` (**new**): `content_hash`, `strip_answer`, and `verify_template` covering all six layers (`schema`, `generator`, `references`, `sweep`, `distribution`, `assets`) and stable issue codes.
+- `src/strata_python/templates/store.py` (**new**, `[db]` extra): `templates_tables` and `TemplateStore` (immutable revisions, lifecycle status, content-addressed `input_snapshots`, portable `export_release`).
+- `src/strata_python/templates/__init__.py` (**new**): exports `model` and `verify` without importing SQLAlchemy.
+- `tests/unit/test_templates.py`, `tests/unit/test_templates_store.py` (**new**): full layer/error-code tests plus SQLite and Postgres store tests. `README.md`, `AGENTS.md`, `CHANGELOG.md` updated.
+
 ## 2026-12-20 (strata-etch client and `get_bytes`)
 
 **Shared standard-library client for `strata-etch`'s `/api/v1/` by-name picture contract.** Apps should not carry private urllib wrappers or numeric Etch IDs; every consumer resolves concise descriptive names (`"cow"`, `"bat (animal)"`, `"map:uk-countries"`) through one client.
