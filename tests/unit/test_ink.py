@@ -204,3 +204,14 @@ def test_joins_between_ids_with_hyphens_stay_apart() -> None:
     sheet = Worksheet(id="s", title="S", width=1000, height=700, objects=objects, parts=[part])
     [result] = ink.score(sheet, Drawing(width=1000, height=700, strokes=[line((100, 100), (300, 100))]))
     assert (result.correct, result.score, result.reason) == (False, 0.5, "missing_join")
+
+
+def test_colouring_keeps_the_newest_colour_and_looks_at_a_bounded_number_of_segments() -> None:
+    disc = Disc(x=100, y=100, r=30).region()
+    red = Stroke(id="r", brush=Brush(colour="#dc2626", width=200), points=[[100, 100], [101, 100]])
+    blue = Stroke(id="b", brush=Brush(colour="#2563eb", width=200), points=[[100, 100], [101, 100]])
+    assert list(ink.coverage([red, blue], disc)) == ["blue"]
+    # Far more segments than a child draws, none of them covering anything, on top of an older red.
+    half = ink.MAX_COVERAGE_SEGMENTS // 2 + 1
+    idle = [Stroke(id=f"i{n}", brush=Brush(width=0.001), points=[[100, 100]] * (half + 1)) for n in range(2)]
+    assert ink.coverage([red, *idle], disc) == {}

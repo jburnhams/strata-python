@@ -67,6 +67,7 @@ MAX_POINTS = 20000
 # response, and the samples `marks` compares pair by pair (a sheet's worth of tallies is a few hundred).
 MAX_SCORED_POINTS = 100_000
 MAX_MARK_SAMPLES = 8000
+MAX_COVERAGE_SEGMENTS = 20_000  # per object, newest first; a coloured-in apple is a few thousand
 _K = TypeVar("_K", str, tuple[str, str])
 
 
@@ -491,7 +492,13 @@ def coverage(strokes: Sequence[Stroke], region: Region, grid: int = 24) -> dict[
         if in_region(p := (x0 + (x1 - x0) * (i + 0.5) / grid, y0 + (y1 - y0) * (j + 0.5) / grid), region)
     ]
     painted: list[str | None] = [None] * len(cells)
-    for s in strokes:
+    # Newest first: a cell takes the first colour that reaches it and is not looked at again, so going over a
+    # shape many times costs little. The segment budget bounds what never covers anything.
+    blank = list(range(len(cells)))
+    budget = MAX_COVERAGE_SEGMENTS
+    for s in reversed(strokes):
+        if not blank or not budget:
+            break
         if s.stamp:
             continue
         points = s.xy()
@@ -501,14 +508,22 @@ def coverage(strokes: Sequence[Stroke], region: Region, grid: int = 24) -> dict[
             continue
         name = "rainbow" if s.brush.rainbow else colour_name(s.brush.colour)
         segments = list(pairwise(points)) or [(points[0], points[0])]
-        for a, b in segments:
+        for a, b in reversed(segments):
             low_x, high_x = min(a[0], b[0]) - half, max(a[0], b[0]) + half
             low_y, high_y = min(a[1], b[1]) - half, max(a[1], b[1]) + half
             if low_x > x1 or high_x < x0 or low_y > y1 or high_y < y0:
                 continue
-            for k, cell in enumerate(cells):
+            left: list[int] = []
+            for k in blank:
+                cell = cells[k]
                 if low_x <= cell[0] <= high_x and low_y <= cell[1] <= high_y and _segment_distance(cell, a, b) <= half:
                     painted[k] = name
+                else:
+                    left.append(k)
+            blank = left
+            budget -= 1
+            if not blank or not budget:
+                break
     shares: dict[str, float] = {}
     for name in painted:
         if name:
