@@ -6,6 +6,9 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `strata_python.templates`: shared `RoundTemplate` envelope (`extra="forbid"`, frozen), `Generator` protocol and `GeneratorRegistry` (`capabilities()` JSON Schemas), `content_hash`, `strip_answer`, and the six-layer programmatic verifier `verify_template()` returning `VerificationReport` with stable issue codes across `schema`, `generator`, `references`, `sweep`, `distribution` and `assets` (supporting `option_match`, `arrangement_match`, `verifier_check` valid/invalid/trap proof, and `capture_only`/`rubric`).
+- `strata_python.templates.store` (`[db]` extra): `templates_tables(metadata, prefix="round")` (`round_templates`, `round_template_versions`, `input_snapshots`) and `TemplateStore` (`save_version`, `get_template`, `list_templates`, `get_version`, `list_versions`, `publish`, `set_status`, `save_snapshot`, `get_snapshot`, `latest_snapshot`, `export_release`) for SQLite and Postgres.
+
 - `ServiceClient.get_bytes(path, *, params=None, accept="*/*", timeout=None)` returns `(bytes, media_type)` for non-JSON GET endpoints, sharing URL/query building, headers, 4xx `Rejected`, and GET retry on `Unavailable`.
 - `strata_python.clients.etch`: standard-library-only client for strata-etch's `/api/v1/` contract (`EtchClient` and module-level `available`, `meta`, `svg`, `png`, `manifest`, `request`, reading `STRATA_ETCH_URL` on each call). Frozen result shapes (`PictureRegion`, `PictureMeta`, `ManifestItem`, `Manifest`, `PictureRequest`) keep the full decoded payload in `raw`.
 
