@@ -49,6 +49,7 @@ from strata_python.maths.factor_list import (
     check_factor_list,
     positive_factors,
 )
+from strata_python.maths.feedback import maths_feedback
 from strata_python.maths.fold_lines import (
     SYMMETRY_STEPS,
     FoldLinesGenerator,
@@ -318,6 +319,7 @@ __all__ = [
     "grid_property_count",
     "int_to_roman",
     "is_prime",
+    "maths_feedback",
     "positive_factors",
     "primes_in_range",
     "register_maths_generators",

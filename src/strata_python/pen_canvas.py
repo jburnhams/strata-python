@@ -152,6 +152,7 @@ class ColourTask(_Model):
     targets: list[Ident] = Field(min_length=1, max_length=200)
     rule: ColourRule | Literal["any"] = "any"
     others: Literal["blank", "ignore"] = "blank"
+    share: float = Field(default=FILL_SHARE, gt=0, le=1)  # of a thing's area pen strokes must cover
 
 
 class CountRange(_Model):
@@ -180,6 +181,7 @@ class SelectTask(_Model):
     targets: list[Ident] = Field(min_length=1, max_length=200)
     correct: list[Ident] | None = None
     mark: Literal["ring", "tick", "cross", "underline", "any"] = "any"
+    pad: float = Field(default=SELECT_PAD, ge=0, le=100)  # how far off a target a tick may land
 
 
 class JoinTask(_Model):
@@ -190,6 +192,7 @@ class JoinTask(_Model):
     pairs: list[tuple[Ident, Ident]] | None = None
     by: Literal["group", "kind", "fill"] | None = None
     one_to_one: bool = Field(default=False, alias="oneToOne")
+    pad: float = Field(default=JOIN_PAD, ge=0, le=100)  # how far off a thing a line may end
 
     @model_validator(mode="after")
     def _check(self) -> JoinTask:
@@ -225,6 +228,8 @@ class RouteTask(_Model):
     start: Ident
     end: Ident
     ink: Ink | None = None
+    pad: float = Field(default=JOIN_PAD, ge=0, le=100)  # how near start and end the line must reach
+    outside: float = Field(default=0.03, ge=0, le=1)  # share of the line allowed off the path
 
 
 Task = Annotated[ColourTask | PlaceTask | SelectTask | JoinTask | TraceTask | RouteTask, Field(discriminator="type")]
@@ -761,7 +766,7 @@ def _colour(params: CanvasParams, task: ColourTask, state: State) -> TaskResult:
         if not cells:
             return None
         share, ink = max((sum(c in cells_of for c in cells) / len(cells), ink) for ink, cells_of in cover.items())
-        return ink if share >= FILL_SHARE else None
+        return ink if share >= task.share else None
 
     colours = {i: ink for i in task.targets if (ink := ink_of(i))}
     rule = task.rule
@@ -879,14 +884,14 @@ def _select(params: CanvasParams, task: SelectTask, state: State) -> TaskResult:
         if task.mark == "underline":
             hit = next((i for i in task.targets if _below(centroid, objects[i])), None)
         else:
-            hit = _near(task.targets, centroid, objects, SELECT_PAD)
+            hit = _near(task.targets, centroid, objects, task.pad)
             if hit is None and task.mark == "any":
                 hit = next((i for i in task.targets if _below(centroid, objects[i])), None)
         if hit:
             selected.add(hit)
     if task.mark == "any":
         selected |= {i for i in task.targets if i in state.fills}
-        selected |= {i for s in state.stamps if (i := _near(task.targets, s.at, objects, SELECT_PAD))}
+        selected |= {i for s in state.stamps if (i := _near(task.targets, s.at, objects, task.pad))}
     facts: dict[str, Any] = {"selected": sorted(selected), "ambiguous": ambiguous}
     if task.correct is None:
         return _free(task, bool(selected) or ambiguous > 0, facts)
@@ -908,8 +913,8 @@ def _join(params: CanvasParams, task: JoinTask, state: State) -> TaskResult:
     for stroke in sorted(state.strokes, key=lambda s: s.seq):
         if stroke.length < NOISE_LENGTH:
             continue
-        a = _near(ends, stroke.points[0], objects, JOIN_PAD)
-        b = _near(ends, stroke.points[-1], objects, JOIN_PAD)
+        a = _near(ends, stroke.points[0], objects, task.pad)
+        b = _near(ends, stroke.points[-1], objects, task.pad)
         if a is None or b is None or a == b:
             continue
         if a in task.right and b in task.left:
@@ -1093,7 +1098,7 @@ def _route(params: CanvasParams, task: RouteTask, state: State) -> TaskResult:
 
     def joins(chain: Sequence[Point]) -> bool:
         a, b = chain[0], chain[-1]
-        return any(_distance(p, start) <= JOIN_PAD and _distance(q, end) <= JOIN_PAD for p, q in ((a, b), (b, a)))
+        return any(_distance(p, start) <= task.pad and _distance(q, end) <= task.pad for p, q in ((a, b), (b, a)))
 
     best: float | None = None
     for chain in chains:
@@ -1101,12 +1106,14 @@ def _route(params: CanvasParams, task: RouteTask, state: State) -> TaskResult:
             continue
         points = resample(chain, 3)
         outside = sum(
-            not _inside(p, task.corridor) and _distance(p, start) > JOIN_PAD and _distance(p, end) > JOIN_PAD
+            not _inside(p, task.corridor) and _distance(p, start) > task.pad and _distance(p, end) > task.pad
             for p in points
         ) / len(points)
         best = outside if best is None else min(best, outside)
     facts: dict[str, Any] = {"lines": len(chains), "outside": None if best is None else round(best, 3)}
-    reason = "empty" if not chains else "not_connected" if best is None else "left_path" if best > 0.03 else None
+    reason = (
+        "empty" if not chains else "not_connected" if best is None else "left_path" if best > task.outside else None
+    )
     return _judged(task, reason, facts, [task.start, task.end] if reason else [])
 
 
