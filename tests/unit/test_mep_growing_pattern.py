@@ -93,3 +93,10 @@ def test_a_pattern_of_ones_own_is_never_simply_wrong() -> None:
     assert check_growing(free, odd).reason == "review"
     assert check_growing(free, {**odd, "count": 1}).reason == "wrong_count"
     assert check_growing(free, {"rows": [["9"] * 6]}).reason == "invalid_value"
+
+
+def test_a_row_that_makes_nothing_and_a_single_term_are_refused() -> None:
+    with pytest.raises(ValidationError, match="more than is shown"):
+        q(mode="runs", rows=[{"runs": [{"item": "|", "start": 0, "step": 0}], "shown": 1, "ask": 1}])
+    with pytest.raises(ValidationError, match="two or more"):
+        q(mode="rule", terms=[5], length=6)

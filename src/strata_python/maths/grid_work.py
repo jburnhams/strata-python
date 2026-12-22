@@ -81,7 +81,7 @@ class GridWorkParams(_Frozen):
                 if _cover(self) is None:
                     raise ValueError("the shapes cannot cover the outline")
             elif self.need == "each":
-                if any(not _fits(self, t) for t in self.templates):
+                if _each(self) is None:
                     raise ValueError("a template makes the total nowhere")
             elif len(_solve(self)) < self.need or self.need < 1:
                 raise ValueError("the total cannot be made that many times")
@@ -138,6 +138,27 @@ def _solve(q: GridWorkParams) -> list[tuple[str, tuple[int, int]]]:
     return found
 
 
+def _each(q: GridWorkParams) -> list[tuple[str, tuple[int, int]]] | None:
+    """One place for every template, sharing no cells unless they may."""
+    steps = 0
+
+    def place(n: int, used: set[tuple[int, int]]) -> list[tuple[str, tuple[int, int]]] | None:
+        nonlocal steps
+        if n == len(q.templates):
+            return []
+        template = q.templates[n]
+        for at in _fits(q, template):
+            steps += 1
+            if steps > 5_000:  # templates that cannot be laid apart must not search for ever
+                return None
+            cells = set(cast("list[tuple[int, int]]", _covered(q, template, at)))
+            if (q.overlap or not cells & used) and (rest := place(n + 1, used | cells)) is not None:
+                return [(template.id, at), *rest]
+        return None
+
+    return place(0, set())
+
+
 def _cover(q: GridWorkParams) -> list[tuple[str, tuple[int, int]]] | None:
     """An exact cover of the outline by the templates, each used any number of times."""
     cells = {(c, r) for r, row in enumerate(q.grid) for c, v in enumerate(row) if v != "."}
@@ -179,12 +200,7 @@ def example_grid_work(q: GridWorkParams) -> dict[str, Any]:
     if q.total is None:
         chosen = cast("list[tuple[str, tuple[int, int]]]", _cover(q))
     elif q.need == "each":
-        chosen = list[tuple[str, tuple[int, int]]]()
-        used: set[tuple[int, int]] = set()
-        for t in q.templates:
-            at = next(a for a in _fits(q, t) if q.overlap or not {(c + a[0], r + a[1]) for c, r in t.cells} & used)
-            used |= {(c + at[0], r + at[1]) for c, r in t.cells}
-            chosen.append((t.id, at))
+        chosen = cast("list[tuple[str, tuple[int, int]]]", _each(q))
     else:
         chosen = _solve(q)[: q.need]
     by_id = {t.id: t for t in q.templates}

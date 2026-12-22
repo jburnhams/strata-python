@@ -20,6 +20,7 @@ __all__ = ["MirrorFoldGenerator", "MirrorFoldParams", "check_mirror_fold", "exam
 
 Point = tuple[float, float]
 Path = tuple[Point, ...]
+_CM = 40.0  # scene units in a centimetre, unless a question says otherwise
 _MERGE = 15.0  # marks closer than this are one dot
 
 # Only there to have the pen canvas read the event log.
@@ -57,7 +58,7 @@ class MirrorFoldParams(_Frozen):
     items: tuple[MirrorItem, ...] = Field(default=(), max_length=8)
     tolerance: float = Field(default=30.0, gt=0, le=100)
     strip: Strip | None = None
-    units_per_cm: float = Field(default=40.0, gt=0, le=500)
+    units_per_cm: float = Field(default=_CM, gt=0, le=500)
     total_cm: float = Field(default=20.0, gt=0, le=200)
     tol_cm: float = Field(default=0.5, gt=0, le=5)
     mode: Literal["extend", "cut"] = "extend"
@@ -166,7 +167,12 @@ def _dots(q: MirrorFoldParams, item: MirrorItem, strokes: Sequence[pen_canvas.St
         if _within(box, centre) and _side(item, centre) == side and all(math.dist(centre, m) > _MERGE for m in marks):
             marks.append(centre)
     if not marks:
-        return "empty"
+        # Dots put beside the given ones, not across the axis, are a wrong answer and not a blank sheet.
+        given = any(
+            _within(box, s.points[0]) and all(math.dist(s.points[0], d) > q.tolerance for d in item.dots)
+            for s in strokes
+        )
+        return "wrong_side" if given else "empty"
     if len(marks) != len(wanted):
         return "wrong_count"
     left = list(marks)
@@ -231,6 +237,8 @@ def _strip(q: MirrorFoldParams, strokes: Sequence[pen_canvas.Stroke]) -> str | N
             cuts.append(sum(a for a, _ in stroke) / len(stroke))
         else:
             others.append(stroke)
+    if not cuts:
+        return "incomplete"
     good = [c for c in cuts if abs(c - target) <= tol]
     if not good or len(good) != len(cuts):
         return "wrong_cut"
@@ -311,7 +319,7 @@ def _made(rng: random.Random, task: str | None) -> MirrorFoldParams:
     mode = rng.choice(("extend", "cut"))
     fixed_cm = rng.randint(6, 9)
     open_cm = 6 if mode == "extend" else 16
-    strip = {"fixed": [(100, 250), (100 + fixed_cm * 40, 250)], "open": [(100, 350), (100 + open_cm * 40, 350)]}
+    strip = {"fixed": [(100, 250), (100 + fixed_cm * _CM, 250)], "open": [(100, 350), (100 + open_cm * _CM, 350)]}
     return MirrorFoldParams.model_validate({"task": task, "strip": strip, "mode": mode})
 
 

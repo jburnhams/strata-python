@@ -99,6 +99,8 @@ class GrowingPatternParams(_Frozen):
 
     @model_validator(mode="after")
     def _check(self) -> GrowingPatternParams:
+        if self.mode == "runs" and any(len(_run_line(r)) <= r.shown for r in self.rows):
+            raise ValueError("a row's runs must make more than is shown")
         if self.mode == "runs" and not self.rows:
             raise ValueError("runs needs rows")
         if self.mode == "differences":
@@ -121,8 +123,8 @@ class GrowingPatternParams(_Frozen):
             if len(_chain_of(self)) < self.length:
                 raise ValueError("the bank cannot make a row this long")
         if self.mode == "rule":
-            if not self.terms or len(self.terms) >= self.length or any(t < 0 for t in self.terms):
-                raise ValueError("rule needs printed terms, fewer than the length, none negative")
+            if len(self.terms) < 2 or len(self.terms) >= self.length or any(t < 0 for t in self.terms):
+                raise ValueError("rule needs two or more printed terms, fewer than the length, none negative")
             if _extend(self, _cycles_for(self.terms)) is None:
                 raise ValueError("no simple rule starts with these terms")
         if self.mode == "free" and (len(set(self.tokens)) != len(self.tokens) or len(self.tokens) < 2):

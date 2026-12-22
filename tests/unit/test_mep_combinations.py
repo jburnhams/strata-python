@@ -124,3 +124,14 @@ def test_a_rule_table_with_several_own_columns_and_an_asked_constant() -> None:
     assert good["k"] == 20
     assert check_rule_rewrite(total, good).correct
     assert check_rule_rewrite(total, {**good, "k": 19}).reason == "wrong_constant"
+
+
+def test_many_items_of_one_value_do_not_hang_and_own_columns_must_exist() -> None:
+    ones = [{"id": f"i{n}", "value": 1} for n in range(30)]
+    assert len(ways(q(kind="pick", items=ones, target=15, require=3), 3)) == 1
+    table = [[0, None], [1, None], [2, None]]
+    base = {"vars": ["a", "b"], "relation": {"type": "sum", "k": 2}, "table": table}
+    with pytest.raises(ValidationError, match="not enough columns"):
+        RuleRewriteParams.model_validate({**base, "own_columns": 2})
+    with pytest.raises(ValidationError, match="authored table"):
+        RuleRewriteParams.model_validate({"ask_k": True})

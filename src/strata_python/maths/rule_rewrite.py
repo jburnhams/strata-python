@@ -67,6 +67,8 @@ class RuleRewriteParams(BaseModel):
     @model_validator(mode="after")
     def _check(self) -> RuleRewriteParams:
         if not self.vars:
+            if self.ask_k or self.own_columns:
+                raise ValueError("ask_k and own_columns need an authored table.")
             return self
         if self.relation is None:
             raise ValueError("relation is required with vars.")
@@ -88,6 +90,8 @@ class RuleRewriteParams(BaseModel):
                 raise ValueError(f"column {column} cannot be completed with whole numbers that fit the rule.")
         if self.given is not None and check_form(self, list(self.given)) is not None:
             raise ValueError("given must state the rule.")
+        if len(_own_examples(self)) < _owns(self):
+            raise ValueError("there are not enough columns of one's own left to ask for.")
         if len(example_response(self)["forms"]) < self.forms:
             raise ValueError("there are not enough different rewrites for forms.")
         return self
@@ -100,7 +104,9 @@ def _owns(p: RuleRewriteParams) -> int:
 def _own_examples(p: RuleRewriteParams) -> list[list[int]]:
     """Columns that fit the rule and are not printed ones."""
     relation = cast("Relation", p.relation)
-    printed = {tuple(cast("list[int]", _complete(relation, c))) for c in p.table}
+    printed = (
+        {tuple(cast("list[int]", _complete(relation, c))) for c in p.table} if _owns(p) > 1 else set[tuple[int, ...]]()
+    )
     out: list[list[int]] = []
     for n in range(201):
         k = relation.k or 0

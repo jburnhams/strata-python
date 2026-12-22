@@ -164,8 +164,13 @@ def _coin_ways(q: CombinationsParams, rest: int, coins: Sequence[int]) -> Iterat
                 yield [coin, *more]
 
 
-def _subsets(items: Sequence[Thing], rest: int) -> Iterator[list[str]]:
-    """Every set of items summing to `rest`, skipping branches that cannot reach it."""
+def _subsets(items: Sequence[Thing], rest: int, alike: bool = False) -> Iterator[list[str]]:
+    """Every set of items summing to `rest`, skipping branches that cannot reach it.
+
+    With `alike`, items of one value stand for each other, so each set of values comes once: thirty ones would
+    otherwise give a hundred million sets that all count as the same way."""
+    if alike:
+        items = sorted(items, key=lambda i: i.value or 0)
     reach: list[set[int]] = [{0}]
     for thing in reversed(items):
         reach.append(reach[-1] | {s + (thing.value or 0) for s in reach[-1]})
@@ -181,7 +186,10 @@ def _subsets(items: Sequence[Thing], rest: int) -> Iterator[list[str]]:
         if value <= left:
             for more in walk(at + 1, left - value):
                 yield [items[at].id, *more]
-        yield from walk(at + 1, left)
+        after = at + 1
+        while alike and after < len(items) and (items[after].value or 0) == value:
+            after += 1
+        yield from walk(after, left)
 
     yield from walk(0, rest)
 
@@ -190,7 +198,8 @@ def _candidates(q: CombinationsParams) -> Iterator[object]:
     if q.kind == "coins":
         yield from _coin_ways(q, q.target or 0, sorted(q.coins, reverse=True))
     elif q.kind == "pick":
-        yield from (s for s in _subsets(q.items, q.target or 0) if s)
+        alike = not any(i.art == "domino" for i in q.items)
+        yield from (s for s in _subsets(q.items, q.target or 0, alike) if s)
     elif q.kind == "split":
         total = sum(_values(q).values())
         share, over = divmod(total, len(q.groups))
