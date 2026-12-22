@@ -6,6 +6,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `strata_python.ink_recording`: an app can validate and replay the raw pen recordings strata-react's recorder makes (every sample with pressure and tilt, cancelled contacts, undo).
+- `pen_canvas`: a `shade` task marks colouring in by how much of a shape is inked and how much ink stays inside it; `CanvasParams.line_width` gives a sheet a wide crayon; a trace's facts now include `offset`, the mean distance from the line.
 - `pen_canvas.Tolerances`: how forgiving the marking is, set as `CanvasParams.tolerances` for a sheet and `tolerances` on any task, field by field. It covers what was fixed before (mark merging distance and time, brush radius and share for colouring, how near an object a line or tick must be, ring closure, trace precision, copy shape, route drift, the noise and palm filters) and three new choices, all off by default: merge only strokes that run the same way (`merge_angle`, `merge_overlap`), a ring drawn in several strokes (`ring_join`), and a later colour replacing an earlier one (`overpaint`).
 - `PlaceTask.also`: other counts that are right. `TaskResult.score`: 1 when passed, else how near.
 
