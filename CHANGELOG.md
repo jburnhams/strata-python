@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.0.21 (2026-12-22)
+
 ### Added
 
 - Twenty more `strata.maths.*@1` generators for picture and open questions, drawn by the boards of the next strata-react release: `pen_canvas`, `comparison_count`, `number_line_marking`, `equation_from_picture`, `position_ordinal`, `rubric_marker`, `inequality_set`, `pattern_continue`, `word_problem_story`, `measure_compare`, `manipulatives`, `arrow_diagram`, `rule_rewrite`, `calendar_days`, `shape_attributes`, `part_whole`, `sequence_rule`, `game_engine`, `coin_model`, `path_count`. `answered`, `review`, `unsure` and `unscored` verdict reasons are not wrong answers: do not count them as such.
