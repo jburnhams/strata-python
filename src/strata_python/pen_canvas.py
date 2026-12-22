@@ -27,6 +27,7 @@ import itertools
 import json
 import math
 import random
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Annotated, Any, Literal, cast
@@ -593,6 +594,12 @@ class CanvasParams(_Model):
             raise ValueError("stamp is given exactly when the stamp tool is")
         if len({t.id for t in self.tasks}) != len(self.tasks):
             raise ValueError("task ids must be unique")
+        # A kept choice or a typed number does not say which task it answers.
+        if sum(isinstance(t, JoinTask) and t.combos is not None for t in self.tasks) > 1:
+            raise ValueError("a sheet has one task of choices")
+        nodes = [n.id for t in self.tasks if isinstance(t, LinesumTask) for n in t.nodes]
+        if len(nodes) != len(set(nodes)):
+            raise ValueError("line-sum diagrams do not share nodes")
         objects = {o.id for o in self.scene.objects}
         regions = {r.id for r in self.scene.regions}
         for task in self.tasks:
@@ -960,7 +967,7 @@ def replay(params: CanvasParams, response: object) -> State:
                 del state.fills[target]
             else:
                 state.fills[target] = ink
-        else:
+        elif kind == "stamp":
             state.stamps.append(cast("Placed", data))
     return state
 
@@ -1685,7 +1692,7 @@ def _links(params: CanvasParams, task: JoinTask, state: State) -> TaskResult:
         rank = task.order.rank
         drawn = lines | set(task.order.given)
         for a, b in lines:
-            if rank[a] == rank[b]:
+            if a not in rank or b not in rank or rank[a] == rank[b]:
                 fail("mismatch", a, b)
             elif rank[a] > rank[b]:
                 fail("wrong_direction", a, b)
@@ -2383,13 +2390,16 @@ def _lines_for(task: JoinTask) -> list[tuple[str, str, str | None]]:
 
 def _numbering(task: LinesumTask) -> dict[str, int]:
     """Numbers for the empty nodes; nothing when a search this long finds none."""
-    keys = {n.id: (n.symbol if n.symbol and task.same_symbol else n.id) for n in task.nodes}
+    # Tagged, so that a symbol spelt like another node's id is not that node.
+    keys = {n.id: (f"s:{n.symbol}" if n.symbol and task.same_symbol else f"n:{n.id}") for n in task.nodes}
     known = {keys[n.id]: n.given for n in task.nodes if n.given is not None}
     free = list(dict.fromkeys(k for k in keys.values() if k not in known))
     empty = [n.id for n in task.nodes if n.given is None]
     lines = [[keys[i] for i in line] for line in task.lines]
     choices = sorted(set(task.values)) if task.values is not None else range(task.min, task.total + 1)
     steps = 0
+    size = {k: sum(keys[i] == k for i in empty) for k in free}  # how many empty nodes each key fills
+    bank = None if task.values is None else Counter(task.values)
 
     def place(k: int) -> bool:
         nonlocal steps
@@ -2403,10 +2413,16 @@ def _numbering(task: LinesumTask) -> dict[str, int]:
             steps += 1
             if steps > 200_000:
                 return False
+            if bank is not None:
+                if bank[value] < size[free[k]]:
+                    continue
+                bank[value] -= size[free[k]]
             known[free[k]] = value
             if place(k + 1):
                 return True
             del known[free[k]]
+            if bank is not None:
+                bank[value] += size[free[k]]
         return False
 
     return {i: known[keys[i]] for i in empty} if place(0) else {}

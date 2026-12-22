@@ -172,3 +172,32 @@ def test_one_kind_of_join_at_a_time() -> None:
         params({"type": "join", "groups": [["a", "b"]], "open": True})
     with pytest.raises(ValueError, match="directed"):
         params({"type": "join", "order": {"rank": {"a": 1, "b": 2}}})
+
+
+def test_a_typed_number_on_a_placing_sheet_is_not_a_stamp() -> None:
+    state = surface.replay(
+        params({"type": "linesum", "nodes": [{"id": n} for n in NAMES[:2]], "lines": [list(NAMES[:2])], "total": 3}),
+        response([{"seq": 1, "t": 0, "type": "value", "node": NAMES[0], "value": 1}]),
+    )
+    assert state.values == {NAMES[0]: 1}
+    assert not state.stamps
+
+
+def test_a_number_bank_and_a_symbol_spelt_like_a_node() -> None:
+    bank = list(range(1, 11))
+    ten = {"nodes": [{"id": f"n{i}"} for i in range(10)], "lines": [[f"n{i}" for i in range(10)]], "total": 55}
+    p = surface.CanvasParams.model_validate(
+        {
+            "scene": {
+                "objects": [{"id": f"n{i}", "kind": "card", "shape": [[i, 0], [i + 1, 0], [i, 1]]} for i in range(10)]
+            },
+            "tools": ["pen"],
+            "inks": ["red"],
+            "tasks": [{"type": "linesum", "id": "l", "values": bank} | ten],
+        }
+    )
+    assert solved(p)
+    clash = surface.LinesumTask.model_validate(
+        {"id": "l", "nodes": [{"id": "a", "symbol": "b"}, {"id": "b", "given": 2}], "lines": [["a", "b"]], "total": 3}
+    )
+    assert surface._numbering(clash) == {"a": 1}  # pyright: ignore[reportPrivateUsage]

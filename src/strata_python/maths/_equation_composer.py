@@ -14,16 +14,17 @@ unless `ordered`; in a sheet of "=" only, at least one side needs two numbers; a
 
 from __future__ import annotations
 
+import functools
 import itertools
 import random
 import re
-from collections.abc import Iterable, Iterator, Mapping, Sequence
-from typing import Any, Literal, cast
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from typing import Any, Literal, TypeVar, cast
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from strata_python import scene as scenes
-from strata_python.equations import RELATIONS, Side, Statement, parse_statement
+from strata_python.equations import MAX_NUMBER, RELATIONS, Side, Statement, parse_statement
 from strata_python.exercises import Verdict
 
 __all__ = [
@@ -50,8 +51,16 @@ Relation = Literal["=", "<", ">", "≤", "≥", "≠"]
 Key = Literal["row", "col", "kind", "colour", "shape"]
 
 
+_F = TypeVar("_F", bound=Callable[..., object])
+
+
 class _Frozen(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
+
+
+def _memo(fn: _F) -> _F:
+    """`lru_cache` over frozen models. They hash by value, but type checkers cannot see it, hence the cast."""
+    return cast("_F", functools.lru_cache(maxsize=64)(fn))
 
 
 class ComposerGroup(_Frozen):
@@ -87,6 +96,9 @@ class Choose(_Frozen):
 
     @model_validator(mode="after")
     def _check(self) -> Choose:
+        numbers = [v for v in (*self.values, *self.left, *self.right) if v != "?"]
+        if any(not 0 <= v <= MAX_NUMBER for v in numbers):
+            raise ValueError("a balance's numbers are whole numbers from 0 to 1000")
         if "?" not in (*self.left, *self.right) or not any(self.fits(v) for v in self.values):
             raise ValueError("a balance needs a hidden number that some value fits")
         return self
@@ -152,6 +164,8 @@ class Panel(_Frozen):
             raise ValueError("every item needs what it is grouped by")
         if any(len(g) > MAX_BLOCKS for g in self.groupings()):
             raise ValueError("a grouping has at most 8 blocks")
+        if any(not 0 <= n <= MAX_NUMBER for fact in self.facts for n in fact):
+            raise ValueError("a fact's numbers are from 0 to 1000")
         if any(a + b != c for a, b, c in self.facts):
             raise ValueError("a fact [a, b, c] says a + b = c")
         if any(c.colour is not None and c.colour not in scenes.COLOURS for c in (*self.scene, *self.items)):
@@ -201,6 +215,10 @@ class ComposerParams(Panel):
         allowed = {"_", "+", "-", MINUS, *self.relations, *(str(n) for n in range(201))}
         if any(t not in allowed for slot in self.slots for t in (*slot.template, *self.fixed_side)):
             raise ValueError("unknown token in a slot template")
+        if any(v.facts for v in self.views) and "instruction" not in self.model_fields_set:
+            raise ValueError("a facts sheet needs an instruction that states its numbers")
+        if self.require and self.require.add + self.require.sub > len(self.slots):
+            raise ValueError("more statements are required than there are lines")
         if not _need(self)[2] and not self.annotate:
             raise ValueError("the picture has no statement to ask for")
         return self
@@ -272,6 +290,12 @@ class _Shown:
         return len(rest) == 1 and first in self.values and (rest[0] in self.values or rest[0] == 0)
 
 
+@_memo
+def _pan_shown(p: ComposerParams, pan: tuple[int, ...]) -> _Shown:
+    return _Shown(p, [list(pan)], [])
+
+
+@_memo
 def _shown(p: ComposerParams, panel: Panel) -> _Shown:
     counts = panel.counts
     removed = [counts[i] for i in panel.removed]
@@ -302,7 +326,7 @@ def _panel_fits(p: ComposerParams, panel: Panel, s: Statement, choice: int | Non
             return False
         if choice not in [t for side in s.sides for t in side.terms]:
             return False
-        left, right = (_Shown(p, [pan], []) for pan in panel.choose.pans(choice))
+        left, right = (_pan_shown(p, tuple(pan)) for pan in panel.choose.pans(choice))
         a, b = s.sides
         lv, rv = (sum(pan) for pan in panel.choose.pans(choice))
         return any(x.value == lv and y.value == rv and left.side(x) and right.side(y) for x, y in ((a, b), (b, a)))
@@ -339,6 +363,14 @@ def _fits_template(template: Sequence[str], tokens: Sequence[object]) -> bool:
         want == "_" or want == got or (want in minus and got in minus)
         for want, got in zip(template, tokens, strict=True)
     )
+
+
+def _spellings(s: Statement) -> Iterator[Statement]:
+    """The statement, and read from the other end."""
+    yield s
+    mirror = {"=": "=", "≠": "≠", "<": ">", ">": "<", "≤": "≥", "≥": "≤"}
+    if s.relations:
+        yield Statement(s.sides[::-1], tuple(mirror[r] for r in reversed(s.relations)))
 
 
 def _key(p: ComposerParams, s: Statement) -> str:
@@ -403,6 +435,9 @@ def _candidates(p: ComposerParams, panel: Panel) -> Iterator[tuple[Statement, in
                 if _panel_fits(p, panel, s, choice):
                     yield s, choice
             continue
+        if not panel.choose:
+            shown = _shown(p, panel)
+            sides = [s for s in sides if shown.side(s)]
         for relation in p.relations:
             for a, b in itertools.product(sides, repeat=2):
                 if RELATIONS[relation](a.value, b.value):
@@ -426,11 +461,13 @@ def _tokens(p: ComposerParams, s: Statement) -> list[str]:
     return out[: -len(tail)] if len(out) > len(tail) and out[-len(tail) :] == tail else []
 
 
-def _pool(p: ComposerParams, limit: int = 40) -> list[tuple[int, Statement, int | None, list[str]]]:
-    """Distinct statements that exist, some from each panel: (panel, statement, choice, tokens)."""
+@_memo
+def _pool(p: ComposerParams, limit: int = 40) -> tuple[tuple[int, Statement, int | None, list[str]], ...]:
+    """Distinct statements each panel shows, some of each kind: (panel, statement, choice, tokens)."""
     out: list[tuple[int, Statement, int | None, list[str]]] = []
-    seen: set[str] = set()
+    can_subtract = p.fixed_side == () or any(t in ("-", MINUS) for t in p.fixed_side)
     for at, panel in enumerate(p.views):
+        seen: set[str] = set()
         found = {False: 0, True: 0}
         for s, choice in _candidates(p, panel):
             tokens = _tokens(p, s)
@@ -441,14 +478,17 @@ def _pool(p: ComposerParams, limit: int = 40) -> list[tuple[int, Statement, int 
             seen.add(key)
             found[subtracts] += 1
             out.append((at, s, choice, tokens))
-    return out
+            if found[False] >= limit and (found[True] >= limit or not can_subtract):
+                break
+    return tuple(out)
 
 
 def _need(p: ComposerParams) -> tuple[int, int, int]:
     """How many additions, subtractions and statements are asked, capped at what exists."""
-    pool = _pool(p)
+    # Two pictures may show the same statement, which only counts once.
+    pool = list({_key(p, s): s for _, s, _, _ in _pool(p)}.values())
     want = p.require or ComposerRequire(min=max(len(p.panels), 1))
-    sub = sum(any("-" in side.signs for side in s.sides) for _, s, _, _ in pool)
+    sub = sum(any("-" in side.signs for side in s.sides) for s in pool)
     add = len(pool) - sub
     add_need, sub_need = min(want.add, add), min(want.sub, sub)
     least = min(max(want.min, len(p.panels)), len(pool), len(p.slots))
@@ -645,9 +685,11 @@ def example_composer(p: ComposerParams) -> dict[str, Any]:
         if sum(got.values()) >= least and got[False] >= add_need and got[True] >= sub_need:
             break
         fitting = [
-            (at, s, choice, tokens)
-            for at, s, choice, tokens in pool
-            if _key(p, s) not in used
+            (at, spelt, choice, tokens)
+            for at, s, choice, _ in pool
+            for spelt in _spellings(s)
+            if (tokens := _tokens(p, spelt))
+            and _key(p, spelt) not in used
             and _fits_template(p.slots[i].template, tokens)
             and (not paired or at == i)
             and (choice is None or choices[at] in (None, choice))
@@ -707,9 +749,20 @@ def _picture(panel: Panel, rng: random.Random) -> dict[str, Any] | None:
         order = list(range(len(panel.items)))
         if any(i.row is None for i in panel.items):
             rng.shuffle(order)
+        # An item given only a row or a column keeps it, and takes the next free place along it.
+        taken = {(i.row, i.col) for i in panel.items if i.row is not None and i.col is not None}
         for place, j in enumerate(order):
             item = panel.items[j]
-            row, col = (item.row, item.col) if item.row is not None and item.col is not None else divmod(place, 10)
+            if item.row is not None and item.col is not None:
+                row, col = item.row, item.col
+            else:
+                if item.row is not None:
+                    row, col = next((item.row, c) for c in range(MAX_ITEMS) if (item.row, c) not in taken)
+                elif item.col is not None:
+                    row, col = next((r, item.col) for r in range(MAX_ITEMS) if (r, item.col) not in taken)
+                else:
+                    row, col = next(divmod(n, 10) for n in itertools.count(place) if divmod(n, 10) not in taken)
+                taken.add((row, col))
             thing(f"i{place + 1}", item.kind, item.colour, item.shape, (60 + 90 * col, 60 + 90 * row))
     else:
         line = 0
@@ -723,7 +776,7 @@ def _picture(panel: Panel, rng: random.Random) -> dict[str, Any] | None:
                     ends = {"from": [at[0] - 35, at[1] + 35], "to": [at[0] + 35, at[1] - 35]}
                     nodes.append({"id": f"{ident}-x", "type": "line", "at": at, "props": ends})
             line += max(1, -(-group.count // 10))
-    bottom = max(n["at"][1] for n in nodes) + 60
+    bottom = max((n["at"][1] for n in nodes), default=100) + 60
     return scenes.Scene.model_validate({"viewBox": (1000, max(160, round(bottom))), "nodes": nodes}).to_dict()
 
 

@@ -13,7 +13,7 @@ import random
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from strata_python import scene
 
@@ -38,7 +38,17 @@ class SceneObjectSpec(BaseModel):
     attributes: dict[str, str] = Field(default_factory=dict, max_length=6)
 
     def value(self, key: str) -> str | None:
-        return self.kind if key == "kind" else self.size if key == "size" else self.attributes.get(key)
+        if key in ("kind", "size"):
+            return self.kind if key == "kind" else self.size
+        # A thing is drawn facing right unless it says left.
+        return self.attributes.get(key, "right" if key == "facing" else None)
+
+    @field_validator("attributes")
+    @classmethod
+    def _drawable(cls, attributes: dict[str, str]) -> dict[str, str]:
+        if attributes.get("facing", "right") not in ("left", "right"):
+            raise ValueError("a thing faces left or right")
+        return attributes
 
 
 def group_items(objects: Sequence[SceneObjectSpec], by: str, where: Mapping[str, str]) -> list[dict[str, Any]]:
@@ -119,11 +129,13 @@ def _row(sizes: Sequence[float]) -> list[tuple[float, float, float]]:
     rows = math.ceil(len(sizes) / columns)
     cell = min(1000 / columns, 700 / rows)
     top = (700 - cell * rows) / 2
+    # One scale for all, so that a large thing still looks larger than a medium one.
+    fit = min(1.0, cell * 0.85 / max(sizes))
     return [
         (
             cell * (i % columns + 0.5) + (1000 - cell * columns) / 2,
             top + cell * (i // columns + 0.5),
-            min(s, cell * 0.85),
+            s * fit,
         )
         for i, s in enumerate(sizes)
     ]
@@ -160,6 +172,8 @@ def mixed_picture(
                 break
         if best is None:
             raise ValueError("the objects do not fit the picture")
+        if best[0]:
+            raise ValueError("a kind sits in one cluster, so the picture would sort it")
         laid = best[1]
     boxes = [scene.bbox(laid, n.id) for n in laid.nodes]
     if scene.layout_problems(laid) or any(

@@ -29,6 +29,7 @@ RELATIONS: dict[str, Callable[[int, int], bool]] = {
     "≠": operator.ne,
 }
 _MIRROR = {"=": "=", ">": "<", "≥": "≤"}
+_FLIP = {"<": ">", "≤": "≥", "≠": "≠"}
 
 
 @dataclass(frozen=True)
@@ -147,7 +148,15 @@ class Statement:
             relations = [_MIRROR[r] for r in reversed(relations)]
         elif all(r in ("=", "≠") for r in relations) and len(set(relations)) <= 1:
             parts.sort()
-        return parts[0] + "".join(r + p for r, p in zip(relations, parts[1:], strict=True))
+
+        def joined(sides: list[str], signs: list[str]) -> str:
+            return sides[0] + "".join(r + p for r, p in zip(signs, sides[1:], strict=True))
+
+        if any(r in ("<", "≤") for r in relations) and any(r in (">", "≥") for r in relations):
+            # "1<3>2" and "2<3>1" are each other read backwards.
+            back = [_MIRROR.get(r, _FLIP.get(r, r)) for r in reversed(relations)]
+            return min(joined(parts, relations), joined(parts[::-1], back))
+        return joined(parts, relations)
 
 
 def parse_statement(tokens: object) -> Statement | None:

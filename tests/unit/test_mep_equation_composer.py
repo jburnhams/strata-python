@@ -56,12 +56,12 @@ RECORDS: list[tuple[str, dict[str, Any], list[str], dict[str, Any]]] = [
      ["3+3+3+3+3=15", "5+5+5=15"], {}),
     ("expressions", {"scene": groups(2, 0), "form": "expression", "relations": [], "require": {"min": 1}},
      ["2+0"], {}),
-    ("number-line", {"facts": [[12, 4, 16], [8, 4, 12]], "require": {"add": 2, "sub": 2}},
+    ("number-line", {"instruction": "12 and 4.", "facts": [[12, 4, 16], [8, 4, 12]], "require": {"add": 2, "sub": 2}},
      ["12+4=16", "16-4=12", "12-4=8", "8+4=12"], {}),
     ("fruit", FRUIT, ["11-5-4=2"], {}),
     ("heights", {"scene": groups(13, 15, 20), "relations": ["<"], "chain": True, "slots": [{}]}, ["13<15<20"], {}),
     ("printed-side", {"scene": groups(7, 5), "fixed_side": ["=", "12"]}, ["7+5"], {}),
-    ("either-or", {"facts": [[5, 2, 7]], "require": {"sub": 1}}, ["7-5=2"], {}),
+    ("either-or", {"instruction": "12 and 4.", "facts": [[5, 2, 7]], "require": {"sub": 1}}, ["7-5=2"], {}),
 ]  # fmt: skip
 
 
@@ -144,7 +144,13 @@ def test_signs_between_neighbours_and_sentences_in_words() -> None:
 
 
 def test_the_stimulus_holds_no_count_or_grouping() -> None:
-    for params in (DOMINO, FRUIT, BALANCE, {"facts": [[5, 2, 7]]}, {"items": GRID, "group_by": ["row"]}):
+    for params in (
+        DOMINO,
+        FRUIT,
+        BALANCE,
+        {"instruction": "12 and 4.", "facts": [[5, 2, 7]]},
+        {"items": GRID, "group_by": ["row"]},
+    ):
         p = sheet(**params)
         stimulus = composer_stimulus(p, random.Random(1))
         text = json.dumps(stimulus)
@@ -170,7 +176,7 @@ def test_example_answers_pass_for_random_pictures() -> None:
     "params",
     [
         {"scene": groups(2, 3), "facts": [[1, 1, 2]]},
-        {"facts": [[1, 1, 3]]},
+        {"instruction": "12 and 4.", "facts": [[1, 1, 3]]},
         {"scene": groups(30, 40)},
         {"items": [{"kind": "star"}], "group_by": ["colour"]},
         {"scene": groups(2), "annotate": "between"},
@@ -186,3 +192,43 @@ def test_statements_parse() -> None:
     assert parse_statement(line("13<15<20")) is not None
     assert parse_statement(["1", "<"]) is None
     assert parse_statement(["1", "x", "2"]) is None
+
+
+def test_identical_pictures_each_take_their_own_statement() -> None:
+    p = sheet(panels=[{"scene": groups(2, 3)}, {"scene": groups(2, 3)}], slots=[{}, {}])
+    assert check_composer(p, example_composer(p)).correct
+
+
+def test_a_template_takes_the_statement_read_either_way() -> None:
+    p = sheet(scene=groups(2, 3), slots=[{"template": ["_", "+", "_", "=", "_"]}])
+    assert check_composer(p, example_composer(p)).correct
+
+
+def test_a_mirrored_chain_is_a_repeat() -> None:
+    p = sheet(scene=groups(1, 2, 3), relations=["<", ">"], chain=True, require={"min": 2})
+    assert verdict(p, "1<3>2", "2<3>1").reason == "repeat"
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"instruction": "x", "facts": [[-30, 31, 1]]},
+        {"choose": {"values": [-30, -29], "left": ["?"], "relation": "<", "right": [1]}},
+        {"facts": [[5, 2, 7]]},
+        {"scene": groups(2, 3), "slots": [{}], "require": {"add": 1, "sub": 1}},
+    ],
+)
+def test_sheets_that_could_not_be_finished_are_refused(fields: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match=r".+"):
+        sheet(**fields)
+
+
+def test_rows_without_columns_are_drawn_in_their_rows() -> None:
+    p = sheet(items=[{"kind": "star", "row": r} for r in (0, 0, 1)], group_by=["row"])
+    nodes = composer_stimulus(p, random.Random(1))["panels"][0]["scene"]["nodes"]
+    assert sorted(n["at"][1] for n in nodes) == [60, 60, 150]
+
+
+def test_an_empty_sheet_of_signs_still_draws() -> None:
+    p = sheet(scene=groups(0, 0), annotate="between")
+    assert composer_stimulus(p, random.Random(1))["panels"][0]["scene"]

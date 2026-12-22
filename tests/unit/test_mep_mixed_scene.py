@@ -121,3 +121,13 @@ def test_objects_that_would_overlap_are_refused() -> None:
     q = question([thing("a", "duck") | {"at": [200, 200]}, thing("b", "duck") | {"at": [210, 200]}], layout="free")
     with pytest.raises(ValueError, match="overlap"):
         ComparisonCountGenerator().stimulus(q, random.Random(0))
+
+
+def test_a_large_thing_stays_larger_in_a_full_row_and_facing_is_left_or_right() -> None:
+    ducks = [thing(f"d{i}", "duck") for i in range(9)] + [thing("big", "duck", "large")]
+    q = question(ducks, layout="row", ask={"op": "count", "where": {"facing": "right", "size": "large"}})
+    assert example_comparison_count(q) == {"n": 1}
+    sizes = [n["size"] for n in ComparisonCountGenerator().stimulus(q, random.Random(1))["picture"]["nodes"]]
+    assert sizes[-1] > sizes[0]
+    with pytest.raises(ValidationError):
+        question([thing("u", "fish", facing="up")])

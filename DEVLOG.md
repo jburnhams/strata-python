@@ -4,6 +4,12 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-22 (equation building)
 
+**Review fixes on the three MEP gap specs.** CodeRabbit's findings on #307.
+- `maths/_equation_composer.py`: number range checks, facts sheets need an instruction, requirements cannot exceed the lines, identical panels each count, mirrored spellings tried against templates, one set of shown sides per panel, rows without columns drawn in their rows, empty sheets draw.
+- `equations.py`: a mixed chain and its mirror are one statement. `maths/_mixed_scene.py`: facing is left or right (default right), rows scale together, a clumped scatter is refused.
+- `pen_canvas.py`: typed numbers and kept choices are not stamps, unranked arrows are wrong, symbol keys cannot collide, the number bank is kept while searching; one task of choices and no shared line-sum nodes per sheet.
+- Tests in the three `test_mep_*` files.
+
 **MEP gap spec `equation-composer`.**
 - **new** `src/strata_python/maths/_equation_composer.py`: params, marking, an example answer and the stimulus.
 - `src/strata_python/maths/equation_from_picture.py`: `compose` beside `item`.
