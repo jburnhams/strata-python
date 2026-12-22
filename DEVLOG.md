@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-22 (joining cards)
+
+**MEP gap spec `link-cards`.**
+- `src/strata_python/pen_canvas.py`: the join modes and `linesum`; the two-sided join is judged as before.
+- `src/strata_python/maths/pen_canvas.py`: new keys checked for leaks.
+- **new** `tests/unit/test_mep_link_cards.py`.
+
 ## 2026-12-22 (colouring by rule)
 
 **MEP gap spec `colour-rules`.** 33 book questions have a rule, not one picture, as their answer.

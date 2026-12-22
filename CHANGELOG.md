@@ -6,6 +6,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `pen_canvas` joining cards (MEP `link-cards`): a join among `sets` of cards takes `groups`, `directed` arrows with `order` or `relations`, pairs with an ink, `combos` or `open`; a new `linesum` task numbers shape-number diagrams (`value` and `combo` events). Scene objects take `art`; a task in the stimulus says `directed`, `given`, `slots`, `nodes`, `lines` and `total` where the board needs them.
 - `pen_canvas` colouring by rule (MEP `colour-rules`): a colour task takes a list of rules that must all hold; new rules `countRange`, `same` (and `differ`), `distinct`, `perGroup`, `compare` with `<=`/`>=`, no `total`, and `among`; `optional` objects and `allowBlank`. A place task takes `relate` (counts between regions), `inkAt` and `allowBlank`; a select task takes `count` (any that many). Scene objects take `label` and `labelFrom`. The stimulus gains `allow_blank` and `tap_crosses` for the board.
 
 ## 1.0.23 (2026-12-22)
