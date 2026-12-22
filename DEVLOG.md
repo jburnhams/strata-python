@@ -8,6 +8,7 @@ Why each change was made and which files it touched, newest day first. For what 
 - `maths/_equation_composer.py`: number range checks, facts sheets need an instruction, requirements cannot exceed the lines, identical panels each count, mirrored spellings tried against templates, one set of shown sides per panel, rows without columns drawn in their rows, empty sheets draw.
 - `equations.py`: a mixed chain and its mirror are one statement. `maths/_mixed_scene.py`: facing is left or right (default right), rows scale together, a clumped scatter is refused.
 - `pen_canvas.py`: typed numbers and kept choices are not stamps, unranked arrows are wrong, symbol keys cannot collide, the number bank is kept while searching; one task of choices and no shared line-sum nodes per sheet.
+- strata-agent's findings: numbers from 70 up are spelled, free-text values make safe group ids, a free layout without places is refused, `mark: false` draws nothing tappable, a reversed inked arrow reports its direction.
 - Tests in the three `test_mep_*` files.
 
 **MEP gap spec `equation-composer`.**

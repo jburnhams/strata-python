@@ -14,6 +14,7 @@ import pytest
 from pydantic import ValidationError
 
 from strata_python import scene
+from strata_python.maths._mixed_scene import _one_cluster, group_items, mixed_picture
 from strata_python.maths.comparison_count import (
     ComparisonCountGenerator,
     ComparisonCountParams,
@@ -90,6 +91,11 @@ def test_a_scattered_kind_is_not_left_in_one_clump_and_sizes_differ() -> None:
         ducks = sorted(n["size"] for n in nodes if n["props"].get("kind") == "duck")
         assert ducks[-1] >= ducks[0] * 1.6
         assert any(n.get("flip") for n in nodes)
+        points = [tuple(n["at"]) for n in nodes]
+        for kind in ("duck", "tree", "flower"):
+            member = [n["props"].get("kind") == kind for n in nodes]
+            if 2 <= sum(member) <= len(nodes) // 2:
+                assert not _one_cluster(points, member), (seed, kind)
 
 
 def test_a_row_keeps_its_order_and_places_may_be_stated() -> None:
@@ -131,3 +137,13 @@ def test_a_large_thing_stays_larger_in_a_full_row_and_facing_is_left_or_right() 
     assert sizes[-1] > sizes[0]
     with pytest.raises(ValidationError):
         question([thing("u", "fish", facing="up")])
+
+
+def test_free_text_values_make_ids_and_a_free_layout_needs_places() -> None:
+    q = question([thing("a", "duck", **{"class": "Sea animal"}), thing("b", "tree", **{"class": "plant"})])
+    assert [g["id"] for g in group_items(q.objects, "class", {})] == ["sea-animal", "plant"]
+    with pytest.raises(ValueError, match="free layout"):
+        mixed_picture(q.objects, "free", random.Random(0))
+    assert {n["interactive"] for n in mixed_picture(q.objects, "row", random.Random(0), mark=False)["nodes"]} == {
+        "none"
+    }

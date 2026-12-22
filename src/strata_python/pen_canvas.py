@@ -1672,7 +1672,7 @@ def _links(params: CanvasParams, task: JoinTask, state: State) -> TaskResult:
             elif here:
                 fail("wrong_ink", a, b)
             else:
-                fail("wrong_direction" if (b, a, None) in [(x, y, None) for x, y, _ in wanted] else "mismatch", a, b)
+                fail("wrong_direction" if any((x, y) == (b, a) for x, y, _ in wanted) else "mismatch", a, b)
         right, need = len(found), len(wanted)
         for k, (a, b, _) in enumerate(wanted):
             if k not in found:

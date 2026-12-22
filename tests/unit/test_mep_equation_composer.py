@@ -16,6 +16,7 @@ from strata_python import scene
 from strata_python.equations import parse_statement
 from strata_python.maths._equation_composer import (
     ComposerParams,
+    _number_word,
     check_composer,
     composer_feedback,
     composer_stimulus,
@@ -232,3 +233,8 @@ def test_rows_without_columns_are_drawn_in_their_rows() -> None:
 def test_an_empty_sheet_of_signs_still_draws() -> None:
     p = sheet(scene=groups(0, 0), annotate="between")
     assert composer_stimulus(p, random.Random(1))["panels"][0]["scene"]
+
+
+@pytest.mark.parametrize(("n", "words"), [(77, "seventyseven"), (101, "onehundredandone"), (1000, "onethousand")])
+def test_large_numbers_are_spelled(n: int, words: str) -> None:
+    assert _number_word(n) == (words, str(n))

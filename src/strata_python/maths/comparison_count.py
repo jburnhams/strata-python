@@ -506,7 +506,7 @@ class ComparisonCountGenerator(PictureFamily[ComparisonCountParams]):
                 "difference": ask.difference,
                 "signs": [],
                 "mark": q.mark,
-                "picture": mixed_picture(q.objects, q.layout, rng),
+                "picture": mixed_picture(q.objects, q.layout, rng, q.mark),
             }
         return {
             "kind": "comparison_count",

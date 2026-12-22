@@ -499,7 +499,7 @@ def _need(p: ComposerParams) -> tuple[int, int, int]:
 
 
 _NUMBERS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"]  # fmt: skip
-_TENS = {20: "twenty", 30: "thirty", 40: "forty", 50: "fifty", 60: "sixty"}
+_TENS = {20: "twenty", 30: "thirty", 40: "forty", 50: "fifty", 60: "sixty", 70: "seventy", 80: "eighty", 90: "ninety"}
 _SIGN_WORDS: dict[str, tuple[str, ...]] = {
     "+": ("and", "plus", "add", "addedto"),
     "-": ("takeaway", "minus", "subtract", "lessthe"),
@@ -513,10 +513,16 @@ _SIGN_WORDS: dict[str, tuple[str, ...]] = {
 
 
 def _number_word(n: int) -> tuple[str, ...]:
-    if n <= 20:
-        return (_NUMBERS[n], str(n))
-    tens, ones = n - n % 10, n % 10
-    return (_TENS.get(tens, str(tens)) + (_NUMBERS[ones] if ones else ""), str(n))
+    def spoken(m: int) -> str:  # joined up, as `_says` compares with the spaces taken out
+        if m <= 20:
+            return _NUMBERS[m]
+        if m < 100:
+            return _TENS[m - m % 10] + (_NUMBERS[m % 10] if m % 10 else "")
+        size, word = (1000, "thousand") if m >= 1000 else (100, "hundred")
+        rest = m % size
+        return spoken(m // size) + word + ("and" + spoken(rest) if rest else "")
+
+    return (spoken(n), str(n))
 
 
 def _says(words: object, s: Statement) -> bool:

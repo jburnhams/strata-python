@@ -10,6 +10,7 @@ from __future__ import annotations
 import itertools
 import math
 import random
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
@@ -63,7 +64,13 @@ def group_items(objects: Sequence[SceneObjectSpec], by: str, where: Mapping[str,
         groups[key] = groups.get(key, 0) + all(thing.value(k) == v for k, v in where.items())
     if not any(groups.values()):
         raise ValueError("nothing in the picture is asked about")
-    return [{"id": key.replace(" ", "-"), "label": key, "count": n} for key, n in groups.items()]
+    # A value is free text ("Animal", "sea animal"); an id may only be small letters, digits and hyphens.
+    if "" in groups:
+        raise ValueError(f"an object has an empty {by}")
+    ids = {key: re.sub(r"[^a-z0-9]+", "-", key.lower()).strip("-") or "group" for key in groups}
+    if len(set(ids.values())) < len(ids):
+        raise ValueError(f"two values of {by} differ only in capitals or punctuation")
+    return [{"id": ids[key], "label": key, "count": n} for key, n in groups.items()]
 
 
 def _colour(thing: SceneObjectSpec) -> str | None:
@@ -142,7 +149,7 @@ def _row(sizes: Sequence[float]) -> list[tuple[float, float, float]]:
 
 
 def mixed_picture(
-    objects: Sequence[SceneObjectSpec], layout: Literal["free", "scatter", "row"], rng: random.Random
+    objects: Sequence[SceneObjectSpec], layout: Literal["free", "scatter", "row"], rng: random.Random, mark: bool = True
 ) -> dict[str, Any]:
     """The picture, as `strata_python.scene` draws it. Node ids say nothing about what a node is."""
     area = sum(SIZES[o.size] ** 2 for o in objects)
@@ -155,7 +162,9 @@ def mixed_picture(
             for i, (o, (x, y, size)) in enumerate(zip(objects, _row(sizes), strict=True))
         ]
         laid = scene.build({"layout": "free", "nodes": nodes}, 0)
-    elif layout == "free" and all(o.at for o in objects):
+    elif layout == "free":
+        if not all(o.at for o in objects):
+            raise ValueError("a free layout needs at on every object")
         nodes = [_node(f"o{i + 1}", o, size, o.at) for i, (o, size) in enumerate(zip(objects, sizes, strict=True))]
         laid = scene.build({"layout": "free", "nodes": nodes}, 0)
     else:
@@ -180,4 +189,7 @@ def mixed_picture(
         scene.overlap_fraction(a, b) > 0 for a, b in itertools.combinations(boxes, 2)
     ):
         raise ValueError("objects overlap or leave the picture")
-    return {**laid.to_dict(), "nodes": [{**n, "interactive": "tap"} for n in laid.to_dict()["nodes"]]}
+    return {
+        **laid.to_dict(),
+        "nodes": [{**n, "interactive": "tap" if mark else "none"} for n in laid.to_dict()["nodes"]],
+    }
