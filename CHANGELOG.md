@@ -6,9 +6,17 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- Calendar, comparison, position, inequality and equation-from-picture rounds now carry what a board needs for feedback: `walk` (calendar), `where`, `target`, `choose` (comparison) and `ask` (position).
+- `calendar_days` can ask which days are the weekend (`op=weekday_nth, ask=weekend`, answered with a list of days); `equation_from_picture` open pictures accept one line that takes several groups away; `inequality_set` scenes can be `ovals` or `pots`.
+- A template check of `inequality_set` or `equation_from_picture` returns `item_statuses` (and, for sentences, `item_messages`) for the board; a generator offers them through `item_feedback`.
+
 - Twenty more `strata.maths.*@1` generators for picture and open questions, drawn by the boards of the next strata-react release: `pen_canvas`, `comparison_count`, `number_line_marking`, `equation_from_picture`, `position_ordinal`, `rubric_marker`, `inequality_set`, `pattern_continue`, `word_problem_story`, `measure_compare`, `manipulatives`, `arrow_diagram`, `rule_rewrite`, `calendar_days`, `shape_attributes`, `part_whole`, `sequence_rule`, `game_engine`, `coin_model`, `path_count`. `answered`, `review`, `unsure` and `unscored` verdict reasons are not wrong answers: do not count them as such.
 - The engines they share: `strata_python.scene` (picture scenes, layout, hit testing, replay), `pen_canvas` (stroke and tap interpretation for one board; not the worksheet reader `ink`), `equations`, `manipulatives` (zone and matchstick rules), `rubric` (marking with an injected model judge) and `games` (seeded, replayable board games).
 - `SampleResponses.neutral`: responses `check` must leave unmarked (`answered`, `unscored`, `review`), so open and unscorable questions pass template verification.
+
+### Fixed
+
+- A calendar question that shows a year accepts only that year's February; comparison lengths closer than 20% are refused; position pictures are drawn without names unless the question uses them.
 
 ## 1.0.20 (2026-12-22)
 

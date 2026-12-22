@@ -75,7 +75,9 @@ class CalendarDaysParams(BaseModel):
     show: Show = "none"
     open: bool = False
     # What an op asks, where one op covers several questions. See `_validate_op`.
-    ask: Literal["days_in_february", "starting_with", "name", "number", "days_between", "months"] | None = None
+    ask: Literal["days_in_february", "starting_with", "name", "number", "days_between", "months", "weekend"] | None = (
+        None
+    )
     letter: str | None = Field(default=None, pattern=r"^[A-Z]$")
     unit: Literal["months", "years"] | None = None
     items: tuple[str, ...] | None = Field(default=None, min_length=2, max_length=12)
@@ -89,7 +91,7 @@ class CalendarDaysParams(BaseModel):
         if self.date and self.end and self.end < self.date:
             raise ValueError("end must not be before date.")
         need: dict[str, tuple[str, ...]] = {
-            "weekday_nth": ("n",),
+            "weekday_nth": () if self.ask == "weekend" else ("n",),
             "relative": ("today", "offset"),
             "read_date": ("date",),
             "month_facts": ("ask",),
@@ -108,7 +110,7 @@ class CalendarDaysParams(BaseModel):
             raise ValueError("read_date needs a calendar to read.")
         if self.offset == 0:
             raise ValueError("offset must not be zero.")
-        if self.op == "weekday_nth" and cast("int", self.n) > 7:
+        if self.op == "weekday_nth" and self.ask != "weekend" and cast("int", self.n) > 7:
             raise ValueError("a weekday number is 1 to 7.")
         if self.op in ("month_ordinal", "season_of") and self.n is not None and self.n > 12:
             raise ValueError("a month number is 1 to 12.")
@@ -161,6 +163,15 @@ def _lengths(year: int | None) -> dict[int, int]:
     return {m: calendar.monthrange(year or 2018, m)[1] for m in range(1, 13)}
 
 
+def _shown_year(p: CalendarDaysParams) -> int | None:
+    """The year the learner can see: the authored one, else the one on the calendar drawn. Without either, February
+    may be 28 or 29 days."""
+    if p.year is not None:
+        return p.year
+    calendar_json = _calendar_json(p)
+    return None if calendar_json is None else cast("int", calendar_json["year"])
+
+
 def _date_json(day: dt.date) -> dict[str, int]:
     return {"day": day.day, "month": day.month, "year": day.year}
 
@@ -171,6 +182,8 @@ def expected_answer(p: CalendarDaysParams) -> Any:
         return None
     match p.op:
         case "weekday_nth":
+            if p.ask == "weekend":
+                return ["Saturday", "Sunday"]
             return WEEKDAYS[cast("int", p.n) - 1]
         case "relative":
             day = cast("dt.date", p.today) + dt.timedelta(days=cast("int", p.offset))
@@ -180,7 +193,7 @@ def expected_answer(p: CalendarDaysParams) -> Any:
             return {"date": _date_json(day), "weekday": WEEKDAYS[day.weekday()]}
         case "month_facts":
             if p.ask == "days_in_february":
-                return _lengths(p.year)[2]
+                return _lengths(_shown_year(p))[2]
             return [i + 1 for i, m in enumerate(MONTHS) if m.startswith(cast("str", p.letter))]
         case "own_month":
             return MONTHS[11]
@@ -192,7 +205,7 @@ def expected_answer(p: CalendarDaysParams) -> Any:
         case "month_ordinal":
             return p.n if p.ask == "number" else MONTHS[cast("int", p.n) - 1]
         case "group_by_length":
-            lengths = _lengths(p.year)
+            lengths = _lengths(_shown_year(p))
             return {
                 "31": [m for m, d in lengths.items() if d == 31],
                 "30": [m for m, d in lengths.items() if d == 30],
@@ -259,6 +272,17 @@ def _judge(p: CalendarDaysParams, value: object) -> Verdict:
     bad = Verdict(False, 0.0, "invalid_value")
     right = Verdict(True, 1.0)
     match p.op:
+        case "weekday_nth" if p.ask == "weekend":
+            if not isinstance(value, list) or len(cast("list[object]", value)) > 7:
+                return bad
+            days = [_name(v, WEEKDAYS) for v in cast("list[object]", value)]
+            if any(d is None for d in days) or len(set(days)) != len(days):
+                return bad
+            chosen, weekend = set(days), set(cast("list[str]", want))
+            if chosen == weekend:
+                return right
+            score = len(chosen & weekend) / len(chosen | weekend)
+            return Verdict(False, score, "missing" if chosen < weekend else "extra" if chosen > weekend else _WRONG)
         case "weekday_nth" | "relative":
             got = _name(value, WEEKDAYS)
             if got is None:
@@ -304,7 +328,7 @@ def _judge(p: CalendarDaysParams, value: object) -> Verdict:
                 if days is None:
                     return bad
                 # With no year shown either February length is true.
-                allowed = {want} if p.year is not None else {28, 29}
+                allowed = {want} if _shown_year(p) is not None else {28, 29}
                 return right if days in allowed else Verdict(False, 0.0, _WRONG)
             return _judge_month_set(value, set(want))
         case "own_month":
@@ -407,7 +431,7 @@ def _judge_lengths(p: CalendarDaysParams, value: object, want: dict[str, Any]) -
     days, months = _int_in(s.get("days"), 1, 31), _month_set(s.get("months"))
     if days is None or months is None:
         return bad
-    allowed = {want["shortest"]["days"]} if p.year is not None else {28, 29}
+    allowed = {want["shortest"]["days"]} if _shown_year(p) is not None else {28, 29}
     checks = [thirty_one == set(want["31"]), thirty == set(want["30"]), days in allowed and months == {2}]
     if all(checks):
         return Verdict(True, 1.0)
@@ -461,6 +485,8 @@ def _ordinal(n: int) -> str:
 def _prompt(p: CalendarDaysParams) -> str:
     match p.op:
         case "weekday_nth":
+            if p.ask == "weekend":
+                return "Which days are the weekend?"
             return f"Monday is day 1 of the week. What is day {p.n}?"
         case "relative":
             today = WEEKDAYS[cast("dt.date", p.today).weekday()]
@@ -544,7 +570,27 @@ def _stimulus(p: CalendarDaysParams, prompt: str) -> dict[str, Any]:
         out["wheel"] = {"highlight": None}
     if p.items is not None:
         out["items"] = list(p.items)
+    walk = _walk(p)
+    if walk is not None:
+        out["walk"] = walk
     return out
+
+
+def _walk(p: CalendarDaysParams) -> dict[str, Any] | None:
+    """What the feedback steps round, from what the question itself states: the wheel, where to start and how far.
+    Day counts (span, days left) are walked over the calendar's marks by the board."""
+    match p.op:
+        case "relative":
+            return {"unit": "day", "from": cast("dt.date", p.today).weekday(), "by": p.offset}
+        case "weekday_nth" if p.ask != "weekend":
+            return {"unit": "day", "from": 0, "by": cast("int", p.n) - 1}
+        case "month_ordinal":
+            return {"unit": "month", "from": 0, "by": cast("int", p.n) - 1}
+        case "span" if p.ask == "months":
+            start = cast("dt.date", p.date)
+            return {"unit": "month", "from": start.month - 1, "by": month_span(start, cast("dt.date", p.end))}
+        case _:
+            return None
 
 
 def _with_days(day: dt.date, offset: int) -> dt.date:
@@ -564,6 +610,8 @@ def _random_params(rng: random.Random, op: Op | None) -> CalendarDaysParams:
     start = dt.date(year, month, day)
     match op:
         case "weekday_nth":
+            if rng.random() < 0.2:
+                return CalendarDaysParams(op=op, ask="weekend", show="week_strip")
             return CalendarDaysParams(op=op, n=rng.randint(1, 7), show="week_strip")
         case "relative":
             return CalendarDaysParams(op=op, today=today, offset=rng.choice((-2, -1, 1, 2)), show="wheel")

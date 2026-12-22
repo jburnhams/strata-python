@@ -18,6 +18,7 @@ from strata_python.exercises import Verdict
 from strata_python.templates.model import (
     BuiltRound,
     GeneratorRegistry,
+    ItemFeedback,
     RoundTemplate,
     SkillLink,
     Step,
@@ -426,6 +427,16 @@ class TemplateCheckOut(ApiModel):
     correct: bool
     score: float
     reason: str | None = None
+    # Per slot or statement, from a generator that offers `item_feedback`.
+    item_statuses: list[str | None] | None = None
+    item_messages: list[str | None] | None = None
+
+
+@dataclass(frozen=True)
+class ItemVerdict(Verdict):
+    """A verdict that also carries a generator's `ItemFeedback`."""
+
+    items: ItemFeedback | None = None
 
 
 def resolve_template_spec(
@@ -598,7 +609,11 @@ def check_template_response(
         fallback=fallback,
     )
     gen = registry.get(built_round.spec.generator.ref, built_round.spec.generator.version)
-    return gen.check(built_round.built.key, response)
+    verdict = gen.check(built_round.built.key, response)
+    feedback = getattr(gen, "item_feedback", None)
+    if feedback is None:
+        return verdict
+    return ItemVerdict(verdict.correct, verdict.score, verdict.reason, feedback(built_round.built.key, response))
 
 
 def _strip_stimulus(
