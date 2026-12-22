@@ -151,6 +151,13 @@ def _limits(*layers: Tolerances | None) -> _Limits:
     return replace(_DEFAULTS, **values)
 
 
+def _brushed(params: CanvasParams, task: ColourTask | ShadeTask) -> _Limits:
+    """A task's limits where ink covers area: a `brush_radius` nobody set is half the crayon the sheet shows."""
+    limits = _limits(params.tolerances, task.tolerances)
+    chosen = any(t is not None and t.brush_radius is not None for t in (params.tolerances, task.tolerances))
+    return limits if chosen or params.line_width is None else replace(limits, brush_radius=params.line_width / 2)
+
+
 class _Task(_Model):
     tolerances: Tolerances | None = None
 
@@ -291,7 +298,7 @@ class ShadeTask(_Task):
     """Colouring in by hand: scribble the targets full without going over their edges.
 
     `coverage` is the share of the targets' area that must be inked, `inside` the share of everything inked that must
-    lie in a target or within `edge` of one. Set the sheet's `brush_radius` to half the crayon's `line_width`."""
+    lie in a target or within `edge` of one. The marking's brush is half the sheet's `line_width` unless `brush_radius` is set."""
 
     id: Ident
     type: Literal["shade"] = "shade"
@@ -888,7 +895,7 @@ def _judged(
 
 def _colour(params: CanvasParams, task: ColourTask, state: State) -> TaskResult:
     objects = {o.id: o for o in params.scene.objects}
-    limits = _limits(params.tolerances, task.tolerances)
+    limits = _brushed(params, task)
     cover = _covered_cells(state.strokes, limits)
 
     def ink_of(ident: str) -> str | None:
@@ -1328,7 +1335,7 @@ def _route(params: CanvasParams, task: RouteTask, state: State) -> TaskResult:
 
 
 def _shade(params: CanvasParams, task: ShadeTask, state: State) -> TaskResult:
-    limits = _limits(params.tolerances, task.tolerances)
+    limits = _brushed(params, task)
     by_ink = _covered_cells(state.strokes, limits)
     painted = {cell for cells in by_ink.values() for cell in cells}
     targets = [o for o in params.scene.objects if o.id in task.targets]
@@ -1729,7 +1736,7 @@ def solve(params: CanvasParams) -> dict[str, Any]:
                         pen,
                     )
         elif isinstance(task, ShadeTask):
-            radius = _limits(params.tolerances, task.tolerances).brush_radius
+            radius = _brushed(params, task).brush_radius
             for ident in task.targets:
                 # Rows a brush apart, each pulled in from the outline so the brush's edge stays on the shape.
                 x0, y0, x1, y1 = _box(objects[ident].shape)
@@ -1737,9 +1744,13 @@ def solve(params: CanvasParams) -> dict[str, Any]:
                 for row in range(int((y1 - y0 - radius) / step) + 1):
                     y = y0 + radius / 2 + row * step
                     xs = [x0 + radius / 2 + k * 5 for k in range(int((x1 - x0 - radius) / 5) + 1)]
-                    xs = [x for x in xs if _inside((x, y), objects[ident].shape)]
-                    if xs:
-                        line([(xs[0], y), (xs[-1], y)], task.ink or pen)
+                    # A stroke for each run inside, so a concave shape's gap is not coloured across.
+                    for inside, run in itertools.groupby(
+                        xs, lambda x, y=y, shape=objects[ident].shape: _inside((x, y), shape)
+                    ):
+                        if inside:
+                            across = list(run)
+                            line([(across[0], y), (across[-1], y)], task.ink or pen)
         else:
             pad = _limits(params.tolerances, task.tolerances).join_pad
             line(_route_path(task, objects[task.start], objects[task.end], pad), task.ink or pen)

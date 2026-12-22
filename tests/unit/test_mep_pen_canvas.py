@@ -906,3 +906,45 @@ def test_only_a_closed_shape_in_an_offered_ink_can_be_coloured_in() -> None:
 def test_the_solver_colours_a_shape_in() -> None:
     params = _shade_params()
     assert surface.accepts(params, surface.solve(params))
+
+
+def test_the_marking_brush_follows_the_crayon_and_the_solver_leaves_a_concave_gap() -> None:
+    u = [[100, 100], [200, 100], [200, 300], [400, 300], [400, 100], [500, 100], [500, 400], [100, 400]]
+    params = surface.CanvasParams.model_validate(
+        {
+            "scene": {"objects": [{"id": "s", "kind": "cup", "shape": u}]},
+            "tools": ["pen"],
+            "inks": ["red"],
+            "line_width": 40,
+            "tasks": [{"id": "t", "type": "shade", "targets": ["s"]}],
+        }
+    )
+    marked = surface.interpret(params, surface.solve(params)).tasks[0]
+    assert marked.status == "correct", marked.facts
+    assert marked.facts["coverage"] > 0.9
+
+
+def test_a_line_cannot_be_coloured_in() -> None:
+    with pytest.raises(ValueError, match="only closed shapes"):
+        surface.CanvasParams.model_validate(
+            {
+                "scene": {"objects": [{"id": "s", "kind": "guide", "shape": [[0, 0], [9, 9]], "line": True}]},
+                "tools": ["pen"],
+                "inks": ["red"],
+                "tasks": [{"id": "t", "type": "shade", "targets": ["s"]}],
+            }
+        )
+
+
+def test_a_trace_says_how_far_off_the_line_the_ink_was() -> None:
+    params = surface.CanvasParams.model_validate(
+        {
+            "scene": {"objects": [{"id": "g", "kind": "guide", "shape": [[100, 300], [600, 300]], "line": True}]},
+            "tools": ["pen"],
+            "inks": ["black"],
+            "tasks": [{"id": "t", "type": "trace", "paths": [[[100, 300], [600, 300]]]}],
+        }
+    )
+    event = {"seq": 1, "t": 0, "type": "stroke", "pointer": "pen", "ink": "black", "points": [[100, 312], [600, 312]]}
+    facts = surface.interpret(params, {"kind": "canvas", "version": 1, "events": [event]}).tasks[0].facts
+    assert facts["offset"] == pytest.approx(12, abs=0.5)
