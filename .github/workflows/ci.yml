@@ -83,7 +83,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
-      - run: uv audit --locked
+      # Pillow ImageMath crash, no fixed release on 2026-12-22 and nothing here uses ImageMath. Ignored only while
+      # there is no fix: once Pillow ships one this fails again, and the line should go with the lock bump.
+      - run: uv audit --locked --ignore-until-fixed GHSA-rr9w-vmjp-9cg9
 
   # The official MCP conformance suite, pinned, against McpHttpClient (scripts/mcp-conformance). Its scenarios are
   # the 2025-11-25 client set; the known exceptions are listed in tests/conformance/expected-failures.yaml.
