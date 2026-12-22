@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.0.24 (2026-12-22)
+
 ### Added
 
 - `equation_from_picture` composed sheets (MEP `equation-composer`): the generator's `compose` param lets the pupil write their own statements (other relations and chains, expressions, facts, balances with a chosen number, signs between neighbours, sentences in words). Its stimulus has `mode: "compose"` with `panels`; `item` rounds are unchanged.
