@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-22 (colouring by rule)
+
+**MEP gap spec `colour-rules`.** 33 book questions have a rule, not one picture, as their answer.
+- `src/strata_python/pen_canvas.py`: the rules, relations, ink checks and `select.count` above, with `solve` for each. Single-rule rounds judge as before.
+- `src/strata_python/maths/pen_canvas.py`: the new rule fields are checked for leaking into a stimulus.
+- **new** `tests/unit/test_mep_colour_rules.py`.
+
 ## 2026-12-22 (MEP gap fixes: review, and the merge with `ink`'s removal)
 
 **Asked to merge main and address the review of the gap fixes.** Main deleted `strata_python.ink` and added `pen_canvas.Tolerances`.
