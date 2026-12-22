@@ -20,8 +20,10 @@ from strata_python.maths import mirror_fold as mirror
 from strata_python.maths import own_sort
 from strata_python.maths import product_puzzles as products
 from strata_python.maths import number_line_marking as numbers
+from strata_python.maths import own_sort
 from strata_python.maths import path_count as paths
 from strata_python.maths import ruler as rulers
+from strata_python.maths import product_puzzles as products
 from strata_python.maths import shape_attributes as shapes
 from strata_python.maths._parts import Part
 
@@ -277,7 +279,9 @@ def _interaction(kind: str, question: Mapping[str, object], response: Mapping[st
         if not failed:
             return _out(_RIGHT)
         first = failed[0]
-        return _out(f"Look at the clue for {first.label} {first.dir}.", highlight=[f"{e.label} {e.dir}" for e in failed])
+        return _out(
+            f"Look at the clue for {first.label} {first.dir}.", highlight=[f"{e.label} {e.dir}" for e in failed]
+        )
     ids: list[str]
     faults: list[str | None]
     if kind == "mark_correct":
@@ -292,7 +296,11 @@ def _interaction(kind: str, question: Mapping[str, object], response: Mapping[st
     wrong = next((f for f in faults if f), None)
     if wrong is None:
         return _out(_RIGHT)
-    return _out(_SMALL.get(wrong, "Look again."), [f is None for f in faults], [i for i, f in zip(ids, faults, strict=True) if f])
+    return _out(
+        _SMALL.get(wrong, "Look again."),
+        [f is None for f in faults],
+        [i for i, f in zip(ids, faults, strict=True) if f],
+    )
 
 
 def maths_feedback(kind: str, key: Mapping[str, Any], response: object, attempt: int = 1) -> Feedback | None:

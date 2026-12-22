@@ -6,6 +6,7 @@ No search here is unbounded: the crossword fill has a node budget and the route 
 
 from __future__ import annotations
 
+import itertools
 import operator
 import random
 from collections import Counter
@@ -429,7 +430,7 @@ class CrosswordParams(_Frozen):
                 raise ValueError("an entry names a cell that is not there")
             squares = [self.cells[c] for c in entry.cells]
             step = (0, 1) if entry.dir == "across" else (1, 0)
-            if any((b[0] - a[0], b[1] - a[1]) != step for a, b in zip(squares, squares[1:], strict=False)):
+            if any((b[0] - a[0], b[1] - a[1]) != step for a, b in itertools.pairwise(squares)):
                 raise ValueError("an entry runs across or down without a gap")
         if {c for e in self.entries for c in e.cells} != set(range(len(self.cells))):
             raise ValueError("every cell belongs to an entry")
@@ -567,7 +568,7 @@ def shortest_round(q: RoundRouteParams) -> list[str] | None:
     size = len(ids)
     far = 10**9
     away = [[0 if a == b else far for b in range(size)] for a in range(size)]
-    via = [[b for b in range(size)] for _ in range(size)]
+    via = [list(range(size)) for _ in range(size)]
     for edge in q.edges:
         a, b = ids.index(edge.a), ids.index(edge.b)
         away[a][b] = away[b][a] = edge.m
@@ -602,7 +603,7 @@ def shortest_round(q: RoundRouteParams) -> list[str] | None:
 
 def _walk_length(q: RoundRouteParams, route: list[str]) -> int:
     lengths = _lengths(q)
-    return sum(lengths[frozenset(pair)] for pair in zip(route, route[1:], strict=False))
+    return sum(lengths[frozenset(pair)] for pair in itertools.pairwise(route))
 
 
 class RoundRouteParams(_Frozen):
@@ -646,7 +647,7 @@ def _route_fault(q: RoundRouteParams, part: Part, raw: object) -> str | None:
     if len(walk) < 2 or walk[0] != q.start or walk[-1] != q.start:
         return "not_round"
     lengths = _lengths(q)
-    if any(frozenset(pair) not in lengths for pair in zip(walk, walk[1:], strict=False)):
+    if any(frozenset(pair) not in lengths for pair in itertools.pairwise(walk)):
         return "no_path"
     if set(walk) != ids:
         return "missed_place"

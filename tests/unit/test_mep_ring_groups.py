@@ -31,9 +31,7 @@ def drawn(*loops: list[tuple[float, float, float, float]]) -> dict[str, Any]:
         points = []
         for x0, y0, x1, y1 in pieces:
             points += [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]
-        events.append(
-            {"seq": n, "t": n * 5000, "type": "stroke", "pointer": "pen", "ink": "black", "points": points}
-        )
+        events.append({"seq": n, "t": n * 5000, "type": "stroke", "pointer": "pen", "ink": "black", "points": points})
     return {"kind": "canvas", "version": 1, "events": events, "submittedAt": 1}
 
 
@@ -78,8 +76,10 @@ def test_coins_and_printed_loops() -> None:
         stamp={"kind": "2p"},
     )
     loops = drawn(row(2, 2), row(4, 2))
-    coins = [{"seq": 9 + n, "t": 0, "type": "stamp", "id": f"s{n}", "kind": "2p", "at": [x, 110]}
-             for n, x in enumerate((285, 465))]
+    coins = [
+        {"seq": 9 + n, "t": 0, "type": "stamp", "id": f"s{n}", "kind": "2p", "at": [x, 110]}
+        for n, x in enumerate((285, 465))
+    ]
     assert reason(p, {**loops, "events": [*loops["events"], *coins]}) is None
     assert reason(p, {**loops, "events": [*loops["events"], coins[0]]}) == "wrong_coins"
     assert "given" in pc.stimulus(p)["tasks"][0]
@@ -105,7 +105,13 @@ def test_colour_then_ring() -> None:
     p = sheet(["grape"] * 20, {"mix": {"red": 1, "green": 4}})
     data = p.model_dump(mode="json", by_alias=True)
     data["tasks"].insert(
-        0, {"id": "c", "type": "colour", "targets": [f"o{i}" for i in range(20)], "rule": {"counts": {"red": 4, "green": 16}}}
+        0,
+        {
+            "id": "c",
+            "type": "colour",
+            "targets": [f"o{i}" for i in range(20)],
+            "rule": {"counts": {"red": 4, "green": 16}},
+        },
     )
     p = pc.CanvasParams.model_validate(data)
     assert pc.accepts(p, pc.solve(p))

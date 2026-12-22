@@ -9,7 +9,7 @@ from __future__ import annotations
 import itertools
 import random
 from collections import Counter
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
@@ -92,7 +92,7 @@ class ChanceListsParams(_Frozen):
         if len({r.id for r in self.rows}) != len(self.rows):
             raise ValueError("rows need their own ids")
         if self.kind == "tally":
-            if not 2 <= len(self.rows) or not 5 <= len(self.data):
+            if not len(self.rows) >= 2 or not len(self.data) >= 5:
                 raise ValueError("a tally has 2 to 8 rows and 5 to 40 values")
             if len({q.id for q in self.questions}) != len(self.questions):
                 raise ValueError("questions need their own ids")
@@ -118,9 +118,11 @@ class ChanceListsParams(_Frozen):
     def _check_list(self) -> None:
         if self.listing is None:
             raise ValueError("say what is listed")
-        if self.listing == "sequence":
-            if self.total is None or not self.parts or any(not 1 <= p <= self.total for p in self.parts):
-                raise ValueError("a sequence has a total and parts")
+        total = self.total
+        if self.listing == "sequence" and (
+            total is None or not self.parts or any(not 1 <= p <= total for p in self.parts)
+        ):
+            raise ValueError("a sequence has a total and parts")
         if self.listing == "order" and self.tiles is None:
             raise ValueError("an order has tiles")
         everything = _all_ways(self)
@@ -158,7 +160,7 @@ def throw_results(q: ChanceListsParams) -> list[tuple[str, list[str]]]:
     return out
 
 
-def _all_ways(q: ChanceListsParams) -> list[Hashable]:
+def _all_ways(q: ChanceListsParams) -> Sequence[Hashable]:
     """Every outcome, in a fixed order; bounded by the params (at most 70)."""
     if q.listing == "sequence":
         total, parts = q.total or 0, sorted(set(q.parts))

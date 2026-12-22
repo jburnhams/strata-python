@@ -38,7 +38,7 @@ def test_examples_pass_traps_fail_and_junk_never_raises(gen: Any) -> None:
         good = gen.example(made)
         keys = {*good, "tally", "questions", "throws", "cells", "totals", "ways", "sorts", "heard"}
         for junk in JUNK:
-            for response in ({k: junk for k in keys}, {k: {k: junk} for k in keys}, {k: [junk] for k in keys}):
+            for response in (dict.fromkeys(keys, junk), {k: {k: junk} for k in keys}, {k: [junk] for k in keys}):
                 assert not gen.judge(made, response).correct
                 assert maths_feedback(stimulus["kind"], key, response) is not None
 

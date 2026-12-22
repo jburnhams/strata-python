@@ -1,3 +1,4 @@
+# ruff: noqa: RUF001, RUF002
 """`strata.maths.product_puzzles@1` (MEP `product-puzzles`): multiplication puzzles with several right answers.
 
 `fill` numbers blank nodes so that printed rules hold, `shapes` lays outlines on a grid of numbers, `route` draws a way
@@ -6,6 +7,7 @@ load time that one exists, and every search in it has a fixed budget, after whic
 
 from __future__ import annotations
 
+import itertools
 import math
 import random
 from collections.abc import Mapping, Sequence
@@ -161,9 +163,9 @@ class ProductPuzzleParams(_Frozen):
             raise ValueError("unknown node in the graph")
         values: dict[str, int] = {}
         for node in self.nodes:
-            if node.given is not None and node.symbol is not None:
-                if values.setdefault(node.symbol, node.given) != node.given:
-                    raise ValueError("one symbol has one value")
+            given, symbol = node.given, node.symbol
+            if given is not None and symbol is not None and values.setdefault(symbol, given) != given:
+                raise ValueError("one symbol has one value")
         if any(n.given is None and (n.symbol is None or n.symbol not in values) for n in self.nodes):
             raise ValueError("every node needs a number, or a symbol that has one")
         if solve_route(self)[1] is False:
@@ -375,7 +377,7 @@ def _place(p: ProductPuzzleParams) -> dict[str, tuple[int, int]] | None:
 
 def _numbers(p: ProductPuzzleParams) -> dict[str, int]:
     by_symbol = {n.symbol: n.given for n in p.nodes if n.given is not None and n.symbol is not None}
-    return {n.id: cast("int", n.given if n.given is not None else by_symbol[n.symbol]) for n in p.nodes}
+    return {n.id: n.given if n.given is not None else by_symbol[n.symbol or ""] for n in p.nodes}
 
 
 def _neighbours(p: ProductPuzzleParams) -> dict[str, list[str]]:
@@ -538,9 +540,8 @@ def _shapes_answer(p: ProductPuzzleParams, response: Mapping[str, object]) -> tu
             if not _makes(p, cells):
                 return "wrong_product", [shape.id]
             # Colouring every place needs no numbers; a number that is typed must still be right.
-            if "numbers" in got or not p.every:
-                if got.get("numbers") != [p.grid[a][b] for a, b in cells]:
-                    return "wrong_numbers", [shape.id]
+            if ("numbers" in got or not p.every) and got.get("numbers") != [p.grid[a][b] for a, b in cells]:
+                return "wrong_numbers", [shape.id]
             found.add((r, c))
         if p.every and found != set(_occurrences(p, shape)):
             return "not_found", [shape.id]
@@ -571,7 +572,7 @@ def _route_answer(p: ProductPuzzleParams, response: Mapping[str, object]) -> tup
         way[0] not in p.starts
         or way[-1] not in p.goals
         or len(set(way)) != len(way)
-        or any(b not in near[a] for a, b in zip(way, way[1:], strict=False))
+        or any(b not in near[a] for a, b in itertools.pairwise(way))
     ):
         return "no_path", way
     # A shape on the path must have had its number written in, unless it was printed.
@@ -600,6 +601,7 @@ def product_puzzle_feedback(p: ProductPuzzleParams, response: Mapping[str, objec
 
 def example_product_puzzle(p: ProductPuzzleParams) -> dict[str, Any]:
     if p.task == "shapes":
+
         def placed(shape: Shape, at: tuple[int, int]) -> dict[str, Any]:
             cells = cast("list[tuple[int, int]]", _covered(p, shape, at))
             return {"at": list(at), "numbers": [p.grid[r][c] for r, c in cells]}

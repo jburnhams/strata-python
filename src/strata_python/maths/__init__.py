@@ -129,8 +129,8 @@ from strata_python.maths.operation_chain import (
     check_operation_chain,
     run_chain,
 )
-from strata_python.maths.part_whole import PartWholeGenerator
 from strata_python.maths.own_sort import OwnSortGenerator
+from strata_python.maths.part_whole import PartWholeGenerator
 from strata_python.maths.path_count import PathCountGenerator
 from strata_python.maths.pattern_continue import PatternContinueGenerator
 from strata_python.maths.pen_canvas import PenCanvasGenerator
@@ -247,14 +247,6 @@ def register_maths_generators(registry: GeneratorRegistry) -> None:
 
 
 __all__ = [
-    "ProductPuzzleGenerator",
-    "RoundRouteGenerator",
-    "OwnSortGenerator",
-    "MarkCorrectGenerator",
-    "HeardCountGenerator",
-    "CrosswordGenerator",
-    "ChanceListsGenerator",
-    "BasketGenerator",
     "GRID_SEEDS",
     "MATHS_GENERATORS",
     "SOLID_SHAPES",
@@ -264,9 +256,11 @@ __all__ = [
     "ArrowDiagramGenerator",
     "BarModelGenerator",
     "BarModelParams",
+    "BasketGenerator",
     "BranchingArrowsGenerator",
     "BranchingArrowsParams",
     "CalendarDaysGenerator",
+    "ChanceListsGenerator",
     "ClassificationGenerator",
     "ClassificationParams",
     "CoinModelGenerator",
@@ -277,6 +271,7 @@ __all__ = [
     "ComparisonSignsGenerator",
     "ComparisonSignsParams",
     "DrawCutGenerator",
+    "CrosswordGenerator",
     "EquationFromPictureGenerator",
     "FactFamilyGenerator",
     "FactFamilyParams",
@@ -289,8 +284,10 @@ __all__ = [
     "GameEngineGenerator",
     "GridWorkGenerator",
     "GrowingPatternGenerator",
+    "HeardCountGenerator",
     "InequalitySetGenerator",
     "ManipulativesGenerator",
+    "MarkCorrectGenerator",
     "MeasureCompareGenerator",
     "MeasurementConversionGenerator",
     "MeasurementConversionParams",
@@ -310,6 +307,7 @@ __all__ = [
     "NumberSequenceParams",
     "OperationChainGenerator",
     "OperationChainParams",
+    "OwnSortGenerator",
     "PartWholeGenerator",
     "PathCountGenerator",
     "PatternContinueGenerator",
@@ -319,8 +317,10 @@ __all__ = [
     "PositionOrdinalGenerator",
     "PrimeListGenerator",
     "PrimeListParams",
+    "ProductPuzzleGenerator",
     "RomanNumeralsGenerator",
     "RomanNumeralsParams",
+    "RoundRouteGenerator",
     "RubricMarkerGenerator",
     "RuleRewriteGenerator",
     "RulerGenerator",

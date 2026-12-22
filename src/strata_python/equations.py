@@ -5,7 +5,7 @@ Shared by the MEP `equation-from-picture`, `part-whole` and `word-problem-story`
 "="); numbers and signs alternate. Input is untrusted, so everything is bounded and `parse` never raises.
 Standard library only."""
 
-# ruff: noqa: RUF001, RUF002, S105
+# ruff: noqa: RUF001, RUF002, RUF003, S105
 # The minus sign is the tile the learner sees; "token" is a sentence token, not a secret.
 
 from __future__ import annotations
@@ -15,7 +15,22 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import cast
 
-__all__ = ["MAX_NUMBER", "MAX_TOKENS", "RELATIONS", "Sentence", "Side", "Statement", "parse", "parse_statement"]
+__all__ = [
+    "MAX_LINE",
+    "MAX_NUMBER",
+    "MAX_TOKENS",
+    "RELATIONS",
+    "Line",
+    "Node",
+    "Sentence",
+    "Side",
+    "Statement",
+    "canon",
+    "parse",
+    "parse_line",
+    "parse_statement",
+    "value_of",
+]
 
 MAX_TOKENS = 25
 MAX_NUMBER = 1000
@@ -190,3 +205,153 @@ def parse_statement(tokens: object) -> Statement | None:
         return None
     sides.append(Side(tuple(terms), tuple(signs)))
     return Statement(tuple(sides), tuple(relations))
+
+
+# ---------------------------------------------------------------- four operations, brackets, remainders
+
+MAX_LINE = 41
+_TIMES = ("×", "x", "*")
+_DIVIDE = ("÷", "/")
+
+# A number, a letter, ("+", ((sign, node), ...)), ("×", (node, ...)) or ("÷", dividend, divisor).
+Node = int | str | tuple[str, object] | tuple[str, object, object]
+
+
+@dataclass(frozen=True)
+class Line:
+    """Sides joined by "=", perhaps ending in a remainder after the last side."""
+
+    sides: tuple[Node, ...]
+    remainder: Node | None = None
+
+
+def parse_line(tokens: object, letters: Sequence[str] = (), remainder: str = "r") -> Line | None:
+    """Expressions with + - × ÷ and brackets joined by "=", normal precedence; "`remainder` s" may end the last side.
+    `letters` are names that may stand for numbers. At most `MAX_LINE` tokens; never raises."""
+    if not isinstance(tokens, (list, tuple)):
+        return None
+    items = cast("Sequence[object]", tokens)
+    if not 1 <= len(items) <= MAX_LINE:
+        return None
+    at = 0
+
+    def peek() -> object:
+        return items[at] if at < len(items) else None
+
+    def atom() -> Node | None:
+        nonlocal at
+        token = peek()
+        at += 1
+        if token == "(":
+            inner = side()
+            if inner is None or peek() != ")":
+                return None
+            at += 1
+            return inner
+        if isinstance(token, str) and token in letters:
+            return token
+        return _number(token, {})
+
+    def term() -> Node | None:
+        nonlocal at
+        node = atom()
+        while node is not None and isinstance(peek(), str) and peek() in (*_TIMES, *_DIVIDE):
+            sign = peek()
+            at += 1
+            other = atom()
+            if other is None:
+                return None
+            node = ("÷", node, other) if sign in _DIVIDE else ("×", (node, other))
+        return node
+
+    def side() -> Node | None:
+        nonlocal at
+        first = term()
+        if first is None:
+            return None
+        terms: list[tuple[str, Node]] = [("+", first)]
+        while isinstance(peek(), str) and peek() in ("+", *_MINUS):
+            sign = "+" if peek() == "+" else "-"
+            at += 1
+            other = term()
+            if other is None:
+                return None
+            terms.append((sign, other))
+        return first if len(terms) == 1 else ("+", tuple(terms))
+
+    sides: list[Node] = []
+    left: Node | None = None
+    while True:
+        node = side()
+        if node is None:
+            return None
+        sides.append(node)
+        if peek() == "=":
+            at += 1
+            continue
+        if peek() == remainder and len(sides) > 1:
+            at += 1
+            left = atom()
+            if left is None:
+                return None
+        return Line(tuple(sides), left) if at == len(items) else None
+
+
+def value_of(node: Node, letters: Mapping[str, int] | None = None) -> int | None:
+    """What an expression comes to, or None if any step is negative, not whole, or divides by 0."""
+    if isinstance(node, int):
+        return node
+    if isinstance(node, str):
+        return (letters or {}).get(node)
+    if node[0] == "+":
+        total = 0
+        for sign, child in cast("tuple[tuple[str, Node], ...]", node[1]):
+            part = value_of(child, letters)
+            if part is None:
+                return None
+            total += part if sign == "+" else -part
+            if total < 0:
+                return None
+        return total
+    if node[0] == "×":
+        product = 1
+        for child in cast("tuple[Node, ...]", node[1]):
+            part = value_of(child, letters)
+            if part is None:
+                return None
+            product *= part
+            if product > 10**12:
+                return None
+        return product
+    a, b = (
+        value_of(cast("Node", node[1]), letters),
+        value_of(cast("Node", cast("tuple[object, ...]", node)[2]), letters),
+    )
+    return None if a is None or not b or a % b else a // b
+
+
+def _signed(node: Node, sign: str) -> list[tuple[str, Node]]:
+    if isinstance(node, tuple) and node[0] == "+":
+        out: list[tuple[str, Node]] = []
+        for inner, child in cast("tuple[tuple[str, Node], ...]", node[1]):
+            out += _signed(child, "+" if inner == sign else "-")
+        return out
+    return [(sign, node)]
+
+
+def _factors(node: Node) -> list[Node]:
+    if isinstance(node, tuple) and node[0] == "×":
+        return [f for child in cast("tuple[Node, ...]", node[1]) for f in _factors(child)]
+    return [node]
+
+
+def canon(node: Node) -> str:
+    """One spelling for expressions that differ only in the order of addends or factors, or in redundant brackets.
+    Nothing is worked out or multiplied through."""
+    if isinstance(node, (int, str)):
+        return str(node)
+    if node[0] == "+":
+        return "{" + " ".join(sorted(sign + canon(child) for sign, child in _signed(node, "+"))) + "}"
+    if node[0] == "×":
+        return "(" + "*".join(sorted(canon(f) for f in _factors(node))) + ")"
+    return f"[{canon(cast('Node', node[1]))}/{canon(cast('Node', cast('tuple[object, ...]', node)[2]))}]"

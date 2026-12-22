@@ -13,7 +13,7 @@ Decisions where the spec leaves room:
   always capped at how many distinct sentences the picture has (a double has only one addition).
 - The stimulus sends the laid-out `picture_scene` data rather than the bare groups, so `PictureScene` draws it."""
 
-# ruff: noqa: RUF001, S101
+# ruff: noqa: RUF001, RUF003, S101
 # The minus sign is the tile the learner sees; asserts restate what the params already checked.
 
 from __future__ import annotations
@@ -37,6 +37,7 @@ from strata_python.maths._equation_composer import (
     example_composer,
 )
 from strata_python.maths._picture_family import literal
+from strata_python.maths._times_composer import TimesParams, check_times, example_times, times_feedback, times_stimulus
 from strata_python.templates.model import (
     BuiltRound,
     EmptyModel,
@@ -491,6 +492,8 @@ class EquationGeneratorParams(_Frozen):
     item: EquationPictureParams | None = None
     # A sheet of the pupil's own statements (MEP equation-composer), in place of `item`.
     compose: ComposerParams | None = None
+    # Version 2: × ÷, brackets, remainders and rules (MEP times-divide-composer), in place of `item`.
+    times: TimesParams | None = None
 
 
 _KINDS = ("apple", "ball", "boat", "car", "duck", "egg", "fish", "flower", "leaf", "star", "sweet", "tree")
@@ -585,6 +588,8 @@ class EquationFromPictureGenerator:
         p = cast("EquationGeneratorParams", params)
         if p.compose is not None:
             return self._composed(p.compose, wording, rng)
+        if p.times is not None:
+            return self._times(p.times, wording)
         item = p.item
         if item is None:
             modes: tuple[Mode, ...] = ("fixed", "family", "open", "change")
@@ -609,14 +614,28 @@ class EquationFromPictureGenerator:
             key={"compose": item.model_dump(mode="json")},
         )
 
+    def _times(self, item: TimesParams, wording: Wording) -> BuiltRound:
+        prompt = format_text(wording.prompt, literal(item.instruction), {})
+        return BuiltRound(
+            prompt=prompt,
+            say=format_text(wording.say, literal(prompt), {}),
+            answer=None,
+            stimulus=times_stimulus(item) | {"instruction": prompt},
+            key={"times": item.model_dump(mode="json", by_alias=True)},
+        )
+
     def check(self, key: Mapping[str, Any], response: Mapping[str, Any]) -> Verdict:
+        if "times" in key:
+            return check_times(TimesParams.model_validate(key["times"]), response)
         if "compose" in key:
             return check_composer(ComposerParams.model_validate(key["compose"]), response)
         return check_equation_from_picture(_item(key), response)
 
     def item_feedback(self, key: Mapping[str, Any], response: Mapping[str, Any]) -> ItemFeedback:
         """A mark and a sentence for each slot."""
-        if "compose" in key:
+        if "times" in key:
+            slots = times_feedback(TimesParams.model_validate(key["times"]), response)
+        elif "compose" in key:
             slots = composer_feedback(ComposerParams.model_validate(key["compose"]), response)
         else:
             slots = slot_feedback(_item(key), response)
@@ -624,6 +643,17 @@ class EquationFromPictureGenerator:
 
     def sample_responses(self, built: BuiltRound, key: Mapping[str, Any]) -> SampleResponses:
         del built
+        if "times" in key:
+            question = TimesParams.model_validate(key["times"])
+            empty: dict[str, Any] = {"columns": []} if question.task == "table" else {"lines": []}
+            if question.colour_first is not None:
+                empty["events"] = []
+            reason = "not_coloured" if question.colour_first is not None else "incomplete"
+            return SampleResponses(
+                valid=(example_times(question),),
+                invalid=({"lines": "2+3=5", "columns": "x"}, {"lines": [[1]], "columns": [1]}),
+                traps=(TrapResponse(response=empty, misconception=reason),),
+            )
         if "compose" in key:
             sheet = ComposerParams.model_validate(key["compose"])
             return SampleResponses(
@@ -644,6 +674,12 @@ class EquationFromPictureGenerator:
         )
 
     def verify_round(self, built: BuiltRound, key: Mapping[str, Any]) -> list[str]:
+        if "times" in key:
+            question = TimesParams.model_validate(key["times"])
+            problems = [] if check_times(question, example_times(question)).correct else ["No response passes."]
+            if {"accept", "structures", "require", "rule", "open"} & set(built.stimulus):
+                problems.append("Stimulus must not leak the key.")
+            return problems
         if "compose" in key:
             sheet = ComposerParams.model_validate(key["compose"])
             problems = [] if check_composer(sheet, example_composer(sheet)).correct else ["No response passes."]

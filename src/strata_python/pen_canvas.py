@@ -1438,9 +1438,7 @@ def _judged(
     return TaskResult(task.id, task.type, reason is None, status, reason, facts, list(highlight), round(score, 3))
 
 
-def _ink_on(
-    obj: SceneObject, state: State, cover: Mapping[str, set[tuple[int, int]]], limits: _Limits
-) -> str | None:
+def _ink_on(obj: SceneObject, state: State, cover: Mapping[str, set[tuple[int, int]]], limits: _Limits) -> str | None:
     """The colour a thing has been given, if any: a fill, or enough of it scribbled over."""
     if obj.id in state.fills:
         return state.fills[obj.id]
@@ -1528,7 +1526,7 @@ def _group(params: CanvasParams, task: GroupTask, state: State) -> TaskResult:
     if task.exchange:
         need = [k for k in range(len(loops)) if not (k < len(printed) and task.given[k].coin)]
         if not _coins_match(coins, outlines, need):
-            return _judged(task, "wrong_coins", facts, sorted(set().union(*(loops[k] for k in need))), score)
+            return _judged(task, "wrong_coins", facts, sorted({i for k in need for i in loops[k]}), score)
     return _judged(task, None, facts)
 
 

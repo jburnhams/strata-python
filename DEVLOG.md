@@ -21,6 +21,17 @@ Why each change was made and which files it touched, newest day first. For what 
 - `maths/manipulatives.py`: `matchstick_board` takes `moves` (the `moves` rule already allowed 2). `maths/__init__.py`, `maths/feedback.py`.
 - **new** `tests/unit/test_mep_geometry.py`; `test_maths_families.py`, `test_maths_wave2.py`: 48 generators.
 - Not here: snapping, rulers, turning handles and other board behaviour (strata-react); cutting non-convex shapes; authored items, rabbit art and copy-master sizes (app content).
+## 2026-12-22 (lists, loops, puzzles and sentences)
+
+**Server marking for MEP `chance-and-lists`, `ring-groups`, `sort-by-own-rule`, `other-interactions`, `product-puzzles`, `times-divide-composer` and the Year 2 addendum of `number-line-drawing`.**
+- **new** `maths/chance_lists.py`, `own_sort.py`, `interactions.py`, `product_puzzles.py`, `_times_composer.py`; `maths/__init__.py` registers the eight new generators; `maths/feedback.py`: their sentences.
+- `pen_canvas.py`: the `group` task. On a sheet that is also coloured, a stroke that stays by one thing is colouring and the rest are loops, so scribbles are not read as rings.
+- `equations.py`: `parse_line`, `canon`, `value_of`; the older `parse` and `parse_statement` are untouched. `maths/equation_from_picture.py`: the `times` param, beside `compose`.
+- Letter rules and tables live in the composer, not in `rule_rewrite`, because both are the same relation check.
+- `maths/number_line_marking.py`: long lines, `snap`, `given`, `ask="landings"`.
+- **new** tests `tests/unit/test_mep_ring_groups.py`, `test_mep_number_line_long.py`, `test_mep_lists.py`, `test_mep_product_puzzles.py`, `test_mep_times_composer.py`; `test_maths_families.py`: the generator count.
+- Choices the specs left open: a sort that leaves a third box empty needs `empty_box` on the rule; marble rows are `same`, `different`, `mixed`; a heard count has to send the sound times; a rule's `domain` gives the free variables' ranges and its `printed` forms are what does not count; product-puzzle `every` covers p080/q02.
+- Not here: board behaviour (strata-react), authored records and art.
 
 ## 2026-12-22 (games, routes, building)
 

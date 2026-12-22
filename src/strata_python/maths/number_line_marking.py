@@ -458,7 +458,9 @@ def example_response(p: NumberLineMarkingParams) -> dict[str, Any]:
     if p.task == "label":
         return {
             "labels": [
-                {str(t): t for t in sorted(line.asked)} if line.asked else list(line.ticks) + ([None] if line.spare else [])
+                {str(t): t for t in sorted(line.asked)}
+                if line.asked
+                else list(line.ticks) + ([None] if line.spare else [])
                 for line in p.lines
             ],
         }
