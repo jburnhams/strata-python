@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-22 (tracing and colouring in)
+
+**Recordings and a colouring score.** Asked for: tracing and colouring-in exercises that score how closely a line follows a shape and how well colour stays inside, with every raw sample kept.
+- **new** `src/strata_python/ink_recording.py`, `tests/unit/test_ink_recording.py`: the `strata.ink` format strata-react records.
+- `src/strata_python/pen_canvas.py`: `ShadeTask` (coverage and inside), `line_width`, the trace `offset` fact. `ColourTask` judges which ink a shape got, not how tidily, so it was left as it is.
+- `tests/unit/test_mep_pen_canvas.py`: the new behaviour.
+- `AGENTS.md`: the new module.
+
 ## 2026-12-22 (`ink` removed)
 
 **`pen_canvas` takes tolerances, and what else `ink` had.** Asked for: "improve it to allow variable tolerances, and add any other features it lacks". The defaults mark as before.

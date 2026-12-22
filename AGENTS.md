@@ -45,6 +45,7 @@ src/strata_python/   oslib, settings, web, cli, contracts, client, files, links,
   lessonspec         a lesson spec read from a curriculum export (skill, passages with sources, misconceptions, limits by band); stdlib only
   lessons            the lesson model (`Lesson`, claims with sources, contrasts, examples), `problems`, `support`, `coverage`, pack files; stdlib only
   stories/           model (the story, its facts, events and questions, and the pack file; stdlib only); checks (scores, gate, patches, best_of_n); store (the [db] extra: StoryStore, candidates and append-only scores); structure (a describe-story reading held to the text: checks, round support, the reading as a `Story`; stdlib only); build (speak and transcribe a story: clips and word times, imported by name); web (the [db] extra: add_stories review routes); rounds (items derived from a story, the round matrix; stdlib only, imported by name)
+  ink_recording      the raw pen recording strata-react makes (`strata.ink`: samples, undo, rubbing out), validated and replayed; stdlib and pydantic
   svg/               drawing (a picture as named shapes with ids, `text` labels, validated edits, `to_svg`; stdlib and pydantic), guard (safety check and complexity of an untrusted SVG; stdlib), render (the [svg] extra: resvg-py, no system fonts; imported by name)
   captures/          store (the [db] extra: CaptureStore, rated speech and ink, retention)
   recommend/         model, policy (the decision engine, stdlib only) and store (the [db] extra: DecisionLog, snapshots)

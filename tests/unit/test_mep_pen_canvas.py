@@ -855,3 +855,54 @@ def test_partial_credit() -> None:
     matched = {"type": "join", "left": ["a", "b"], "right": ["c", "d"], "pairs": [["a", "c"], ["b", "d"]]}
     four = [obj("a", 200), obj("b", 500), obj("c", 200, 500), obj("d", 500, 500)]
     assert outcome(matched, drawn([(200, 250), (200, 450)]), {}, objects=four).score == 0.5
+
+
+def _shade_params(**task: object) -> surface.CanvasParams:
+    return surface.CanvasParams.model_validate(
+        {
+            "scene": {
+                "objects": [{"id": "s", "kind": "square", "shape": [[100, 100], [300, 100], [300, 300], [100, 300]]}]
+            },
+            "tools": ["pen", "eraser"],
+            "inks": ["red", "blue"],
+            "line_width": 40,
+            "tolerances": {"brush_radius": 20},
+            "tasks": [{"id": "t", "type": "shade", "targets": ["s"], **task}],
+        }
+    )
+
+
+def _scribble(left: int, right: int, ink: str = "red") -> dict[str, object]:
+    points = [
+        [x, y, i * 10, 0.5] for i, (x, y) in enumerate((x, y) for y in range(120, 300, 30) for x in (left, right))
+    ]
+    return {
+        "kind": "canvas",
+        "version": 1,
+        "events": [{"seq": 1, "t": 0, "type": "stroke", "pointer": "pen", "ink": ink, "points": points}],
+    }
+
+
+def test_colouring_in_is_judged_on_how_full_and_how_tidy() -> None:
+    params = _shade_params()
+    good = surface.interpret(params, _scribble(120, 280)).tasks[0]
+    assert good.status == "correct"
+    assert good.facts["coverage"] > 0.9
+    assert good.facts["inside"] > 0.95
+    assert surface.interpret(params, _scribble(40, 360)).tasks[0].reason == "outside"
+    assert surface.interpret(params, _scribble(120, 160)).tasks[0].reason == "unfinished"
+    empty = {"kind": "canvas", "version": 1, "events": []}
+    assert surface.interpret(params, empty).tasks[0].status == "empty"
+    blue = _scribble(120, 280, "blue")
+    assert surface.feedback(_shade_params(ink="red"), blue)["message"] == "Use the red one."
+    assert surface.stimulus(params)["line_width"] == 40
+
+
+def test_only_a_closed_shape_in_an_offered_ink_can_be_coloured_in() -> None:
+    with pytest.raises(ValueError, match="not offered"):
+        _shade_params(ink="green")
+
+
+def test_the_solver_colours_a_shape_in() -> None:
+    params = _shade_params()
+    assert surface.accepts(params, surface.solve(params))

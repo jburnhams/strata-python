@@ -45,6 +45,7 @@ __all__ = [
     "SceneObject",
     "SceneRegion",
     "SelectTask",
+    "ShadeTask",
     "State",
     "Stroke",
     "TaskResult",
@@ -286,6 +287,21 @@ class TraceTask(_Task):
     check_copies: bool = True
 
 
+class ShadeTask(_Task):
+    """Colouring in by hand: scribble the targets full without going over their edges.
+
+    `coverage` is the share of the targets' area that must be inked, `inside` the share of everything inked that must
+    lie in a target or within `edge` of one. Set the sheet's `brush_radius` to half the crayon's `line_width`."""
+
+    id: Ident
+    type: Literal["shade"] = "shade"
+    targets: list[Ident] = Field(min_length=1, max_length=20)
+    ink: Ink | None = None
+    coverage: float = Field(default=0.7, gt=0, le=1)
+    inside: float = Field(default=0.85, gt=0, le=1)
+    edge: float = Field(default=8.0, ge=0, le=100)
+
+
 class RouteTask(_Task):
     id: Ident
     type: Literal["route"] = "route"
@@ -295,7 +311,9 @@ class RouteTask(_Task):
     ink: Ink | None = None
 
 
-Task = Annotated[ColourTask | PlaceTask | SelectTask | JoinTask | TraceTask | RouteTask, Field(discriminator="type")]
+Task = Annotated[
+    ColourTask | PlaceTask | SelectTask | JoinTask | TraceTask | RouteTask | ShadeTask, Field(discriminator="type")
+]
 
 
 class Stamp(_Model):
@@ -309,6 +327,7 @@ class CanvasParams(_Model):
     tasks: list[Task] = Field(min_length=1, max_length=8)
     stamp: Stamp | None = None
     instruction: str = Field(default="", max_length=500)
+    line_width: float | None = Field(default=None, gt=0, le=80)  # the pencil's, when not the component's own
     tolerances: Tolerances | None = None
 
     @model_validator(mode="after")
@@ -345,6 +364,12 @@ class CanvasParams(_Model):
             elif isinstance(task, PlaceTask):
                 if task.region not in regions:
                     raise ValueError(f"unknown region {task.region!r}")
+            elif isinstance(task, ShadeTask):
+                used = [*task.targets]
+                if task.ink is not None and task.ink not in self.inks:
+                    raise ValueError("the rule uses an ink that is not offered")
+                if any(o.id in used and (o.line or len(o.shape) < 3) for o in self.scene.objects):
+                    raise ValueError("only closed shapes can be coloured in")
             elif isinstance(task, SelectTask):
                 used = [*task.targets]
                 if task.correct is not None and not (task.correct and set(task.correct) <= set(task.targets)):
@@ -389,6 +414,8 @@ def stimulus(params: CanvasParams) -> dict[str, Any]:
     }
     if params.stamp:
         out["stamp"] = {"kind": params.stamp.kind}
+    if params.line_width is not None:
+        out["line_width"] = params.line_width
     return out
 
 
@@ -846,7 +873,7 @@ def _free(task: PlaceTask | SelectTask | ColourTask | TraceTask, done: bool, fac
 
 
 def _judged(
-    task: ColourTask | PlaceTask | SelectTask | JoinTask | TraceTask | RouteTask,
+    task: ColourTask | PlaceTask | SelectTask | JoinTask | TraceTask | RouteTask | ShadeTask,
     reason: str | None,
     facts: dict[str, Any],
     highlight: Sequence[str] = (),
@@ -1214,7 +1241,11 @@ def _trace(params: CanvasParams, task: TraceTask, state: State) -> TaskResult:
         guide = _Cloud((p for path in task.paths for p in resample(path, 3)), tol)
         points = [p for s in drawn for p in resample(s.points, 5)]
         precision = sum(guide.near(p) for p in points) / len(points)
-        facts |= {"coverage": round(coverage, 3), "precision": round(precision, 3)}
+        # How closely: the mean distance of the ink from the line, which tells a wobble inside the tolerance apart.
+        fine = [p for path in task.paths for p in resample(path, 3)]
+        step = max(len(points) // 400, 1)
+        offset = sum(min(math.dist(p, q) for q in fine) for p in points[::step]) / len(points[::step])
+        facts |= {"coverage": round(coverage, 3), "precision": round(precision, 3), "offset": round(offset, 1)}
         if coverage < task.coverage:
             reason = "incomplete"
         elif precision < limits.precision:
@@ -1296,6 +1327,35 @@ def _route(params: CanvasParams, task: RouteTask, state: State) -> TaskResult:
     return _judged(task, reason, facts, [task.start, task.end] if reason else [], min(share, 0.99))
 
 
+def _shade(params: CanvasParams, task: ShadeTask, state: State) -> TaskResult:
+    limits = _limits(params.tolerances, task.tolerances)
+    by_ink = _covered_cells(state.strokes, limits)
+    painted = {cell for cells in by_ink.values() for cell in cells}
+    targets = [o for o in params.scene.objects if o.id in task.targets]
+    area = {c for o in targets for c in _polygon_cells(o.shape)}
+    strayed = [
+        c for c in painted - area if all(_distance((c[0] * 5 + 2.5, c[1] * 5 + 2.5), o) > task.edge for o in targets)
+    ]
+    coverage = len(painted & area) / len(area) if area else 0.0
+    inside = 1 - len(strayed) / len(painted) if painted else 0.0
+    facts: dict[str, Any] = {"coverage": round(coverage, 3), "inside": round(inside, 3)}
+    reason = (
+        "empty"
+        if not painted
+        else "wrong_ink"
+        if task.ink and len(by_ink.get(task.ink, set())) < 0.9 * len(painted)
+        else "outside"
+        if inside < task.inside
+        else "unfinished"
+        if coverage < task.coverage
+        else None
+    )
+    if reason == "wrong_ink":
+        facts["ink"] = task.ink
+    share = min(coverage, inside)
+    return _judged(task, reason, facts, task.targets if reason else [], min(share, 0.99))
+
+
 @dataclass
 class CanvasResult:
     tasks: list[TaskResult]
@@ -1320,6 +1380,8 @@ def interpret(params: CanvasParams, response: object) -> CanvasResult:
             results.append(_join(params, task, state))
         elif isinstance(task, TraceTask):
             results.append(_trace(params, task, state))
+        elif isinstance(task, ShadeTask):
+            results.append(_shade(params, task, state))
         else:
             results.append(_route(params, task, state))
     return CanvasResult(results)
@@ -1352,6 +1414,8 @@ _SENTENCES: dict[str, str] = {
     "not_connected": "Draw one line from the start to the end.",
     "left_path": "Stay inside the path.",
     "not_coloured": "There is one more to colour.",
+    "outside": "Try to stay inside the lines.",
+    "unfinished": "Colour in the white bits too.",
     "coloured_extra": "Leave the others blank.",
     "wrong_comparison": "Count each colour again.",
 }
@@ -1368,7 +1432,9 @@ def feedback(params: CanvasParams, response: object) -> dict[str, Any]:
             continue
         reason = task.reason or "empty"
         ink = task.facts.get("ink")
-        if reason in ("wrong_count", "wrong_ink") and ink:
+        if task.type == "shade" and reason == "wrong_ink":
+            message = f"Use the {ink} one."
+        elif reason in ("wrong_count", "wrong_ink") and ink:
             message = f"Count the {ink} ones again."
         else:
             message = _SENTENCES.get(reason, "Look again.")
@@ -1662,6 +1728,18 @@ def solve(params: CanvasParams) -> dict[str, Any]:
                         ],
                         pen,
                     )
+        elif isinstance(task, ShadeTask):
+            radius = _limits(params.tolerances, task.tolerances).brush_radius
+            for ident in task.targets:
+                # Rows a brush apart, each pulled in from the outline so the brush's edge stays on the shape.
+                x0, y0, x1, y1 = _box(objects[ident].shape)
+                step = max(radius, 5.0)
+                for row in range(int((y1 - y0 - radius) / step) + 1):
+                    y = y0 + radius / 2 + row * step
+                    xs = [x0 + radius / 2 + k * 5 for k in range(int((x1 - x0 - radius) / 5) + 1)]
+                    xs = [x for x in xs if _inside((x, y), objects[ident].shape)]
+                    if xs:
+                        line([(xs[0], y), (xs[-1], y)], task.ink or pen)
         else:
             pad = _limits(params.tolerances, task.tolerances).join_pad
             line(_route_path(task, objects[task.start], objects[task.end], pad), task.ink or pen)
