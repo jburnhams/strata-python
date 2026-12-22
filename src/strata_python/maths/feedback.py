@@ -18,6 +18,7 @@ from strata_python.maths import interactions as small
 from strata_python.maths import measure_compare as measure
 from strata_python.maths import mirror_fold as mirror
 from strata_python.maths import own_sort
+from strata_python.maths import product_puzzles as products
 from strata_python.maths import number_line_marking as numbers
 from strata_python.maths import path_count as paths
 from strata_python.maths import ruler as rulers
@@ -320,6 +321,10 @@ def maths_feedback(kind: str, key: Mapping[str, Any], response: object, attempt:
     if kind == "chance_lists":
         found_chance = chance.chance_lists_feedback(chance.ChanceListsParams.model_validate(key["question"]), answer)
         return _out(_RIGHT) if found_chance is None else _out(found_chance[0], highlight=found_chance[1])
+    if kind == "product_puzzles":
+        puzzle = products.ProductPuzzleParams.model_validate(key["question"])
+        broken = products.product_puzzle_feedback(puzzle, answer)
+        return _out(_RIGHT) if broken is None else _out(broken[0], highlight=broken[1])
     if kind == "own_sort":
         message = own_sort.own_sort_feedback(own_sort.OwnSortParams.model_validate(key["question"]), answer)
         return _out(message or _RIGHT)

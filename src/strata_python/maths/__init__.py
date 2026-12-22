@@ -149,6 +149,7 @@ from strata_python.maths.prime_list import (
     is_prime,
     primes_in_range,
 )
+from strata_python.maths.product_puzzles import ProductPuzzleGenerator
 from strata_python.maths.roman_numerals import (
     RomanNumeralsGenerator,
     RomanNumeralsParams,
@@ -230,6 +231,7 @@ MATHS_GENERATORS: tuple[Generator, ...] = (
     BasketGenerator(),
     CrosswordGenerator(),
     RoundRouteGenerator(),
+    ProductPuzzleGenerator(),
 )
 
 
@@ -245,6 +247,7 @@ def register_maths_generators(registry: GeneratorRegistry) -> None:
 
 
 __all__ = [
+    "ProductPuzzleGenerator",
     "RoundRouteGenerator",
     "OwnSortGenerator",
     "MarkCorrectGenerator",
