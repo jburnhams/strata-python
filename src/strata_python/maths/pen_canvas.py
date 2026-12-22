@@ -76,14 +76,12 @@ def _traps(params: surface.CanvasParams, solved: dict[str, Any]) -> list[TrapRes
         wrong = next((i for i in task.targets if i not in task.correct), None)
         if wrong is not None:
             shape = next(o for o in params.scene.objects if o.id == wrong).shape
-            x = sum(p[0] for p in shape) / len(shape)
-            y = sum(p[1] for p in shape) / len(shape)
-            points = [[x - 15, y, 0], [x + 15, y, 50]]
+            points = [[x, y, i * 10] for i, (x, y) in enumerate(surface.mark_path(shape, task.mark))]
             extra = {"seq": nxt, "t": 900000, "type": "stroke", "pointer": "pen", "ink": params.inks[0]}
             extra["points"] = points
             reason = "extra"
             if task.mark == "any":
-                extra["points"] = [[x, y, 0]]
+                extra["points"] = [[sum(p[0] for p in shape) / len(shape), sum(p[1] for p in shape) / len(shape), 0]]
     elif isinstance(task, surface.JoinTask) and task.pairs is not None:
         wrong_pair = next(((a, b) for a in task.left for b in task.right if (a, b) not in task.pairs), None)
         if wrong_pair is not None:
@@ -100,7 +98,8 @@ def _traps(params: surface.CanvasParams, solved: dict[str, Any]) -> list[TrapRes
         traps.append(TrapResponse(response=_canvas(short), misconception="incomplete"))
     if extra is not None:
         traps.append(TrapResponse(response=_canvas([*events, extra]), misconception=reason))
-    return traps
+    # An authored scene can make a near miss pass or fail another way: offer only those that fail as named.
+    return [t for t in traps if check_canvas(params, t.response).reason == t.misconception]
 
 
 class PenCanvasGenerator:

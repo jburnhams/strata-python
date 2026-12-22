@@ -9,6 +9,7 @@ Why each change was made and which files it touched, newest day first. For what 
 - `src/strata_python/maths/` (**new** modules): one generator per family, `arrow_diagram` and `rule_rewrite` both from the rule-selection spec, and `_picture_family.py` shared by four.
 - `maths/__init__.py`: registered (41 generators). `tests/unit/test_mep_*.py` (**new**), `test_maths_families.py`, `test_maths_wave2.py`.
 - `AGENTS.md`, `README.md`, `CHANGELOG.md`: listed.
+- Review fixes (PR 298): the MEP engines and generators refuse unanswerable or ambiguous authored params, checkers stop marking drafts and incomplete input as wrong, and `templates/{model,verify}.py` gained `SampleResponses.neutral` for open and unscored samples. Tests in `tests/unit/test_mep_*.py` and `test_mep_review_fixes.py` (**new**).
 
 ## 2026-12-21 (reading pen strokes on a worksheet)
 

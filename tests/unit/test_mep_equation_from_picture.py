@@ -249,3 +249,35 @@ def test_a_blank_left_in_a_templated_sentence_is_incomplete_not_invalid() -> Non
     blanks = {"sentences": [list(slot.template) for slot in item.slots]}
     assert GEN.check(built.key, blanks).reason == "incomplete"
     assert all(status != "wrong" for status, _ in slot_feedback(item, blanks))
+
+
+def _picture(a: int, b: int, slots: list[list[str]]) -> dict[str, object]:
+    return {
+        "mode": "fixed",
+        "scene": [{"id": "a", "kind": "duck", "count": a}, {"id": "b", "kind": "duck", "count": b}],
+        "partitions": [[["a"], ["b"]]],
+        "slots": [{"template": t} for t in slots],
+    }
+
+
+def test_nothing_left_to_ask_is_rejected() -> None:
+    data = _picture(1, 1, [["1", "+", "1", "=", "2"], ["2", "-", "1", "=", "1"], ["_"] * 5])
+    with pytest.raises(ValueError, match="no sentence left"):
+        EquationPictureParams.model_validate(data)
+
+
+def test_large_numbers_get_tiles_and_fixed_slots_get_their_facts() -> None:
+    big = EquationPictureParams.model_validate(_picture(11, 12, [["_"] * 5]))
+    assert "23" in build_stimulus(big)["tiles"]
+    p = EquationPictureParams.model_validate(_picture(2, 3, [["_"] * 5, ["2", "+", "3", "=", "_"]]))
+    assert accepts(p, example(p))
+    assert all(example(p)["sentences"])
+
+
+def test_false_trap_keeps_printed_tiles() -> None:
+    p = EquationPictureParams.model_validate(_picture(2, 3, [["_", "+", "_", "=", "5"]]))
+    gen = EquationFromPictureGenerator()
+    key = {"item": p.model_dump(mode="json")}
+    traps = gen.sample_responses(None, key).traps  # type: ignore[arg-type]
+    assert [gen.check(key, t.response).reason for t in traps] == [t.misconception for t in traps]
+    assert len(traps) == 2

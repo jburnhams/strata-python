@@ -17,6 +17,7 @@ from strata_python.maths.coin_model import (
     CoinModelGeneratorParams,
     CoinModelParams,
     accepts,
+    build_stimulus,
     check_coin_model,
     example,
     feedback,
@@ -26,6 +27,9 @@ from strata_python.templates.model import EmptyModel, Step, VerificationContext,
 
 GEN = CoinModelGenerator()
 TASKS = ("group", "pair", "match", "add", "move", "split", "share", "left")
+
+
+STEP = Step(label="s", scaffolding="independent")
 
 
 def P(**kw: Any) -> CoinModelParams:
@@ -137,27 +141,30 @@ def share(**kw: Any) -> CoinModelParams:
     return P(
         task="share",
         target=6,
-        people=["Ann", "Bo"],
+        people=["person-1", "person-2"],
         items=[{"id": f"s{n}", "p": n, "unlimited": True} for n in (1, 2, 3)],
         **kw,
     )
 
 
 def test_share() -> None:
-    p = share(fewest="Ann", most="Bo")
-    assert accepts(p, {"shares": {"Ann": ["s3", "s3"], "Bo": ["s1"] * 6}})
-    assert check_coin_model(p, {"shares": {"Ann": ["s3", "s3"], "Bo": ["s3", "s3"]}}).reason == "same_combination"
-    assert check_coin_model(p, {"shares": {"Ann": ["s1"] * 6, "Bo": ["s3", "s3"]}}).reason == "not_fewest"
-    assert check_coin_model(p, {"shares": {"Ann": ["s3"], "Bo": ["s2"] * 3}}).reason == "wrong_total"
+    p = share(fewest="person-1", most="person-2")
+    assert accepts(p, {"shares": {"person-1": ["s3", "s3"], "person-2": ["s1"] * 6}})
+    assert (
+        check_coin_model(p, {"shares": {"person-1": ["s3", "s3"], "person-2": ["s3", "s3"]}}).reason
+        == "same_combination"
+    )
+    assert check_coin_model(p, {"shares": {"person-1": ["s1"] * 6, "person-2": ["s3", "s3"]}}).reason == "not_fewest"
+    assert check_coin_model(p, {"shares": {"person-1": ["s3"], "person-2": ["s2"] * 3}}).reason == "wrong_total"
     limited = P(
         task="share",
         target=3,
-        people=["Ann", "Bo"],
+        people=["person-1", "person-2"],
         items=[{"id": "a", "p": 3}, {"id": "b", "p": 2}, {"id": "c", "p": 1}],
     )
-    assert check_coin_model(limited, {"shares": {"Ann": ["a"], "Bo": ["a"]}}).reason == "item_used_twice"
-    assert accepts(limited, {"shares": {"Ann": ["a"], "Bo": ["b", "c"]}})
-    assert not accepts(p, {"shares": {"Cy": []}})
+    assert check_coin_model(limited, {"shares": {"person-1": ["a"], "person-2": ["a"]}}).reason == "item_used_twice"
+    assert accepts(limited, {"shares": {"person-1": ["a"], "person-2": ["b", "c"]}})
+    assert not accepts(p, {"shares": {"person-3": []}})
 
 
 def test_left_zero_and_empty_tray() -> None:
@@ -232,7 +239,45 @@ def test_feedback_shows_the_running_total_and_the_broken_rule() -> None:
         ("wrong", "This group makes 4p, we need 5p"),
     ]
     shared = share()
-    assert feedback(shared, {"shares": {"Ann": ["s3", "s3"], "Bo": ["s3", "s3"]}}) == [
+    assert feedback(shared, {"shares": {"person-1": ["s3", "s3"], "person-2": ["s3", "s3"]}}) == [
         ("wrong", "Give each person different things")
     ]
     assert feedback(p, None) == []
+
+
+def test_dead_end_share_search_is_quick() -> None:
+    from strata_python.maths.coin_model import _combinations  # pyright: ignore[reportPrivateUsage]
+
+    p = P(task="group", target=49, coins=coins(5), items=[{"id": f"s{i}", "p": 2} for i in range(30)])
+    assert list(_combinations(p.model_copy(update={"target": 49}))) == []
+
+
+def test_split_targets_and_value_only_holders_are_drawn() -> None:
+    split = P(task="split", coins=coins(10, 2, 2), rows=[{"id": "x", "target": 2}, {"id": "y", "target": 12}])
+    stimulus = build_stimulus(split)
+    assert [r["target"] for r in stimulus["rows"]] == [2, 12]
+    assert "2p and the second 12p" in stimulus["instruction"]
+    match = P(task="match", coins=coins(5), holders=[{"id": "a", "coins": ["c1"]}, {"id": "bar", "value": 5}])
+    assert build_stimulus(match)["holders"][1]["value"] == 5
+    with pytest.raises(ValidationError):
+        P(task="match", coins=coins(5), holders=[{"id": "a", "coins": ["c1"], "value": 2}, {"id": "b", "value": 1}])
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"task": "match", "holders": [{"id": "a", "value": 1}, {"id": "b", "value": 2}]},
+        {"task": "add", "coins": coins(5), "rows": [{"id": "r", "coins": ["c1"], "target": 5}]},
+        {"task": "split"},
+    ],
+)
+def test_no_trap_that_is_right(item: dict[str, Any]) -> None:
+    key = {"item": P(**item).model_dump(mode="json")}
+    for trap in GEN.sample_responses(None, key).traps:  # type: ignore[arg-type]
+        assert not GEN.check(key, trap.response).correct
+
+
+def test_braces_in_an_authored_instruction() -> None:
+    p = CoinModelGeneratorParams(item=P(task="left", coins=coins(5, 5), paid=5, instruction="Count {coin} coins"))
+    built = GEN.generate(VerificationContext(), p, EmptyModel(), Wording(), STEP, random.Random(1))
+    assert built.prompt == built.say == "Count {coin} coins"

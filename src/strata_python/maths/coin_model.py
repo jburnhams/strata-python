@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from strata_python.exercises import Verdict
 from strata_python.maths._common import format_text, is_strict_int
+from strata_python.maths._picture_family import literal
 from strata_python.templates.model import (
     BuiltRound,
     EmptyModel,
@@ -115,6 +116,8 @@ class CoinModelParams(_Frozen):
         named = [i for h in self.holders for i in h.coins] + [i for r in self.rows for i in r.coins]
         if set(named) - set(coin_ids) or set(self.worked) - set(coin_ids) or len(set(named)) != len(named):
             raise ValueError("holders, rows and worked name each coin once, from coins")
+        if any(h.coins and h.value is not None and h.value != self.total(h.coins) for h in self.holders):
+            raise ValueError("a holder's value must be what its coins are worth")
         self._check_task()
         return self
 
@@ -188,15 +191,31 @@ def _combinations(p: CoinModelParams) -> Iterator[Counter[str]]:
     assert p.target is not None
     items = p.items
 
+    # reach[i]: the amounts items[i:] can make. Walking only into those means no branch is a dead end, so taking the
+    # first few bags is bounded work even when nothing adds to the target.
+    reach: list[set[int]] = [{0}]
+    for item in reversed(items):
+        made = set(reach[-1])
+        for total in sorted(reach[-1]):
+            more = total + item.p
+            while more <= p.target:
+                made.add(more)
+                if not item.unlimited:
+                    break
+                more += item.p
+        reach.append(made)
+    reach.reverse()
+
     def walk(start: int, left: int, bag: Counter[str]) -> Iterator[Counter[str]]:
         if left == 0:
             yield Counter(bag)
             return
         for i in range(start, len(items)):
             item = items[i]
-            if item.p <= left and (item.unlimited or not bag[item.id]):
+            following = i if item.unlimited else i + 1
+            if left - item.p in reach[following]:
                 bag[item.id] += 1
-                yield from walk(i if item.unlimited else i + 1, left - item.p, bag)
+                yield from walk(following, left - item.p, bag)
                 bag[item.id] -= 1
                 if not bag[item.id]:
                     del bag[item.id]
@@ -572,6 +591,9 @@ def _instruction(p: CoinModelParams) -> str:
         rules = [f" {p.fewest} gets the fewest things." if p.fewest else "",
                  f" {p.most} gets the most things." if p.most else ""]  # fmt: skip
         text += "".join(rules)
+    if p.task == "split" and p.rows:
+        # Appended to authored words too: the checker holds the piles to these amounts.
+        text += f" The first pile must be worth {p.rows[0].target}p and the second {p.rows[1].target}p."
     return text
 
 
@@ -585,7 +607,11 @@ def build_stimulus(p: CoinModelParams) -> dict[str, Any]:
         return [{"id": i, "p": by_id[i]} for i in ids]
 
     if p.task in ("pair", "match"):
-        out["holders"] = [{"id": h.id, "label": h.label, "coins": shown(h.coins)} for h in p.holders]
+        # A drawn sum or bar has no coins, so its value is all there is to draw.
+        out["holders"] = [
+            {"id": h.id, "label": h.label, "coins": shown(h.coins)} | ({} if h.coins else {"value": h.value})
+            for h in p.holders
+        ]
     if p.task == "add":
         out["rows"] = [{"id": r.id, "coins": shown(r.coins), "target": r.target} for r in p.rows]
         out["addable"] = sorted(p.addable)
@@ -594,6 +620,8 @@ def build_stimulus(p: CoinModelParams) -> dict[str, Any]:
         out["min_groups"] = p.min_groups
     if p.task in ("move", "left"):
         out["paid"] = p.paid
+    if p.task == "split" and p.rows:
+        out["rows"] = [{"id": r.id, "target": r.target} for r in p.rows]
     if p.task == "share":
         out["items"] = [{"id": i.id, "p": i.p, "unlimited": i.unlimited} for i in p.items]
         out["people"] = list(p.people)
@@ -673,9 +701,9 @@ def _make(task: Task, rng: random.Random) -> CoinModelParams:
         target = rng.choice((5, 6, 10))
         data |= {
             "target": target,
-            "people": ["Ann", "Bo"],
+            "people": ["person-1", "person-2"],
             "items": [{"id": f"s{n}", "p": n, "unlimited": True} for n in (1, 2, 3, 5)],
-            "fewest": "Ann",
+            "fewest": "person-1",
         }
     rng.shuffle(purse.coins)
     data["coins"] = purse.coins
@@ -732,10 +760,10 @@ class CoinModelGenerator:
             tasks: tuple[Task, ...] = ("group", "pair", "match", "add", "move", "split", "share", "left")
             item = _make(p.task if p.task != "any" else rng.choice(tasks), rng)
         stimulus = build_stimulus(item)
-        prompt = format_text(wording.prompt, stimulus["instruction"], {})
+        prompt = format_text(wording.prompt, literal(stimulus["instruction"]), {})
         return BuiltRound(
             prompt=prompt,
-            say=format_text(wording.say, prompt, {}),
+            say=format_text(wording.say, literal(prompt), {}),
             answer=str(example(item)),
             stimulus=stimulus,
             key={"item": item.model_dump(mode="json")},
@@ -758,21 +786,12 @@ class CoinModelGenerator:
             "share": {"shares": {}},
             "left": {"amount": item.total_all + 1},
         }
-        reason = {
-            "group": "too_few_groups",
-            "pair": "wrong_total",
-            "match": "incomplete_match",
-            "add": "too_little",
-            "move": "wrong_total",
-            "split": "coins_left_over",
-            "share": "wrong_total",
-            "left": "wrong_total",
-        }[item.task]
-        return SampleResponses(
-            valid=(good,),
-            invalid=({}, dict.fromkeys(empty[item.task], "x")),
-            traps=(TrapResponse(response=empty[item.task], misconception=reason),),
+        # An empty board is right for some authored items (all values differ, rows already full), so ask the checker.
+        wrong = check_coin_model(item, empty[item.task])
+        traps = (
+            () if wrong.correct else (TrapResponse(response=empty[item.task], misconception=cast("str", wrong.reason)),)
         )
+        return SampleResponses(valid=(good,), invalid=({}, dict.fromkeys(empty[item.task], "x")), traps=traps)
 
     def verify_round(self, built: BuiltRound, key: Mapping[str, Any]) -> list[str]:
         item = _item(key)

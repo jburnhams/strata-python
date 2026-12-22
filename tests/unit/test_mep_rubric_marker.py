@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from strata_python.exercises import Verdict
 from strata_python.maths.rubric_marker import BANK, RubricMarkerGenerator, RubricMarkerParams
 from strata_python.rubric import (
     Judge,
@@ -330,8 +331,11 @@ def test_rubric_needs_three_examples_each_way() -> None:
 
 
 def test_private_leaves_no_text_and_no_model_call() -> None:
-    def never(_p: str, _s: dict[str, Any]) -> object:
-        raise AssertionError("a private answer reached the model")
+    calls: list[str] = []
+
+    def never(prompt: str, _s: dict[str, Any]) -> object:
+        calls.append(prompt)  # recorded, not raised: the marker swallows a judge's errors
+        return None
 
     for params in (
         make(mode="private"),
@@ -341,6 +345,7 @@ def test_private_leaves_no_text_and_no_model_call() -> None:
         record = stored_record(params, say("SECRET-ROOM"), result)
         assert record == {"status": "answered"}
         assert "SECRET" not in repr(result) + repr(record)
+    assert calls == []
     ages = make(
         mode="constraint",
         private=True,
@@ -443,3 +448,87 @@ def test_params_need_exactly_one_source_and_a_solution() -> None:
     impossible = make(mode="constraint", slots=[{"id": "a", "max": 3}], constraints=[{"relation": ["a", ">", 9]}])
     with pytest.raises(ValueError, match="no solution"):
         RubricMarkerParams(rubric=impossible)
+
+
+@pytest.mark.parametrize("need", ["all", {"min": 2}])
+@pytest.mark.parametrize("input_", ["text", "choice"])
+def test_multi_answer_accept_has_a_scored_sample(need: object, input_: str) -> None:
+    extra = {"choices": ["red", "blue", "green"]} if input_ == "choice" else {}
+    p = make(mode="accept", input=input_, accept=[{"value": "red"}, {"value": "blue"}], need=need, **extra)
+    key = {"params": p.model_dump(mode="json", by_alias=True)}
+    gen = RubricMarkerGenerator()
+    samples = gen.sample_responses(None, key).valid  # type: ignore[arg-type]
+    assert samples
+    assert all(gen.check(key, s).correct for s in samples)
+
+
+def test_sign_of_a_number_answer_counts() -> None:
+    p = make(mode="accept", input="number", accept=[{"value": "3"}])
+    assert mark(p, {"input": "number", "value": -3}).status == "incorrect"
+    assert mark(p, {"input": "number", "value": 3}).status == "correct"
+    q = make(mode="accept", input="number", accept=[{"value": "-3"}])
+    assert mark(q, {"input": "number", "value": -3}).status == "correct"
+    assert mark(q, {"input": "number", "value": 3}).status == "incorrect"
+    assert normalise("5-3 twenty-one") == ["5", "3", "20", "1"]
+
+
+def test_every_family_constraint_is_checked_and_they_do_not_mix() -> None:
+    family = {"family": "f"}
+    p = make(mode="constraint", constraints=[{**family, "params": {"n": 1}}, {**family, "params": {"n": 2}}])
+    result = mark(p, {}, families={"f": lambda params, _r: Verdict(params["n"] == 1, float(params["n"] == 1), "no")})
+    assert result.status == "incorrect"
+    with pytest.raises(ValueError, match="mixed"):
+        make(mode="constraint", slots=[{"id": "a"}], constraints=[family, {"distinct": ["a"]}])
+
+
+def test_huge_slot_is_refused_before_listing() -> None:
+    p = {"mode": "constraint", "slots": [{"id": "a", "max": 10**18}], "constraints": [{"relation": ["a", ">", 1]}]}
+    with pytest.raises(ValueError, match="too many"):
+        count_solutions(make(**p))
+
+
+def test_search_finds_rows_that_fit_together() -> None:
+    p = make(
+        mode="constraint",
+        slots=[{"id": i, "min": 0, "max": 1, "rows": 2} for i in "ab"],
+        constraints=[{"relation": ["a", "+", "b", "<=", 1]}, {"distinct": ["a"]}, {"distinct": ["b"]}],
+    )
+    found = example_rows(p)
+    assert found is not None
+    assert mark(p, {"rows": found}).status == "correct"
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [{"criteria": {}}, {"criteria": []}, {"criteria": [{"id": "c1", "met": "yes", "quote": "plates"}]}],
+)
+def test_malformed_judge_reply_is_answered(reply: object) -> None:
+    assert mark(EXPLAIN, say("five plates"), judge=lambda _p, _s: reply).status == "answered"
+
+
+def test_slots_do_not_bypass_a_scored_question() -> None:
+    p = make(mode="accept", accept=[{"value": "green"}])
+    assert mark(p, {"input": "slots", "rows": [{}]}).status == "incorrect"
+    assert mark(make(mode="open"), {"input": "slots", "rows": [{}]}).status == "answered"
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        make(mode="open"),
+        make(mode="private", input="choice", choices=["a", "b"]),
+        make(mode="open", input="slots", slots=[{"id": "a"}]),
+        make(mode="completion", input="completion"),
+        make(mode="accept"),
+        EXPLAIN,
+    ],
+)
+def test_unmarked_questions_give_neutral_samples(params: RubricParams) -> None:
+    key = {"params": params.model_dump(mode="json", by_alias=True)}
+    gen = RubricMarkerGenerator(judge=fake(c1="because"))
+    samples = gen.sample_responses(None, key).neutral  # type: ignore[arg-type]
+    assert samples
+    for sample in samples:
+        verdict = gen.check(key, sample)
+        assert (verdict.correct, verdict.score) == (False, 0.0)
+        assert verdict.reason in ("answered", "review")

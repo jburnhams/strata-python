@@ -29,6 +29,7 @@ from strata_python import scene as scenes
 from strata_python.equations import Sentence, Side, parse
 from strata_python.exercises import Verdict
 from strata_python.maths._common import format_text
+from strata_python.maths._picture_family import literal
 from strata_python.templates.model import (
     BuiltRound,
     EmptyModel,
@@ -137,6 +138,9 @@ class EquationPictureParams(_Frozen):
         for slot in self.slots:
             if "_" not in slot.template and parse(list(slot.template), self.symbols) is None:
                 raise ValueError("a worked example must be a sentence")
+        asked = required(self)
+        if not (asked.add or asked.sub or asked.min):
+            raise ValueError("the picture has no sentence left to ask for")
         return self
 
     @property
@@ -336,27 +340,65 @@ def example(p: EquationPictureParams) -> dict[str, list[list[str]]]:
     want = required(p)
     worked = _worked(p)
     pool = [s for k, s in sorted(all_sentences(p).items()) if k not in worked]
-    out: list[list[str]] = []
-    used: set[str] = set()
-    add = sub = 0
+    options: list[list[tuple[Sentence, list[str]]]] = []
     for slot in p.slots:
-        chosen: list[str] = []
-        if "_" in slot.template:
-            open_add, open_sub = add < want.add, sub < want.sub
-            order = sorted(pool, key=lambda s: not (open_sub if s.subtracts else open_add))
-            for sentence in order:
-                mirrored = Sentence(sentence.right, sentence.left)
-                for spelling in (sentence, mirrored):
-                    if sentence.canonical() not in used and _fits(slot.template, _tokens(spelling)):
-                        chosen = _tokens(spelling)
-                        used.add(sentence.canonical())
-                        add += not sentence.subtracts
-                        sub += sentence.subtracts
-                        break
-                if chosen:
+        fitting: list[tuple[Sentence, list[str]]] = []
+        for sentence in pool if "_" in slot.template else []:
+            for spelling in (sentence, Sentence(sentence.right, sentence.left)):
+                if _fits(slot.template, _tokens(spelling)):
+                    fitting.append((sentence, _tokens(spelling)))
                     break
-        out.append(chosen)
-    return {"sentences": out}
+        options.append(fitting)
+    # The fussiest slots first, backtracking, so a free slot never keeps the only fact a fixed slot can hold.
+    order = sorted(range(len(p.slots)), key=lambda i: len(options[i]))
+    best: tuple[int, list[list[str]]] = (-1, [[] for _ in p.slots])
+    out: list[list[str]] = [[] for _ in p.slots]
+    used: set[str] = set()
+    budget = 20_000
+    goal = want.add + want.sub if want.add + want.sub > want.min else want.min
+
+    def walk(depth: int, add: int, sub: int) -> bool:
+        nonlocal best, budget
+        budget -= 1
+        met = max(min(add + sub, want.min), min(add, want.add) + min(sub, want.sub))
+        if met > best[0]:
+            best = (met, [list(s) for s in out])
+        if add >= want.add and sub >= want.sub and add + sub >= want.min:
+            best = (goal, [list(s) for s in out])
+            return True
+        if depth == len(order) or budget <= 0:
+            return False
+        i = order[depth]
+        ranked = sorted(options[i], key=lambda o: not (sub < want.sub if o[0].subtracts else add < want.add))
+        for sentence, tokens in ranked:
+            key = sentence.canonical()
+            if key in used:
+                continue
+            used.add(key)
+            out[i] = tokens
+            done = walk(depth + 1, add + (not sentence.subtracts), sub + sentence.subtracts)
+            used.discard(key)
+            out[i] = []
+            if done:
+                return True
+        return walk(depth + 1, add, sub)
+
+    walk(0, 0, 0)
+    return {"sentences": best[1]}
+
+
+def _false_response(p: EquationPictureParams, good: list[list[str]]) -> dict[str, Any] | None:
+    """A good response with one blank number changed so it is untrue; printed tiles stay as they are."""
+    for i, (slot, tokens) in enumerate(zip(p.slots, good, strict=True)):
+        for at, token in enumerate(tokens):
+            printed = not all(t == "_" for t in slot.template) and slot.template[at] != "_"
+            if printed or not token.isdigit():
+                continue
+            changed = [*tokens[:at], str(int(token) + 1), *tokens[at + 1 :]]
+            response = {"sentences": [changed if j == i else s for j, s in enumerate(good)]}
+            if check_equation_from_picture(p, response).reason == "false_equation":
+                return response
+    return None
 
 
 # ---------------------------------------------------------------- drawing
@@ -403,6 +445,15 @@ def _alt(p: EquationPictureParams) -> str:
     return "A group of " + ", then a group of ".join(kinds)
 
 
+def _tiles(p: EquationPictureParams) -> list[str]:
+    """The usual tiles, plus any larger number an accepted or printed sentence of this picture needs."""
+    needed = {int(t) for s in all_sentences(p).values() for t in _tokens(s) if t.isdigit()}
+    needed |= {int(t) for slot in p.slots for t in slot.template if t.isdigit()}
+    extra = sorted(n for n in needed if str(n) not in TILES)
+    numbers = [t for t in TILES if t.isdigit()] + [str(n) for n in extra]
+    return [*numbers, *(t for t in TILES if not t.isdigit()), *p.symbols]
+
+
 def build_stimulus(p: EquationPictureParams) -> dict[str, Any]:
     scene = _draw(p)
     return {
@@ -411,7 +462,7 @@ def build_stimulus(p: EquationPictureParams) -> dict[str, Any]:
         "scene": scene.to_dict(),
         "alt": _alt(p),
         "slots": [{"template": [MINUS if t == "-" else t for t in s.template]} for s in p.slots],
-        "tiles": [*TILES, *p.symbols],
+        "tiles": _tiles(p),
         "instruction": p.instruction,
     }
 
@@ -517,11 +568,11 @@ class EquationFromPictureGenerator:
         if item is None:
             modes: tuple[Mode, ...] = ("fixed", "family", "open", "change")
             item = _make(p.mode if p.mode != "any" else rng.choice(modes), p.max_total, rng)
-        prompt = format_text(wording.prompt, item.instruction, {})
+        prompt = format_text(wording.prompt, literal(item.instruction), {})
         solution = example(item)
         return BuiltRound(
             prompt=prompt,
-            say=format_text(wording.say, prompt, {}),
+            say=format_text(wording.say, literal(prompt), {}),
             answer="; ".join(" ".join(s) for s in solution["sentences"] if s),
             stimulus=build_stimulus(item),
             key={"item": item.model_dump(mode="json")},
@@ -534,19 +585,10 @@ class EquationFromPictureGenerator:
         del built
         item = _item(key)
         good = example(item)
-        first = next(i for i, s in enumerate(good["sentences"]) if s)
-
-        def swapped(tokens: list[str]) -> dict[str, Any]:
-            return {"sentences": [tokens if i == first else s for i, s in enumerate(good["sentences"])]}
-
-        sentence = parse(good["sentences"][first], item.symbols)
-        assert sentence is not None
-        false = list(good["sentences"][first])
-        false[-1] = str(int(false[-1]) + 1) if false[-1].isdigit() else "0"
-        traps = [
-            TrapResponse(response={"sentences": []}, misconception="incomplete"),
-            TrapResponse(response=swapped(false), misconception="false_equation"),
-        ]
+        traps = [TrapResponse(response={"sentences": []}, misconception="incomplete")]
+        false = _false_response(item, good["sentences"])
+        if false is not None:
+            traps.append(TrapResponse(response=false, misconception="false_equation"))
         return SampleResponses(
             valid=(good,),
             invalid=({"sentences": "2+3=5"}, {"sentences": [["=", "="]]}),

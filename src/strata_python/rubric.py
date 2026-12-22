@@ -132,6 +132,9 @@ class RubricParams(_Model):
             raise ValueError("slot ids must be unique")
         for c in self.constraints:
             _check_constraint(c, {s.id: s for s in self.slots})
+        # A family reads the whole response in its own shape, so the other kinds of constraint cannot be judged with it.
+        if 0 < sum("family" in c for c in self.constraints) < len(self.constraints):
+            raise ValueError("family constraints cannot be mixed with other constraints")
         return self
 
 
@@ -193,7 +196,10 @@ def _singular(word: str) -> str:
 
 def normalise(text: str) -> list[str]:
     """Lower case, no punctuation or articles, number words as digits, simple plurals."""
-    words = re.findall(r"[a-z0-9]+", text.lower().replace("'", "").replace("\u2019", ""))
+    # A minus sign stays with its number ("-3" is not "3"); a hyphen between words or digits still splits them.
+    words = re.findall(
+        r"(?<![a-z0-9])-[0-9]+|[a-z0-9]+", text.lower().replace("'", "").replace("\u2019", "").replace("\u2212", "-")
+    )
     out: list[str] = []
     for w in words:
         if w in _ARTICLES:
@@ -217,7 +223,13 @@ def _one_edit(a: str, b: str) -> bool:
 def _same(got: str, want: str, fuzzy: bool, choice_words: set[str]) -> bool:
     if got == want:
         return True
-    if not fuzzy or len(want) < 5 or want.isdigit() or got.isdigit() or (got in choice_words and want in choice_words):
+    if (
+        not fuzzy
+        or len(want) < 5
+        or want.lstrip("-").isdigit()
+        or got.lstrip("-").isdigit()
+        or (got in choice_words and want in choice_words)
+    ):
         return False
     return _one_edit(got, want)
 
@@ -254,8 +266,8 @@ def _contradicted(params: RubricParams, tokens: list[str]) -> bool:
     accepted = {w for a in params.accept for f in (a.value, *a.synonyms) for w in normalise(f)}
     wrong = {w for r in params.reject for w in normalise(r)}
     wrong |= {w for c in params.choices for w in normalise(c)} - accepted
-    if accepted & set("0123456789") or any(w.isdigit() for w in accepted):
-        wrong |= {t for t in tokens if t.isdigit()} - accepted
+    if any(w.lstrip("-").isdigit() for w in accepted):
+        wrong |= {t for t in tokens if t.lstrip("-").isdigit()} - accepted
     if set(tokens) & wrong:
         return True
     # "red or green" offers two answers, one of them not accepted.
@@ -477,11 +489,14 @@ def _key(row: Row, ids: Sequence[str], unordered: bool) -> tuple[str, ...]:
 def _mark_constraints(params: RubricParams, response: Mapping[str, Any], families: Mapping[str, FamilyCheck]) -> Mark:
     family = [c for c in params.constraints if "family" in c]
     if family:
-        c = family[0]
-        check = families.get(str(c["family"]))
-        if check is None:
-            return Mark("unscored")
-        v = check(cast("Mapping[str, Any]", c.get("params", {})), response)
+        verdicts: list[Verdict] = []
+        for c in family:
+            check = families.get(str(c["family"]))
+            if check is None:
+                return Mark("unscored")
+            verdicts.append(check(cast("Mapping[str, Any]", c.get("params", {})), response))
+        # Every one must hold, so report the first that does not.
+        v = next((v for v in verdicts if not v.correct), verdicts[0])
         if v.reason == "answered":
             return Mark("answered", "constraint")
         if v.reason == "review":
@@ -535,40 +550,75 @@ def count_solutions(params: RubricParams, limit: int = 100) -> int:
 
 
 def _solutions(params: RubricParams, limit: int) -> list[Row]:
-    domains: list[list[object]] = []
+    domains: list[Sequence[object]] = []
+    size = 1
     for s in params.slots:
         if s.type == "word":
             raise ValueError("word slots cannot be brute forced")
         if s.type == "op":
-            domains.append(["+", "-"])
+            domains.append(("+", "-"))
+            width = 2
         else:
             low = 0 if s.min is None else s.min
             high = 20 if s.max is None else s.max
-            domains.append(list(range(low, high + 1)))
-    size = 1
-    for d in domains:
-        size *= max(1, len(d))
-    if size > _BUDGET:
-        raise ValueError("too many combinations to try")
+            domains.append(range(low, high + 1))
+            width = high - low + 1
+        # A range is only measured, never listed, until the whole search is known to be small (`len` overflows).
+        size *= max(1, width)
+        if size > _BUDGET:
+            raise ValueError("too many combinations to try")
     per_row = [
         c for c in params.constraints if _constraint_kind(c) not in ("filled", "distinct", "family") or c.get("within")
     ]
     distinct = [c for c in params.constraints if _constraint_kind(c) == "distinct" and not c.get("within")]
-    seen: list[list[tuple[str, ...]]] = [[] for _ in distinct]
+    seen: list[set[tuple[str, ...]]] = [set() for _ in distinct]
     out: list[Row] = []
+    candidates: list[tuple[Row, list[tuple[str, ...]]]] = []
     for combo in itertools.product(*domains):
         row: Row = dict(zip((s.id for s in params.slots), combo, strict=True))
         if not all(_row_ok(c, row) for c in per_row):
             continue
         keys = [_key(row, c["distinct"], bool(c.get("unordered"))) for c in distinct]
+        candidates.append((row, keys))
         if any(k in seen[i] for i, k in enumerate(keys)):
             continue
         for i, k in enumerate(keys):
-            seen[i].append(k)
+            seen[i].add(k)
         out.append(row)
         if len(out) >= limit:
-            break
-    return out
+            return out
+    # Taking the first of each is best for one `distinct`; with several it can block two rows that fit together.
+    return _largest(candidates, out, limit) if len(distinct) > 1 else out
+
+
+def _largest(candidates: list[tuple[Row, list[tuple[str, ...]]]], found: list[Row], limit: int) -> list[Row]:
+    """A larger set of rows with no `distinct` key shared, by backtracking within the budget."""
+    best = found
+    chosen: list[Row] = []
+    used: set[tuple[int, tuple[str, ...]]] = set()
+    budget = _BUDGET
+
+    def walk(start: int) -> None:
+        nonlocal best, budget
+        for at in range(start, len(candidates)):
+            if budget <= 0 or len(best) >= limit or len(chosen) + len(candidates) - at <= len(best):
+                return
+            budget -= 1
+            row, keys = candidates[at]
+            mine = set(enumerate(keys))
+            if mine & used:
+                continue
+            used.update(mine)
+            chosen.append(row)
+            if len(chosen) > len(best):
+                best = list(chosen)
+            if len(chosen) < limit:
+                walk(at + 1)
+            chosen.pop()
+            used.difference_update(mine)
+
+    walk(0)
+    return best
 
 
 def example_rows(params: RubricParams) -> list[Row] | None:
@@ -662,13 +712,19 @@ def _mark_explain(params: RubricParams, reply: str, judge: Judge | None) -> Mark
         raw = judge(_prompt_for(params, reply[:_MAX_TEXT]), _SCHEMA)
         if isinstance(raw, str):
             raw = json.loads(raw)
-        entries = cast("list[object]", cast("Mapping[str, object]", raw)["criteria"])
+        entries = cast("Mapping[str, object]", raw)["criteria"]
+        if not isinstance(entries, list):
+            return Mark("answered")
         said: dict[str, bool] = {}
-        for entry in entries:
+        for entry in cast("list[object]", entries):
             e = cast("Mapping[str, object]", entry)
-            quote = e["quote"]
-            quoted = normalise(quote) if isinstance(quote, str) else []
-            said[str(e["id"])] = e["met"] is True and bool(quoted) and f" {' '.join(quoted)} " in f" {plain} "
+            name, met_it, quote = e["id"], e["met"], e["quote"]
+            if not (isinstance(name, str) and isinstance(met_it, bool) and isinstance(quote, str)):
+                return Mark("answered")
+            quoted = normalise(quote)
+            said[name] = met_it and bool(quoted) and f" {' '.join(quoted)} " in f" {plain} "
+        if not said:  # a reply that judges nothing is not a "no"
+            return Mark("answered")
     except Exception:  # any failure of the model or of its reply must never mark a child wrong
         return Mark("answered")
     met = tuple(c.id for c in rubric.criteria if said.get(c.id))
@@ -709,7 +765,9 @@ def _mark(
         return Mark("answered", "none") if done else Mark("incorrect", reason="not_done")
     if params.mode == "constraint":
         return _mark_constraints(params, response, families)
-    if response.get("input") == "slots":
+    # Only where nothing is scored may filled slots stand as an answer; elsewhere they are checked like any other.
+    unscored = params.mode in ("open", "private") or (params.mode == "accept" and not params.accept)
+    if unscored and response.get("input") == "slots":
         rows = response.get("rows")
         return Mark("answered") if isinstance(rows, list) and rows else Mark("incorrect", reason="blank")
     texts = _texts(params, response)

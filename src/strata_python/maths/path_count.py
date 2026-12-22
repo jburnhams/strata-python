@@ -48,7 +48,7 @@ Task = Literal["extreme", "compare", "reach", "crossings", "rank", "all-routes",
 # Search budget for path enumeration: authored maps are small, and a hostile one must not hang the server.
 _MAX_VISITS = 200_000
 _MAX_PATH = 60
-_MAX_PATHS_SENT = 24
+_MAX_PATHS_SENT = 48
 _EPS = 1e-9
 
 
@@ -122,6 +122,12 @@ class PathCountParams(BaseModel):
             raise ValueError("sum-route needs target_sum and a value on every node.")
         if self.task in ("all-routes", "sum-route", "crossings") and not all_routes(self, limit=1):
             raise ValueError(f"{self.task} has no route that answers it.")
+        if self.task == "crossings" and not crossing_counts(self):
+            raise ValueError("crossings counts from the first start to the first goal, which must be joined.")
+        if self.task == "all-routes" and len(all_routes(self, limit=_MAX_PATHS_SENT + 1)) > _MAX_PATHS_SENT:
+            raise ValueError(f"all-routes can take at most {_MAX_PATHS_SENT} routes.")
+        if self.trace and self.task not in ("all-routes", "sum-route") and not all_routes(self, limit=1):
+            raise ValueError("trace needs a route from a start to a goal.")
         if self.task == "rank" and any(shortest_distance(self, g) is None for g in self.goals):
             raise ValueError("rank needs every goal to be reachable.")
         return self
@@ -370,7 +376,13 @@ def check_path_count(p: PathCountParams, response: Mapping[str, Any]) -> Verdict
                 return bad
             counts = crossing_counts(p)
             route = _paths(response)
-            if route and _route_fault(p, route[0], p.goals[:1]) is None and route[0][0] == p.starts[0]:
+            if (
+                route
+                and _route_fault(p, route[0], p.goals[:1]) is None
+                and route[0][0] == p.starts[0]
+                and cast("float", route_length(p, route[0]))
+                <= _dijkstra(_adjacency(p), p.starts[:1])[p.goals[0]] + 1e-6
+            ):
                 counts = counts | {_interior_crossings(p, route[0])}
             if count in counts:
                 verdict = right
@@ -417,7 +429,8 @@ def _check_all_routes(p: PathCountParams, response: Mapping[str, Any]) -> Verdic
 
 
 def _example_response(p: PathCountParams) -> dict[str, Any]:
-    trace = [all_routes(p, limit=1)[0]] if p.trace else None
+    # all-routes and sum-route answer with their own paths.
+    trace = [all_routes(p, limit=1)[0]] if p.trace and p.task not in ("all-routes", "sum-route") else None
     out: dict[str, Any]
     match p.task:
         case "extreme":

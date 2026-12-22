@@ -259,3 +259,55 @@ def test_seed_sweep(task: Task) -> None:
         assert "correct" not in text
         if task == "count_sides":
             assert not any(c.isdigit() for c in built.prompt)
+
+
+SCALENE = [(0, 0), (120, 0), (30, 90)]
+
+
+def _spec(**data: Any) -> ShapeAttributesParams:
+    return ShapeAttributesParams.model_validate(data)
+
+
+def test_mirror_compares_the_shapes_as_drawn() -> None:
+    mirrored = [(-x, y) for x, y in SCALENE]
+    options = [
+        {"id": "o1", "points": mirrored, "correct": True},
+        {"id": "o2", "points": [(2 * x, 2 * y) for x, y in mirrored], "correct": False},
+    ]
+    with pytest.raises(ValidationError, match="look different"):
+        _spec(task="mirror", shapes=[{"id": "s1", "points": SCALENE}], options=options)
+    # A source turned upside down is mirrored from how it is shown.
+    shown = [(x, -y) for x, y in SCALENE]
+    options = [{"id": "o1", "points": shown, "correct": True}, {"id": "o2", "points": mirrored, "correct": False}]
+    q = _spec(task="mirror", shapes=[{"id": "s1", "points": SCALENE, "rotate": 180}], options=options)
+    assert check_shape_attributes(q, {"choice": "o1"}).correct
+
+
+def test_repeated_triangle_sizes_add_no_positions() -> None:
+    with pytest.raises(ValidationError, match="that many triangles"):
+        _spec(task="construct", constraint="triangle", grid=[2, 2], triangle_sides=[2, 2], positions=4)
+
+
+def test_copies_that_cannot_fit_are_refused() -> None:
+    with pytest.raises(ValidationError, match="no room"):
+        _spec(task="construct", constraint="copies", grid=[2, 2], copies={"red": [[0, 0], [1, 0], [0, 1]]})
+
+
+def test_differs_refuses_stick_figures() -> None:
+    sticks = [[(0, 0), (10, 0)]]
+    with pytest.raises(ValidationError, match="not stick figures"):
+        _spec(task="differs", shapes=[{"id": i, "segments": sticks} for i in "ab"], pairs=[["a", "b"]])
+
+
+@pytest.mark.parametrize("junk", [[], {}, 3])
+def test_a_colour_that_is_not_text_is_refused(junk: object) -> None:
+    q = generate_shape_attributes(random.Random(1), "colour_by_class")
+    assert check_shape_attributes(q, {"colours": {"s1": junk}}).reason == "invalid_value"
+
+
+def test_differs_draws_the_sizes_it_grades() -> None:
+    shapes = [{"id": "a", "points": SCALENE, "size": 250}, {"id": "b", "points": SCALENE, "size": 300}]
+    q = _spec(task="differs", shapes=shapes, pairs=[["a", "b"]])
+    drawn = ShapeAttributesGenerator().stimulus(q, random.Random(1))["shapes"]
+    first, second = (s["scene"]["nodes"][0]["size"] for s in drawn)
+    assert first < second <= 180

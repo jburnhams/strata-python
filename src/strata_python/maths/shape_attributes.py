@@ -150,6 +150,8 @@ class ShapeAttributesParams(BaseModel):
         elif task == "differs":
             if not self.pairs or any(a not in ids or b not in ids or a == b for a, b in self.pairs):
                 raise ValueError("differs needs pairs of shape ids")
+            if any(s.segments is not None for s in self.shapes):
+                raise ValueError("differs compares polygons and curves, not stick figures")
         elif task == "layer_count":
             rows = [list(row) for row in self.heights]
             if not rows or len(rows) > 8 or not 1 <= len(rows[0]) <= 8 or any(len(r) != len(rows[0]) for r in rows):
@@ -161,8 +163,12 @@ class ShapeAttributesParams(BaseModel):
                 raise ValueError("mirror needs one polygon")
             if len(self.options) < 2 or len({o.id for o in self.options}) != len(self.options):
                 raise ValueError("mirror needs distinct options")
-            target = [(-x, y) for x, y in self.shapes[0].points]
-            matching = [o.id for o in self.options if _same_figure(o.points, target)]
+            # Compared as drawn: every option is scaled to one size, and the source may be turned or flipped.
+            target = _unit_figure([(-x, y) for x, y in _shown(self.shapes[0])])
+            drawn = [_unit_figure(o.points) for o in self.options]
+            if any(_same_figure(a, b) for a, b in itertools.combinations(drawn, 2)):
+                raise ValueError("mirror needs options that look different")
+            matching = [o.id for o, d in zip(self.options, drawn, strict=True) if _same_figure(d, target)]
             if matching != [o.id for o in self.options if o.correct] or len(matching) != 1:
                 raise ValueError("exactly the one true option must be the reflection")
         elif task == "symmetry":
@@ -191,6 +197,7 @@ class ShapeAttributesParams(BaseModel):
                     if not (0 <= c < self.grid[0] and 0 <= r < self.grid[1]) or (c, r) in taken:
                         raise ValueError("originals must sit in the grid without overlapping")
                     taken.add((c, r))
+            _free_copy(self)  # raises when the copies cannot all fit
         return self
 
 
@@ -307,6 +314,17 @@ def _same_figure(a: Sequence[Sequence[float]], b: Sequence[Sequence[float]]) -> 
     return _same_points(first, second, _extent(second) * 0.02)
 
 
+def _unit_figure(points: Sequence[Sequence[float]]) -> list[Point]:
+    pts = _centred(points)
+    k = 1 / _extent(pts)
+    return [(x * k, y * k) for x, y in pts]
+
+
+def _shown(shape: ShapeSpec) -> list[Point]:
+    """A polygon's points as turned and flipped on screen."""
+    return transform(cast("Sequence[Point]", shape.points), rotate=shape.rotate, flip=shape.flip)
+
+
 def _appearance_differs(a: ShapeSpec, b: ShapeSpec) -> bool:
     """A change of form, orientation or size that can be seen."""
     if a.form != b.form or abs(a.size - b.size) > 1:
@@ -380,7 +398,7 @@ def _triangles(grid: tuple[int, int], sizes: Sequence[int]) -> list[frozenset[Ce
                 down = {(a + i, b + j, "down") for i in range(s) for j in range(s) if i + j >= s - 1}
                 down |= {(a + i, b + j, "up") for i in range(s) for j in range(s) if i + j >= s}
                 found += [frozenset(up), frozenset(down)]
-    return found
+    return list(dict.fromkeys(found))  # a size listed twice adds no new position
 
 
 def _square_at(grid: tuple[int, int], n: int, at: int = 0) -> list[list[int]]:
@@ -388,24 +406,26 @@ def _square_at(grid: tuple[int, int], n: int, at: int = 0) -> list[list[int]]:
 
 
 def _free_copy(q: ShapeAttributesParams) -> list[list[Any]]:
-    """One translation of each colour's shape that overlaps nothing; `ValueError` if the grid is too full."""
-    taken = {cell for cells in q.copies.values() for cell in cells}
-    out: list[list[Any]] = []
-    for colour, cells in q.copies.items():
-        x0, y0 = min(c for c, _ in cells), min(r for _, r in cells)
-        for dy in range(q.grid[1]):
-            for dx in range(q.grid[0]):
-                moved = {(c - x0 + dx, r - y0 + dy) for c, r in cells}
-                if not moved & taken and all(c < q.grid[0] and r < q.grid[1] for c, r in moved):
-                    taken |= moved
-                    out += [[c, r, colour] for c, r in sorted(moved)]
-                    break
-            else:
-                continue
-            break
+    """One translation of each colour's shape that overlaps nothing; `ValueError` if none is found. Placement is
+    first-fit, tried in every order of the (at most four) colours."""
+    for order in itertools.permutations(q.copies):
+        taken = {cell for cells in q.copies.values() for cell in cells}
+        out: list[list[Any]] = []
+        for colour in order:
+            cells = q.copies[colour]
+            x0, y0 = min(c for c, _ in cells), min(r for _, r in cells)
+            moves = (
+                {(c - x0 + dx, r - y0 + dy) for c, r in cells} for dy in range(q.grid[1]) for dx in range(q.grid[0])
+            )
+            free = (m for m in moves if not m & taken and all(c < q.grid[0] and r < q.grid[1] for c, r in m))
+            moved = next(free, None)
+            if moved is None:
+                break
+            taken |= moved
+            out += [[c, r, colour] for c, r in sorted(moved)]
         else:
-            raise ValueError("the grid has no room for the copies")
-    return out
+            return out
+    raise ValueError("the grid has no room for the copies")
 
 
 def example_shape_attributes(q: ShapeAttributesParams) -> dict[str, Any]:
@@ -635,7 +655,11 @@ def check_shape_attributes(q: ShapeAttributesParams, response: Mapping[str, obje
             return ok if all(marks) else Verdict(False, sum(marks) / len(marks), "miscounted")
         case "colour_by_class":
             colours = as_map(response.get("colours"), 20)
-            if colours is None or not set(colours) <= set(ids) or not all(c in q.key for c in colours.values()):
+            if (
+                colours is None
+                or not set(colours) <= set(ids)
+                or not all(isinstance(c, str) and c in q.key for c in colours.values())
+            ):
                 return BAD
             want_colours = cast("dict[str, str]", example_shape_attributes(q)["colours"])
             hits = sum(colours.get(i) == want_colours.get(i) for i in ids)
@@ -681,8 +705,9 @@ def check_shape_attributes(q: ShapeAttributesParams, response: Mapping[str, obje
             if choice == example_shape_attributes(q)["choice"]:
                 return ok
             picked = next(o for o in q.options if o.id == choice)
-            original = cast("Sequence[Point]", q.shapes[0].points)
-            return Verdict(False, 0.0, "not_flipped" if _same_figure(picked.points, original) else "wrong_choice")
+            original = _shown(q.shapes[0])
+            same = _same_figure(_unit_figure(picked.points), _unit_figure(original))
+            return Verdict(False, 0.0, "not_flipped" if same else "wrong_choice")
         case "symmetry":
             circled = distinct_strings(response.get("circled"), ids)
             folds = as_map(response.get("fold"), 20)
@@ -883,10 +908,15 @@ def _prompt(q: ShapeAttributesParams) -> str:
     return _PROMPTS[q.task]
 
 
-def _figure(shape_id: str, spec: ShapeSpec | Option, number: int) -> dict[str, Any]:
+def _figure(
+    shape_id: str, spec: ShapeSpec | Option, number: int, common: tuple[float, float] | None = None
+) -> dict[str, Any]:
     """One shape as a one-thing scene (200 by 200), so strata-react draws it with `PictureScene`."""
     nodes: list[dict[str, Any]] = []
-    size = min(180.0, spec.size * 0.9) if isinstance(spec, ShapeSpec) else 140.0
+    # `common` is (scale, turned shrink) shared by a whole task, so that sizes can be compared between tiles.
+    size = 140.0
+    if isinstance(spec, ShapeSpec):
+        size = min(180.0, spec.size * 0.9) if common is None else spec.size * common[0]
     rotate = spec.rotate if isinstance(spec, ShapeSpec) else 0
     flip = spec.flip if isinstance(spec, ShapeSpec) else False
     if isinstance(spec, ShapeSpec) and spec.segments is not None:
@@ -905,12 +935,13 @@ def _figure(shape_id: str, spec: ShapeSpec | Option, number: int) -> dict[str, A
         if form is None:
             props["points"] = [list(p) for p in cast("Sequence[Point]", spec.points)]
         # A turned shape's box grows; shrink so it stays inside the tile.
+        shrink = common[1] if common is not None else 0.75 if rotate % 90 else 1.0
         nodes.append(
             {
                 "id": "shape",
                 "type": "shape",
                 "at": (100, 100),
-                "size": round(size * (0.75 if rotate % 90 else 1.0), 1),
+                "size": round(size * shrink, 1),
                 "rotate": rotate,
                 "flip": flip,
                 "props": props,
@@ -951,7 +982,11 @@ class ShapeAttributesGenerator(PictureFamily[ShapeAttributesParams]):
 
     def stimulus(self, q: ShapeAttributesParams, rng: random.Random) -> dict[str, Any]:
         del rng
-        shapes = [_figure(s.id, s, i + 1) for i, s in enumerate(q.shapes)]
+        common = None
+        if q.task == "differs":
+            turned = any(s.rotate % 90 for s in q.shapes)
+            common = (min(0.9, 180 / max(s.size for s in q.shapes)), 0.75 if turned else 1.0)
+        shapes = [_figure(s.id, s, i + 1, common) for i, s in enumerate(q.shapes)]
         points = {
             s.id: [list(p) for p in cast("Sequence[Point]", s.points)]
             for s in q.shapes

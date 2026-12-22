@@ -178,7 +178,8 @@ def test_crossings_ties_ends_and_traced_route() -> None:
     assert check_path_count(p, {"count": 1}).correct
     assert check_path_count(p, {"count": 2}).correct
     assert check_path_count(p, {"count": 0}).reason == "off_by_one"
-    assert check_path_count(p, {"count": 0, "paths": [["s", "z", "g"]]}).correct
+    # A longer way has no crossings, but the question asks about a shortest one.
+    assert check_path_count(p, {"count": 0, "paths": [["s", "z", "g"]]}).reason == "off_by_one"
     assert check_path_count(_crossings(trace=True), {"count": 1}).reason == "no_route"
     assert check_path_count(_crossings(trace=True), {"count": 1, "paths": [["s", "a"]]}).reason == "wrong_end"
 
@@ -186,15 +187,15 @@ def test_crossings_ties_ends_and_traced_route() -> None:
 def test_rank_closest_and_furthest() -> None:
     base = {
         "task": "rank",
-        "nodes": [_n("s", 0, 0), _n("brian", 0.2, 0), _n("ann", 0.5, 0), _n("chuck", 1, 0)],
-        "edges": [_e("s", "brian"), _e("brian", "ann"), _e("ann", "chuck")],
+        "nodes": [_n("s", 0, 0), _n("g1", 0.2, 0), _n("g2", 0.5, 0), _n("g3", 1, 0)],
+        "edges": [_e("s", "g1"), _e("g1", "g2"), _e("g2", "g3")],
         "starts": ["s"],
-        "goals": ["ann", "brian", "chuck"],
+        "goals": ["g2", "g1", "g3"],
     }
-    assert check_path_count(PathCountParams.model_validate(base), {"choice": ["brian"]}).correct
+    assert check_path_count(PathCountParams.model_validate(base), {"choice": ["g1"]}).correct
     far = PathCountParams.model_validate({**base, "want": "longest"})
-    assert check_path_count(far, {"choice": ["chuck"]}).correct
-    assert check_path_count(far, {"choice": ["brian"]}).reason == "wrong_choice"
+    assert check_path_count(far, {"choice": ["g3"]}).correct
+    assert check_path_count(far, {"choice": ["g1"]}).reason == "wrong_choice"
 
 
 def test_points_make_a_road_longer() -> None:

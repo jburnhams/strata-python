@@ -496,6 +496,7 @@ def _join(
             chosen, typed = got.get(card.id), results.get(card.id)
             items[card.id] = (
                 is_strict_int(chosen)
+                and any(chosen in line.ticks for line in p.lines)
                 and is_strict_int(typed)
                 and chosen == typed
                 and (validator is None or validator(card.id, typed))
@@ -609,7 +610,7 @@ def _broken(p: NumberLineMarkingParams) -> tuple[dict[str, Any], str]:
                 return {"labels": labels}, "off_by_one"
         i = next(i for i, line in enumerate(p.lines) if line.spare)
         labels[i][-1] = p.lines[i].end + 2 * p.lines[i].step
-        return {"labels": labels}, "wrong_number"
+        return {"labels": labels}, "off_by_one"  # one step past what the spare box wants
     if p.task == "colour":
         colours = [dict(row) for row in cast("list[dict[str, str]]", good["colours"])]
         row = next(r for r in colours if r)

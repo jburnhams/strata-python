@@ -132,6 +132,8 @@ class CalendarDaysParams(BaseModel):
             names = WEEKDAYS if items[0] in WEEKDAYS else MONTHS
             if len(set(items)) != len(items) or any(i not in names for i in items):
                 raise ValueError("order needs distinct weekday names or distinct month names.")
+        if self.open and self.op == "order":
+            raise ValueError("an order question has a right answer, so it is not open.")
         if self.own == "christmas" and self.op == "own_month" and self.open:
             raise ValueError("Christmas is December, not an open question.")
         return self
@@ -148,8 +150,11 @@ def season_of(month: int) -> str:
 
 def month_span(start: dt.date, end: dt.date) -> int:
     """Whole months from `start` to `end`: "to 1st June" from 1 January is 5; "beginning September to end December" 4."""
+    # A month's last day completes it, so count from there to the next 1st.
+    if end.day == calendar.monthrange(end.year, end.month)[1]:
+        end += dt.timedelta(days=1)
     diff = (end.year - start.year) * 12 + end.month - start.month
-    return diff + 1 if end.day == calendar.monthrange(end.year, end.month)[1] else diff
+    return max(diff - (end.day < start.day), 0)
 
 
 def _lengths(year: int | None) -> dict[int, int]:
@@ -443,6 +448,11 @@ def _long_date(day: dt.date) -> str:
     return f"{day.day} {MONTHS[day.month - 1]}"
 
 
+def _prompt_date(p: CalendarDaysParams, day: dt.date) -> str:
+    """With no calendar on screen the year must be said: a span over February depends on it."""
+    return f"{_long_date(day)} {day.year}" if p.show in ("none", "wheel") else _long_date(day)
+
+
 def _ordinal(n: int) -> str:
     suffix = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
     return f"{n}{suffix}"
@@ -472,10 +482,10 @@ def _prompt(p: CalendarDaysParams) -> str:
                 "christmas": "Which month is Christmas in?",
             }[cast("str", p.own)]
         case "span":
-            start, end = cast("dt.date", p.date), cast("dt.date", p.end)
+            start, end = _prompt_date(p, cast("dt.date", p.date)), _prompt_date(p, cast("dt.date", p.end))
             if p.ask == "months":
-                return f"How many whole months are there from {_long_date(start)} to {_long_date(end)}?"
-            return f"How many days are between {_long_date(start)} and {_long_date(end)}? Do not count those two."
+                return f"How many whole months are there from {start} to {end}?"
+            return f"How many days are between {start} and {end}? Do not count those two."
         case "season_of":
             if p.n is not None:
                 return f"Which season is {MONTHS[p.n - 1]} in?"
@@ -485,7 +495,8 @@ def _prompt(p: CalendarDaysParams) -> str:
                 return f"Which number month is {MONTHS[cast('int', p.n) - 1]}?"
             return f"What is the {_ordinal(cast('int', p.n))} month of the year?"
         case "group_by_length":
-            return "Which months have 31 days, which have 30, and which is the shortest?"
+            when = f"In {p.year}, which" if p.year is not None and p.show in ("none", "wheel") else "Which"
+            return f"{when} months have 31 days, which have 30, and which is the shortest?"
         case "numeric_date":
             day = cast("dt.date", p.date)
             return f"Write {_long_date(day)} {day.year} in numbers: day, month, year."
@@ -496,7 +507,8 @@ def _prompt(p: CalendarDaysParams) -> str:
         case "order":
             return "Put these in order."
         case "days_left":
-            return f"Today is {_long_date(cast('dt.date', p.today))}. How many days until {_long_date(cast('dt.date', p.end))}?"
+            today, end = _prompt_date(p, cast("dt.date", p.today)), _prompt_date(p, cast("dt.date", p.end))
+            return f"Today is {today}. How many days until {end}?"
 
 
 def _calendar_json(p: CalendarDaysParams) -> dict[str, Any] | None:
@@ -660,7 +672,7 @@ class CalendarDaysGenerator:
         del built
         p = CalendarDaysParams.model_validate(key["params"])
         if p.is_open:
-            return SampleResponses(valid=(), invalid=({"answer": "Smarch"}, {}))
+            return SampleResponses(neutral=({"answer": "May", "events": []},), invalid=({"answer": "Smarch"}, {}))
         want = expected_answer(p)
         traps: list[TrapResponse] = []
         if p.op == "relative":

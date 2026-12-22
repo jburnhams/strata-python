@@ -247,3 +247,18 @@ def test_seed_sweep(kind: str, level: str) -> None:
                 assert GEN.check(built.key, trap.response).reason == trap.misconception
             again = GEN.generate(VerificationContext(), params, EmptyModel(), Wording(), step, random.Random(seed))
             assert again.stimulus == built.stimulus
+
+
+def test_one_duck_flies_and_braces_stay_literal() -> None:
+    from strata_python.maths.word_problem_story import _verb  # pyright: ignore[reportPrivateUsage]
+
+    assert _verb(1, "fly away") == "flies away"
+    assert _verb(1, "play on") == "plays on"
+
+
+def test_literal_operands_are_bounded_and_a_null_step_is_incomplete() -> None:
+    base = {"kind": "join", "text": ["A story."], "steps": [{"id": "s1", "op": "+", "args": [1, 2]}]}
+    with pytest.raises(ValueError, match="outside"):
+        StoryParams.model_validate({**base, "steps": [{"id": "s1", "op": "+", "args": [-1, 2]}]})
+    verdict = check_story(StoryParams.model_validate(base), {"steps": {"s1": None}})
+    assert verdict.reason == "incomplete"

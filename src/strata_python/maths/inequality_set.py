@@ -249,6 +249,12 @@ def solve(p: InequalitySetParams) -> dict[str, int] | None:
     domains = _initial_domains(p)
     if any(not d for d in domains.values()) or not _prune(p, domains):
         return None
+    # A statement naming no variable is never searched, so settle it here.
+    if any(
+        not _names(c.left) | _names(c.right) and not _holds(c, _value(c.left, {}), _value(c.right, {}))
+        for c in p.constraints
+    ):
+        return None
     order = list(p.vars)
     nodes = 0
 
@@ -419,8 +425,9 @@ def _grade_all(p: InequalitySetParams, response: Mapping[str, object]) -> Inequa
         missing += len(want - got)
         extra += len(got - want)
         total += len(want)
-        bounds = {c.left for c in p.constraints if c.right == name} | {c.right for c in p.constraints if c.left == name}
-        on_bound = on_bound or bool((got - want) & {b for b in bounds if is_strict_int(b)})
+        # Only literal numbers are boundaries; the other side may be an expression, which cannot go in a set.
+        sides = [c.left for c in p.constraints if c.right == name] + [c.right for c in p.constraints if c.left == name]
+        on_bound = on_bound or bool((got - want) & {b for b in sides if is_strict_int(b)})
     if not missing and not extra:
         return InequalityGrade(Verdict(True, 1.0), (), 0, 0)
     score = max(0.0, (total - missing - extra) / total) if total else 0.0
@@ -587,6 +594,8 @@ def _stimulus(p: InequalitySetParams) -> dict[str, Any]:
             for n, s in p.vars.items()
         ]
         out["constraints"] = [c.model_dump(mode="json", exclude_none=True) for c in p.constraints]
+        if p.mode == "any" and p.distinct_rows:
+            out["distinct_rows"] = [list(row) for row in p.distinct_rows]
     if p.mode == "all":
         domain = cast("Domain", p.domain)
         out["domain"] = {"min": domain.min, "max": domain.max}
@@ -654,7 +663,12 @@ class InequalitySetGenerator:
             p = _random_params(p.mode, rng)
         mode = cast("Mode", p.mode)
         fmt = {"sum_to": p.sum_to if p.sum_to is not None else ""}
-        prompt = format_text(wording.prompt, _PROMPTS[mode], fmt)
+        default = _PROMPTS[mode]
+        if mode == "any" and p.distinct_rows:
+            # Graded, so it has to be said.
+            rows = " and ".join(f"({', '.join(row)})" for row in p.distinct_rows)
+            default = f"{default} These must not be the same: {rows}."
+        prompt = format_text(wording.prompt, default, fmt)
         say = format_text(wording.say, prompt, fmt)
         return BuiltRound(
             prompt=prompt, say=say, answer=None, stimulus=_stimulus(p), key={"params": p.model_dump(mode="json")}

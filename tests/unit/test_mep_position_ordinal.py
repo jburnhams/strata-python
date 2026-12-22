@@ -244,3 +244,29 @@ def test_seed_sweep(op: Op) -> None:
         if op == "order":
             cards = built.stimulus["items"]
             assert [c["col"] for c in cards] == list(range(len(cards)))
+
+
+def _queue(ask: dict[str, Any], **tags: list[str]) -> PositionOrdinalParams:
+    items = [{"id": i, "col": c, "key": 1, "tags": tags.get(i, [])} for c, i in enumerate("abcd")]
+    return PositionOrdinalParams.model_validate({"layout": "line", "items": items, "ask": ask})
+
+
+def test_how_many_counts_every_match_not_only_the_nearest() -> None:
+    q = _queue({"op": "relative", "ref": "a", "direction": "right", "answer": "count"})
+    assert answer(q) == {"n": 3}
+    assert answer(_queue({"op": "relative", "ref": "a", "direction": "right"})) == {"ids": ["b"]}
+
+
+def test_order_needs_the_counted_items_and_states_its_rule_and_filter() -> None:
+    q = _queue({"op": "order", "filter": "red", "criterion": "shortest to tallest"}, a=["red"])
+    assert ok(q, {"order": ["a"]})
+    assert not ok(q, {"order": ["b"]})
+    stimulus = PositionOrdinalGenerator().stimulus(q, random.Random(1))
+    assert stimulus["prompt"] == "Put the cards in order: shortest to tallest. Count only the red ones."
+    assert {i["id"]: i["tags"] for i in stimulus["items"]}["a"] == ["red"]
+
+
+def test_generated_order_says_what_to_order_by() -> None:
+    for seed in range(12):
+        built = build(seed, op="order")
+        assert built.prompt.startswith("Put the cards in order: ")

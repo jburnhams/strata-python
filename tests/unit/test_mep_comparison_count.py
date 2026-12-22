@@ -188,3 +188,16 @@ def test_seed_sweep(op: Op) -> None:
         # No count is printed: the only numbers in words are a target the question states.
         target = built.key["question"]["ask"]["target"]
         assert set(re.findall(r"\d+", built.prompt)) <= {str(target)}
+
+
+def test_require_all_is_told_to_the_learner() -> None:
+    from strata_python.maths.comparison_count import ComparisonCountGenerator, ComparisonCountParams
+
+    items = [{"id": i, "label": i, "count": n} for i, n in (("a", 3), ("b", 5))]
+    for every, words in ((True, "Put every true sign"), (False, "Put a true sign")):
+        q = ComparisonCountParams.model_validate(
+            {"items": items, "ask": {"op": "signs", "signs": ["<", ">", "="]}, "require_all": every}
+        )
+        stimulus = ComparisonCountGenerator().stimulus(q, random.Random(1))
+        assert stimulus["prompt"].startswith(words)
+        assert stimulus["require_all"] is every

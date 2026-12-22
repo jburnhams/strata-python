@@ -530,13 +530,18 @@ def _art_contains(scene: Scene, node: Node, point: Point) -> bool:
     return True
 
 
-def _depth(by_id: Mapping[str, Node], node: Node) -> int:
-    depth = 0
+def _holders(by_id: Mapping[str, Node], node: Node) -> list[str]:
+    """The ids of what holds this node, innermost first."""
+    found: list[str] = []
     parent = node.in_
     while parent is not None:
-        depth += 1
+        found.append(parent)
         parent = by_id[parent].in_
-    return depth
+    return found
+
+
+def _depth(by_id: Mapping[str, Node], node: Node) -> int:
+    return len(_holders(by_id, node))
 
 
 def hit(
@@ -604,10 +609,16 @@ def layout_problems(scene: Scene) -> list[str]:
         x0, y0, x1, y1 = boxes[node.id]
         if x0 < -0.5 or y0 < -0.5 or x1 > width + 0.5 or y1 > height + 0.5:
             issues.append(f"{node.id} leaves the viewBox")
+    by_id = {n.id: n for n in scene.nodes}
     counted = [n for n in scene.nodes if n.type in _COUNTED]
     for i, a in enumerate(counted):
         for b in counted[i + 1 :]:
-            if a.in_ == b.in_ and overlap_fraction(boxes[a.id], boxes[b.id]) > 0.1:
+            # Being in different holders does not stop two things hiding each other; holding one another does.
+            if (
+                a.id not in _holders(by_id, b)
+                and b.id not in _holders(by_id, a)
+                and overlap_fraction(boxes[a.id], boxes[b.id]) > 0.1
+            ):
                 issues.append(f"{a.id} and {b.id} overlap more than 10%")
     return issues
 
@@ -658,7 +669,16 @@ def replay(scene: Scene, events: object) -> dict[str, dict[str, Any]]:
             if to is None:
                 continue
             at = _clamp_at(now, node.model_copy(update=changes), to)
-            drop = hit(now, at, 0, only=lambda n, me=node.id: n.interactive == "drop" and n.id != me)
+            by_id = {n.id: n for n in now.nodes}
+            # Never into itself or anything it holds: that would loop the containment.
+            drop = hit(
+                now,
+                at,
+                0,
+                only=lambda n, me=node.id, held=by_id: (
+                    n.interactive == "drop" and n.id != me and me not in _holders(held, n)
+                ),
+            )
             changes |= {"at": at, "in_": drop}
         if not changes:
             continue
@@ -775,7 +795,7 @@ def _scatter(todo: list[_Draft], fixed: list[_Draft], region: Box, rng: random.R
         else:
             _grid(todo, fixed, region, one_row=False)
             return
-        if done[-1] is not draft:
+        if not done or done[-1] is not draft:
             _grid(todo, fixed, region, one_row=False)
             return
 

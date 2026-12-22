@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from strata_python.exercises import Verdict
 from strata_python.maths._common import format_text
+from strata_python.maths._picture_family import literal
 from strata_python.rubric import Judge, RubricParams, example_rows, mark, stimulus, to_verdict
 from strata_python.templates.model import (
     BuiltRound,
@@ -94,6 +95,22 @@ class RubricMarkerParams(BaseModel):
         return self
 
 
+def _neutral(p: RubricParams) -> tuple[dict[str, Any], ...]:
+    """A response that must come back unmarked, for the questions that no sample can be sure to get right."""
+    if p.mode == "completion":
+        return ({"done": True, "by": "adult"},)
+    if p.mode == "explain":
+        # Speech heard too faintly is never sent to the judge, so this holds with or without one.
+        return ({"input": "speech", "text": "because", "confidence": 0.0},)
+    if p.mode not in ("open", "private") and not (p.mode == "accept" and not p.accept):
+        return ()
+    if p.input == "choice":
+        return ({"input": "choice", "selected": [p.choices[0]]},)
+    if p.input == "slots":
+        return ({"input": "slots", "rows": [{s.id: 1 for s in p.slots}]},)
+    return ({"input": p.input, "text": "a thought"},)
+
+
 class RubricMarkerGenerator:
     """Native generator for `strata.maths.rubric_marker@1`."""
 
@@ -146,11 +163,11 @@ class RubricMarkerGenerator:
                 if example_rows(rubric) is not None:
                     break
         assert rubric is not None and (p.rubric is not None or example_rows(rubric) is not None)  # noqa: S101, PT018
-        prompt = format_text(wording.prompt, rubric.prompt, {})
+        prompt = format_text(wording.prompt, literal(rubric.prompt), {})
         choices = rng.sample(rubric.choices, len(rubric.choices))
         return BuiltRound(
             prompt=prompt,
-            say=format_text(wording.say, prompt, {}),
+            say=format_text(wording.say, literal(prompt), {}),
             answer=None,
             stimulus=stimulus(rubric, choices),
             key={"params": rubric.model_dump(mode="json", by_alias=True)},
@@ -173,14 +190,22 @@ class RubricMarkerGenerator:
                 blank: dict[str, Any] = {"input": "slots", "rows": []}
                 reason = self.check(key, blank).reason
                 traps.append(TrapResponse(response=blank, misconception=cast("str", reason)))
-        elif p.mode == "accept" and p.accept and p.need == "any":
-            value = p.accept[0].value
-            if p.input == "choice" and value in p.choices:
-                valid.append({"input": "choice", "selected": [value]})
-            elif p.input != "choice":
-                valid.append({"input": p.input, "text": value, "confidence": 1.0})
+        elif p.mode == "accept" and p.accept:
+            needed = 1 if p.need == "any" else len(p.accept) if p.need == "all" else p.need.min
+            values = [a.value for a in p.accept[:needed]]
+            if p.input == "choice":
+                forms = [{f.lower() for f in (a.value, *a.synonyms)} for a in p.accept[:needed]]
+                picked = [next((c for c in p.choices if c.lower() in f), None) for f in forms]
+                if len(values) == needed and None not in picked:
+                    valid.append({"input": "choice", "selected": picked})
+            elif p.input in ("number", "text", "speech") and len(values) == needed:
+                valid.append({"input": p.input, "text": ", ".join(values), "confidence": 1.0})
+        neutral = _neutral(p)
         return SampleResponses(
-            valid=tuple(valid), invalid=({}, {"rows": "bad", "text": 1.5, "selected": "x"}), traps=tuple(traps)
+            valid=tuple(valid),
+            invalid=({}, {"rows": "bad", "text": 1.5, "selected": "x"}),
+            traps=tuple(traps),
+            neutral=neutral,
         )
 
     def verify_round(self, built: BuiltRound, key: Mapping[str, Any]) -> list[str]:

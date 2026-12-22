@@ -85,6 +85,8 @@ class PositionAsk(BaseModel):
     answer: Answer = "names"
     all: bool = False
     hide_after_s: int | None = Field(default=None, ge=3, le=30)
+    # What an `order` question orders by ("shortest to tallest"); shown in the prompt.
+    criterion: str | None = Field(default=None, min_length=1, max_length=60)
 
 
 class PositionOrdinalParams(BaseModel):
@@ -279,7 +281,8 @@ def _answer(q: PositionOrdinalParams) -> dict[str, Any]:
                     key=lambda i: abs(i.row - ref.row),
                 )
             ids = [i.id for i in found if i.id in pool]
-            return _ids_or_count(q, ids if ask.all else ids[:1])
+            # "How many" counts every match; only "who" means the nearest.
+            return _ids_or_count(q, ids if ask.all or ask.answer == "count" else ids[:1])
         case "region":
             if q.refs[0] in REGIONS:
                 return _ids_or_count(q, [i.id for i in q.pool() if i.region == q.refs[0]])
@@ -326,6 +329,8 @@ def _judge_one(q: PositionOrdinalParams, want: Mapping[str, Any], answer: Mappin
                 return BAD
             if len(got) != len(value):
                 return Verdict(False, 0.0, "wrong_length")
+            if set(got) != set(value):
+                return Verdict(False, 0.0, "wrong_value")
             # Items with the same key may swap: compare the keys, place by place.
             keys = [q.item(i).key for i in got]
             right = [q.item(i).key for i in value]
@@ -485,7 +490,7 @@ def generate_position_ordinal(rng: random.Random, op: Op | None = None) -> Posit
             item["facing"] = rng.choice(("left", "right"))
         ask |= {"direction": end, "answer": rng.choice(("names", "count"))}
     elif op == "order":
-        _, cards = rng.choice(_ORDERS)
+        ask["criterion"], cards = rng.choice(_ORDERS)
         data["layout"] = "cards"
         data["items"] = [{"id": n.lower(), "name": n, "kind": k, "key": i} for i, (n, k) in enumerate(cards)]
         rng.shuffle(data["items"])
@@ -509,6 +514,14 @@ def _ordinal(n: int) -> str:
 
 
 def _prompt(q: PositionOrdinalParams) -> str:
+    text = _question_text(q)
+    # `nth` names the filter in its own words.
+    if q.ask.filter and q.ask.op != "nth":
+        text += f" Count only the {q.ask.filter} ones."
+    return text
+
+
+def _question_text(q: PositionOrdinalParams) -> str:
     ask = q.ask
     name = {i.id: i.name or i.kind for i in q.items}
     refs = [name.get(r, r.replace("-", " ")) for r in q.refs]
@@ -541,7 +554,7 @@ def _prompt(q: PositionOrdinalParams) -> str:
             start = "How many are" if ask.answer == "count" else "Who is"
             return f"{start} looking {ask.direction}?"
         case "order":
-            return "Put the cards in order."
+            return f"Put the cards in order: {ask.criterion}." if ask.criterion else "Put the cards in order."
         case "pick_by_position":
             if ask.picks:
                 parts = [
@@ -580,7 +593,7 @@ class PositionOrdinalGenerator(PictureFamily[PositionOrdinalParams]):
         named = ask.op not in ("pick_by_position",)
         items = [
             {"id": i.id, "name": i.name if named else "", "kind": i.kind, "row": i.row, "col": i.col,
-             "region": i.region, "facing": i.facing}
+             "region": i.region, "facing": i.facing, "tags": list(i.tags) if ask.filter else []}
             for i in q.items
         ]  # fmt: skip
         if ask.op == "order":

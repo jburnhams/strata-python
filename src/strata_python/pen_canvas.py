@@ -472,6 +472,8 @@ def replay(params: CanvasParams, response: object) -> State:
             data = (target, ink)
         elif kind == "stamp":
             ident = _word(event.get("id"))
+            if params.stamp is None or event.get("kind") != params.stamp.kind:
+                raise InkError("invalid_value")
             if ident in stamp_ids:
                 raise InkError("invalid_value")
             stamp_ids.add(ident)
@@ -1344,6 +1346,49 @@ def generate(rng: random.Random | int, task: str = "any") -> CanvasParams:
     )
 
 
+def mark_path(shape: Sequence[Point], mark: str) -> list[Point]:
+    """The points of a stroke that selects `shape` with this kind of mark (`any` is drawn as a ring)."""
+    cx, cy = _centre(shape)
+    x0, y0, x1, y1 = _box(shape)
+    if mark in ("ring", "any"):
+        r = max(x1 - x0, y1 - y0) / 2 + 10
+        return [(cx + r * math.cos(i / 6), cy + r * math.sin(i / 6)) for i in range(38)]
+    if mark == "underline":
+        return [(x0, y1 + 20), (x1, y1 + 20)]
+    return [(cx - 15, cy), (cx, cy + 15), (cx + 20, cy - 15)]
+
+
+def _route_path(task: RouteTask, start: SceneObject, end: SceneObject) -> list[Point]:
+    """The shortest way from start to end that stays in the corridor, turning just inside its corners; the straight
+    line when there is none."""
+    a, b = _centre(start.shape), _centre(end.shape)
+    nodes: list[Point] = [a, b]
+    for x, y in task.corridor:
+        for dx, dy in ((8, 8), (8, -8), (-8, 8), (-8, -8), (8, 0), (-8, 0), (0, 8), (0, -8)):
+            if _inside((x + dx, y + dy), task.corridor):
+                nodes.append((x + dx, y + dy))
+
+    def clear(p: Point, q: Point) -> bool:
+        return all(
+            _inside(s, task.corridor) or _distance(s, start) <= JOIN_PAD or _distance(s, end) <= JOIN_PAD
+            for s in resample([p, q], 3)
+        )
+
+    best: dict[int, tuple[float, list[Point]]] = {0: (0.0, [a])}
+    todo = set(range(len(nodes)))
+    while reached := [i for i in todo if i in best]:
+        i = min(reached, key=lambda k: best[k][0])
+        if i == 1:
+            return best[i][1]
+        todo.remove(i)
+        length, path = best[i]
+        for j in todo:
+            d = length + math.dist(nodes[i], nodes[j])
+            if (j not in best or d < best[j][0]) and clear(nodes[i], nodes[j]):
+                best[j] = (d, [*path, nodes[j]])
+    return [a, b]
+
+
 def solve(params: CanvasParams) -> dict[str, Any]:
     """A response that passes every task, for checking generated rounds and for tests."""
     events: list[dict[str, Any]] = []
@@ -1391,20 +1436,12 @@ def solve(params: CanvasParams) -> dict[str, Any]:
             for i in range(n):
                 at = (x0 + (x1 - x0) * (i % 6 + 1) / 7, y0 + (y1 - y0) * (i // 6 + 1) / 7)
                 if params.stamp:
-                    add("stamp", id=f"s{i}", kind=params.stamp.kind, at=[round(at[0], 1), round(at[1], 1)])
+                    add("stamp", id=f"s{len(events)}", kind=params.stamp.kind, at=[round(at[0], 1), round(at[1], 1)])
                 else:
                     line([at, (at[0] + 20, at[1])], task.ink or pen)
         elif isinstance(task, SelectTask):
             for ident in task.correct or task.targets[:1]:
-                cx, cy = _centre(objects[ident].shape)
-                x0, y0, x1, y1 = _box(objects[ident].shape)
-                if task.mark in ("ring", "any"):
-                    r = max(x1 - x0, y1 - y0) / 2 + 10
-                    line([(cx + r * math.cos(i / 6), cy + r * math.sin(i / 6)) for i in range(38)], pen)
-                elif task.mark == "underline":
-                    line([(x0, y1 + 20), (x1, y1 + 20)], pen)
-                else:
-                    line([(cx - 15, cy), (cx, cy + 15), (cx + 20, cy - 15)], pen)
+                line(mark_path(objects[ident].shape, task.mark), pen)
         elif isinstance(task, JoinTask):
             used: set[str] = set()
             for a in task.left:
@@ -1415,7 +1452,7 @@ def solve(params: CanvasParams) -> dict[str, Any]:
                         if task.pairs is not None
                         else (by is not None and getattr(objects[a], by) == getattr(objects[b], by))
                     )
-                    if fits and a not in used and b not in used:
+                    if fits and not (task.one_to_one and (a in used or b in used)):
                         line([_centre(objects[a].shape), _centre(objects[b].shape)], pen)
                         used |= {a, b}
                         break
@@ -1440,6 +1477,5 @@ def solve(params: CanvasParams) -> dict[str, Any]:
                         pen,
                     )
         else:
-            a, b = _centre(objects[task.start].shape), _centre(objects[task.end].shape)
-            line([a, b], task.ink or pen)
+            line(_route_path(task, objects[task.start], objects[task.end]), task.ink or pen)
     return {"kind": "canvas", "version": 1, "events": events, "submittedAt": len(events) * 3000 + 1000}

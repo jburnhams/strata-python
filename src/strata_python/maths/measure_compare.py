@@ -390,23 +390,34 @@ def measure_compare_scene(q: MeasureCompareParams) -> Scene | None:
     """The picture for the tasks that have one. Lines are exactly `cm * UNIT_CM` long, so a ruler reads them true at
     any drawn width."""
     nodes: list[dict[str, Any]] = []
+    # Segment ids are authored and name their lines, so every other node takes an id none of them has.
+    taken = {s.id for s in q.segments}
+
+    def spare(name: str) -> str:
+        while name in taken:
+            name = f"{name[:38]}-x"
+        taken.add(name)
+        return name
+
     if q.task in ("measure", "steps"):
         for n, seg in enumerate(q.segments):
             y, x0 = 70 + 66 * n, 110
             x1 = x0 + seg.cm * UNIT_CM
-            nodes.append({"id": f"l-{seg.id}", "type": "label", "at": (50, y), "size": 80, "props": {"text": seg.id}})
+            nodes.append(
+                {"id": spare(f"l-{seg.id}"), "type": "label", "at": (50, y), "size": 80, "props": {"text": seg.id}}
+            )
             nodes.append(
                 {"id": seg.id, "type": "line", "at": ((x0 + x1) / 2, y), "props": {"from": [x0, y], "to": [x1, y]}}
             )
             if q.task == "steps":
                 step = (seg.step_cm or q.step_cm) * UNIT_CM
                 for k in range(q.steps_of(seg) + 1):
-                    nodes.append({"id": f"{seg.id}-p{k}", "type": "point", "at": (x0 + k * step, y), "size": 14})
+                    nodes.append({"id": spare(f"{seg.id}-p{k}"), "type": "point", "at": (x0 + k * step, y), "size": 14})
         if q.task == "measure":
             length = min(30, max(s.cm for s in q.segments) + 2)
             nodes.append(
                 {
-                    "id": "ruler",
+                    "id": spare("ruler"),
                     "type": "ruler",
                     "at": (110 + length * UNIT_CM / 2, 640),
                     "interactive": "drag",
@@ -571,7 +582,8 @@ class MeasureCompareGenerator(PictureFamily[MeasureCompareParams]):
             case "cuts":
                 return [({**want, "count": want["count"] + 1}, "counted_pieces")]
             case "level":
-                return [({"level": q.poured}, "gave_amount_poured")]
+                # Half poured out leaves half: the amount poured is then the right answer, not a trap.
+                return [] if q.poured == want["level"] else [({"level": q.poured}, "gave_amount_poured")]
             case "order":
                 if q.direction == "rank_tallest_1":
                     n = len(q.items)

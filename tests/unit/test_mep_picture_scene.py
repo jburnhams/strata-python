@@ -348,3 +348,25 @@ def test_bad_scenes_and_specs_are_refused() -> None:
     for spec in specs:
         with pytest.raises(ValueError, match=r"."):
             build(spec, 0)
+
+
+def test_counted_things_in_different_holders_may_not_hide_each_other() -> None:
+    nodes = [{"id": c, "type": "container", "at": [500, 350], "props": {"shape": "box"}} for c in ("p", "q")]
+    nodes += [
+        {"id": f"o{c}", "type": "object", "at": [500, 350], "in": c, "props": {"kind": "car"}} for c in ("p", "q")
+    ]
+    assert any("overlap" in p for p in layout_problems(Scene.model_validate({"nodes": nodes})))
+
+
+def test_a_container_cannot_be_dropped_into_what_it_holds() -> None:
+    box = {"type": "container", "at": [500, 350], "props": {"shape": "box"}}
+    scene = Scene.model_validate(
+        {"nodes": [{**box, "id": "a", "interactive": "drag"}, {**box, "id": "b", "in": "a", "interactive": "drop"}]}
+    )
+    drag = {"type": "drag", "node": "a", "to": [500, 350]}
+    assert replay(scene, [drag, drag])["a"]["in"] is None
+
+
+def test_scatter_shrinks_a_thing_too_big_for_the_view() -> None:
+    spec = {"layout": "scatter", "nodes": [{"id": "a", "type": "object", "size": 1000, "props": {"kind": "car"}}]}
+    assert not layout_problems(build(spec, 1))

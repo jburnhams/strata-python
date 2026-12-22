@@ -192,3 +192,23 @@ def test_lines_read_true_under_the_ruler() -> None:
             node = scene.node(seg.id)
             assert (node.props["to"][0] - node.props["from"][0]) / UNIT_CM == seg.cm
         assert scene.node("ruler").props["length_cm"] >= max(s.cm for s in q.segments)
+
+
+def test_level_half_poured_offers_no_trap_that_is_right() -> None:
+    from strata_python.maths.measure_compare import MeasureCompareGenerator, MeasureCompareParams
+
+    q = MeasureCompareParams.model_validate({"task": "level", "divisions": 20, "poured": 10})
+    assert MeasureCompareGenerator().traps(q) == []
+
+
+def test_scene_ids_avoid_authored_segment_ids() -> None:
+    from strata_python.maths.measure_compare import MeasureCompareParams, measure_compare_scene
+
+    segments = [{"id": i, "cm": 3} for i in ("ruler", "a", "l-a", "a-p0")]
+    for task in ("measure", "steps"):
+        q = MeasureCompareParams.model_validate({"task": task, "segments": segments})
+        scene = measure_compare_scene(q)
+        assert scene is not None
+        ids = [n.id for n in scene.nodes]
+        assert len(ids) == len(set(ids))
+        assert {"ruler", "a", "l-a", "a-p0"} <= set(ids)

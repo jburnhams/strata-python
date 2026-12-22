@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from strata_python.equations import Sentence, parse
 from strata_python.exercises import Verdict
 from strata_python.maths._common import format_text, parse_int_list
+from strata_python.maths._picture_family import literal
 from strata_python.templates.model import (
     BuiltRound,
     EmptyModel,
@@ -106,6 +107,7 @@ class PartWholeParams(_Frozen):
             raise ValueError("needs parts or rows")
         for row in rows:
             self._check_row(row)
+            self._check_indexes(row)
         return self
 
     def _check_bridge(self) -> None:
@@ -113,6 +115,14 @@ class PartWholeParams(_Frozen):
             raise ValueError("bridge needs a start and a change that stay from 0 to 100")
         if self.start % 10 == 0 or abs(self.change) <= self.to_ten:
             raise ValueError("the change must cross a ten")
+
+    def _check_indexes(self, row: Row) -> None:
+        c = self.constraints
+        named = [*(i for pair in c.equal for i in pair), *c.fixed]
+        if c.difference is not None:
+            named += [c.difference.a, c.difference.b]
+        if any(not 0 <= i < len(row.parts) for i in named):
+            raise ValueError("a constraint names a part the row does not have")
 
     def _check_row(self, row: Row) -> None:
         low, high = {"share": (2, 4), "triple": (3, 4), "equal-strips": (2, MAX_STRIP_CELLS)}.get(self.mode, (2, 2))
@@ -189,18 +199,27 @@ def _first_solutions(p: PartWholeParams) -> list[tuple[int, ...]] | None:
     rows = p.all_rows()
     pools = [list(itertools.islice(row_solutions(p, row), len(rows) if p.distinct else 1)) for row in rows]
 
-    def fill(i: int, used: set[tuple[int, ...]]) -> list[tuple[int, ...]] | None:
-        if i == len(rows):
-            return []
-        for parts in pools[i]:
-            if p.distinct and parts in used:
-                continue
-            rest = fill(i + 1, used | {parts})
-            if rest is not None:
-                return [parts, *rest]
+    if not all(pools):
         return None
+    if not p.distinct:
+        return [pool[0] for pool in pools]
+    # A bipartite matching of rows to answers (augmenting paths): trying orderings instead is factorial.
+    owner: dict[tuple[int, ...], int] = {}
 
-    return fill(0, set())
+    def assign(i: int, seen: set[tuple[int, ...]]) -> bool:
+        for parts in pools[i]:
+            if parts in seen:
+                continue
+            seen.add(parts)
+            if parts not in owner or assign(owner[parts], seen):
+                owner[parts] = i
+                return True
+        return False
+
+    if not all(assign(i, set()) for i in range(len(rows))):
+        return None
+    chosen = {i: parts for parts, i in owner.items()}
+    return [chosen[i] for i in range(len(rows))]
 
 
 def is_impossible(p: PartWholeParams) -> bool:
@@ -265,12 +284,12 @@ def _check_facts(p: PartWholeParams, raw: object) -> Verdict:
 
 
 def _row_values(p: PartWholeParams, raw: object) -> list[int] | None:
-    """A row's numbers. In tens-units a box left blank is dropped, so "2" answers "0 + 2"."""
+    """A row's numbers. In tens-units one blank box of the two reads as 0, so its position still counts."""
     cleaned: object = raw
     if p.mode == "tens-units" and isinstance(raw, (list, tuple)):
         items = list(cast("Sequence[object]", raw))
-        if len(items) <= 2:
-            cleaned = [v for v in items if v is not None]
+        if len(items) == 2 and any(v is not None for v in items):
+            cleaned = [0 if v is None else v for v in items]
     return parse_int_list(cleaned)
 
 
@@ -430,11 +449,34 @@ _INSTRUCTIONS: dict[str, str] = {
 }
 
 
+def _conditions(p: PartWholeParams) -> list[str]:
+    """Words for every limit the checker holds an answer to, so a pupil is never marked on one they were not told."""
+    if p.mode not in ("share", "triple", "complement"):
+        return ["Use a different split each time."] if p.distinct and len(p.all_rows()) > 1 else []
+    c = p.constraints
+    names = ("first", "second", "third", "fourth")
+    out: list[str] = []
+    if c.min_part > 0:
+        out.append(f"Every part must be at least {c.min_part}.")
+    if c.max_part < 100:
+        out.append(f"No part may be more than {c.max_part}.")
+    out += [f"The {names[i]} part must be {want}." for i, want in enumerate(c.parity[:4]) if want]
+    out += [f"The {names[i]} and {names[j]} parts must be the same." for i, j in c.equal if i != j]
+    out += [f"The {names[i]} part must be {n}." for i, n in c.fixed.items()]
+    d = c.difference
+    # A generated difference item already says this in its instruction.
+    if d is not None and p.instruction != _describe(p):
+        out.append(f"The {names[d.a]} part take away the {names[d.b]} part must be {d.n}.")
+    if p.distinct and len(p.all_rows()) > 1:
+        out.append("Use a different split each time.")
+    return out
+
+
 def _stimulus(p: PartWholeParams) -> dict[str, Any]:
     out: dict[str, Any] = {
         "kind": "part_whole",
         "mode": p.mode,
-        "instruction": p.instruction or _INSTRUCTIONS[p.mode],
+        "instruction": " ".join([p.instruction or _INSTRUCTIONS[p.mode], *_conditions(p)]),
         "allow_impossible": p.allow_impossible,
     }
     if p.mode == "facts":
@@ -451,18 +493,26 @@ class PartWholeGeneratorParams(_Frozen):
     max_whole: int = Field(default=20, ge=10, le=100)
     item: PartWholeParams | None = None
 
+    @model_validator(mode="after")
+    def _check(self) -> PartWholeGeneratorParams:
+        if self.item is None and self.mode == "bridge" and self.max_whole < 11:
+            raise ValueError("bridge crosses ten, so max_whole must be at least 11")
+        return self
+
 
 def _make(mode: Mode, max_whole: int, rng: random.Random) -> PartWholeParams:
     data: dict[str, Any] = {"mode": mode}
     constraints: dict[str, Any] = {"min_part": 1}
     if mode == "bridge":
         start = rng.randint(5, 9)
-        data |= {"start": start, "change": rng.randint(10 - start + 1, 9)}
+        data |= {"start": start, "change": rng.randint(10 - start + 1, min(9, max_whole - start))}
     elif mode == "facts":
         a, b = rng.sample(range(1, 10), 2)
+        while a + b > max_whole:
+            a, b = rng.sample(range(1, 10), 2)
         data |= {"whole": a + b, "parts": [a, b]}
     elif mode == "equal-strips":
-        whole = rng.choice((10, 20))
+        whole = rng.choice([w for w in (10, 20) if w <= max_whole])
         sizes = [d for d in (10, 5, 4, 2, 1) if whole % d == 0 and d < whole]
         data["rows"] = [{"whole": whole, "parts": [None] * (whole // d)} for d in sizes]
     else:
@@ -546,13 +596,15 @@ class PartWholeGenerator:
             modes: tuple[Mode, ...] = (
                 "facts", "share", "triple", "tens-units", "equal-strips", "complement", "bridge",
             )  # fmt: skip
+            if p.max_whole < 11:
+                modes = tuple(m for m in modes if m != "bridge")
             item = _make(p.mode if p.mode != "any" else rng.choice(modes), p.max_whole, rng)
             item = item.model_copy(update={"instruction": _describe(item)})
         stimulus = _stimulus(item)
-        prompt = format_text(wording.prompt, stimulus["instruction"], {})
+        prompt = format_text(wording.prompt, literal(stimulus["instruction"]), {})
         return BuiltRound(
             prompt=prompt,
-            say=format_text(wording.say, prompt, {}),
+            say=format_text(wording.say, literal(prompt), {}),
             answer=str(next(iter(example(item).values()))),
             stimulus=stimulus,
             key={"item": item.model_dump(mode="json")},

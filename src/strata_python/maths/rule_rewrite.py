@@ -71,7 +71,7 @@ class RuleRewriteParams(BaseModel):
         need = 3 if self.relation.type == "triple" else 2
         if len(self.vars) != need or len(set(self.vars)) != need:
             raise ValueError(f"{self.relation.type} needs {need} different variables.")
-        if any(not v or v in ("=", "+", *_MINUS) or v.isdigit() for v in self.vars):
+        if any(not v or len(v) > 20 or v in ("=", "+", *_MINUS) or v.isdigit() for v in self.vars):
             raise ValueError("variables are names or symbols.")
         if not 2 <= len(self.table) <= 10:
             raise ValueError("the table has 2 to 10 columns.")
@@ -82,6 +82,8 @@ class RuleRewriteParams(BaseModel):
                 raise ValueError("table values must be 0 to 200.")
             if _complete(self.relation, column) is None:
                 raise ValueError(f"column {column} cannot be completed with whole numbers that fit the rule.")
+        if self.given is not None and check_form(self, list(self.given)) is not None:
+            raise ValueError("given must state the rule.")
         if len(example_response(self)["forms"]) < self.forms:
             raise ValueError("there are not enough different rewrites for forms.")
         return self

@@ -105,6 +105,8 @@ class SequenceRuleParams(BaseModel):
                 raise ValueError("until needs steps that take away.")
             if self.start < self.min or not self.until_terms():
                 raise ValueError("until needs at least one step before min.")
+            if len(self.until_terms()) > _MAX_ITEMS:
+                raise ValueError(f"until can take at most {_MAX_ITEMS} steps to answer.")
             return self
         if self.mode == "between":
             if self.low is None or self.high is None or not self.low < self.high:
@@ -129,6 +131,8 @@ class SequenceRuleParams(BaseModel):
             raise ValueError("terms must stay between 0 and 1000.")
         if self.ask_step and (len(self.rule) != 1 or self.shown < 2):
             raise ValueError("ask_step needs one step and two shown terms.")
+        if self.mode == "open" and len(_open_examples(self.shown_terms())) < self.sequences:
+            raise ValueError("these shown terms cannot be carried on in that many different ways.")
         return self
 
     def until_terms(self) -> list[int]:
@@ -147,16 +151,18 @@ class SequenceRuleParams(BaseModel):
         low, high = cast("int", self.low), cast("int", self.high)
         here, count = self.start, 0
         down = self.rule[0].op == "\u2212"
-        for i in range(_LIMIT + 1):
+        # A value may repeat for one step (0 doubled) and still move on; the same value at the same step is stuck.
+        seen: set[tuple[int, int]] = set()
+        for i in range(2 * _LIMIT + 2):
             if low < here < high:
                 count += 1
             if (down and here <= low) or (not down and here >= high):
                 return count
-            step = self.rule[i % len(self.rule)]
-            nxt = apply_step(here, step.op, step.n)
-            if nxt == here:
+            phase = i % len(self.rule)
+            if (here, phase) in seen:
                 break
-            here = nxt
+            seen.add((here, phase))
+            here = apply_step(here, self.rule[phase].op, self.rule[phase].n)
         raise ValueError("the rule never passes the ends.")
 
     def shown_terms(self) -> list[int]:
@@ -192,6 +198,18 @@ def continuation_kinds(seq: Sequence[int], prefix: Sequence[int]) -> set[str]:
     if all(v == prefix[i % len(prefix)] for i, v in enumerate(seq)):
         out.add("repeat")
     return out
+
+
+def _open_examples(prefix: Sequence[int]) -> list[list[int]]:
+    """One continuation of `prefix` for each recognised rule that fits it."""
+    last = prefix[-1]
+    d = last - prefix[-2] if len(prefix) > 1 else 1
+    tries = {
+        "doubling": [*prefix, last * 2, last * 4],
+        "growing": [*prefix, last + d + 1, last + 2 * d + 3],
+        "repeat": [*prefix] * (2 if len(prefix) > 1 else 3),
+    }
+    return [seq for kind, seq in tries.items() if kind in continuation_kinds(seq, prefix)]
 
 
 # ---------------------------------------------------------------- checking
@@ -399,12 +417,7 @@ def example_response(p: SequenceRuleParams) -> dict[str, Any]:
         return {"count": p.between_count()}
     if p.mode == "until":
         return {"terms": p.until_terms()}
-    prefix = p.shown_terms()
-    doubling = [*prefix, prefix[-1] * 2, prefix[-1] * 4]
-    d = prefix[-1] - prefix[-2]
-    growing = [*prefix, prefix[-1] + d + 1, prefix[-1] + 2 * d + 3]
-    repeat = [*prefix, *prefix]
-    return {"sequences": [doubling, growing, repeat][: p.sequences]}
+    return {"sequences": _open_examples(p.shown_terms())[: p.sequences]}
 
 
 # ---------------------------------------------------------------- generation
@@ -463,6 +476,8 @@ def _stimulus(p: SequenceRuleParams) -> dict[str, Any]:
         out["ask_step"] = p.ask_step
     if p.mode == "between":
         out["low"], out["high"] = p.low, p.high
+    if p.mode == "until":
+        out["min"] = p.min
     if p.mode == "open":
         out["sequences"] = p.sequences
     return out
@@ -475,6 +490,8 @@ def _prompt(p: SequenceRuleParams) -> str:
         return f"Count the numbers in this pattern between {p.low} and {p.high}."
     if p.mode == "until":
         step = " then ".join(str(s.n) for s in p.rule)
+        if p.min:
+            return f"Keep taking away {step} until the next number would be less than {p.min}."
         return f"Keep taking away {step} until you cannot go on."
     if p.mode == "open":
         return f"Continue the pattern in {p.sequences} different ways."

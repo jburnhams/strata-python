@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 from strata_python.exercises import Verdict
 from strata_python.manipulatives import ManipulativesSpec, State, Sticks, grade, initial_state, solve, stimulus
 from strata_python.maths._common import format_text
+from strata_python.maths._picture_family import literal
 from strata_python.templates.model import (
     BuiltRound,
     EmptyModel,
@@ -232,10 +233,10 @@ class ManipulativesGenerator:
             default = "Put things in the right places."
         else:
             spec, witness, default = _generate(p.variant, rng)
-        prompt = format_text(wording.prompt, default, {})
+        prompt = format_text(wording.prompt, literal(default), {})
         return BuiltRound(
             prompt=prompt,
-            say=format_text(wording.say, prompt, {}),
+            say=format_text(wording.say, literal(prompt), {}),
             answer=None,
             stimulus=stimulus(spec),
             key={"spec": spec.model_dump(mode="json"), "witness": witness},

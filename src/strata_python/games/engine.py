@@ -32,6 +32,9 @@ RulesName = Literal[
     "baskets", "hedgehog", "snails", "turtles", "dog", "birds", "grid", "difference", "mice", "kittens"
 ]  # fmt: skip
 _MAX_EVENTS = 5000
+# Only refused actions are unbounded. Logging this many a turn (200 turns at most) leaves room under `_MAX_EVENTS` for
+# every legal event, so a long game can always be finished, quit and replayed. Scoring only looks at the first.
+_MAX_ILLEGAL_PER_TURN = 10
 _ACTIONS = ("draw", "move", "pass", "illegal", "quit")
 
 
@@ -202,6 +205,7 @@ class Game:
             "goals": dict(self.table.goals),
             "pieces": [{"id": i, "player": self.table.owner[i], "at": s} for i, s in self.table.at.items()],
             "turn": self.player.id,
+            "turn_number": self.turns + 1,  # send back as an action's `turn`, so a retry is not replayed
             "phase": self.phase,
             "drawn": None if self.drawn is None else list(self.drawn),
             "can_move": bool(self.legal()) if self.params.hints else None,
@@ -285,6 +289,9 @@ class Game:
             self._illegal(stamp, action)
 
     def _illegal(self, stamp: _Stamp, action: Mapping[str, Any]) -> None:
+        turn = self.turns + 1
+        if sum(e["type"] == "illegal" and e["turn"] == turn for e in self.events) >= _MAX_ILLEGAL_PER_TURN:
+            return
         if action.get("type") == "pass":
             self._log("illegal", stamp, value="pass")
             return
@@ -292,13 +299,23 @@ class Game:
         self._log(
             "illegal",
             stamp,
-            piece=piece if isinstance(piece, str) and len(piece) <= 20 else None,
+            # A refused piece must not be dropped: no piece means "any piece" on replay. "?" names none.
+            piece=None if piece is None else piece if isinstance(piece, str) and len(piece) <= 20 else "?",
             to=to if isinstance(to, str) and len(to) <= 20 else None,
         )
 
     def act(self, action: Mapping[str, Any], t: int = 0, input_: str = "touch") -> None:
-        """Do one pupil action; an action the rules refuse is logged as `illegal` and changes nothing else."""
+        """Do one pupil action; a refused move or pass is logged as `illegal` and changes nothing else. A draw out of turn
+        phase or an unknown type is ignored unlogged, so a double-tapped die never costs a mark.
+
+        An action may carry the `turn` and `player` it was chosen for (as the view and log give them); if the game has
+        moved on, as when a shared board retries a request, it is dropped rather than charged to whoever plays now."""
         if self.over or len(self.events) >= _MAX_EVENTS:
+            return
+        if (
+            action.get("turn", self.turns + 1) != self.turns + 1
+            or action.get("player", self.player.id) != self.player.id
+        ):
             return
         self._t = t
         self._do(action, _Stamp(t, input_))
@@ -399,10 +416,13 @@ def _pupil_turns(game: Game) -> list[bool]:
     """For each pupil turn with a committed move or pass, whether the first one was legal."""
     humans = {p.id for p in game.params.players if p.control == "pupil"}
     first: dict[int, bool] = {}
+    committed: set[int] = set()
     for e in game.events:
         if e["player"] in humans and e["type"] in ("move", "pass", "illegal"):
             first.setdefault(e["turn"], e["type"] != "illegal")
-    return list(first.values())
+            if e["type"] != "illegal":
+                committed.add(e["turn"])
+    return [ok for turn, ok in first.items() if turn in committed]
 
 
 def check_game(params: GameParams, response: Mapping[str, Any]) -> Verdict:
@@ -424,6 +444,9 @@ def check_game(params: GameParams, response: Mapping[str, Any]) -> Verdict:
         return Verdict(False, 0.0, "unfinished")
     completion = params.score_mode == "completion" or (params.score_mode is None and RULESETS[params.rules].completion)
     if completion:
+        # Quitting is not completing. A game the turn limit ended still counts: the pupil played all of it.
+        if game.quit:
+            return Verdict(False, 0.0, "unscored")
         return Verdict(True, 1.0) if len(turns) >= 3 else Verdict(False, 0.0, "unscored")
     score = sum(turns) / len(turns)
     return Verdict(True, 1.0) if score == 1 else Verdict(False, score, "illegal_move")

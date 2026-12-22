@@ -3,7 +3,7 @@
 import json
 import math
 import random
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from pydantic import ValidationError
@@ -177,7 +177,8 @@ def test_unstamp() -> None:
     sheet = Sheet()
     sheet.add("stamp", id="s1", kind="dot", at=[10, 10])
     sheet.add("unstamp", id="s1")
-    assert surface.replay(COLOUR, sheet.response).stamps == []
+    stamped = COLOUR.model_copy(update={"tools": ["stamp"], "stamp": surface.Stamp(kind="dot")})
+    assert surface.replay(stamped, sheet.response).stamps == []
 
 
 def test_palm_touch_during_pen_writing_leaves_no_mark() -> None:
@@ -598,3 +599,65 @@ def test_authored_route_and_unknown_generated_type() -> None:
     assert generator.verify_round(built, built.key) == []
     with pytest.raises(ValueError, match="author"):
         surface.generate(1, "route")
+
+
+def _round_trips(params: surface.CanvasParams) -> None:
+    generator = PenCanvasGenerator()
+    key = {"canvas": params.model_dump(mode="json", by_alias=True)}
+    sample = generator.sample_responses(cast(Any, None), key)
+    for response in sample.valid:
+        assert check_canvas(params, response).correct
+    for trap in sample.traps:
+        assert check_canvas(params, trap.response).reason == trap.misconception
+
+
+@pytest.mark.parametrize("mark", ["ring", "underline", "tick", "any"])
+def test_select_trap_uses_the_required_mark(mark: str) -> None:
+    params = make(
+        [obj("a", 200), obj("b", 600)],
+        [{"id": "t", "type": "select", "targets": ["a", "b"], "correct": ["a"], "mark": mark}],
+    )
+    _round_trips(params)
+    key = {"canvas": params.model_dump(mode="json", by_alias=True)}
+    traps = PenCanvasGenerator().sample_responses(cast(Any, None), key).traps
+    assert "extra" in [t.misconception for t in traps]
+
+
+def test_a_path_too_short_to_cut_offers_no_false_trap() -> None:
+    _round_trips(make([obj("a", 200)], [{"id": "t", "type": "trace", "paths": [[[100, 100], [120, 100]]]}]))
+
+
+def _place(region: str, ident: str) -> dict[str, Any]:
+    return {"id": ident, "type": "place", "region": region, "count": 2}
+
+
+def test_stamps_must_be_the_configured_kind_and_ids_differ_across_tasks() -> None:
+    regions = [{"id": "l", "polygon": square(200, 200, 90)}, {"id": "r", "polygon": square(700, 200, 90)}]
+    params = make(
+        [obj("a", 450)],
+        [_place("l", "t1"), _place("r", "t2")],
+        regions=regions,
+        tools=["stamp"],
+        stamp={"kind": "star"},
+    )
+    solved = surface.solve(params)
+    assert check_canvas(params, solved).correct
+    other = [{**e, "kind": "duck"} for e in solved["events"]]
+    assert check_canvas(params, {**solved, "events": other}).reason == "invalid_value"
+
+
+def test_several_left_things_may_join_one_right_thing() -> None:
+    params = make(
+        [obj("l1", 100, 100, group="g"), obj("l2", 100, 500, group="g"), obj("r1", 800, 300, group="g")],
+        [{"id": "t", "type": "join", "left": ["l1", "l2"], "right": ["r1"], "by": "group"}],
+    )
+    assert check_canvas(params, surface.solve(params)).correct
+
+
+def test_route_solution_follows_a_corridor_that_turns() -> None:
+    corridor = [(50, 50), (950, 50), (950, 650), (850, 650), (850, 150), (50, 150)]
+    params = make(
+        [obj("a", 100, 100, kind="start"), obj("b", 900, 600)],
+        [{"id": "t", "type": "route", "start": "a", "end": "b", "corridor": corridor}],
+    )
+    assert check_canvas(params, surface.solve(params)).correct

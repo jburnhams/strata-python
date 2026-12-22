@@ -24,11 +24,16 @@ from strata_python.templates.model import (
     Wording,
 )
 
-__all__ = ["BAD", "PictureFamily", "as_int", "as_list", "as_map", "distinct_strings", "string_pairs"]
+__all__ = ["BAD", "PictureFamily", "as_int", "as_list", "as_map", "distinct_strings", "literal", "string_pairs"]
 
 BAD = Verdict(False, 0.0, "invalid_value")
 MAX_ITEMS = 200
 Q = TypeVar("Q", bound=BaseModel)
+
+
+def literal(text: str) -> str:
+    """Already-rendered text as a `format_text` default: labels and authored instructions may hold braces."""
+    return text.replace("{", "{{").replace("}", "}}")
 
 
 def as_int(value: object, low: int = 0, high: int = 100_000) -> int | None:
@@ -146,12 +151,12 @@ class PictureFamily(abc.ABC, Generic[Q]):
         del ctx, data, step
         q = self.question(params, rng)
         stimulus = self.stimulus(q, rng)
-        prompt = format_text(wording.prompt, cast("str", stimulus["prompt"]), {})
+        prompt = format_text(wording.prompt, literal(cast("str", stimulus["prompt"])), {})
         stimulus["prompt"] = prompt
         stimulus["instruction"] = prompt
         return BuiltRound(
             prompt=prompt,
-            say=format_text(wording.say, prompt, {}),
+            say=format_text(wording.say, literal(prompt), {}),
             answer=None,
             stimulus=stimulus,
             key={"question": q.model_dump(mode="json", by_alias=True)},

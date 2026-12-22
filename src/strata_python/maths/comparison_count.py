@@ -409,7 +409,7 @@ def _words(q: ComparisonCountParams) -> str:
         case "possible":
             return f"Can {ask.target} of these be coloured: {named}?"
         case "signs":
-            return "Put a true sign in each box."
+            return f"Put {'every' if q.require_all else 'a'} true sign in each box."
         case "make":
             than = {"more": "more than", "fewer": "fewer than", "same": "the same number as"}
             return f"Make a set with {than[cast('str', ask.direction)]} {ask.target}."
@@ -457,6 +457,7 @@ class ComparisonCountGenerator(PictureFamily[ComparisonCountParams]):
             "ids": [list(s) for s in q.sides()] if ask.op == "compare" else list(q.flat_ids()),
             "difference": ask.difference,
             "signs": list(ask.signs) if ask.op == "signs" else [],
+            "require_all": ask.op == "signs" and q.require_all,
         }
 
     def example(self, q: ComparisonCountParams) -> dict[str, Any]:

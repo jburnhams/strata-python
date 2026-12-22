@@ -82,6 +82,8 @@ def solve_arrow_diagram(numbers: Sequence[int | None], arrows: Sequence[Arrow]) 
             elif there is not None:
                 back = _backwards(there, op, n)
                 if back is None:
+                    if op == "\u00d7" and n == 0 and there == 0:
+                        continue  # anything times 0 is 0: another arrow has to find the source
                     return None
                 nodes[i] = back
                 changed = True
@@ -102,6 +104,10 @@ def _label_for(a: int, b: int, ops: Sequence[str]) -> list[Any] | None:
         return ["\u00d7", b // a]
     if b and a % b == 0 and "\u00f7" in ops:
         return ["\u00f7", a // b]
+    if a == b == 0:
+        for op in ("\u00d7", "\u00f7"):
+            if op in ops:
+                return [op, 1]
     return None
 
 
@@ -208,15 +214,15 @@ def check_arrow_diagram(p: ArrowDiagramParams, response: object) -> Verdict:
 def _random_params(ops: Sequence[ArrowOp], rng: random.Random) -> ArrowDiagramParams:
     signs = [o for o in ops if o in ("+", "\u2212")] or ["+", "\u2212"]
     length = rng.randint(2, 4)
-    numbers = [rng.randint(0, 20)]
+    # Taking away only: start high enough for every step to take at least 1.
+    numbers = [rng.randint(length - 1 if signs == ["\u2212"] else 0, 20)]
     steps: list[tuple[ArrowOp, int]] = []
-    for _ in range(length - 1):
+    for k in range(length - 1):
         here = numbers[-1]
         choices = [s for s in signs if (s == "+" and here < 100) or (s == "\u2212" and here > 0)]
-        if not choices:
-            choices = ["+"] if here < 100 else ["\u2212"]
         op = cast("ArrowOp", rng.choice(choices))
-        n = rng.randint(1, min(10, 100 - here if op == "+" else here))
+        spare = length - 2 - k if signs == ["\u2212"] else 0
+        n = rng.randint(1, min(10, 100 - here if op == "+" else here - spare))
         numbers.append(here + n if op == "+" else here - n)
         steps.append((op, n))
     shown: list[int | None] = list(numbers)

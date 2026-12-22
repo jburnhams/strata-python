@@ -133,7 +133,7 @@ def test_combination_p012_six_distinct_meals() -> None:
 
 
 def test_p105_five_children_13p() -> None:
-    ids = ["patrick", "bill", "c", "d", "e"]
+    ids = ["z1", "z2", "c", "d", "e"]
     spec = ManipulativesSpec.model_validate(
         {
             "items": [{"kind": f"p{v}", "value": v} for v in (1, 2, 5, 10)],
@@ -141,14 +141,14 @@ def test_p105_five_children_13p() -> None:
             "rules": [
                 *({"total": {"zones": [i], "value": 13}} for i in ids),
                 {"distinct": {"zones": ids}},
-                {"strict_min": {"zone": "patrick"}},
-                {"strict_max": {"zone": "bill"}},
+                {"strict_min": {"zone": "z1"}},
+                {"strict_max": {"zone": "z2"}},
             ],
         }
     )
     coins = {
-        "patrick": {"p10": 1, "p2": 1, "p1": 1},
-        "bill": {"p1": 13},
+        "z1": {"p10": 1, "p2": 1, "p1": 1},
+        "z2": {"p1": 13},
         "c": {"p5": 2, "p2": 1, "p1": 1},
         "d": {"p5": 1, "p2": 4},
         "e": {"p10": 1, "p1": 3},
@@ -443,3 +443,26 @@ def test_authored_generation() -> None:
     built = _build(ManipulativesParams(variant="authored", spec=board), 1)
     assert ManipulativesGenerator().verify_round(built, built.key) == []
     assert built.stimulus["kind"] == "manipulatives"
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        {"count": {"zone": "a", "min": "2"}},
+        {"count": {"zone": "a", "max": 2.0}},
+        {"count": {"zone": "a", "eq": True}},
+        {"relation": {"a": "a", "op": "=", "b": 1, "offset": "1"}},
+    ],
+)
+def test_rule_numbers_must_be_whole(rule: dict[str, object]) -> None:
+    with pytest.raises(ValueError, match="whole numbers"):
+        ManipulativesSpec.model_validate({"items": [{"kind": "cube"}], "zones": [{"id": "a"}], "rules": [rule]})
+
+
+def test_replay_keeps_an_authored_kind_that_looks_like_an_instance() -> None:
+    spec = ManipulativesSpec.model_validate({"items": [{"kind": "egg-1"}, {"kind": "cube"}], "zones": [{"id": "a"}]})
+    events = [
+        {"action": "drop", "item": "egg-1", "from": "tray", "target": {"zone": "a"}},
+        {"action": "drop", "item": "cube-3", "from": "tray", "target": {"zone": "a"}},
+    ]
+    assert replay(spec, events).zones["a"] == {"egg-1": 1, "cube": 1}

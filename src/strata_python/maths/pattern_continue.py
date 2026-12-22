@@ -115,6 +115,11 @@ class PatternContinueParams(BaseModel):
                 raise ValueError("every bank item needs a colour for colour input.")
         if self.growth and self.input in ("choose", "colour"):
             raise ValueError("a growing pattern needs input 'type' or 'pen': its values are not all in a bank.")
+        if self.rows is None:
+            if self.growth:
+                raise ValueError("growth needs authored rows: generated patterns only repeat.")
+            if self.mode == "strokes" and self.input == "colour":
+                raise ValueError("generated strokes have no colours.")
         if self.mode == "open":
             if self.open is None or self.bank is None:
                 raise ValueError("open mode needs `open` and a bank.")
@@ -141,14 +146,34 @@ class PatternContinueParams(BaseModel):
                 need = {_answer_of(i, self.input) for i in row.unit if i is not None}
                 if not need <= have:
                     raise ValueError("the bank must include every unit item.")
+            units = [(row.unit, self.growth), *((a.unit, a.growth) for a in row.alternatives)]
+            for unit, growth in units:
+                if unit and growth:
+                    _check_grown(unit, row.shown + row.ask, growth)
         return self
 
 
+def _check_grown(unit: Sequence[PatternItem | None], length: int, growth: Sequence[Growth]) -> None:
+    """Every grown value must be one an answer can hold, or even the keyed answer is refused."""
+    for i in range(length):
+        item = _slot(unit, i, growth)
+        if item is None:
+            continue
+        number = item.token.removeprefix("-")
+        if len(item.token) > _MAX_TOKEN or (number.isdigit() and len(number) > 12):
+            raise ValueError("growth makes a number too long to answer.")
+        if item.count is not None and not 0 <= item.count <= 1000:
+            raise ValueError("growth must keep counts between 0 and 1000.")
+
+
 def normalise_token(value: str) -> str:
-    """Case-folded, spaces and hyphens gone, numerals without leading zeros."""
-    text = "".join(c for c in value.casefold() if c not in " \t\n-\u2010\u2011\u2012\u2013\u2014")
+    """Case-folded, spaces and hyphens gone, numerals without leading zeros (a leading minus kept)."""
+    folded = value.casefold().strip()
+    text = "".join(c for c in folded if c not in " \t\n-\u2010\u2011\u2012\u2013\u2014\u2212")
     number = _as_int(text)
-    return str(number) if number is not None else text
+    if number is None:
+        return text
+    return str(-number if folded[:1] in ("-", "\u2212", "\u2013") else number)
 
 
 def _as_int(text: str) -> int | None:
@@ -520,7 +545,7 @@ class PatternContinueGenerator:
         short = [want[0][:-1], *want[1:]]
         wrong = [list(r) for r in want]
         wrong[0][0] = "zzz" if wrong[0][0] is not None else "x"
-        traps = [TrapResponse(response={"rows": wrong}, misconception=_wrong_reason_for(p, wrong))]
+        traps = [TrapResponse(response={"rows": wrong}, misconception="wrong_item")]  # a junk token matches no rule
         return SampleResponses(valid=({"rows": want},), invalid=({"rows": short}, {"rows": "bad"}), traps=tuple(traps))
 
     def _open_answer(self, p: PatternContinueParams) -> list[list[str]] | None:
@@ -540,7 +565,8 @@ class PatternContinueGenerator:
         issues: list[str] = []
         p = PatternContinueParams.model_validate(key["params"])
         rows = cast("list[dict[str, Any]]", built.stimulus.get("rows", []))
-        if "unit" in str(built.stimulus):
+        # Field names only: a token may well be "unit" or "community".
+        if any({"unit", "alternatives"} & set(part) for part in (built.stimulus, *rows)):
             issues.append("Stimulus must not leak the unit.")
         for row, shown in zip(p.rows or (), rows, strict=False):
             if len(shown["shown"]) != (row.shown if row.unit else 0):
@@ -548,8 +574,3 @@ class PatternContinueGenerator:
         if p.mode != "open" and not check_pattern(p, {"rows": expected_rows(p)}).correct:
             issues.append("The keyed answer does not pass.")
         return issues
-
-
-def _wrong_reason_for(p: PatternContinueParams, wrong: list[list[str | None]]) -> str:
-    """The reason `check_pattern` gives a one-slot change (usually `wrong_item`)."""
-    return check_pattern(p, {"rows": wrong}).reason or "wrong_item"

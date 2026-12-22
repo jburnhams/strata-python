@@ -31,6 +31,9 @@ GEN = PartWholeGenerator()
 MODES = ("facts", "share", "triple", "tens-units", "equal-strips", "complement", "bridge")
 
 
+STEP = Step(label="s", scaffolding="independent")
+
+
 def P(**kw: Any) -> PartWholeParams:
     return PartWholeParams.model_validate(kw)
 
@@ -186,3 +189,54 @@ def test_seed_sweep(mode: str) -> None:
                 assert GEN.check(built.key, trap.response).reason == trap.misconception
             again = GEN.generate(VerificationContext(), params, EmptyModel(), Wording(), step, random.Random(seed))
             assert again.stimulus == built.stimulus
+
+
+@pytest.mark.parametrize(
+    "constraints", [{"equal": [[-3, 0]]}, {"fixed": {"2": 1}}, {"difference": {"a": 0, "b": 5, "n": 0}}]
+)
+def test_constraint_indexes_must_be_in_the_row(constraints: dict[str, object]) -> None:
+    with pytest.raises(ValueError, match="does not have"):
+        PartWholeParams.model_validate({"mode": "share", "whole": 5, "parts": [None, None], "constraints": constraints})
+
+
+def test_twelve_distinct_rows_with_eleven_answers_is_quick() -> None:
+    p = PartWholeParams.model_validate(
+        {
+            "mode": "share",
+            "rows": [{"whole": 10, "parts": [None, None]}] * 12,
+            "distinct": True,
+            "allow_impossible": True,
+        }
+    )
+    assert is_impossible(p)
+
+
+def test_enforced_conditions_are_shown() -> None:
+    gen = PartWholeGenerator()
+    item = PartWholeParams.model_validate(
+        {"mode": "share", "whole": 8, "parts": [None, None], "constraints": {"min_part": 1, "parity": ["odd", None]}}
+    )
+    built = gen.generate(
+        VerificationContext(), PartWholeGeneratorParams(item=item), EmptyModel(), Wording(), STEP, random.Random(1)
+    )
+    assert "at least 1" in built.prompt
+    assert "first part must be odd" in built.prompt
+
+
+@pytest.mark.parametrize("mode", ["facts", "equal-strips", "complement", "bridge", "any"])
+def test_max_whole_holds_in_every_mode(mode: str) -> None:
+    gen = PartWholeGenerator()
+    top = 11 if mode == "bridge" else 10
+    params = PartWholeGeneratorParams(mode=mode, max_whole=top)  # type: ignore[arg-type]
+    for seed in range(60):
+        built = gen.generate(VerificationContext(), params, EmptyModel(), Wording(), STEP, random.Random(seed))
+        item = built.key["item"]
+        wholes = [item["whole"], *(r["whole"] for r in item["rows"])]
+        if item["mode"] == "bridge":
+            wholes = [item["start"] + item["change"]]
+        assert max(wholes) <= top
+
+
+def test_bridge_cannot_fit_under_ten() -> None:
+    with pytest.raises(ValueError, match="at least 11"):
+        PartWholeGeneratorParams(mode="bridge", max_whole=10)

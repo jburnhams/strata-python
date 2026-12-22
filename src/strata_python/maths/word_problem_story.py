@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from strata_python.equations import parse
 from strata_python.exercises import Verdict
 from strata_python.maths._common import format_text, is_strict_int, parse_int_list
+from strata_python.maths._picture_family import literal
 from strata_python.templates.model import (
     BuiltRound,
     EmptyModel,
@@ -133,6 +134,8 @@ class StoryParams(_Frozen):
         for step in self.steps:
             if any(isinstance(a, str) and a not in known for a in step.args):
                 raise ValueError(f"{step.id} uses an id that is not known yet")
+            if any(isinstance(a, int) and not 0 <= a <= MAX_VALUE for a in step.args):
+                raise ValueError(f"{step.id} has a number outside 0 to {MAX_VALUE}")
             value = _apply(step.op, [known[a] if isinstance(a, str) else a for a in step.args])
             if not 0 <= value <= high:
                 raise ValueError(f"{step.id} is outside 0 to {high}")
@@ -328,8 +331,11 @@ def _steps_verdict(p: StoryParams, data: Mapping[str, object]) -> Verdict:
     asked = [s for s in p.implied_steps if s.ask]
     if not isinstance(raw, Mapping):
         return Verdict(False, 0.0, "invalid_value")
-    given = cast("Mapping[str, object]", raw)
-    if len(given) > len(asked) or set(given) - {s.id for s in asked}:
+    # A step sent as null is one not answered yet.
+    given = {k: v for k, v in cast("Mapping[str, object]", raw).items() if v is not None}
+    if len(cast("Mapping[str, object]", raw)) > len(asked) or set(cast("Mapping[str, object]", raw)) - {
+        s.id for s in asked
+    }:
         return Verdict(False, 0.0, "invalid_value")
     final = asked[-1]
     if final.form == "sentence" and set(given) == {final.id}:
@@ -491,7 +497,10 @@ def _verb(n: int, phrase: str) -> str:
     if n != 1:
         return phrase
     first, _, rest = phrase.partition(" ")
-    singular = {"are": "is", "go": "goes"}.get(first, first + ("es" if first.endswith(("sh", "ch")) else "s"))
+    regular = first + ("es" if first.endswith(("sh", "ch")) else "s")
+    if first.endswith("y") and first[-2:-1] not in "aeiou":
+        regular = f"{first[:-1]}ies"
+    singular = {"are": "is", "go": "goes"}.get(first, regular)
     return f"{singular} {rest}".strip()
 
 
@@ -667,10 +676,10 @@ class WordProblemStoryGenerator:
             )  # fmt: skip
             item = _make(p.kind if p.kind != "any" else rng.choice(kinds), p.level, rng)
         stimulus = build_stimulus(item)
-        prompt = format_text(wording.prompt, item.instruction, {})
+        prompt = format_text(wording.prompt, literal(item.instruction), {})
         return BuiltRound(
             prompt=prompt,
-            say=format_text(wording.say, " ".join(item.text), {}),
+            say=format_text(wording.say, literal(" ".join(item.text)), {}),
             answer=str(example(item)),
             stimulus=stimulus,
             key={"item": item.model_dump(mode="json")},

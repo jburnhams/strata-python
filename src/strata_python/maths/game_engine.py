@@ -51,6 +51,12 @@ _PROMPTS: dict[str, str] = {
 }
 
 
+_VARIANT_PROMPTS: dict[tuple[str, str], str] = {
+    ("hedgehog", "remove"): "Take a card and clear that many circles. You must clear them all.",
+    ("dog", "plus_one"): "Throw the die, add one, and move to the bone. You must land on it exactly.",
+}
+
+
 class GameEngineGenerator:
     """Native generator for `strata.maths.game_engine@1`."""
 
@@ -93,7 +99,9 @@ class GameEngineGenerator:
         del ctx, data, step
         g = cast("GameEngineParams", params)
         game = g.game or GameParams(rules=g.rules or rng.choice(get_args(RulesName)), seed=rng.randrange(2**31))
-        prompt = format_text(wording.prompt, _PROMPTS[game.rules], {})
+        prompt = format_text(
+            wording.prompt, _VARIANT_PROMPTS.get((game.rules, game.variant or ""), _PROMPTS[game.rules]), {}
+        )
         return BuiltRound(
             prompt=prompt,
             say=format_text(wording.say, prompt, {}),
@@ -112,8 +120,11 @@ class GameEngineGenerator:
         forged = [dict(e) for e in events]
         drawn = next(e for e in forged if e["type"] == "draw")
         drawn["value"] = [drawn["value"][0] + 1, *drawn["value"][1:]]
+        # A game too short to score is neutral, not a pass.
+        unscored = check_game(params, good).reason == "unscored"
         return SampleResponses(
-            valid=(good,),
+            valid=() if unscored else (good,),
+            neutral=(good,) if unscored else (),
             invalid=({}, {**good, "events": "x"}, {**good, "seed": params.seed + 1}),
             traps=(TrapResponse({**good, "events": forged}, "tampered"),),
         )

@@ -367,6 +367,10 @@ def _check_rule(rule: Mapping[str, Any], spec: ManipulativesSpec) -> None:
         if not ids or any(z not in zones for z in ids):
             raise ValueError(f"{name}: unknown zone in {list(ids)}")
 
+    def need_ints(*fields: str) -> None:
+        if any(f in b and type(b[f]) is not int for f in fields):
+            raise ValueError(f"{name}: {', '.join(fields)} must be whole numbers")
+
     def need_kind() -> None:
         if b.get("kind") is not None and spec.item(str(b["kind"])) is None:
             raise ValueError(f"{name}: unknown kind {b['kind']!r}")
@@ -376,6 +380,7 @@ def _check_rule(rule: Mapping[str, Any], spec: ManipulativesSpec) -> None:
         need_kind()
         if not {"eq", "min", "max"} & set(b):
             raise ValueError("count needs eq, min or max")
+        need_ints("eq", "min", "max")
     elif name == "total":
         need_zones(b.get("zones", []))
         if type(b.get("value")) is not int:
@@ -385,6 +390,7 @@ def _check_rule(rule: Mapping[str, Any], spec: ManipulativesSpec) -> None:
             raise ValueError("relation op must be = < > <= or >=")
         _check_ref(b.get("a"), spec)
         _check_ref(b.get("b"), spec)
+        need_ints("offset")
     elif name == "equals_input":
         need_zones([b.get("zone")])
         need_kind()
@@ -404,8 +410,10 @@ def _check_rule(rule: Mapping[str, Any], spec: ManipulativesSpec) -> None:
         groups = cast("list[list[str]]", b.get("choose_from", []))
         if not groups or any(not g or any(spec.item(k) is None for k in g) for g in groups):
             raise ValueError("combination needs groups of known kinds")
-    elif name in ("moves", "statement_true") and spec.sticks is None:
-        raise ValueError(f"{name} needs sticks")
+    elif name in ("moves", "statement_true"):
+        if spec.sticks is None:
+            raise ValueError(f"{name} needs sticks")
+        need_ints("eq")
 
 
 def _amount(spec: ManipulativesSpec, state: State, ref: object) -> int:
@@ -582,7 +590,10 @@ def stimulus(spec: ManipulativesSpec) -> dict[str, Any]:
     return out
 
 
-def _kind_of(item: str) -> str:
+def _kind_of(spec: ManipulativesSpec, item: str) -> str:
+    """The kind an event's item names: "cube-3" is a cube, unless "cube-3" is itself an authored kind."""
+    if spec.item(item) is not None:
+        return item
     head, _, tail = item.rpartition("-")
     return head if head and tail.isdigit() else item
 
@@ -608,7 +619,7 @@ def replay(spec: ManipulativesSpec, events: Sequence[Mapping[str, Any]]) -> Stat
         action = event.get("action")
         raw_target: object = event.get("target")
         target = cast("Mapping[str, Any]", raw_target if isinstance(raw_target, Mapping) else {})
-        kind = _kind_of(str(event.get("item", "")))
+        kind = _kind_of(spec, str(event.get("item", "")))
         source = event.get("from")
         if action == "undo":
             if history:
