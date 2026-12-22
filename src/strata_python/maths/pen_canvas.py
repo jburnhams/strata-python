@@ -1,6 +1,6 @@
 """Exercise generator `strata.maths.pen_canvas@1`: draw, colour, stamp, ring, join or trace on a printed scene.
 
-The engine (`strata_python.ink`) owns the parameters, the generated scenes and the scoring; this is the family contract
+The engine (`strata_python.pen_canvas`) owns the parameters, the generated scenes and the scoring; this is the family contract
 round it. `params.authored` gives a hand-written round (the only way to make a `route`); otherwise a `colour`, `place`,
 `join`, `select` or `trace` round is generated. The response kind is `canvas`: the recorded events, replayed here."""
 

@@ -661,3 +661,197 @@ def test_route_solution_follows_a_corridor_that_turns() -> None:
         [{"id": "t", "type": "route", "start": "a", "end": "b", "corridor": corridor}],
     )
     assert check_canvas(params, surface.solve(params)).correct
+
+
+# ------------------------------------------------------------------------------ tolerances and partial credit
+
+FIFTH = [(x, 250.0) for x in (90.0, 140.0)]
+
+
+def sticks(count: int = 5, **extra: Any) -> surface.CanvasParams:
+    return make(
+        [obj("o", 900)],
+        [{"id": "t", "type": "place", "region": "box", "count": count, **extra.pop("task", {})}],
+        regions=[{"id": "box", "polygon": square(200, 200, 150)}],
+        **extra,
+    )
+
+
+def tallies(sheet: Sheet, n: int, gap: float = 30) -> None:
+    for i in range(n):
+        x = 100 + gap * i
+        sheet.line((x, 150), (x, 250), t=300 * i)
+
+
+def test_tolerances_are_inherited_field_by_field_and_survive_a_round_trip() -> None:
+    params = sticks(tolerances={"merge_distance": 25}, task={"tolerances": {"merge_ms": 0}})
+    again = surface.CanvasParams.model_validate(params.model_dump(mode="json", by_alias=True))
+    sheet = Sheet()
+    tallies(sheet, 5, gap=20)  # 20 apart: one mark at 25 unless each must follow the last at once
+    for event in sheet.events:
+        event["t"] *= 10
+    assert one(again, sheet).facts["count"] == 5
+    assert one(sticks(tolerances={"merge_distance": 25, "merge_ms": 1e12}), sheet).facts["count"] == 1
+
+
+def test_a_struck_fifth_tally_stays_its_own_mark_when_only_retraces_merge() -> None:
+    sheet = Sheet()
+    tallies(sheet, 4)
+    sheet.line((80, 230), (210, 170), t=1500)
+    sheet.line((101, 152), (101, 248), t=600_000)  # the first stick, gone over much later
+    assert one(sticks(), sheet).facts["count"] != 5
+    retrace = {"tolerances": {"merge_angle": 25, "merge_overlap": 0.6, "merge_ms": 1e12}}
+    assert one(sticks(task=retrace), sheet).ok is True
+
+
+def test_also_accepts_another_count_and_scores_how_near() -> None:
+    sheet = Sheet()
+    tallies(sheet, 4)
+    assert one(sticks(), sheet).score == 0.8
+    assert one(sticks(task={"also": [4]}), sheet).ok is True
+    assert one(sticks(task={"also": [0]}), Sheet()).ok is True
+    assert one(sticks(task={"also": [3]}), Sheet()).reason == "empty"
+    assert one(sticks(task={"also": [4], "ink": "red"}), sheet).reason == "wrong_ink"
+
+
+@pytest.mark.parametrize("field", ["noise_length", "tap_ms", "palm_ms"])
+def test_only_the_sheet_decides_what_is_on_it(field: str) -> None:
+    with pytest.raises(ValidationError, match="only the sheet"):
+        sticks(task={"tolerances": {field: 1}})
+
+
+def test_sheet_noise_length_drops_longer_slow_scraps() -> None:
+    sheet = Sheet()
+    sheet.line((100, 150), (130, 150), ms=900)
+    assert one(sticks(1), sheet).ok is True
+    assert one(sticks(1, tolerances={"noise_length": 50}), sheet).reason == "empty"
+
+
+def test_a_ring_drawn_in_two_halves_counts_when_the_task_allows_it() -> None:
+    def params(**tolerances: Any) -> surface.CanvasParams:
+        return make(
+            [obj("a", 200), obj("b", 500)],
+            [
+                {
+                    "id": "t",
+                    "type": "select",
+                    "targets": ["a", "b"],
+                    "correct": ["a"],
+                    "mark": "ring",
+                    **tolerances,
+                }
+            ],
+        )
+
+    sheet = Sheet()
+    sheet.line((200, 110), (300, 120), (290, 280), (200, 290), t=0)
+    sheet.line((200, 112), (100, 120), (110, 280), (198, 292), t=60_000)  # drawn the other way round
+    sheet.line((700, 500), (760, 500), t=120_000)  # not part of any ring
+    sheet.line((200, 290), (400, 600), inkname="red", t=180_000)  # another colour does not join
+    assert one(params(), sheet).reason == "empty"
+    assert one(params(tolerances={"ring_join": 15}), sheet).ok is True
+    loose = Sheet()
+    loose.line((200, 110), (300, 120), t=0)
+    loose.line((300, 120), (320, 200), t=60_000)  # joins, but never comes round
+    assert one(params(tolerances={"ring_join": 15}), loose).reason == "empty"
+
+
+def test_overpainting_lets_the_later_colour_win() -> None:
+    def params(**tolerances: Any) -> surface.CanvasParams:
+        return make(
+            [obj("a", 200)],
+            [{"id": "t", "type": "colour", "targets": ["a"], "rule": {"ids": {"a": "yellow"}}, **tolerances}],
+        )
+
+    sheet = Sheet()
+    for y in range(155, 250, 10):
+        sheet.line((150, y), (250, y), inkname="red")
+    for y in range(155, 215, 10):
+        sheet.line((150, y), (250, y), inkname="yellow")
+    assert one(params(), sheet).reason == "wrong_ink"
+    assert one(params(tolerances={"overpaint": True}), sheet).ok is True
+
+
+def outcome(task: dict[str, Any], sheet: Sheet, tolerances: dict[str, float], **scene: Any) -> surface.TaskResult:
+    """One task over two squares 100 wide, centred (200, 200) and (500, 200), marked with these tolerances."""
+    objects = scene.pop("objects", [obj("a", 200), obj("b", 500)])
+    return one(make(objects, [{"id": "t", **task, "tolerances": tolerances}], **scene), sheet)
+
+
+def drawn(*lines: list[XY], inkname: str = "black") -> Sheet:
+    sheet = Sheet()
+    for line in lines:
+        sheet.line(*line, inkname=inkname)
+    return sheet
+
+
+COLOUR_A = {"type": "colour", "targets": ["a"], "rule": {"ids": {"a": "red"}}}
+SELECT_A = {"type": "select", "targets": ["a", "b"], "correct": ["a"]}
+JOIN_AB = {"type": "join", "left": ["a"], "right": ["b"], "pairs": [["a", "b"]]}
+GREY_LINE = {"type": "trace", "paths": [[(100, 400), (500, 400)]]}
+
+
+@pytest.mark.parametrize(
+    ("task", "sheet", "tolerances"),
+    [
+        (COLOUR_A, drawn([(160, 200), (240, 200)], inkname="red"), {"brush_radius": 40}),
+        (COLOUR_A, drawn([(150, 180), (250, 180)], inkname="red"), {"fill_share": 0.1}),
+        ({**SELECT_A, "mark": "tick"}, drawn([(285, 195), (295, 205)]), {"select_pad": 50}),
+        ({**SELECT_A, "mark": "underline"}, drawn([(170, 330), (230, 330)]), {"underline_below": 90}),
+        (
+            {**SELECT_A, "mark": "ring"},
+            drawn([(100, 100), (300, 100), (300, 300), (100, 300), (100, 220)]),
+            {"ring_gap": 0.1},
+        ),
+        (JOIN_AB, drawn([(300, 200), (400, 200)]), {"join_pad": 60}),
+    ],
+)
+def test_each_tolerance_changes_what_passes(task: dict[str, Any], sheet: Sheet, tolerances: dict[str, float]) -> None:
+    before = outcome(task, sheet, {})
+    after = outcome(task, sheet, tolerances)
+    assert before.passed != after.passed, (before.reason, after.reason)
+
+
+def test_trace_copy_and_route_tolerances() -> None:
+    wandering = drawn([(100, 400), (500, 400)], [(100, 470), (240, 470)])
+    assert outcome(GREY_LINE, wandering, {}).passed is True
+    strict = outcome(GREY_LINE, wandering, {"precision": 0.9})
+    assert (strict.reason, strict.score > 0.5) == ("off_line", True)
+
+    cell = {"regions": [{"id": "t-copy1", "polygon": square(800, 400, 80)}]}
+    copied = drawn([(100, 400), (500, 400)], [(750, 380), (850, 420)])
+    task = {**GREY_LINE, "copies": 1}
+    assert outcome(task, copied, {"copy_shape": 1}, **cell).passed is True
+    assert outcome(task, copied, {"copy_shape": 0.01}, **cell).reason == "copy_shape"
+
+    road = {"type": "route", "start": "a", "end": "b", "corridor": [(150, 170), (550, 170), (550, 230), (150, 230)]}
+    drifted = drawn([(200, 200), (300, 260), (350, 200), (500, 200)])
+    off = outcome(road, drifted, {})
+    assert (off.reason, 0 < off.score < 1) == ("left_path", True)
+    assert outcome(road, drifted, {"route_outside": 0.5}).passed is True
+
+
+def test_sheet_tap_and_palm_times() -> None:
+    dot = Sheet()
+    dot.line((100, 150), (102, 150), ms=600)
+    assert one(sticks(1), dot).reason == "empty"
+    assert one(sticks(1, tolerances={"tap_ms": 1000}), dot).ok is True
+    both = Sheet()
+    both.line((100, 150), (100, 250), t=0)
+    both.line((200, 150), (200, 250), pointer="touch", t=1000)
+    assert one(sticks(1), both).ok is True
+    assert one(sticks(2, tolerances={"palm_ms": 0}), both).ok is True
+
+
+def test_partial_credit() -> None:
+    half = Sheet()
+    half.fill("a", "red")
+    two = {"type": "colour", "targets": ["a", "b"], "rule": {"ids": {"a": "red", "b": "red"}}}
+    assert outcome(two, half, {}).score == 0.5
+    counted = {"type": "colour", "targets": ["a", "b"], "rule": {"counts": {"red": 2}}}
+    assert outcome(counted, half, {}).score == 0.5
+    both = {**SELECT_A, "correct": ["a", "b"], "mark": "tick"}
+    assert outcome(both, drawn([(195, 195), (205, 205)]), {}).score == 0.5
+    matched = {"type": "join", "left": ["a", "b"], "right": ["c", "d"], "pairs": [["a", "c"], ["b", "d"]]}
+    four = [obj("a", 200), obj("b", 500), obj("c", 200, 500), obj("d", 500, 500)]
+    assert outcome(matched, drawn([(200, 250), (200, 450)]), {}, objects=four).score == 0.5

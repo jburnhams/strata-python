@@ -16,6 +16,9 @@ Choices made where the spec was silent (component spec pen-canvas):
 - Route: the line may be drawn from either end.
 - `copies` of a trace are read from scene regions named `<task id>-copy<k>`, k from 1.
 - A blank sheet is `empty`, which is not a pass, for free tasks too; they still never report `ok: False`.
+- How forgiving the marking is comes from `Tolerances`, set for a sheet and overridden by a task: what is one tally
+  stick is not what is one cross, and the right numbers are only found by trying them on real children's strokes.
+  `noise_length`, `tap_ms` and `palm_ms` decide what is on the sheet at all, so only the sheet may set them.
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ import json
 import math
 import random
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Annotated, Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -45,6 +48,7 @@ __all__ = [
     "State",
     "Stroke",
     "TaskResult",
+    "Tolerances",
     "TraceTask",
     "accepts",
     "digit_paths",
@@ -67,16 +71,6 @@ MAX_BYTES = 1_000_000
 MAX_TRAVEL = 200_000.0  # total drawn length, so hostile zigzags cannot make scoring slow
 
 TAP_MOVE = 12.0
-TAP_MS = 500
-NOISE_LENGTH = 8.0
-MERGE_DISTANCE = 15.0
-MERGE_MS = 800
-PEN_NEAR_MS = 2000
-BRUSH_RADIUS = 10.0
-FILL_SHARE = 0.25
-JOIN_PAD = 30.0
-SELECT_PAD = 20.0
-UNDERLINE_BELOW = 60.0
 DECOR = frozenset({"guide", "decor"})
 
 Point = tuple[float, float]
@@ -91,6 +85,79 @@ class _Model(BaseModel):
 
 Ident = Annotated[str, Field(min_length=1, max_length=64)]
 XY = tuple[float, float]
+
+
+class Tolerances(_Model):
+    """How forgiving the marking is, lengths in scene units. A field left as None is inherited: a task's from the
+    sheet's, the sheet's from `_DEFAULTS`.
+
+    Two strokes are one mark when they are within `merge_distance`, the later starts within `merge_ms` of the
+    earlier's end, their directions differ by at most `merge_angle` degrees (90: any) and at least `merge_overlap`
+    of the shorter lies along the other. So "only a line gone over again is one mark, however late" is
+    `merge_angle=25, merge_overlap=0.6, merge_ms=1e12`."""
+
+    noise_length: float | None = Field(default=None, ge=0, le=100)  # shorter and slow is a resting hand
+    tap_ms: float | None = Field(default=None, ge=0, le=1e6)  # shorter than noise_length and quicker is a dot
+    palm_ms: float | None = Field(default=None, ge=0, le=1e6)  # touch this soon after the pen is a palm
+    merge_distance: float | None = Field(default=None, gt=0, le=60)
+    merge_ms: float | None = Field(default=None, ge=0, le=1e12)
+    merge_angle: float | None = Field(default=None, ge=0, le=90)
+    merge_overlap: float | None = Field(default=None, ge=0, le=1)
+    brush_radius: float | None = Field(default=None, gt=0, le=40)  # how far colouring reaches from the line
+    fill_share: float | None = Field(default=None, gt=0, le=1)  # of a shape inked for it to count as coloured
+    overpaint: bool | None = None  # a later colour replaces an earlier one, instead of the larger share winning
+    join_pad: float | None = Field(default=None, ge=0, le=200)  # how far off an object a line may start or end
+    select_pad: float | None = Field(default=None, ge=0, le=200)  # how far off an object a tick or cross may sit
+    underline_below: float | None = Field(default=None, ge=0, le=300)
+    ring_gap: float | None = Field(default=None, gt=0, le=1)  # a ring's ends, as a share of its drawn length
+    ring_join: float | None = Field(default=None, ge=0, le=200)  # strokes this close end to end make one ring
+    precision: float | None = Field(default=None, ge=0, le=1)  # of a trace's ink on the line
+    copy_shape: float | None = Field(default=None, ge=0, le=1)  # how unlike the template a copy may be
+    route_outside: float | None = Field(default=None, ge=0, le=1)  # of a route outside its corridor
+
+
+@dataclass(frozen=True)
+class _Limits:
+    noise_length: float = 8.0
+    tap_ms: float = 500
+    palm_ms: float = 2000
+    merge_distance: float = 15.0
+    merge_ms: float = 800
+    merge_angle: float = 90
+    merge_overlap: float = 0
+    brush_radius: float = 10.0
+    fill_share: float = 0.25
+    overpaint: bool = False
+    join_pad: float = 30.0
+    select_pad: float = 20.0
+    underline_below: float = 60.0
+    ring_gap: float = 0.25
+    ring_join: float = 0
+    precision: float = 0.7
+    copy_shape: float = 0.2
+    route_outside: float = 0.03
+
+
+_DEFAULTS = _Limits()
+_SHEET_ONLY = ("noise_length", "tap_ms", "palm_ms")
+
+
+def _limits(*layers: Tolerances | None) -> _Limits:
+    values: dict[str, Any] = {}
+    for layer in layers:
+        if layer is not None:
+            values |= layer.model_dump(exclude_none=True)
+    return replace(_DEFAULTS, **values)
+
+
+class _Task(_Model):
+    tolerances: Tolerances | None = None
+
+    @model_validator(mode="after")
+    def _sheet_only(self) -> _Task:
+        if self.tolerances and any(getattr(self.tolerances, name) is not None for name in _SHEET_ONLY):
+            raise ValueError(f"only the sheet may set {', '.join(_SHEET_ONLY)}")
+        return self
 
 
 class SceneObject(_Model):
@@ -146,7 +213,7 @@ class ColourRule(_Model):
         return self
 
 
-class ColourTask(_Model):
+class ColourTask(_Task):
     id: Ident
     type: Literal["colour"] = "colour"
     targets: list[Ident] = Field(min_length=1, max_length=200)
@@ -165,16 +232,17 @@ class CountRange(_Model):
         return self
 
 
-class PlaceTask(_Model):
+class PlaceTask(_Task):
     id: Ident
     type: Literal["place"] = "place"
     region: Ident
     count: Annotated[int, Field(ge=1, le=30)] | CountRange | None = None
     ink: Ink | None = None
     mark: Literal["mark", "stroke"] = "mark"
+    also: list[Annotated[int, Field(ge=0, le=30)]] = Field(default_factory=list[int], max_length=10)  # also right
 
 
-class SelectTask(_Model):
+class SelectTask(_Task):
     id: Ident
     type: Literal["select"] = "select"
     targets: list[Ident] = Field(min_length=1, max_length=200)
@@ -182,7 +250,7 @@ class SelectTask(_Model):
     mark: Literal["ring", "tick", "cross", "underline", "any"] = "any"
 
 
-class JoinTask(_Model):
+class JoinTask(_Task):
     id: Ident
     type: Literal["join"] = "join"
     left: list[Ident] = Field(min_length=1, max_length=50)
@@ -205,7 +273,7 @@ class JoinTask(_Model):
         return self
 
 
-class TraceTask(_Model):
+class TraceTask(_Task):
     id: Ident
     type: Literal["trace"] = "trace"
     paths: list[Annotated[list[XY], Field(min_length=2, max_length=500)]] = Field(
@@ -218,7 +286,7 @@ class TraceTask(_Model):
     check_copies: bool = True
 
 
-class RouteTask(_Model):
+class RouteTask(_Task):
     id: Ident
     type: Literal["route"] = "route"
     corridor: list[XY] = Field(min_length=3, max_length=200)
@@ -241,6 +309,7 @@ class CanvasParams(_Model):
     tasks: list[Task] = Field(min_length=1, max_length=8)
     stamp: Stamp | None = None
     instruction: str = Field(default="", max_length=500)
+    tolerances: Tolerances | None = None
 
     @model_validator(mode="after")
     def _refs(self) -> CanvasParams:
@@ -414,6 +483,7 @@ def replay(params: CanvasParams, response: object) -> State:
     if len(events) > MAX_EVENTS:
         raise InkError("too_large")
 
+    limits = _limits(params.tolerances)
     objects = {o.id for o in params.scene.objects}
     parsed: list[tuple[int, str, object]] = []
     seqs: set[int] = set()
@@ -529,10 +599,10 @@ def replay(params: CanvasParams, response: object) -> State:
         if kind == "stroke":
             stroke = cast("Stroke", data)
             if stroke.pointer == "touch" and any(
-                stroke.t <= end + PEN_NEAR_MS and stroke.end >= start for start, end in pen
+                stroke.t <= end + limits.palm_ms and stroke.end >= start for start, end in pen
             ):
                 continue
-            if stroke.length < NOISE_LENGTH and stroke.duration >= TAP_MS:
+            if stroke.length < limits.noise_length and stroke.duration >= limits.tap_ms:
                 continue
             state.strokes.append(stroke)
         elif kind == "fill":
@@ -641,8 +711,17 @@ class _Cloud:
         return False
 
 
-def _marks(strokes: Sequence[Stroke], merge: bool = True) -> list[list[Stroke]]:
-    """Group strokes into marks: same ink, closer than 15 units and no more than 800 ms apart."""
+def _axis(points: Sequence[Point]) -> float:
+    """The angle of the line's main axis, 0 to 180 degrees, whichever end it was drawn from."""
+    mx, my = _mean(points)
+    sxx = sum((x - mx) ** 2 for x, _ in points)
+    syy = sum((y - my) ** 2 for _, y in points)
+    sxy = sum((x - mx) * (y - my) for x, y in points)
+    return math.degrees(0.5 * math.atan2(2 * sxy, sxx - syy)) % 180
+
+
+def _marks(strokes: Sequence[Stroke], limits: _Limits, merge: bool = True) -> list[list[Stroke]]:
+    """Group strokes into marks: same ink, and close enough in place, time and direction (see `Tolerances`)."""
     ordered = sorted(strokes, key=lambda s: (s.t, s.seq))
     if not merge:
         return [[s] for s in ordered]
@@ -654,21 +733,39 @@ def _marks(strokes: Sequence[Stroke], merge: bool = True) -> list[list[Stroke]]:
             i = parent[i]
         return i
 
+    near = limits.merge_distance
+    sampled = [resample(s.points, 5) for s in ordered]
+    axes = [_axis(points) for points in sampled] if limits.merge_angle < 90 else []
+
+    def alike(i: int, j: int) -> bool:
+        if axes and min(abs(axes[i] - axes[j]), 180 - abs(axes[i] - axes[j])) > limits.merge_angle:
+            return False
+        if not limits.merge_overlap:
+            return True
+        short, long = sorted((i, j), key=lambda k: ordered[k].length)
+        cloud = _Cloud(sampled[long], near)
+        return sum(cloud.near(p) for p in sampled[short]) / len(sampled[short]) >= limits.merge_overlap
+
     cells: dict[tuple[int, int], dict[int, list[Point]]] = {}
     for i, stroke in enumerate(ordered):
-        points = resample(stroke.points, 5)
-        for p in points:
-            cx, cy = int(p[0] // MERGE_DISTANCE), int(p[1] // MERGE_DISTANCE)
+        unlike: set[int] = set()
+        for p in sampled[i]:
+            cx, cy = int(p[0] // near), int(p[1] // near)
             for dx in (-1, 0, 1):
                 for dy in (-1, 0, 1):
                     for j, others in cells.get((cx + dx, cy + dy), {}).items():
                         other = ordered[j]
-                        if other.ink != stroke.ink or find(i) == find(j) or stroke.t - other.end > MERGE_MS:
+                        if j in unlike or other.ink != stroke.ink or find(i) == find(j):
                             continue
-                        if any(math.dist(p, q) < MERGE_DISTANCE for q in others):
-                            parent[find(i)] = find(j)
-        for p in points:
-            cell = (int(p[0] // MERGE_DISTANCE), int(p[1] // MERGE_DISTANCE))
+                        if stroke.t - other.end > limits.merge_ms:
+                            continue
+                        if any(math.dist(p, q) < near for q in others):
+                            if alike(i, j):
+                                parent[find(i)] = find(j)
+                            else:
+                                unlike.add(j)
+        for p in sampled[i]:
+            cell = (int(p[0] // near), int(p[1] // near))
             cells.setdefault(cell, {}).setdefault(i, []).append(p)
     groups: dict[int, list[Stroke]] = {}
     for i, stroke in enumerate(ordered):
@@ -676,23 +773,30 @@ def _marks(strokes: Sequence[Stroke], merge: bool = True) -> list[list[Stroke]]:
     return list(groups.values())
 
 
-def _covered_cells(strokes: Sequence[Stroke]) -> dict[str, set[tuple[int, int]]]:
-    """For each ink, the 5-unit cells a 20-unit brush along its strokes reaches."""
+def _covered_cells(strokes: Sequence[Stroke], limits: _Limits) -> dict[str, set[tuple[int, int]]]:
+    """For each ink, the 5-unit cells a brush of `brush_radius` along its strokes reaches."""
     out: dict[str, set[tuple[int, int]]] = {}
-    reach = int(BRUSH_RADIUS // 5) + 1
-    disc: dict[tuple[int, int], None] = {}
+    radius = limits.brush_radius
+    reach = int(radius // 5) + 1
+    disc: set[tuple[int, int]] = set()
     for stroke in strokes:
         cells = out.setdefault(stroke.ink, set())
+        painted: set[tuple[int, int]] = set()
         for x, y in resample(stroke.points, 5):
             cx, cy = int(x // 5), int(y // 5)
             key = (cx, cy)
-            if key in disc and key in cells:
+            if not limits.overpaint and key in disc and key in cells:
                 continue
-            disc[key] = None
+            disc.add(key)
             for i in range(cx - reach, cx + reach + 1):
                 for j in range(cy - reach, cy + reach + 1):
-                    if math.hypot(i * 5 + 2.5 - x, j * 5 + 2.5 - y) <= BRUSH_RADIUS:
-                        cells.add((i, j))
+                    if math.hypot(i * 5 + 2.5 - x, j * 5 + 2.5 - y) <= radius:
+                        painted.add((i, j))
+        cells |= painted
+        if limits.overpaint:
+            for ink, under in out.items():
+                if ink != stroke.ink:
+                    under -= painted
     return out
 
 
@@ -725,14 +829,20 @@ class TaskResult:
     reason: str | None = None
     facts: dict[str, Any] = field(default_factory=dict[str, Any])
     highlight: list[str] = field(default_factory=list[str])
+    score: float = 0.0  # 1 when passed, else how near: the share of the task that is right
 
     @property
     def passed(self) -> bool:
         return self.status in ("correct", "done")
 
 
+def _overlap(found: set[Any], wanted: set[Any]) -> float:
+    return len(found & wanted) / len(found | wanted) if found | wanted else 1.0
+
+
 def _free(task: PlaceTask | SelectTask | ColourTask | TraceTask, done: bool, facts: dict[str, Any]) -> TaskResult:
-    return TaskResult(task.id, task.type, None, "done" if done else "empty", None if done else "empty", facts)
+    status: Literal["done", "empty"] = "done" if done else "empty"
+    return TaskResult(task.id, task.type, None, status, None if done else "empty", facts, score=float(done))
 
 
 def _judged(
@@ -740,16 +850,19 @@ def _judged(
     reason: str | None,
     facts: dict[str, Any],
     highlight: Sequence[str] = (),
+    score: float = 0.0,
 ) -> TaskResult:
     status: Literal["correct", "wrong", "empty"] = (
         "correct" if reason is None else "empty" if reason == "empty" else "wrong"
     )
-    return TaskResult(task.id, task.type, reason is None, status, reason, facts, list(highlight))
+    score = 1.0 if reason is None else 0.0 if reason == "empty" else score
+    return TaskResult(task.id, task.type, reason is None, status, reason, facts, list(highlight), round(score, 3))
 
 
 def _colour(params: CanvasParams, task: ColourTask, state: State) -> TaskResult:
     objects = {o.id: o for o in params.scene.objects}
-    cover = _covered_cells(state.strokes)
+    limits = _limits(params.tolerances, task.tolerances)
+    cover = _covered_cells(state.strokes, limits)
 
     def ink_of(ident: str) -> str | None:
         if ident in state.fills:
@@ -761,7 +874,7 @@ def _colour(params: CanvasParams, task: ColourTask, state: State) -> TaskResult:
         if not cells:
             return None
         share, ink = max((sum(c in cells_of for c in cells) / len(cells), ink) for ink, cells_of in cover.items())
-        return ink if share >= FILL_SHARE else None
+        return ink if share >= limits.fill_share else None
 
     colours = {i: ink for i in task.targets if (ink := ink_of(i))}
     rule = task.rule
@@ -815,13 +928,25 @@ def _colour(params: CanvasParams, task: ColourTask, state: State) -> TaskResult:
                 wrong = other
     if extras and reason is None:
         reason, wrong = "coloured_extra", extras
-    return _judged(task, reason, facts, wrong or (task.targets if reason else []))
+    if rule.ids is not None:
+        right = sum(colours.get(i) == ink for i, ink in rule.ids.items())
+        share = right / (len(rule.ids) + len(set(colours) - set(rule.ids)) + len(extras))
+    else:
+        if rule.counts is not None:
+            total = sum(rule.counts.values())
+            right = sum(min(n, counts.get(ink, 0)) for ink, n in rule.counts.items())
+        else:
+            a, _, b = cast("tuple[str, str, str]", rule.compare)
+            total = cast("int", rule.total)
+            right = min(total, counts.get(a, 0) + counts.get(b, 0))
+        share = right / max(total, len(colours) + len(extras), 1)
+    return _judged(task, reason, facts, wrong or (task.targets if reason else []), min(share, 0.99))
 
 
 def _place(params: CanvasParams, task: PlaceTask, state: State) -> TaskResult:
     region = next(r for r in params.scene.regions if r.id == task.region).polygon
     strokes = [s for s in state.strokes if _share_in(s, region) > 0.5]
-    marks = _marks(strokes, merge=task.mark == "mark")
+    marks = _marks(strokes, _limits(params.tolerances, task.tolerances), merge=task.mark == "mark")
     stamps = [s for s in state.stamps if _inside(s.at, region)]
     n = len(marks) + len(stamps)
     facts: dict[str, Any] = {"count": n, "strokes": len(marks), "stamps": len(stamps)}
@@ -829,40 +954,80 @@ def _place(params: CanvasParams, task: PlaceTask, state: State) -> TaskResult:
         return _free(task, n > 0, facts)
     low, high = (task.count, task.count) if isinstance(task.count, int) else (task.count.min, task.count.max)
     reason: str | None = None
-    if n == 0:
+    counted = n in task.also  # an accepted count is still held to the ink
+    if n == 0 and not counted:
         reason = "empty"
-    elif n < low:
+    elif not counted and n < low:
         reason = "too_few"
-    elif n > high:
+    elif not counted and n > high:
         reason = "too_many"
     elif task.ink and (
         any(s.ink != task.ink for m in marks for s in m) or any(s.ink not in (None, task.ink) for s in stamps)
     ):
         reason = "wrong_ink"
         facts["ink"] = task.ink
-    return _judged(task, reason, facts, [task.region] if reason else [])
+    near = min([min(max(n, low), high), *task.also], key=lambda wanted: abs(n - wanted))
+    share = max(0.0, 1 - abs(n - near) / max(near, 1))
+    return _judged(task, reason, facts, [task.region] if reason else [], min(share, 0.99))
 
 
-def _is_ring(stroke: Stroke) -> bool:
+def _is_ring(stroke: Stroke, limits: _Limits) -> bool:
     return (
         len(stroke.points) >= 3
-        and stroke.length >= NOISE_LENGTH
-        and math.dist(stroke.points[0], stroke.points[-1]) < 0.25 * stroke.length
+        and stroke.length >= limits.noise_length
+        and math.dist(stroke.points[0], stroke.points[-1]) < limits.ring_gap * stroke.length
     )
 
 
-def _below(p: Point, obj: SceneObject) -> bool:
+def _join_rings(strokes: Sequence[Stroke], limits: _Limits) -> list[Stroke]:
+    """A ring drawn in pieces, put back together: strokes of one ink that meet end to end (within `ring_join`) and
+    come round to close become one stroke. Strokes that do not are left as they were."""
+    if not limits.ring_join:
+        return list(strokes)
+    rest = sorted((s for s in strokes if not _is_ring(s, limits)), key=lambda s: (s.t, s.seq))
+    out = [s for s in strokes if _is_ring(s, limits)]
+    while rest:
+        first = rest.pop(0)
+        chain, used = first, [first]
+        while not _is_ring(chain, limits):
+            for k, other in enumerate(rest):
+                if other.ink != chain.ink:
+                    continue
+                if math.dist(chain.points[-1], other.points[0]) <= limits.ring_join:
+                    points = chain.points + other.points
+                elif math.dist(chain.points[-1], other.points[-1]) <= limits.ring_join:
+                    points = chain.points + other.points[::-1]
+                else:
+                    continue
+                end = max(chain.end, other.end)
+                chain = replace(chain, points=points, length=_length(points), duration=end - chain.t)
+                used.append(rest.pop(k))
+                break
+            else:
+                break
+        if _is_ring(chain, limits):
+            out.append(chain)
+        else:
+            out.append(first)
+            rest = sorted([*used[1:], *rest], key=lambda s: (s.t, s.seq))
+    return out
+
+
+def _below(p: Point, obj: SceneObject, limits: _Limits) -> bool:
     x0, _, x1, y1 = _box(obj.shape)
-    return x0 - SELECT_PAD <= p[0] <= x1 + SELECT_PAD and y1 - 5 <= p[1] <= y1 + UNDERLINE_BELOW
+    pad = limits.select_pad
+    return x0 - pad <= p[0] <= x1 + pad and y1 - 5 <= p[1] <= y1 + limits.underline_below
 
 
 def _select(params: CanvasParams, task: SelectTask, state: State) -> TaskResult:
     objects = {o.id: o for o in params.scene.objects}
     selected: set[str] = set()
     ambiguous = 0
-    for mark in _marks(state.strokes):
+    limits = _limits(params.tolerances, task.tolerances)
+    strokes = _join_rings(state.strokes, limits) if task.mark in ("ring", "any") else state.strokes
+    for mark in _marks(strokes, limits):
         if task.mark in ("ring", "any"):
-            rings = [s for s in mark if _is_ring(s)]
+            rings = [s for s in mark if _is_ring(s, limits)]
             enclosed = {i for s in rings for i in task.targets if _inside(_centre(objects[i].shape), list(s.points))}
             if len(enclosed) == 1:
                 selected |= enclosed
@@ -872,21 +1037,21 @@ def _select(params: CanvasParams, task: SelectTask, state: State) -> TaskResult:
                 continue
             if task.mark == "ring":
                 continue
-        if task.mark != "any" and sum(s.length for s in mark) < NOISE_LENGTH:
+        if task.mark != "any" and sum(s.length for s in mark) < limits.noise_length:
             continue
         centroid = _mean([p for s in mark for p in resample(s.points, 5)])
         hit: str | None = None
         if task.mark == "underline":
-            hit = next((i for i in task.targets if _below(centroid, objects[i])), None)
+            hit = next((i for i in task.targets if _below(centroid, objects[i], limits)), None)
         else:
-            hit = _near(task.targets, centroid, objects, SELECT_PAD)
+            hit = _near(task.targets, centroid, objects, limits.select_pad)
             if hit is None and task.mark == "any":
-                hit = next((i for i in task.targets if _below(centroid, objects[i])), None)
+                hit = next((i for i in task.targets if _below(centroid, objects[i], limits)), None)
         if hit:
             selected.add(hit)
     if task.mark == "any":
         selected |= {i for i in task.targets if i in state.fills}
-        selected |= {i for s in state.stamps if (i := _near(task.targets, s.at, objects, SELECT_PAD))}
+        selected |= {i for s in state.stamps if (i := _near(task.targets, s.at, objects, limits.select_pad))}
     facts: dict[str, Any] = {"selected": sorted(selected), "ambiguous": ambiguous}
     if task.correct is None:
         return _free(task, bool(selected) or ambiguous > 0, facts)
@@ -897,19 +1062,20 @@ def _select(params: CanvasParams, task: SelectTask, state: State) -> TaskResult:
         return _judged(task, "ambiguous" if ambiguous else "empty", facts, task.targets)
     extra = selected - want
     reason = "wrong_choice" if extra and want - selected else "extra" if extra else "missing"
-    return _judged(task, reason, facts, sorted(extra))
+    return _judged(task, reason, facts, sorted(extra), _overlap(selected, want))
 
 
 def _join(params: CanvasParams, task: JoinTask, state: State) -> TaskResult:
     objects = {o.id: o for o in params.scene.objects}
+    limits = _limits(params.tolerances, task.tolerances)
     ends = [*task.left, *task.right]
     made: list[tuple[str, str]] = []
     bad: list[str] = []
     for stroke in sorted(state.strokes, key=lambda s: s.seq):
-        if stroke.length < NOISE_LENGTH:
+        if stroke.length < limits.noise_length:
             continue
-        a = _near(ends, stroke.points[0], objects, JOIN_PAD)
-        b = _near(ends, stroke.points[-1], objects, JOIN_PAD)
+        a = _near(ends, stroke.points[0], objects, limits.join_pad)
+        b = _near(ends, stroke.points[-1], objects, limits.join_pad)
         if a is None or b is None or a == b:
             continue
         if a in task.right and b in task.left:
@@ -942,7 +1108,15 @@ def _join(params: CanvasParams, task: JoinTask, state: State) -> TaskResult:
         complete = len(made) >= need if task.one_to_one else set(task.left) <= joined
         if not complete:
             reason, bad = "missing", [i for i in task.left if i not in joined]
-    return _judged(task, reason, facts, sorted(set(bad)))
+    if task.pairs is not None:
+        share = _overlap(set(made), set(task.pairs))
+    else:
+        by = cast("str", task.by)
+        good = sum(
+            getattr(objects[a], by) is not None and getattr(objects[a], by) == getattr(objects[b], by) for a, b in made
+        )
+        share = good / max(len(made), min(len(task.left), len(task.right)), 1)
+    return _judged(task, reason, facts, sorted(set(bad)), min(share, 0.99))
 
 
 def _arc(path: Sequence[Point], p: Point) -> float:
@@ -1005,7 +1179,8 @@ def _trace(params: CanvasParams, task: TraceTask, state: State) -> TaskResult:
     free_cells = [
         regions[f"{t.id}-copy{k}"] for t in params.tasks if isinstance(t, TraceTask) for k in range(1, t.copies + 1)
     ]
-    real = [s for s in state.strokes if s.length >= NOISE_LENGTH]
+    limits = _limits(params.tolerances, task.tolerances)
+    real = [s for s in state.strokes if s.length >= limits.noise_length]
     if not task.paths:
         done = bool(real) or bool(state.stamps)
         return _free(task, done, {"strokes": len(real)})
@@ -1042,7 +1217,7 @@ def _trace(params: CanvasParams, task: TraceTask, state: State) -> TaskResult:
         facts |= {"coverage": round(coverage, 3), "precision": round(precision, 3)}
         if coverage < task.coverage:
             reason = "incomplete"
-        elif precision < 0.7:
+        elif precision < limits.precision:
             reason = "off_line"
         elif task.ordered:
             for stroke in drawn:
@@ -1072,20 +1247,23 @@ def _trace(params: CanvasParams, task: TraceTask, state: State) -> TaskResult:
             pass
         elif any(d is None for d in distances):
             reason = reason or "copy_missing"
-        elif task.check_copies and any(d is not None and d > 0.2 for d in distances):
+        elif task.check_copies and any(d is not None and d > limits.copy_shape for d in distances):
             reason = reason or "copy_shape"
-    return _judged(task, reason, facts, [task.id] if reason else [])
+    share = min(float(facts.get("coverage", 0)), float(facts.get("precision", 0)))
+    return _judged(task, reason, facts, [task.id] if reason else [], min(share, 0.99))
 
 
 def _route(params: CanvasParams, task: RouteTask, state: State) -> TaskResult:
     objects = {o.id: o for o in params.scene.objects}
+    limits = _limits(params.tolerances, task.tolerances)
+    pad = limits.join_pad
     strokes = sorted(
-        (s for s in state.strokes if s.length >= NOISE_LENGTH and (task.ink is None or s.ink == task.ink)),
+        (s for s in state.strokes if s.length >= limits.noise_length and (task.ink is None or s.ink == task.ink)),
         key=lambda s: (s.t, s.seq),
     )
     chains: list[list[Point]] = []
     for stroke in strokes:
-        if chains and math.dist(chains[-1][-1], stroke.points[0]) <= MERGE_DISTANCE:
+        if chains and math.dist(chains[-1][-1], stroke.points[0]) <= limits.merge_distance:
             chains[-1].extend(stroke.points)
         else:
             chains.append(list(stroke.points))
@@ -1093,7 +1271,7 @@ def _route(params: CanvasParams, task: RouteTask, state: State) -> TaskResult:
 
     def joins(chain: Sequence[Point]) -> bool:
         a, b = chain[0], chain[-1]
-        return any(_distance(p, start) <= JOIN_PAD and _distance(q, end) <= JOIN_PAD for p, q in ((a, b), (b, a)))
+        return any(_distance(p, start) <= pad and _distance(q, end) <= pad for p, q in ((a, b), (b, a)))
 
     best: float | None = None
     for chain in chains:
@@ -1101,13 +1279,21 @@ def _route(params: CanvasParams, task: RouteTask, state: State) -> TaskResult:
             continue
         points = resample(chain, 3)
         outside = sum(
-            not _inside(p, task.corridor) and _distance(p, start) > JOIN_PAD and _distance(p, end) > JOIN_PAD
-            for p in points
+            not _inside(p, task.corridor) and _distance(p, start) > pad and _distance(p, end) > pad for p in points
         ) / len(points)
         best = outside if best is None else min(best, outside)
     facts: dict[str, Any] = {"lines": len(chains), "outside": None if best is None else round(best, 3)}
-    reason = "empty" if not chains else "not_connected" if best is None else "left_path" if best > 0.03 else None
-    return _judged(task, reason, facts, [task.start, task.end] if reason else [])
+    reason = (
+        "empty"
+        if not chains
+        else "not_connected"
+        if best is None
+        else "left_path"
+        if best > limits.route_outside
+        else None
+    )
+    share = 0.0 if best is None else 1 - best
+    return _judged(task, reason, facts, [task.start, task.end] if reason else [], min(share, 0.99))
 
 
 @dataclass
@@ -1358,7 +1544,7 @@ def mark_path(shape: Sequence[Point], mark: str) -> list[Point]:
     return [(cx - 15, cy), (cx, cy + 15), (cx + 20, cy - 15)]
 
 
-def _route_path(task: RouteTask, start: SceneObject, end: SceneObject) -> list[Point]:
+def _route_path(task: RouteTask, start: SceneObject, end: SceneObject, pad: float) -> list[Point]:
     """The shortest way from start to end that stays in the corridor, turning just inside its corners; the straight
     line when there is none."""
     a, b = _centre(start.shape), _centre(end.shape)
@@ -1370,7 +1556,7 @@ def _route_path(task: RouteTask, start: SceneObject, end: SceneObject) -> list[P
 
     def clear(p: Point, q: Point) -> bool:
         return all(
-            _inside(s, task.corridor) or _distance(s, start) <= JOIN_PAD or _distance(s, end) <= JOIN_PAD
+            _inside(s, task.corridor) or _distance(s, start) <= pad or _distance(s, end) <= pad
             for s in resample([p, q], 3)
         )
 
@@ -1477,5 +1663,6 @@ def solve(params: CanvasParams) -> dict[str, Any]:
                         pen,
                     )
         else:
-            line(_route_path(task, objects[task.start], objects[task.end]), task.ink or pen)
+            pad = _limits(params.tolerances, task.tolerances).join_pad
+            line(_route_path(task, objects[task.start], objects[task.end], pad), task.ink or pen)
     return {"kind": "canvas", "version": 1, "events": events, "submittedAt": len(events) * 3000 + 1000}
