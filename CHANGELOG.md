@@ -8,6 +8,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `captures.store.CaptureStore` keeps a whole pen recording (`strata.ink`, as strata-react records it) as an `ink` capture, as well as a list of strokes.
 - `equation_from_picture` composed sheets (MEP `equation-composer`): the generator's `compose` param lets the pupil write their own statements (other relations and chains, expressions, facts, balances with a chosen number, signs between neighbours, sentences in words). Its stimulus has `mode: "compose"` with `panels`; `item` rounds are unchanged.
 - `comparison_count` mixed scenes (MEP `mixed-scene`): `objects` of several kinds drawn in one picture (`layout` scatter, row or free; `by`, `mark`, `prompt`), with the counts derived from them. The stimulus gains `picture`, `groups` and `mark`, and a group count may now reach 60 in a mixed scene.
 - `pen_canvas` joining cards (MEP `link-cards`): a join among `sets` of cards takes `groups`, `directed` arrows with `order` or `relations`, pairs with an ink, `combos` or `open`; a new `linesum` task numbers shape-number diagrams (`value` and `combo` events). Scene objects take `art`; a task in the stimulus says `directed`, `given`, `slots`, `nodes`, `lines` and `total` where the board needs them.

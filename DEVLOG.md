@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-22
+
+**Captures accept pen recordings.** Jonathan asked for pen recordings to be saved and checked.
+
+- `src/strata_python/captures/store.py`: `ink` may be a `strata.ink` recording, validated by `ink_recording.InkRecording`.
+- `tests/unit/test_captures_store.py`: a recording is kept, a broken one refused.
+
 ## 2026-12-22 (equation building)
 
 **Review fixes on the three MEP gap specs.** CodeRabbit's findings on #307.
