@@ -19,6 +19,7 @@ from strata_python.maths._common import format_text, is_strict_int
 from strata_python.templates.model import (
     BuiltRound,
     EmptyModel,
+    ItemFeedback,
     SampleResponses,
     Step,
     TrapResponse,
@@ -118,7 +119,7 @@ class InequalitySetParams(_Model):
     sum_to: int | None = Field(default=None, ge=1, le=20)
     rows: int | None = Field(default=None, ge=1, le=30)
     accept: int = Field(default=1, ge=1, le=10)
-    scene: Literal["statements", "balance"] = "statements"
+    scene: Literal["statements", "balance", "ovals", "pots"] = "statements"
 
     @property
     def authored(self) -> bool:
@@ -660,7 +661,7 @@ class InequalitySetGenerator:
         del ctx, data, step
         p = cast("InequalitySetParams", params)
         if not p.authored:
-            p = _random_params(p.mode, rng)
+            p = _random_params(p.mode, rng).model_copy(update={"scene": p.scene})
         mode = cast("Mode", p.mode)
         fmt = {"sum_to": p.sum_to if p.sum_to is not None else ""}
         default = _PROMPTS[mode]
@@ -676,6 +677,12 @@ class InequalitySetGenerator:
 
     def check(self, key: Mapping[str, Any], response: Mapping[str, Any]) -> Verdict:
         return grade_inequality(InequalitySetParams.model_validate(key["params"]), response).verdict
+
+    def item_feedback(self, key: Mapping[str, Any], response: Mapping[str, Any]) -> ItemFeedback:
+        """One mark per statement (or per sign stack); `all` and `pairs` never say which value is wrong."""
+        grade = grade_inequality(InequalitySetParams.model_validate(key["params"]), response)
+        statuses = tuple("correct" if ok else "wrong" for ok in grade.constraints)
+        return ItemFeedback(statuses, ())
 
     def sample_responses(self, built: BuiltRound, key: Mapping[str, Any]) -> SampleResponses:
         del built

@@ -215,6 +215,21 @@ class Game:
             "winners": list(self.winners),
             "over": self.over,
             "events": [dict(e) for e in self.events],
+            # Track layouts and the fence are ours, not the source book's, so a teacher may replace them.
+            "authored": self.params.board is None,
+            "recount": self._recount(),
+        }
+
+    def _recount(self) -> dict[str, Any] | None:
+        """After a refused action, the throw again with each space it takes a counter over, for counting aloud."""
+        if self.phase != "move" or not self.events or self.events[-1]["type"] != "illegal":
+            return None
+        drawn = cast("list[int]", self.drawn)
+        return {
+            "turn": self.turns + 1,
+            "tries": sum(e["type"] == "illegal" and e["turn"] == self.turns + 1 for e in self.events),
+            "drawn": list(drawn),
+            "paths": self.rules.walks(self.table, self.player.id, drawn),
         }
 
     def response(self) -> dict[str, Any]:
@@ -304,7 +319,7 @@ class Game:
             to=to if isinstance(to, str) and len(to) <= 20 else None,
         )
 
-    def act(self, action: Mapping[str, Any], t: int = 0, input_: str = "touch") -> None:
+    def act(self, action: Mapping[str, Any], t: int | None = None, input_: str | None = None) -> None:
         """Do one pupil action; a refused move or pass is logged as `illegal` and changes nothing else. A draw out of turn
         phase or an unknown type is ignored unlogged, so a double-tapped die never costs a mark.
 
@@ -317,8 +332,14 @@ class Game:
             or action.get("player", self.player.id) != self.player.id
         ):
             return
+        # A board sends `t` and `input` with the action; an app may pass them itself instead. Nothing is scored on them.
+        if t is None:
+            sent = action.get("t")
+            t = sent if type(sent) is int and sent >= 0 else 0
+        if input_ is None:
+            input_ = str(action.get("input", "touch"))
         self._t = t
-        self._do(action, _Stamp(t, input_))
+        self._do(action, _Stamp(t, input_ if input_ in ("touch", "pen", "auto") else "touch"))
         self._run()
 
     def _run(self) -> None:
@@ -393,7 +414,11 @@ def replay(params: GameParams, events: Sequence[object]) -> Game:
 
 
 def play(
-    params: GameParams, events: Sequence[object], action: Mapping[str, Any], t: int = 0, input_: str = "touch"
+    params: GameParams,
+    events: Sequence[object],
+    action: Mapping[str, Any],
+    t: int | None = None,
+    input_: str | None = None,
 ) -> Game:
     """The stateless server step: replay what has happened, then do one more action."""
     game = replay(params, events)
@@ -438,7 +463,9 @@ def check_game(params: GameParams, response: Mapping[str, Any]) -> Verdict:
     except (ValueError, TypeError):
         return Verdict(False, 0.0, "tampered")
     turns = _pupil_turns(game)
-    if (game.quit and len(turns) < 3) or not turns:
+    # A game cut off (quit, or out of turns with no winner) counts only once the pupil has had three turns.
+    cut_off = game.quit or (game.over and not game.winners)
+    if (cut_off and len(turns) < 3) or not turns:
         return Verdict(False, 0.0, "unscored")
     if not game.over:
         return Verdict(False, 0.0, "unfinished")

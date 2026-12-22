@@ -99,6 +99,9 @@ class MeasureCompareParams(BaseModel):
     tools: tuple[Tool, ...] = Field(default=(), max_length=12)
     tolerance_cm: float | None = Field(default=None, ge=0, le=2, allow_inf_nan=False)
     pick_position: int | None = Field(default=None, ge=1, le=8)
+    # order, heights: an item the pupil draws first (p009/q02 "complete the tree"), taller than `taller_than`.
+    draw_item: str | None = None
+    taller_than: str | None = None
 
     @property
     def tolerance(self) -> float:
@@ -128,6 +131,18 @@ class MeasureCompareParams(BaseModel):
             if len(set(ids)) != len(ids):
                 raise ValueError(f"{name} ids must be unique")
         task = self.task
+        if (self.draw_item is None) != (self.taller_than is None):
+            raise ValueError("draw_item and taller_than go together")
+        if self.draw_item is not None:
+            sizes_by_id = {i.id: i.magnitude for i in self.items}
+            if task != "order" or self.attribute != "height":
+                raise ValueError("only an order of heights has a drawing")
+            if self.draw_item not in sizes_by_id or self.taller_than not in sizes_by_id:
+                raise ValueError("draw_item and taller_than name items")
+            # The order is keyed on the authored sizes, so the drawn item has to be the tallest of all of them, not
+            # only taller than the one the prompt names.
+            if any(i.magnitude >= sizes_by_id[self.draw_item] for i in self.items if i.id != self.draw_item):
+                raise ValueError("the drawn item must be the tallest")
         if task == "order":
             if len(self.items) < 2:
                 raise ValueError("order needs 2 to 8 items")
@@ -184,12 +199,39 @@ class MeasureCompareParams(BaseModel):
         return list(found.values())
 
 
+def ink_height(value: object) -> float | None:
+    """The height of the box round a drawing given as strokes of `[x, y]` points in a 0 to 100 box, or None if it is
+    not one."""
+    strokes = as_list(value, 40)
+    if strokes is None:
+        return None
+    ys: list[float] = []
+    for stroke in strokes:
+        points = as_list(stroke, 2000)
+        if points is None:
+            return None
+        for point in points:
+            pair = as_list(point, 2)
+            if pair is None or len(pair) != 2:
+                return None
+            x, y = _number(pair[0]), _number(pair[1])
+            if x is None or y is None or not -1 <= x <= 101 or not -1 <= y <= 101:
+                return None
+            ys.append(y)
+        if len(ys) > 4000:
+            return None
+    return max(ys) - min(ys) if ys else 0.0
+
+
 def example_measure_compare(q: MeasureCompareParams) -> dict[str, Any]:
     """The canonical correct response; for `order`, the shortest chain."""
     match q.task:
         case "order":
             ids = q.by_size()
             picked = {} if q.pick_position is None else {"picked": [i.id for i in q.items][-q.pick_position]}
+            if q.draw_item is not None:
+                tall = next(i.magnitude for i in q.items if i.id == q.draw_item)
+                picked = picked | {"drawing": [[[50, 100], [50, 100 - tall]]]}
             if q.direction == "rank_tallest_1":
                 return {"rank": {i: n + 1 for n, i in enumerate(ids)}} | picked
             return {"pairs": [[a, b] for a, b in itertools.pairwise(ids)]} | picked
@@ -224,6 +266,13 @@ def _number(value: object) -> float | None:
 
 
 def _order(q: MeasureCompareParams, response: Mapping[str, object]) -> Verdict:
+    if q.draw_item is not None:
+        height = ink_height(response.get("drawing"))
+        if height is None:
+            return BAD
+        reference = max(i.magnitude for i in q.items if i.id != q.draw_item)
+        if height <= reference:
+            return Verdict(False, 0.0, "not_taller" if height else "not_drawn")
     ids = [i.id for i in q.items]
     size = {i.id: i.magnitude for i in q.items}
     order_ok: bool
@@ -498,6 +547,9 @@ def _prompt(q: MeasureCompareParams) -> str:
             else:
                 way = "smallest to biggest" if q.direction == "shorter_to_longer" else "biggest to smallest"
                 text = f"Draw arrows from {way}."
+            if q.draw_item is not None:
+                then = text[0].lower() + text[1:]
+                text = f"Finish the last one so it is the tallest. Then {then}"
             return text if q.pick_position is None else f"{text} Then pick number {q.pick_position} from the right."
         case "measure":
             if q.total_only:
@@ -541,6 +593,7 @@ class MeasureCompareGenerator(PictureFamily[MeasureCompareParams]):
             # Shown order is part of the question ("third from the right"), so it is fixed here and keyed.
             items = list(q.items)
             rng.shuffle(items)
+            items.sort(key=lambda i: i.id == q.draw_item)  # the prompt calls the one to draw "the last one"
             q = q.model_copy(update={"items": tuple(items)})
         return q
 
@@ -554,7 +607,11 @@ class MeasureCompareGenerator(PictureFamily[MeasureCompareParams]):
             "prompt": _prompt(q),
             "attribute": q.attribute,
             "direction": q.direction,
-            "items": [{"id": i.id, "magnitude": i.magnitude, "kind": i.kind} for i in q.items],
+            # The one to be drawn has no size: the learner makes it.
+            "items": [
+                {"id": i.id, "magnitude": None if i.id == q.draw_item else i.magnitude, "kind": i.kind} for i in q.items
+            ],
+            "draw": None if q.draw_item is None else {"id": q.draw_item, "taller_than": q.taller_than},
             "pick": q.pick_position is not None,
             "scene": None if scene is None else scene.to_dict(),
             "segments": [s.id for s in q.segments],

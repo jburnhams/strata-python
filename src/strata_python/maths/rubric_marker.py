@@ -89,6 +89,7 @@ class RubricMarkerParams(BaseModel):
             and r.mode == "constraint"
             and not any("family" in c for c in r.constraints)
             and not any(s.type == "word" for s in r.slots)
+            and r.input != "drawing"
         )
         if searchable and r is not None and example_rows(r) is None:
             raise ValueError("this constraint question has no solution for the rows it asks for.")
@@ -97,6 +98,8 @@ class RubricMarkerParams(BaseModel):
 
 def _neutral(p: RubricParams) -> tuple[dict[str, Any], ...]:
     """A response that must come back unmarked, for the questions that no sample can be sure to get right."""
+    if p.input == "drawing":
+        return ()
     if p.mode == "completion":
         return ({"done": True, "by": "adult"},)
     if p.mode == "explain":
@@ -181,8 +184,10 @@ class RubricMarkerGenerator:
         p = RubricParams.model_validate(key["params"])
         valid: list[dict[str, Any]] = []
         traps: list[TrapResponse] = []
-        if p.mode == "constraint" and not any(
-            "family" in c or s.type == "word" for c in p.constraints for s in p.slots
+        if (
+            p.mode == "constraint"
+            and p.input != "drawing"
+            and not any("family" in c or s.type == "word" for c in p.constraints for s in p.slots)
         ):
             rows = example_rows(p)
             if rows is not None:

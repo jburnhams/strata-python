@@ -87,6 +87,7 @@ def test_route_count_is_binomial(w: int, h: int) -> None:
             "starts": ["0_0"],
             "goals": [f"{w}_{h}"],
             "monotone": True,
+            "grids": max(10, math.comb(w + h, w)),
         }
     )
     assert len(all_routes(p)) == math.comb(w + h, w)

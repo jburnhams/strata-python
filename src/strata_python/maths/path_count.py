@@ -93,6 +93,8 @@ class PathCountParams(BaseModel):
     monotone: bool = False
     tie_tolerance: float = Field(default=0.05, ge=0, le=0.5)
     trace: bool = False
+    # all-routes: how many small empty maps are offered. Never derived from the number of routes.
+    grids: int | None = Field(default=None, ge=1, le=_MAX_PATHS_SENT)
     # The question as read to the pupil; a story map names its own people and places.
     question: str | None = Field(default=None, max_length=300)
 
@@ -126,6 +128,8 @@ class PathCountParams(BaseModel):
             raise ValueError("crossings counts from the first start to the first goal, which must be joined.")
         if self.task == "all-routes" and len(all_routes(self, limit=_MAX_PATHS_SENT + 1)) > _MAX_PATHS_SENT:
             raise ValueError(f"all-routes can take at most {_MAX_PATHS_SENT} routes.")
+        if self.task == "all-routes" and len(all_routes(self, limit=_MAX_PATHS_SENT + 1)) > (self.grids or 10):
+            raise ValueError("all-routes needs a map for each route: set grids to at least the number of routes.")
         if self.trace and self.task not in ("all-routes", "sum-route") and not all_routes(self, limit=1):
             raise ValueError("trace needs a route from a start to a goal.")
         if self.task == "rank" and any(shortest_distance(self, g) is None for g in self.goals):
@@ -376,12 +380,17 @@ def check_path_count(p: PathCountParams, response: Mapping[str, Any]) -> Verdict
                 return bad
             counts = crossing_counts(p)
             route = _paths(response)
+            # The count of the route the pupil traced is also fair (spec), for an authored question ("on the way
+            # the fox walks"). The made-up question says "the shortest way", so there a longer trace earns nothing.
             if (
                 route
                 and _route_fault(p, route[0], p.goals[:1]) is None
                 and route[0][0] == p.starts[0]
-                and cast("float", route_length(p, route[0]))
-                <= _dijkstra(_adjacency(p), p.starts[:1])[p.goals[0]] + 1e-6
+                and (
+                    p.question is not None
+                    or cast("float", route_length(p, route[0]))
+                    <= _dijkstra(_adjacency(p), p.starts[:1])[p.goals[0]] + 1e-6
+                )
             ):
                 counts = counts | {_interior_crossings(p, route[0])}
             if count in counts:
@@ -479,15 +488,15 @@ _GRID_SHAPES = ((2, 2), (3, 2), (3, 3), (4, 3))
 
 
 def _random_extreme(rng: random.Random, want: Literal["shortest", "longest"]) -> PathCountParams:
-    # Three arcs between the same ends; the heights make each at least 25% longer than the last.
-    heights = [0.02, -0.3, 0.45]
+    # Three arcs between the same ends; the heights make each at least 25% longer than the next shorter.
+    heights = [0.0, -0.31, 0.5]
     rng.shuffle(heights)
-    nodes = [Node(id="s", x=0.1, y=0.5), Node(id="g", x=0.9, y=0.5)]
+    nodes = [Node(id="s", x=0.1, y=0.45), Node(id="g", x=0.9, y=0.45)]
     edges: list[Edge] = []
     routes: list[Route] = []
     for i, h in enumerate(heights):
         mid = f"m{i}"
-        nodes.append(Node(id=mid, x=0.5, y=0.5 + h))
+        nodes.append(Node(id=mid, x=0.5, y=0.45 + h))
         edges += [Edge(a="s", b=mid), Edge(a=mid, b="g")]
         routes.append(Route(id=f"r{i + 1}", path=("s", mid, "g")))
     return PathCountParams(task="extreme", nodes=tuple(nodes), edges=tuple(edges), routes=tuple(routes), want=want)
@@ -531,7 +540,7 @@ def _random_params(rng: random.Random, task: Task | None) -> PathCountParams:
         nodes, edges = _grid(w, h, values)
         base = PathCountParams(
             task="all-routes", nodes=tuple(nodes), edges=tuple(edges), starts=("n0_0",), goals=(f"n{w}_{h}",),
-            monotone=True,
+            monotone=True, grids=_MAX_PATHS_SENT,
         )  # fmt: skip
         route = rng.choice(all_routes(base))
         total = sum(cast("int", n.value) for n in nodes if n.id in route)
@@ -640,6 +649,9 @@ class PathCountGenerator:
         }
         if p.task == "sum-route":
             stimulus["target_sum"] = p.target_sum
+        if p.task == "all-routes":
+            # A made-up grid has at most 10 routes, so 10 maps say nothing about how many there are.
+            stimulus["grids"] = p.grids or 10
         return BuiltRound(
             prompt=prompt,
             say=format_text(wording.say, prompt.replace("{", "{{").replace("}", "}}"), {}),

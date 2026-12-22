@@ -688,8 +688,10 @@ def _make(task: Task, rng: random.Random) -> CoinModelParams:
             rows.append({"id": f"r{i + 1}", "coins": purse.make(have), "target": have + rng.randint(1, 6)})
         data |= {"rows": rows, "addable": [1]}
     elif task in ("move", "left"):
-        left = rng.randint(0 if task == "left" else 1, 10)
-        spent = rng.randint(2, 10)
+        total = rng.randint(8, 20)
+        # `move` must leave something to put in After; `left` may spend it all.
+        spent = rng.randint(2, total if task == "left" else total - 1)
+        left = total - spent
         purse.make(left)
         purse.make(spent)
         data["paid"] = spent

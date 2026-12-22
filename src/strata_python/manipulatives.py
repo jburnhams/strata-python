@@ -41,6 +41,7 @@ __all__ = [
     "Sticks",
     "Zone",
     "evaluate_statement",
+    "feedback",
     "grade",
     "initial_state",
     "parse_state",
@@ -82,6 +83,10 @@ class Zone(_Model):
     locked: bool = False
     capacity: int | None = Field(default=None, ge=1, le=_MAX_N)
     label: str | None = Field(default=None, max_length=60)
+    # Kinds the preset things may be coloured (tap to colour): colouring changes a thing's kind, never how many there are.
+    paint: tuple[str, ...] = Field(default=(), max_length=7)
+    # A strip of dots under the zone that mirrors how many things are in it (p007/q03).
+    dot_strip: bool = False
 
 
 class Slot(_Model):
@@ -129,6 +134,8 @@ class ManipulativesSpec(_Model):
         for z in self.zones:
             if not set(z.preset) <= set(kinds) or any(v < 0 for v in z.preset.values()):
                 raise ValueError(f"zone {z.id} presets an unknown kind or a negative count")
+            if not set(z.paint) <= set(kinds):
+                raise ValueError(f"zone {z.id} paints an unknown kind")
             if z.capacity is not None and sum(z.preset.values()) > z.capacity:
                 raise ValueError(f"zone {z.id} presets more than its capacity")
         for rule in self.rules:
@@ -225,13 +232,24 @@ def _physical(spec: ManipulativesSpec, state: State) -> str | None:
         have = state.zones.get(zone.id, {})
         if zone.locked and have != {k: v for k, v in zone.preset.items() if v}:
             return "preset_removed"
-        if any(have.get(k, 0) < v for k, v in zone.preset.items()):
+        if zone.paint:
+            # Colouring swaps kinds one for one, so only the number of things and which kinds they are can be checked.
+            if sum(have.values()) != sum(zone.preset.values()) or set(have) - {*zone.paint, *zone.preset}:
+                return "preset_removed"
+            # A kind that is not a paint can be coloured away, never made.
+            if any(have.get(k, 0) > v for k, v in zone.preset.items() if k not in zone.paint):
+                return "preset_removed"
+        elif any(have.get(k, 0) < v for k, v in zone.preset.items()):
             return "preset_removed"
         if zone.capacity is not None and sum(have.values()) > zone.capacity:
             return "over_capacity"
     for item in spec.items:
         if isinstance(item.supply, int):
-            placed = sum(state.zones[z.id].get(item.kind, 0) - z.preset.get(item.kind, 0) for z in spec.zones)
+            placed = sum(
+                state.zones[z.id].get(item.kind, 0) - z.preset.get(item.kind, 0)
+                for z in spec.zones
+                if not z.paint or item.kind in z.paint
+            )
             if placed > item.supply:
                 return "over_supply"
     if spec.sticks and not _has_moves(spec.rules) and not set(spec.sticks.preset) <= set(state.sticks):
@@ -571,15 +589,68 @@ def grade(spec: ManipulativesSpec, response: Mapping[str, Any]) -> Report:
     return Report(Verdict(False, passed / len(results), reason), tuple(results), statement)
 
 
+# ---------------------------------------------------------------- feedback
+
+
+_BOARD_MESSAGES = {
+    "preset_removed": "Leave the things that were there at the start.",
+    "over_capacity": "That is too many to fit.",
+    "over_supply": "You used more than there are.",
+    "invalid_value": "Something did not come through. Try again.",
+}
+
+
+def _zones_of(rule: Mapping[str, Any]) -> set[str]:
+    """The zones a rule is about: named outright, inside a relation's operands, or in any alternative of `any_of`."""
+    name, body = next(iter(rule.items()))
+    if name == "any_of":
+        return {z for sub in cast("list[Mapping[str, Any]]", body) for z in _zones_of(sub)}
+    if not isinstance(body, Mapping):
+        return set()
+    b = cast("Mapping[str, Any]", body)
+    refs = [b.get("zone"), b.get("a"), b.get("b"), *b.get("zones", [])]
+    refs = [cast("Mapping[str, Any]", r).get("zone") if isinstance(r, Mapping) else r for r in refs]
+    return {r for r in refs if isinstance(r, str)}
+
+
+def feedback(spec: ManipulativesSpec, response: Mapping[str, Any]) -> dict[str, list[str | None]]:
+    """What a board says after a check, in the shape of its verdict.
+
+    `item_statuses` is one per zone, "wrong" for those a failing rule is about, to point at; `item_messages` is the
+    statement as read (sticks), then the failing rules in child words."""
+    report = grade(spec, response)
+    wrong: set[str] = set()
+    for rule, result in zip(spec.rules, report.rules, strict=False):
+        if not result.passed:
+            wrong |= _zones_of(rule)
+    said = [f"You made {report.statement}."] if report.statement and not report.verdict.correct else []
+    # A broken board stops the check before any rule is read, so say why here or nothing is said at all.
+    if not report.rules and report.verdict.reason in _BOARD_MESSAGES:
+        said = [_BOARD_MESSAGES[report.verdict.reason]]
+    return {
+        "item_statuses": ["wrong" if z.id in wrong else None for z in spec.zones],
+        "item_messages": [*said, *(r.message for r in report.rules if not r.passed and r.message)],
+    }
+
+
 # ---------------------------------------------------------------- stimulus and replay
 
 
 def stimulus(spec: ManipulativesSpec) -> dict[str, Any]:
     """What the client draws: tray, zones with presets, inputs and sticks. No rules and no glyph tables."""
+
+    def zone(z: Zone) -> dict[str, Any]:
+        data = z.model_dump(mode="json", exclude_none=True)
+        # Left out when unused, so a board without them is sent as before.
+        for name in ("paint", "dot_strip"):
+            if not data[name]:
+                del data[name]
+        return data
+
     out: dict[str, Any] = {
         "kind": "manipulatives",
         "items": [i.model_dump(exclude_none=True) for i in spec.items],
-        "zones": [z.model_dump(exclude_none=True) for z in spec.zones],
+        "zones": [zone(z) for z in spec.zones],
         "inputs": list(spec.inputs),
     }
     if spec.sticks:
@@ -670,10 +741,15 @@ def solve(
     cells: list[_Cell] = []
     for zone in spec.zones:
         for item in spec.items:
-            low = zone.preset.get(item.kind, 0)
-            top = low if zone.locked else (zone.capacity if zone.capacity is not None else _MAX_N)
+            preset = zone.preset.get(item.kind, 0)
+            painted = bool(zone.paint) and not zone.locked
+            top = preset if zone.locked else (zone.capacity if zone.capacity is not None else _MAX_N)
+            if painted and item.kind not in zone.paint:
+                top = preset
             if isinstance(item.supply, int):
-                top = min(top, low + item.supply)
+                top = min(top, preset + item.supply)
+            # Paint can take a preset kind away; anywhere else the preset stays.
+            low = 0 if painted else preset
             cells.append((zone.id, item.kind, low, max(low, top)))
     # An exact count or total bounds every cell it covers, which makes brute force tractable.
     for rule in spec.rules:

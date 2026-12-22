@@ -6,6 +6,7 @@ numbers as exact integers (no bools, floats or words)."""
 
 from __future__ import annotations
 
+import itertools
 import random
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal, cast
@@ -142,6 +143,11 @@ class ComparisonCountParams(BaseModel):
             raise ValueError(f"{ask.op} counts things")
         if ask.op == "total" and ask.target is not None and ask.target < sum(self.value(i) for i in self.matching()):
             raise ValueError("target is already passed")
+        if ask.dimension != "count":
+            # Drawn to scale: a smaller difference cannot be seen.
+            sizes = sorted({self.value(i) for i in used})
+            if any(b * 5 < a * 6 for a, b in itertools.pairwise(sizes)):
+                raise ValueError("different sizes must differ by at least 20%")
         if ask.op == "extreme" and ask.direction not in ("most", "least"):
             raise ValueError("extreme asks most or least")
         if ask.op == "relative" and (ask.ref is None or ask.direction not in ("more", "fewer", "same")):
@@ -189,6 +195,15 @@ def _side_totals(q: ComparisonCountParams) -> tuple[int, int]:
     return sum(q.value(i) for i in a), sum(q.value(i) for i in b)
 
 
+def _choices(q: ComparisonCountParams) -> list[int]:
+    """The sizes of the pictured groups that answer a "choose a set" question; empty when the learner builds one."""
+    ask = q.ask
+    if ask.op != "make" or len(ask.ids) < 2:
+        return []
+    right = _makeable(cast("str", ask.direction), cast("int", ask.target))
+    return [v for i in ask.ids if (v := q.value(cast("str", i))) in right]
+
+
 def example_comparison_count(q: ComparisonCountParams) -> dict[str, Any]:
     """The canonical correct response."""
     ask = q.ask
@@ -220,6 +235,8 @@ def example_comparison_count(q: ComparisonCountParams) -> dict[str, Any]:
                               for g in range(len(q.flat_ids()) - 1)]}  # fmt: skip
         case "make":
             values = _makeable(cast("str", ask.direction), cast("int", ask.target))
+            if pictured := _choices(q):
+                return {"n": pictured[0]}
             return {"n": values[-1] if ask.direction == "fewer" else values[0]}
         case "match":
             return {"pairs": [[c[i], c[i + 1]] for c in q.classes() for i in range(len(c) - 1)]}
@@ -297,7 +314,8 @@ def check_comparison_count(q: ComparisonCountParams, response: Mapping[str, obje
             n = as_int(response.get("n"), 0, 20)
             if n is None:
                 return BAD
-            if n in _makeable(cast("str", ask.direction), cast("int", ask.target)):
+            pictured = _choices(q)
+            if n in _makeable(cast("str", ask.direction), cast("int", ask.target)) and (not pictured or n in pictured):
                 return ok
             return Verdict(False, 0.0, "not_strict" if n == ask.target else "wrong_direction")
         case "match":
@@ -358,6 +376,11 @@ def generate_comparison_count(
         ask["signs"] = list(SIGNS) if rng.random() < 0.3 else ["<", ">", "="]
     elif op == "match":
         counts[1] = counts[0]
+    if op == "relative" and ask["direction"] == "same" and rng.random() < 0.8:
+        # Without a twin "the same length as" would always be nobody.
+        i = kinds.index(ask["ref"])
+        j = (i + 1) % number
+        counts[j], sizes[j] = counts[i], sizes[i]
     items = [
         {
             "id": kind,
@@ -458,6 +481,11 @@ class ComparisonCountGenerator(PictureFamily[ComparisonCountParams]):
             "difference": ask.difference,
             "signs": list(ask.signs) if ask.op == "signs" else [],
             "require_all": ask.op == "signs" and q.require_all,
+            # Stated in the question; the feedback counts the right things with them.
+            "where": dict(ask.where) if ask.where else None,
+            "target": ask.target,
+            # "Choose a set": the answer is one of the pictured groups, not one built.
+            "choose": bool(_choices(q)),
         }
 
     def example(self, q: ComparisonCountParams) -> dict[str, Any]:

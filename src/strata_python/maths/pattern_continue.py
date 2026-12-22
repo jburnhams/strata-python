@@ -32,6 +32,7 @@ __all__ = [
     "PatternRow",
     "check_pattern",
     "expected_rows",
+    "feedback",
     "first_wrong_slot",
     "normalise_token",
 ]
@@ -287,6 +288,40 @@ def first_wrong_slot(params: PatternContinueParams, response: Mapping[str, Any])
     return None
 
 
+def feedback(params: PatternContinueParams, response: Mapping[str, Any]) -> dict[str, list[str | None]]:
+    """What a board says after a check, in the shape of its verdict.
+
+    `item_statuses` runs the rows' asked slots together and marks only the first wrong one, so the board points at one
+    place; `item_messages` replays the shown unit ("Say it with me: red, blue"). An open row has no key, so it asks for
+    the rule instead (not scored)."""
+    nothing: dict[str, list[str | None]] = {"item_statuses": [], "item_messages": []}
+    if check_pattern(params, response).correct:
+        return nothing
+    if params.mode == "open":
+        return {"item_statuses": [], "item_messages": ["What is your rule?"]}
+    wrong = first_wrong_slot(params, response)
+    if wrong is None:  # every slot matches the keyed unit: the answer was a different shape
+        return nothing
+    row, slot = wrong
+    rows = params.rows or ()
+    before = sum(r.ask for r in rows[:row])
+    words = [_words(i, params.input) for i in _shown_items(params, rows[row])[: len(rows[row].unit)]]
+    return {
+        "item_statuses": [None] * (before + slot) + ["wrong"],
+        "item_messages": [f"Say it with me: {', '.join(words)}\u2026"],
+    }
+
+
+def _words(item: PatternItem | None, input_kind: InputKind) -> str:
+    if item is None:
+        return "empty"
+    if input_kind == "colour":
+        return item.colour or item.token
+    if item.colour and item.shape:
+        return f"{item.colour} {item.shape}"  # either may be what differs, so both are said
+    return item.shape or item.token
+
+
 def _wrong_reason(params: PatternContinueParams, got: list[list[str | None]]) -> str:
     rows = params.rows or ()
 
@@ -416,42 +451,73 @@ def _alternative_keys(params: PatternContinueParams) -> list[list[list[str | Non
     return keys
 
 
-_SHAPES: tuple[tuple[str, str, str], ...] = (
-    ("circle", "circle", "red"),
-    ("square", "square", "blue"),
-    ("triangle", "triangle", "yellow"),
-    ("star", "star", "green"),
-    ("nut", "nut", "brown"),
-    ("pebble", "pebble", "grey"),
-)
+_SHAPE_NAMES = ("circle", "square", "triangle", "star", "nut", "pebble")
+_COLOUR_NAMES = ("red", "blue", "yellow", "green", "brown", "grey")
+# Things `PictureScene` can draw, so an object pattern is not always one of shapes.
+_OBJECTS = ("apple", "ball", "duck", "egg", "fish", "flower", "leaf", "star")
+_STROKES = ("line", "cross", "dot", "hoop", "wave")
 _PATTERNS = {1: ("AB",), 2: ("AAB", "ABB", "ABC"), 3: ("AAB", "ABB", "ABC", "AABB", "ABAC")}
 
 
-def _generated_rows(params: PatternContinueParams, rng: random.Random) -> PatternContinueParams:
-    """Random rows of one unit shape: ABAB at level 1; AAB, ABB, ABC and longer higher up."""
-    shape = rng.choice(_PATTERNS[params.level])
-    picks = rng.sample(_SHAPES, len(set(shape)))
-    if params.mode == "strokes":
-        marks = rng.sample(["line", "cross", "dot", "hoop"], len(set(shape)))
-        items: dict[str, PatternItem | None] = {
-            letter: PatternItem(token=mark) for letter, mark in zip(sorted(set(shape)), marks, strict=False)
-        }
-        if params.level == 1:
-            items["B"] = None  # every other cell
+def _attribute_items(
+    params: PatternContinueParams, letters: Sequence[str], rng: random.Random
+) -> tuple[list[PatternItem], list[PatternItem]]:
+    """One item per letter differing in one attribute (shape, colour or object), and the rest to draw a decoy from.
+
+    Colour input varies colour; typing and tapping vary whichever the seed picks."""
+    how = "colour" if params.input == "colour" else rng.choice(("shape", "colour", "object"))
+    if how == "colour":
+        shape = rng.choice(_SHAPE_NAMES[:4])
+        pool = [PatternItem(token=c, shape=shape, colour=c) for c in _COLOUR_NAMES]
+    elif how == "shape":
+        colour = rng.choice(_COLOUR_NAMES)
+        pool = [PatternItem(token=s, shape=s, colour=colour) for s in _SHAPE_NAMES]
     else:
-        items = {
-            letter: PatternItem(token=t, shape=s, colour=c)
-            for letter, (t, s, c) in zip(sorted(set(shape)), picks, strict=False)
-        }
-    unit = tuple(items[letter] for letter in shape)
+        pool = [PatternItem(token=o) for o in _OBJECTS]
+    picks = rng.sample(pool, len(letters))
+    return picks, [i for i in pool if i not in picks]
+
+
+def _two_attribute_unit(rng: random.Random) -> tuple[tuple[PatternItem, ...], list[PatternItem]]:
+    """Shape and colour repeating on their own cycles (2 and 3 long, or the reverse), so both must be followed."""
+    first, second = rng.choice(((2, 3), (3, 2)))
+    shapes = rng.sample(_SHAPE_NAMES, first)
+    colours = rng.sample(_COLOUR_NAMES, second)
+
+    def item(s: str, c: str) -> PatternItem:
+        return PatternItem(token=f"{c} {s}", shape=s, colour=c)
+
+    unit = tuple(item(shapes[i % first], colours[i % second]) for i in range(6))
+    others = [item(s, c) for s in shapes for c in colours if item(s, c) not in unit]
+    return unit, others
+
+
+def _generated_rows(params: PatternContinueParams, rng: random.Random) -> PatternContinueParams:
+    """Random rows: ABAB at level 1; AAB, ABB, ABC higher up, varying one attribute; level 3 may vary two."""
+    if params.level == 3 and params.mode != "strokes" and params.input in ("choose", "pen") and rng.random() < 0.5:
+        unit_items, others = _two_attribute_unit(rng)
+        unit: tuple[PatternItem | None, ...] = unit_items
+        bank = [*unit_items, *others][:12]
+    else:
+        shape = rng.choice(_PATTERNS[params.level])
+        letters = sorted(set(shape))
+        if params.mode == "strokes":
+            marks = rng.sample(_STROKES[:4], len(letters))
+            items: dict[str, PatternItem | None] = {
+                letter: PatternItem(token=mark) for letter, mark in zip(letters, marks, strict=True)
+            }
+            if params.level == 1:
+                items["B"] = None  # every other cell
+            bank = [i for i in items.values() if i is not None]
+            if len(bank) < 2:
+                bank.append(PatternItem(token="wave"))  # noqa: S106 - a stroke name, not a password
+        else:
+            picks, others = _attribute_items(params, letters, rng)
+            items = dict(zip(letters, picks, strict=True))
+            bank = [*picks, rng.choice(others)]
+        unit = tuple(items[letter] for letter in shape)
     shown = 2 * len(unit) + rng.randrange(len(unit))
     ask = rng.randint(2, 5)
-    others = [PatternItem(token=t, shape=s, colour=c) for t, s, c in _SHAPES if t not in {p[0] for p in picks}]
-    bank = [i for i in items.values() if i is not None] + rng.sample(others, 1)
-    if params.mode == "strokes":
-        bank = [i for i in items.values() if i is not None]
-        if len(bank) < 2:
-            bank.append(PatternItem(token="wave"))  # noqa: S106 - a stroke name, not a password
     rng.shuffle(bank)
     return PatternContinueParams(
         mode=params.mode,

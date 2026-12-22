@@ -301,7 +301,7 @@ def test_route_limit() -> None:
         nodes = [(f"{c}.{r}", c / w, 1 - r / h) for c in range(w + 1) for r in range(h + 1)]
         edges = [(f"{c}.{r}", f"{c + 1}.{r}") for c in range(w) for r in range(h + 1)]
         edges += [(f"{c}.{r}", f"{c}.{r + 1}") for c in range(w + 1) for r in range(h)]
-        return _map("all-routes", nodes, edges, starts=["0.0"], goals=[f"{w}.{h}"], monotone=True)
+        return _map("all-routes", nodes, edges, starts=["0.0"], goals=[f"{w}.{h}"], monotone=True, grids=48)
 
     gen = PathCountGenerator()
     p = PathCountParams.model_validate(grid(4, 3))

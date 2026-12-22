@@ -75,8 +75,11 @@ class Constraints(_Frozen):
 
 
 class Row(_Frozen):
-    whole: int = Field(ge=0, le=100)
+    # None: an open column, "any a + b = c" (p123/q01). The learner writes the whole after the parts.
+    whole: int | None = Field(ge=0, le=100)
     parts: tuple[int | None, ...] = Field(min_length=2, max_length=MAX_STRIP_CELLS)
+    # Names on the boxes ("Part A", "Part B"), which make the order of the parts meaningful.
+    names: tuple[str, ...] = Field(default=(), max_length=MAX_STRIP_CELLS)
 
 
 class PartWholeParams(_Frozen):
@@ -125,6 +128,16 @@ class PartWholeParams(_Frozen):
             raise ValueError("a constraint names a part the row does not have")
 
     def _check_row(self, row: Row) -> None:
+        if row.names and len(row.names) != len(row.parts):
+            raise ValueError("one name for each part")
+        if row.whole is None:
+            if (
+                self.mode != "share"
+                or len(row.parts) != 2
+                or any(p is not None and not 0 <= p <= 100 for p in row.parts)
+            ):
+                raise ValueError("an open column is a two-part share")
+            return
         low, high = {"share": (2, 4), "triple": (3, 4), "equal-strips": (2, MAX_STRIP_CELLS)}.get(self.mode, (2, 2))
         if not low <= len(row.parts) <= high:
             raise ValueError(f"{self.mode} takes {low} to {high} parts")
@@ -169,6 +182,14 @@ def _fits(c: Constraints, parts: Sequence[int]) -> bool:
 
 def row_solutions(p: PartWholeParams, row: Row) -> Iterator[tuple[int, ...]]:
     """Every filling of a row's blanks, smallest first (lazily: there can be many)."""
+    if row.whole is None:
+        a, b = row.parts
+        firsts = range(101) if a is None else (a,)
+        for x in firsts:
+            for y in range(101 - x) if b is None else (b,):
+                if x + y <= 100 and _fits(p.constraints, (x, y)):
+                    yield (x, y, x + y)
+        return
     blanks = [i for i, part in enumerate(row.parts) if part is None]
     given = [part or 0 for part in row.parts]
     rest = row.whole - sum(given)
@@ -205,20 +226,22 @@ def _first_solutions(p: PartWholeParams) -> list[tuple[int, ...]] | None:
         return [pool[0] for pool in pools]
     # A bipartite matching of rows to answers (augmenting paths): trying orderings instead is factorial.
     owner: dict[tuple[int, ...], int] = {}
+    chosen: dict[int, tuple[int, ...]] = {}
 
     def assign(i: int, seen: set[tuple[int, ...]]) -> bool:
         for parts in pools[i]:
-            if parts in seen:
+            split = _split(rows[i], parts)
+            if split in seen:
                 continue
-            seen.add(parts)
-            if parts not in owner or assign(owner[parts], seen):
-                owner[parts] = i
+            seen.add(split)
+            if split not in owner or assign(owner[split], seen):
+                owner[split] = i
+                chosen[i] = parts
                 return True
         return False
 
     if not all(assign(i, set()) for i in range(len(rows))):
         return None
-    chosen = {i: parts for parts, i in owner.items()}
     return [chosen[i] for i in range(len(rows))]
 
 
@@ -297,6 +320,16 @@ def _row_fault(p: PartWholeParams, row: Row, raw: object) -> str | None:
     values = _row_values(p, raw)
     if values is None:
         return "invalid_value"
+    if row.whole is None:
+        if len(values) != 3:
+            return "wrong_length"
+        if any(not 0 <= v <= 100 for v in values):
+            return "invalid_value"
+        if any(given is not None and given != v for given, v in zip(row.parts, values[:2], strict=True)):
+            return "given_changed"
+        if values[0] + values[1] != values[2]:
+            return "wrong_total"
+        return None if _fits(p.constraints, values[:2]) else "constraint"
     if p.mode == "tens-units":
         tens = row.whole - row.whole % 10
         units = row.whole % 10
@@ -331,6 +364,11 @@ def _check_bridge(p: PartWholeParams, rows: Sequence[object]) -> Verdict:
     return Verdict(False, 0.0, "not_to_ten")
 
 
+def _split(row: Row, values: Sequence[int]) -> tuple[int, ...]:
+    """What makes two answers the same split: the parts, without the total an open column also sends."""
+    return tuple(values[: len(row.parts)])
+
+
 def _row_statuses(p: PartWholeParams, rows: Sequence[object]) -> list[str | None]:
     """A fault name (or None) for each row of an answer, repeats included."""
     seen: set[tuple[int, ...]] = set()
@@ -339,9 +377,10 @@ def _row_statuses(p: PartWholeParams, rows: Sequence[object]) -> list[str | None
         fault = _row_fault(p, row, raw)
         values = parse_int_list(raw)
         if fault is None and values is not None:
-            if p.distinct and tuple(values) in seen:
+            split = _split(row, values)
+            if p.distinct and split in seen:
                 fault = "repeat"
-            seen.add(tuple(values))
+            seen.add(split)
         faults.append(fault)
     return faults
 
@@ -408,8 +447,10 @@ def feedback(p: PartWholeParams, response: object) -> list[tuple[Literal["correc
         if fault is None:
             out.append(("correct", ""))
         elif fault == "wrong_total" and values:
-            made = " and ".join(str(v) for v in values[:4])
-            out.append(("wrong", f"{made} make {sum(values)}, we need {row.whole}"))
+            given = values[:2] if row.whole is None else values[:4]
+            made = " and ".join(str(v) for v in given)
+            need = values[-1] if row.whole is None else row.whole
+            out.append(("wrong", f"{made} make {sum(given)}, we need {need}"))
         else:
             out.append(("wrong", "You have written that one already" if fault == "repeat" else "Look again"))
     return out
@@ -484,7 +525,10 @@ def _stimulus(p: PartWholeParams) -> dict[str, Any]:
     elif p.mode == "bridge":
         out |= {"start": p.start, "change": p.change}
     else:
-        out["rows"] = [{"whole": r.whole, "parts": list(r.parts)} for r in p.all_rows()]
+        out["rows"] = [
+            {"whole": r.whole, "parts": list(r.parts)} | ({"names": list(r.names)} if r.names else {})
+            for r in p.all_rows()
+        ]
     return out
 
 
