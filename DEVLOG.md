@@ -2,6 +2,15 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-22 (games, routes, building)
+
+**Server marking for MEP `board-games`, `routes-and-mazes` and `stick-and-build`.**
+- **new** `src/strata_python/games/guess.py`; `maths/game_engine.py`: `guess` params, rounds and checks. A module beside `engine.py`, which is all cards, dice and counters. A generated round's secret is drawn into the key, because the browser is sent the seed.
+- `src/strata_python/maths/path_count.py`: `exits`, `min_routes`, `background`, `draw_roads`, `colours`; `maths/feedback.py`: the `exits` message.
+- **new** `src/strata_python/building.py`; `maths/manipulatives.py`: the `rods` and `cubes` variants. `count` and `copy` send the drawing as polygons, not heights.
+- **new** `tests/unit/test_mep_guess_routes_build.py` (also enumerates the printed stick-move answers); `tests/unit/test_mep_path_count.py`: an empty `sum-route` is now `no_route`, as the spec says of blank answers.
+- Not here: authored maps, mazes and Reception game bindings (app content), the tally puzzles that need their page image, and the board behaviour (strata-react).
+
 ## 2026-12-22
 
 **Number-line drawing, settable clock and calendar ops.** Asked: build server-side marking for the MEP specs `number-line-drawing` and `clock-and-calendar`.

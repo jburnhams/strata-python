@@ -158,6 +158,7 @@ def _path(p: paths.PathCountParams, response: Mapping[str, object], attempt: int
         "rank": "Walk to each place and count how far.",
         "all-routes": "Try turning in a different place each time.",
         "sum-route": "Walk your way and add each number.",
+        "exits": "Follow one path with your finger. Go straight on where paths cross.",
     }[p.task]
     if verdict.reason == "duplicate_route":
         message = "You drew that one already."
