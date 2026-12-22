@@ -4,26 +4,20 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
-## 1.0.21 (2026-12-22)
-
 ### Added
 
 - Calendar, comparison, position, inequality and equation-from-picture rounds now carry what a board needs for feedback: `walk` (calendar), `where`, `target`, `choose` (comparison) and `ask` (position).
 - `calendar_days` can ask which days are the weekend (`op=weekday_nth, ask=weekend`, answered with a list of days); `equation_from_picture` open pictures accept one line that takes several groups away; `inequality_set` scenes can be `ovals` or `pots`.
 - A template check of `inequality_set` or `equation_from_picture` returns `item_statuses` (and, for sentences, `item_messages`) for the board; a generator offers them through `item_feedback`.
-
 - `strata.maths.maths_feedback(kind, key, response, attempt)`: the sentence, highlighted ids, per-item statuses and second-miss demonstration for `number_line_marking`, `measure_compare`, `shape_attributes`, `path_count` and `pen_canvas`.
 - `measure_compare`: a picture for the learner to draw taller than another (`draw_item`, `taller_than`; response `drawing`; the drawn item's `magnitude` is null).
 - `pen_canvas`: per-task tolerances (`share` for colouring, `pad` for ringing, joining and routes, `outside` for routes).
 - `path_count`: `grids` asks for that many blank maps for "every route".
 - `manipulatives` zones take `paint` (kinds a thing may be coloured) and `dot_strip`; `manipulatives.feedback` and `pattern_continue.feedback` return a check's `item_statuses` and `item_messages` for the boards.
 - `part_whole` rows take `names` for their boxes, and `whole: null` for an open column (any a + b = c, answered `[a, b, c]`).
-- Twenty more `strata.maths.*@1` generators for picture and open questions, drawn by the boards of the next strata-react release: `pen_canvas`, `comparison_count`, `number_line_marking`, `equation_from_picture`, `position_ordinal`, `rubric_marker`, `inequality_set`, `pattern_continue`, `word_problem_story`, `measure_compare`, `manipulatives`, `arrow_diagram`, `rule_rewrite`, `calendar_days`, `shape_attributes`, `part_whole`, `sequence_rule`, `game_engine`, `coin_model`, `path_count`. `answered`, `review`, `unsure` and `unscored` verdict reasons are not wrong answers: do not count them as such.
-- The engines they share: `strata_python.scene` (picture scenes, layout, hit testing, replay), `pen_canvas` (stroke and tap interpretation for one board; not the worksheet reader `ink`), `equations`, `manipulatives` (zone and matchstick rules), `rubric` (marking with an injected model judge) and `games` (seeded, replayable board games).
 - Rubric marking also reads drawings (`input: "drawing"` with `shape` and `mirror` constraints), ages in years and months (`difference`), strictly fewest and most (`extremes`) and first letters (`initial`, with your `dictionary` or listed `words`), wraps the `equation_from_picture` and `part_whole` families, takes `choice_pictures`, shows one valid answer when a response says `attempt` 2 or more, and `eval_rubric` compares a judge with the authored examples.
 - `word_problem_story.act_out(params, response)` gives what a board needs to act a story out after a wrong answer. Generated sharing stories now have three people, so their rule has more than one answer.
 - Games: the view says `authored` and, after a refused move, `recount` (the spaces each move passes, to count aloud); `play` and `Game.act` take `t` and `input` from the action; a game that runs out of turns before the pupil's third is `unscored`. `arrow_diagram` takes `machine`.
-- `SampleResponses.neutral`: responses `check` must leave unmarked (`answered`, `unscored`, `review`), so open and unscorable questions pass template verification.
 
 ### Fixed
 
@@ -31,6 +25,14 @@ What each release adds or changes for an app that depends on strata-python, newe
 - `path_count`: an authored traced question accepts the count of the route actually traced (generated "shortest way" rounds still need the shortest); height comparisons differ by at least a quarter.
 - `number_line_marking`: generated label and colour lines end at 10 or 20.
 - Generated rounds match the MEP specs: `pattern_continue` varies one attribute (two only at level 3) and uses pictured objects too; `coin_model` `move` and `left` totals are 8 to 20; `manipulatives` `share` uses two or three boxes. A seed now gives a different round than in the unreleased first build.
+
+## 1.0.21 (2026-12-22)
+
+### Added
+
+- Twenty more `strata.maths.*@1` generators for picture and open questions, drawn by the boards of the next strata-react release: `pen_canvas`, `comparison_count`, `number_line_marking`, `equation_from_picture`, `position_ordinal`, `rubric_marker`, `inequality_set`, `pattern_continue`, `word_problem_story`, `measure_compare`, `manipulatives`, `arrow_diagram`, `rule_rewrite`, `calendar_days`, `shape_attributes`, `part_whole`, `sequence_rule`, `game_engine`, `coin_model`, `path_count`. `answered`, `review`, `unsure` and `unscored` verdict reasons are not wrong answers: do not count them as such.
+- The engines they share: `strata_python.scene` (picture scenes, layout, hit testing, replay), `pen_canvas` (stroke and tap interpretation for one board; not the worksheet reader `ink`), `equations`, `manipulatives` (zone and matchstick rules), `rubric` (marking with an injected model judge) and `games` (seeded, replayable board games).
+- `SampleResponses.neutral`: responses `check` must leave unmarked (`answered`, `unscored`, `review`), so open and unscorable questions pass template verification.
 
 ## 1.0.20 (2026-12-22)
 
@@ -175,7 +177,6 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 - `decide(..., mode="sample", size=n)` draws `n` distinct activities one after another (softmax of the scores, the uniform share, by group when there are groups), for a list that differs from visit to visit. Each offer's `propensity` is its chance at its own step and each `Considered.chance` its chance of being first. `Preset(group_exposure=...)` makes each pick count as more shown for the rest of its group, so a list does not fill with one channel's videos. `Considered.own` records that an app's own score was used (records from before it was kept replay by their logged scores). The events table gains an index on name and time (an app that already added `recommend_tables` needs a revision for it).
 - `recommend.decayed_exposure(shown_at, now, half_life_s)` counts how much something has been shown lately; `Activity(exposure=...)` carries it and `Preset(fatigue=...)` discounts the rule's score by it, so the most popular item gives way when it keeps being shown. An app's own `utility` is not discounted. Each `Considered` records its `exposure`.
-
 
 ## 1.0.2 (2026-12-14)
 
@@ -504,7 +505,6 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Changed
 - `strata_python.http.Http` no longer carries `Authorization`, `Cookie` or `Proxy-Authorization` to another host on a redirect, and refuses a redirect from https to http. `GitHub(token, api_url=...)` refuses a plain-http API URL that is not loopback when it has a token. `Checkout.git()` and `checkout()` keep the caller's own `GIT_CONFIG_*` entries (the token header is appended), clear `GIT_COMMON_DIR` and `GIT_OBJECT_DIRECTORY`, hold at most `max_bytes` of output in memory (git is stopped past it), bound the timeout on Windows too, and stop external diff drivers and textconv filters named in a repository's attributes.
-
 
 ## 0.5.4 (2026-12-06)
 
