@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.0.22 (2026-12-22)
+
 ### Added
 
 - `strata_python.ink_recording`: an app can validate and replay the raw pen recordings strata-react's recorder makes (every sample with pressure and tilt, cancelled contacts, undo).

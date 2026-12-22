@@ -1614,7 +1614,7 @@ wheels = [
 
 [[package]]
 name = "strata-python"
-version = "1.0.21"
+version = "1.0.22"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
