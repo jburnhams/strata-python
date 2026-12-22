@@ -69,7 +69,7 @@ def _number_line(p: numbers.NumberLineMarkingParams, response: object, attempt: 
             demo = {"line": wrong, "marks": good["marks"][wrong][:1]}
         elif p.task == "label":
             line = p.lines[wrong]
-            hidden = min(line.ask) if line.ask else next((t for t in line.ticks if t not in line.labels), line.end)
+            hidden = min(line.asked) if line.asked else next((t for t in line.ticks if t not in line.labels), line.end)
             demo = {"line": wrong, "labels": {str(hidden): hidden}}
         elif p.task == "colour":
             row = cast("dict[str, str]", good["colours"][wrong])
@@ -84,7 +84,7 @@ def _number_line(p: numbers.NumberLineMarkingParams, response: object, attempt: 
                     (
                         i
                         for i, line in enumerate(p.lines)
-                        if join.get("line") == p.line_id(i) or join.get("value") in line.ticks
+                        if join.get("line") == p.line_id(i) or join.get("value") in line.positions
                     ),
                     0,
                 )
