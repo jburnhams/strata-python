@@ -75,6 +75,7 @@ from strata_python.maths.measurement_conversion import (
     convert_amount,
     format_decimal,
 )
+from strata_python.maths.mirror_fold import MirrorFoldGenerator
 from strata_python.maths.missing_digit import (
     MissingDigitGenerator,
     MissingDigitParams,
@@ -201,6 +202,7 @@ MATHS_GENERATORS: tuple[Generator, ...] = (
     SequenceRuleGenerator(),
     ShapeAttributesGenerator(),
     GridWorkGenerator(),
+    MirrorFoldGenerator(),
     WordProblemStoryGenerator(),
 )
 
@@ -252,6 +254,7 @@ __all__ = [
     "MeasureCompareGenerator",
     "MeasurementConversionGenerator",
     "MeasurementConversionParams",
+    "MirrorFoldGenerator",
     "MissingDigitGenerator",
     "MissingDigitParams",
     "MissingEquationGenerator",

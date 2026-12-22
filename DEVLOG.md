@@ -11,6 +11,9 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-22 (equation building)
 
+**Mirror and fold (MEP `mirror-and-fold`).**
+- **new** `src/strata_python/maths/mirror_fold.py`, `tests/unit/test_mep_mirror_fold.py`; `maths/__init__.py`, the generator counts.
+
 **Grid work (MEP `grid-and-shapes`).**
 - **new** `src/strata_python/maths/grid_work.py`, `tests/unit/test_mep_grid_work.py`.
 - `maths/shape_attributes.py`: the triangle figure and outside originals; `maths/__init__.py`, the generator counts.
