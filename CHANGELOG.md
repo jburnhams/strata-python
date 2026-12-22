@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.0.20 (2026-12-22)
+
 ### Added
 
 - `strata_python.templates.model`: added `"trial"` to `STATUSES` and `TemplateStatus` (`"draft" | "reviewed" | "trial" | "live" | "retired"`).
