@@ -4,14 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
-## 1.0.22 (2026-12-22)
-
 ### Added
 
-- `strata_python.ink_recording`: an app can validate and replay the raw pen recordings strata-react's recorder makes (every sample with pressure and tilt, cancelled contacts, undo).
-- `pen_canvas`: a `shade` task marks colouring in by how much of a shape is inked and how much ink stays inside it; `CanvasParams.line_width` gives a sheet a wide crayon; a trace's facts now include `offset`, the mean distance from the line.
-- `pen_canvas.Tolerances`: how forgiving the marking is, set as `CanvasParams.tolerances` for a sheet and `tolerances` on any task, field by field. It covers what was fixed before (mark merging distance and time, brush radius and share for colouring, how near an object a line or tick must be, ring closure, trace precision, copy shape, route drift, the noise and palm filters) and three new choices, all off by default: merge only strokes that run the same way (`merge_angle`, `merge_overlap`), a ring drawn in several strokes (`ring_join`), and a later colour replacing an earlier one (`overpaint`).
-- `PlaceTask.also`: other counts that are right. `TaskResult.score`: 1 when passed, else how near.
 - Calendar, comparison, position, inequality and equation-from-picture rounds now carry what a board needs for feedback: `walk` (calendar), `where`, `target`, `choose` (comparison) and `ask` (position).
 - `calendar_days` can ask which days are the weekend (`op=weekday_nth, ask=weekend`, answered with a list of days); `equation_from_picture` open pictures accept one line that takes several groups away; `inequality_set` scenes can be `ovals` or `pots`.
 - A template check of `inequality_set` or `equation_from_picture` returns `item_statuses` (and, for sentences, `item_messages`) for the board; a generator offers them through `item_feedback`.
@@ -35,6 +29,15 @@ What each release adds or changes for an app that depends on strata-python, newe
 - Rubric marking: drawings no longer depend on where they sit, huge ones are read quickly, unscored drawings are `answered`, first letters read the word as typed, far fewest-and-most answers are found, and a `shape` `min` must be 1 or more.
 - Games: a throw of no steps is not recounted as an overshoot, and a recounted path has as many steps as the throw.
 - Generated `inequality_set` and `arrow_diagram` rounds keep `scene` and `machine`; `comparison_count` "choose a set" needs a group that answers; spoken patterns say colour and shape; story feedback no longer blames a sign that gives the same number; malformed arrows are marked, not raised.
+
+## 1.0.22 (2026-12-22)
+
+### Added
+
+- `strata_python.ink_recording`: an app can validate and replay the raw pen recordings strata-react's recorder makes (every sample with pressure and tilt, cancelled contacts, undo).
+- `pen_canvas`: a `shade` task marks colouring in by how much of a shape is inked and how much ink stays inside it; `CanvasParams.line_width` gives a sheet a wide crayon; a trace's facts now include `offset`, the mean distance from the line.
+- `pen_canvas.Tolerances`: how forgiving the marking is, set as `CanvasParams.tolerances` for a sheet and `tolerances` on any task, field by field. It covers what was fixed before (mark merging distance and time, brush radius and share for colouring, how near an object a line or tick must be, ring closure, trace precision, copy shape, route drift, the noise and palm filters) and three new choices, all off by default: merge only strokes that run the same way (`merge_angle`, `merge_overlap`), a ring drawn in several strokes (`ring_join`), and a later colour replacing an earlier one (`overpaint`).
+- `PlaceTask.also`: other counts that are right. `TaskResult.score`: 1 when passed, else how near.
 
 ### Removed
 
