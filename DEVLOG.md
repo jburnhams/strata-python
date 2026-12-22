@@ -11,6 +11,19 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-22 (equation building)
 
+**Growing patterns (MEP `growing-patterns`).**
+- **new** `src/strata_python/maths/growing_pattern.py`, `tests/unit/test_mep_growing_pattern.py`; `maths/__init__.py`, the generator counts. A generator of its own, where the spec said modes of `pattern_continue`, so the repeating-unit one is unchanged.
+
+**Tables and combinations (MEP `tables-and-combinations`).**
+- **new** `src/strata_python/maths/combinations.py`, `tests/unit/test_mep_combinations.py`; `maths/rule_rewrite.py` (`own_columns`, `ask_k`, 24 columns); `maths/__init__.py`, the generator counts.
+
+**Mirror and fold (MEP `mirror-and-fold`).**
+- **new** `src/strata_python/maths/mirror_fold.py`, `tests/unit/test_mep_mirror_fold.py`; `maths/__init__.py`, the generator counts.
+
+**Grid work (MEP `grid-and-shapes`).**
+- **new** `src/strata_python/maths/grid_work.py`, `tests/unit/test_mep_grid_work.py`.
+- `maths/shape_attributes.py`: the triangle figure and outside originals; `maths/__init__.py`, the generator counts.
+
 **Handwriting marking.** Jonathan asked for the remaining MEP specs, and to use what strata-pen added for handwriting.
 - `src/strata_python/pen_canvas.py`: `copyrow`, `write`, `shapes`, `place.relative`, sign templates, a `read` event. Copied cells are marked by a new direction-aware distance: the old shape measure passed a mirrored 2 and a 5 for a 3. It has only been tried on generated wobbles, not children's strokes; the threshold is `cell_shape`.
 - **new** `tests/unit/test_pen_canvas_writing.py`.

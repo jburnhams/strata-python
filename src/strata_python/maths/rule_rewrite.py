@@ -57,14 +57,18 @@ class RuleRewriteParams(BaseModel):
 
     vars: tuple[str, ...] = Field(default=(), max_length=3)
     relation: Relation | None = None
-    table: tuple[tuple[int | None, ...], ...] = Field(default=(), max_length=10)
-    own_column: bool = False
+    table: tuple[tuple[int | None, ...], ...] = Field(default=(), max_length=24)
+    own_column: bool = False  # the older way to ask for one column of the learner's own
+    own_columns: int = Field(default=0, ge=0, le=4)
+    ask_k: bool = False  # the rule shows `a + b = _` and the constant must be entered
     forms: int = Field(default=2, ge=1, le=3)
     given: tuple[str, ...] | None = None
 
     @model_validator(mode="after")
     def _check(self) -> RuleRewriteParams:
         if not self.vars:
+            if self.ask_k or self.own_columns:
+                raise ValueError("ask_k and own_columns need an authored table.")
             return self
         if self.relation is None:
             raise ValueError("relation is required with vars.")
@@ -73,8 +77,10 @@ class RuleRewriteParams(BaseModel):
             raise ValueError(f"{self.relation.type} needs {need} different variables.")
         if any(not v or len(v) > 20 or v in ("=", "+", *_MINUS) or v.isdigit() for v in self.vars):
             raise ValueError("variables are names or symbols.")
-        if not 2 <= len(self.table) <= 10:
-            raise ValueError("the table has 2 to 10 columns.")
+        if not 2 <= len(self.table) <= 24:
+            raise ValueError("the table has 2 to 24 columns.")
+        if self.ask_k and (self.relation.k is None or self.given is not None):
+            raise ValueError("ask_k needs a constant and no given rule, which would show it.")
         for column in self.table:
             if len(column) != need:
                 raise ValueError("each column has one cell per variable.")
@@ -84,9 +90,30 @@ class RuleRewriteParams(BaseModel):
                 raise ValueError(f"column {column} cannot be completed with whole numbers that fit the rule.")
         if self.given is not None and check_form(self, list(self.given)) is not None:
             raise ValueError("given must state the rule.")
+        if len(_own_examples(self)) < _owns(self):
+            raise ValueError("there are not enough columns of one's own left to ask for.")
         if len(example_response(self)["forms"]) < self.forms:
             raise ValueError("there are not enough different rewrites for forms.")
         return self
+
+
+def _owns(p: RuleRewriteParams) -> int:
+    return p.own_columns or int(p.own_column)
+
+
+def _own_examples(p: RuleRewriteParams) -> list[list[int]]:
+    """Columns that fit the rule and are not printed ones."""
+    relation = cast("Relation", p.relation)
+    printed = (
+        {tuple(cast("list[int]", _complete(relation, c))) for c in p.table} if _owns(p) > 1 else set[tuple[int, ...]]()
+    )
+    out: list[list[int]] = []
+    for n in range(201):
+        k = relation.k or 0
+        column = [n, k - n] if relation.type == "sum" else [n, n + k] if relation.type == "diff" else [n, 0, n]
+        if len(out) < _owns(p) and _fits(relation, column) and tuple(column) not in printed:
+            out.append(column)
+    return out
 
 
 def _complete(relation: Relation, column: Sequence[int | None]) -> list[int] | None:
@@ -226,10 +253,11 @@ def example_response(p: RuleRewriteParams) -> dict[str, Any]:
             seen.append(_canonical(parsed))
             forms.append(option)
     out: dict[str, Any] = {"values": values, "forms": forms}
-    if p.own_column:
-        a = 0 if relation.type != "sum" else cast("int", relation.k)
-        b = {"sum": 0, "diff": relation.k, "triple": 0}[relation.type]
-        out["own"] = [a, b] if relation.type != "triple" else [0, 0, 0]
+    if _owns(p):
+        columns = _own_examples(p)
+        out["own"] = columns[0] if _owns(p) == 1 and columns else columns
+    if p.ask_k:
+        out["k"] = relation.k
     return out
 
 
@@ -249,20 +277,36 @@ def check_rule_rewrite(p: RuleRewriteParams, response: object) -> Verdict:
         return Verdict(False, 0.0, "wrong_length")
     if any(v is not None and not is_strict_int(v) for v in vals):
         return Verdict(False, 0.0, "invalid_value")
-    total = len(want) + p.forms + (1 if p.own_column else 0)
+    owns = _owns(p)
+    total = len(want) + p.forms + owns + int(p.ask_k)
     good = sum(1 for got, exp in zip(vals, want, strict=True) if got == exp)
     reason: str | None = None if good == len(want) else "wrong_table"
-    if p.own_column:
+    if owns:
+        relation = cast("Relation", p.relation)
         own = r.get("own")
-        ok = False
-        if isinstance(own, (list, tuple)) and len(cast("Sequence[object]", own)) == len(p.vars):
-            cells = cast("Sequence[object]", own)
-            ok = all(is_strict_int(c) and 0 <= c <= 1000 for c in cells) and _fits(
-                cast("Relation", p.relation), cast("Sequence[int]", cells)
-            )
-        good += ok
-        if not ok:
+        cells: Sequence[object] = cast("Sequence[object]", own) if isinstance(own, (list, tuple)) else ()
+        # One column of one's own may be sent bare.
+        columns: Sequence[object] = (
+            [cells] if owns == 1 and cells and not isinstance(cells[0], (list, tuple)) else cells
+        )
+        printed = {tuple(cast("list[int]", _complete(relation, c))) for c in p.table}
+        fitting: set[tuple[int, ...]] = set()
+        for column in columns[:owns]:
+            if not isinstance(column, (list, tuple)):
+                continue
+            values_of = cast("Sequence[object]", column)
+            if len(values_of) == len(p.vars) and all(is_strict_int(c) and 0 <= c <= 1000 for c in values_of):
+                numbers = tuple(cast("Sequence[int]", values_of))
+                if _fits(relation, numbers) and (owns == 1 or numbers not in printed):
+                    fitting.add(numbers)
+        good += len(fitting)
+        if len(fitting) < owns:
             reason = reason or "own_column"
+    if p.ask_k:
+        if is_strict_int(r.get("k")) and r.get("k") == cast("Relation", p.relation).k:
+            good += 1
+        else:
+            reason = reason or "wrong_constant"
     given = _parse(list(p.given), p.vars) if p.given else None
     seen: list[Canonical] = [_canonical(given)] if given else []
     for tokens in rows:
@@ -306,7 +350,11 @@ def _tiles(p: RuleRewriteParams) -> dict[str, list[str]]:
     numbers: list[str] = []
     if relation.k is not None:
         k = relation.k
+        # Where the constant is asked for, where it sits among the tiles must not give it away.
+        low = max(0, k - 1 - (k % 4 if p.ask_k else 0))
         numbers = [str(n) for n in sorted({k, max(0, k - 1), k + 1, k + 2})]
+        if p.ask_k:
+            numbers = [str(n) for n in range(low, low + 6)]
     return {"variables": list(p.vars), "numbers": numbers, "operators": ["+", "\u2212", "="]}
 
 
@@ -364,7 +412,9 @@ class RuleRewriteGenerator:
                 "kind": "rule_rewrite",
                 "vars": list(p.vars),
                 "table": [list(c) for c in p.table],
-                "own_column": p.own_column,
+                "own_column": _owns(p) > 0,
+                "own_columns": _owns(p),
+                "ask_k": p.ask_k,
                 "forms": p.forms,
                 "given": None if p.given is None else list(p.given),
                 "tiles": _tiles(p),

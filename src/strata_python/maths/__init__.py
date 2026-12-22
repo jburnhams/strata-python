@@ -29,6 +29,7 @@ from strata_python.maths.column_addition import (
     compute_carries,
     sum_without_carries,
 )
+from strata_python.maths.combinations import CombinationsGenerator
 from strata_python.maths.comparison_count import ComparisonCountGenerator
 from strata_python.maths.comparison_signs import (
     ComparisonSignsGenerator,
@@ -63,6 +64,8 @@ from strata_python.maths.fraction_shading import (
     check_fraction_shading,
 )
 from strata_python.maths.game_engine import GameEngineGenerator
+from strata_python.maths.grid_work import GridWorkGenerator
+from strata_python.maths.growing_pattern import GrowingPatternGenerator
 from strata_python.maths.inequality_set import InequalitySetGenerator
 from strata_python.maths.manipulatives import ManipulativesGenerator
 from strata_python.maths.measure_compare import MeasureCompareGenerator
@@ -74,6 +77,7 @@ from strata_python.maths.measurement_conversion import (
     convert_amount,
     format_decimal,
 )
+from strata_python.maths.mirror_fold import MirrorFoldGenerator
 from strata_python.maths.missing_digit import (
     MissingDigitGenerator,
     MissingDigitParams,
@@ -199,6 +203,10 @@ MATHS_GENERATORS: tuple[Generator, ...] = (
     RuleRewriteGenerator(),
     SequenceRuleGenerator(),
     ShapeAttributesGenerator(),
+    GridWorkGenerator(),
+    CombinationsGenerator(),
+    GrowingPatternGenerator(),
+    MirrorFoldGenerator(),
     WordProblemStoryGenerator(),
 )
 
@@ -231,6 +239,7 @@ __all__ = [
     "CoinModelGenerator",
     "ColumnAdditionGenerator",
     "ColumnAdditionParams",
+    "CombinationsGenerator",
     "ComparisonCountGenerator",
     "ComparisonSignsGenerator",
     "ComparisonSignsParams",
@@ -244,11 +253,14 @@ __all__ = [
     "FractionShadingGenerator",
     "FractionShadingParams",
     "GameEngineGenerator",
+    "GridWorkGenerator",
+    "GrowingPatternGenerator",
     "InequalitySetGenerator",
     "ManipulativesGenerator",
     "MeasureCompareGenerator",
     "MeasurementConversionGenerator",
     "MeasurementConversionParams",
+    "MirrorFoldGenerator",
     "MissingDigitGenerator",
     "MissingDigitParams",
     "MissingEquationGenerator",

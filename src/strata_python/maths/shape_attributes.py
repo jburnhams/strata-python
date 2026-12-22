@@ -111,6 +111,9 @@ class ShapeAttributesParams(BaseModel):
     min_distinct: int = Field(default=3, ge=1, le=4)
     grid: tuple[int, int] = (6, 6)
     triangle_sides: tuple[Literal[2, 3], ...] = (2, 3)
+    figure: Literal["rhombus", "triangle"] = "rhombus"  # what the unit triangles lie on: a lattice, or one triangle
+    side: int = Field(default=3, ge=2, le=4)  # of the triangle figure
+    reference: Literal["in_grid", "outside"] = "in_grid"  # where the shapes to copy are shown
     positions: int = Field(default=4, ge=1, le=4)
     copies: dict[str, tuple[tuple[int, int], ...]] = Field(default_factory=dict, max_length=4)
     heights: tuple[tuple[int, ...], ...] = ()
@@ -184,9 +187,7 @@ class ShapeAttributesParams(BaseModel):
             if self.min_distinct > min(self.grid):
                 raise ValueError("the grid cannot hold that many sizes")
         elif self.constraint == "triangle":
-            if not _triangles(self.grid, self.triangle_sides) or len(
-                _triangles(self.grid, self.triangle_sides)
-            ) < self.positions:  # fmt: skip
+            if len(_targets(self)) < self.positions:
                 raise ValueError("the grid cannot hold that many triangles")
         elif self.constraint == "copies":
             if not self.copies or any(not c for c in self.copies.values()):
@@ -194,7 +195,9 @@ class ShapeAttributesParams(BaseModel):
             taken: set[tuple[int, int]] = set()
             for cells in self.copies.values():
                 for c, r in cells:
-                    if not (0 <= c < self.grid[0] and 0 <= r < self.grid[1]) or (c, r) in taken:
+                    if not (0 <= c < self.grid[0] and 0 <= r < self.grid[1]) or (
+                        self.reference == "in_grid" and (c, r) in taken
+                    ):
                         raise ValueError("originals must sit in the grid without overlapping")
                     taken.add((c, r))
             _free_copy(self)  # raises when the copies cannot all fit
@@ -401,15 +404,54 @@ def _triangles(grid: tuple[int, int], sizes: Sequence[int]) -> list[frozenset[Ce
     return list(dict.fromkeys(found))  # a size listed twice adds no new position
 
 
+def _figure_triangles(side: int) -> list[frozenset[tuple[int, int]]]:
+    """Every up or down triangle of side 2 or more inside one triangle of `side`, as its unit cells `(row, i)`: in a
+    row, even `i` point up and odd point down."""
+
+    def lies(r: int, c: int) -> bool:
+        return 0 <= c <= r <= side
+
+    def centre(r: int, i: int) -> tuple[float, float]:
+        c = i // 2
+        corners = ((r, c), (r + 1, c), (r + 1, c + 1)) if i % 2 == 0 else ((r, c), (r, c + 1), (r + 1, c + 1))
+        return sum(y for y, _ in corners) / 3, sum(x for _, x in corners) / 3
+
+    cells = {(r, i): centre(r, i) for r in range(side) for i in range(2 * r + 1)}
+    found: list[frozenset[tuple[int, int]]] = []
+    for s in range(2, side + 1):
+        for r in range(side + 1):
+            for c in range(r + 1):
+                # Up: apex at (r, c), base s rows down. In (row, column) terms: column >= c, row - column >= r - c,
+                # row <= r + s. Down: top edge at row r, point s rows down.
+                if lies(r + s, c) and lies(r + s, c + s):
+                    inside = {k for k, (y, x) in cells.items() if x > c and y - x > r - c and y < r + s}
+                    found.append(frozenset(inside))
+                if lies(r, c + s) and lies(r + s, c + s):
+                    inside = {k for k, (y, x) in cells.items() if y > r and x < c + s and y - x < r - c}
+                    found.append(frozenset(inside))
+    return list(dict.fromkeys(found))
+
+
+def _targets(q: ShapeAttributesParams) -> list[frozenset[Any]]:
+    if q.figure == "triangle":
+        return cast("list[frozenset[Any]]", _figure_triangles(q.side))
+    return cast("list[frozenset[Any]]", _triangles(q.grid, q.triangle_sides))
+
+
 def _square_at(grid: tuple[int, int], n: int, at: int = 0) -> list[list[int]]:
     return [[at, at], [at + n, at], [at + n, at + n], [at, at + n]]
+
+
+def _originals(q: ShapeAttributesParams) -> set[tuple[int, int]]:
+    """The cells the shapes to copy stand in; none where they are shown beside the grid."""
+    return {cell for cells in q.copies.values() for cell in cells} if q.reference == "in_grid" else set()
 
 
 def _free_copy(q: ShapeAttributesParams) -> list[list[Any]]:
     """One translation of each colour's shape that overlaps nothing; `ValueError` if none is found. Placement is
     first-fit, tried in every order of the (at most four) colours."""
     for order in itertools.permutations(q.copies):
-        taken = {cell for cells in q.copies.values() for cell in cells}
+        taken = _originals(q)
         out: list[list[Any]] = []
         for colour in order:
             cells = q.copies[colour]
@@ -472,7 +514,7 @@ def example_shape_attributes(q: ShapeAttributesParams) -> dict[str, Any]:
                 sizes = list(range(1, q.min_distinct + 1))
                 return {"squares": [_square_at(q.grid, n) for n in sizes], "areas": [n * n for n in sizes]}
             if q.constraint == "triangle":
-                found = _triangles(q.grid, q.triangle_sides)[: q.positions]
+                found = _targets(q)[: q.positions]
                 shapes = [[list(c) for c in sorted(t)] for t in found]
                 return {"cells": shapes[0]} if q.positions == 1 else {"triangles": shapes}
             if q.constraint == "copies":
@@ -576,14 +618,23 @@ def _construct(q: ShapeAttributesParams, response: Mapping[str, object]) -> Verd
         raw = [response.get("cells")] if q.positions == 1 else as_list(response.get("triangles"), 8)
         if raw is None:
             return BAD
-        allowed = set(_triangles(q.grid, q.triangle_sides))
-        found: list[frozenset[Cell]] = []
+        allowed = set(_targets(q))
+        found: list[frozenset[Any]] = []
         for item in raw:
             cells = as_list(item, 40)
             if cells is None:
                 return BAD
-            shape: set[Cell] = set()
+            shape: set[Any] = set()
             for cell in cells:
+                if q.figure == "triangle":
+                    place = as_list(cell, 2)
+                    if place is None or len(place) != 2:
+                        return BAD
+                    r, i = as_int(place[0], 0, q.side - 1), as_int(place[1], 0, 2 * q.side)
+                    if r is None or i is None or (r, i) in shape:
+                        return BAD
+                    shape.add((r, i))
+                    continue
                 parts = as_list(cell, 3)
                 if parts is None or len(parts) != 3:
                     return BAD
@@ -601,7 +652,7 @@ def _construct(q: ShapeAttributesParams, response: Mapping[str, object]) -> Verd
     if raw is None:
         return BAD
     placed: dict[str, set[tuple[int, int]]] = {}
-    taken = {cell for cells in q.copies.values() for cell in cells}
+    taken = _originals(q)
     for item in raw:
         parts = as_list(item, 3)
         if parts is None or len(parts) != 3:
@@ -1004,6 +1055,9 @@ class ShapeAttributesGenerator(PictureFamily[ShapeAttributesParams]):
             "constraint": q.constraint,
             "grid": list(q.grid),
             "positions": q.positions,
+            "figure": q.figure,
+            "side": q.side,
+            "reference": q.reference,
             "copies": {k: [list(c) for c in v] for k, v in q.copies.items()},
             # The solid to count, as a scene.
             "scene": _cubes(q.heights) if q.task == "layer_count" else None,
