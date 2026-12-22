@@ -178,5 +178,5 @@ def test_an_ink_capture_may_be_a_pen_recording() -> None:
         "events": [],
     }
     check_data("ink", json.dumps(recording).encode())
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"strata\.ink"):
         check_data("ink", json.dumps({**recording, "version": 2}).encode())

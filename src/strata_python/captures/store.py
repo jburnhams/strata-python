@@ -146,7 +146,10 @@ def check_data(kind: str, data: bytes) -> None:
     except ValueError as e:
         raise ValueError("ink is a JSON list of strokes") from e
     if isinstance(strokes, dict):
-        InkRecording.model_validate(strokes)  # raises ValueError (pydantic's) for a hostile or broken one
+        try:
+            InkRecording.model_validate(strokes)
+        except ValueError as e:
+            raise ValueError("ink that is an object is a strata.ink recording") from e
         return
     if not _strokes(strokes):
         raise ValueError("ink is a non-empty list of strokes, each a list of [x, y, t] points")
