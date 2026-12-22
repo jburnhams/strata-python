@@ -45,6 +45,13 @@ Why each change was made and which files it touched, newest day first. For what 
 - `src/strata_python/rubric.py`, `rubric_drawing.py` (**new**), `maths/rubric_marker.py`: drawings, ages, fewest and most, first letters, two more families, picture choices, the answer after a second try, the judge eval.
 - `src/strata_python/maths/word_problem_story.py`: `act_out`; sharing with a rule now has several answers (it had one, against the spec). `maths/arrow_diagram.py`: `machine`.
 - `tests/unit/test_mep_{rubric,story}_gaps.py` (**new**), `test_mep_game_engine.py`, `CHANGELOG.md`, `AGENTS.md`.
+## 2026-12-22 (tracing and colouring in)
+
+**Recordings and a colouring score.** Asked for: tracing and colouring-in exercises that score how closely a line follows a shape and how well colour stays inside, with every raw sample kept.
+- **new** `src/strata_python/ink_recording.py`, `tests/unit/test_ink_recording.py`: the `strata.ink` format strata-react records.
+- `src/strata_python/pen_canvas.py`: `ShadeTask` (coverage and inside), `line_width`, the trace `offset` fact. `ColourTask` judges which ink a shape got, not how tidily, so it was left as it is.
+- `tests/unit/test_mep_pen_canvas.py`: the new behaviour.
+- `AGENTS.md`: the new module.
 
 ## 2026-12-22 (`ink` removed)
 
