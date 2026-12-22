@@ -41,6 +41,7 @@ __all__ = [
     "StoryParams",
     "WordProblemStoryGenerator",
     "accepts",
+    "act_out",
     "check_story",
     "count_words",
     "example",
@@ -74,6 +75,8 @@ class StoryStep(_Frozen):
     form: Literal["answer", "sentence"] = "answer"
     either_unknown: bool = False
     also_accept: tuple[int, ...] = ()
+    # Which sentence of the story tells this step's change, for acting it out. Left out, the one after the start.
+    sentence: int | None = Field(default=None, ge=0, le=4)
 
     @property
     def sign(self) -> str:
@@ -444,6 +447,44 @@ def step_feedback(p: StoryParams, response: object) -> list[Status]:
     return _step_statuses(p, cast("Mapping[str, object]", raw)) or []
 
 
+def act_out(p: StoryParams, response: object) -> dict[str, Any] | None:
+    """The story told again with objects, for feedback on a wrong answer: each step's start, what appears or leaves and
+    the count after. `replay` is the sentence to hear again when the pupil chose the wrong operation. None when the answer
+    is right or there is nothing to act (sharing, choosing a sum).
+
+    It tells the answer, so it is for after marking only; it is never part of the stimulus."""
+    if p.kind in ("split", "equation_choice") or check_story(p, response).correct:
+        return None
+    values = step_values(p)
+    given: Mapping[str, object] = {}
+    if isinstance(response, Mapping):
+        raw = cast("Mapping[str, object]", response).get("steps")
+        if isinstance(raw, Mapping):
+            given = cast("Mapping[str, object]", raw)
+    acts: list[dict[str, Any]] = []
+    replay: int | None = None
+    for i, step in enumerate(p.implied_steps):
+        args = [values[a] if isinstance(a, str) else a for a in step.args]
+        sentence = step.sentence if step.sentence is not None else min(i + 1, len(p.text) - 1)
+        if p.kind == "missing":
+            # The whole is told and one part: count on from the part until the whole is there.
+            whole, part = args[0], args[1]
+            acts.append({"sentence": sentence, "start": part, "add": whole - part, "take": 0, "total": whole})
+        else:
+            add = sum(args[1:]) if step.op == "+" else 0
+            take = 0 if step.op == "+" else sum(args[1:])
+            acts.append({"sentence": sentence, "start": args[0], "add": add, "take": take, "total": values[step.id]})
+        answer = given.get(step.id)
+        if replay is None and isinstance(answer, Mapping):
+            data = cast("Mapping[str, object]", answer)
+            sign = data.get("op")
+            number = data.get("answer", data.get("result"))
+            other = _apply("-" if step.op == "+" else "+", args)
+            if (isinstance(sign, str) and ("+" if sign == "+" else MINUS) != step.sign) or number == other:
+                replay = sentence
+    return {"unit": p.unit, "acts": acts, "replay": replay}
+
+
 def example(p: StoryParams) -> dict[str, Any]:
     """One right response."""
     if p.kind == "split":
@@ -562,15 +603,15 @@ def _make(kind: Kind, level: Literal["reception", "y1"], rng: random.Random) -> 
         }
     elif kind == "split":
         total = rng.randint(4, high)
-        # The gap has the parity of the total, so there is a whole-number answer.
         if rng.random() < 0.6:
-            gap = rng.randrange(2 - total % 2, total + 1, 2)
+            # Three share, so the one rule still leaves several ways; with two it would leave only one.
+            gap = rng.randint(1, total - 2)
             data |= {
                 "text": [
-                    f"Share {count_words(total, one, many)}.",
+                    f"Share {count_words(total, one, many)} between Sam, Kim and Lee.",
                     f"Sam gets {count_words(gap, one, many)} more than Kim.",
                 ],
-                "split": {"total": total, "fields": ["sam", "kim"], "rules": [f"sam = kim + {gap}"]},
+                "split": {"total": total, "fields": ["sam", "kim", "lee"], "rules": [f"sam = kim + {gap}"]},
             }
         else:
             data |= {

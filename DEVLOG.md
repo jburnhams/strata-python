@@ -27,6 +27,13 @@ Why each change was made and which files it touched, newest day first. For what 
 - `src/strata_python/maths/part_whole.py`: `Row.names`, open `whole`.
 - `src/strata_python/maths/coin_model.py`: `move`/`left` totals 8 to 20.
 - **new** `tests/unit/test_mep_gaps_c.py`.
+## 2026-12-22 (MEP specs: clauses the first build skipped)
+
+**Audited game-engine, rubric-marker, word-problem-story, sequence-rule and rule-selection-extension clause by clause against the code and filled the gaps.** The animations and gestures are in strata-react; what the server must tell the board for them is here.
+- `src/strata_python/games/engine.py`, `games/rules.py`: `recount`, `walks`, `authored`, pen or touch and time from the action, the turn-limit rule.
+- `src/strata_python/rubric.py`, `rubric_drawing.py` (**new**), `maths/rubric_marker.py`: drawings, ages, fewest and most, first letters, two more families, picture choices, the answer after a second try, the judge eval.
+- `src/strata_python/maths/word_problem_story.py`: `act_out`; sharing with a rule now has several answers (it had one, against the spec). `maths/arrow_diagram.py`: `machine`.
+- `tests/unit/test_mep_{rubric,story}_gaps.py` (**new**), `test_mep_game_engine.py`, `CHANGELOG.md`, `AGENTS.md`.
 
 ## 2026-12-22 (audit: an unfixed Pillow advisory)
 
