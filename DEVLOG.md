@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-22 (MEP component specs: twenty families)
+
+**Built the top twenty components of the CIMT MEP build specs (private research repo), with the reusable engines here and the boards in strata-react.** The specs are the design; where one was ambiguous or too big, the module says what it does and the pull request lists what is left out. No book text or art is copied.
+- `src/strata_python/{scene,ink,equations,manipulatives,rubric}.py` and `games/` (**new**): the shared pure engines.
+- `src/strata_python/maths/` (**new** modules): one generator per family, `arrow_diagram` and `rule_rewrite` both from the rule-selection spec, and `_picture_family.py` shared by four.
+- `maths/__init__.py`: registered (41 generators). `tests/unit/test_mep_*.py` (**new**), `test_maths_families.py`, `test_maths_wave2.py`.
+- `AGENTS.md`, `README.md`, `CHANGELOG.md`: listed.
+
 ## 2026-12-21 (WIP-capped, easiest-first `trial` canary lifecycle)
 
 **Extended `strata_python.templates` with the five-state `trial` canary lifecycle, pure policy helpers, store transitions, API endpoints, and export/import preservation.** Lets learning apps canary spotless revisions behind a WIP cap without taking already-live revisions offline or blocking routine updates on manual clicks. `trial_meta` is stored as JSON text in a nullable `Text` column to match `review_summary`, `spec`, `meta`, and `payload` across SQLite and Postgres.

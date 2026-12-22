@@ -5,6 +5,7 @@ JSON-serialisable `BuiltRound` payloads whose `stimulus` never leaks answer keys
 
 from __future__ import annotations
 
+from strata_python.maths.arrow_diagram import ArrowDiagramGenerator
 from strata_python.maths.bar_model import BarModelGenerator, BarModelParams, check_bar_model
 from strata_python.maths.branching_arrows import (
     BranchingArrowsGenerator,
@@ -12,6 +13,7 @@ from strata_python.maths.branching_arrows import (
     apply_branch_op,
     check_branching_arrows,
 )
+from strata_python.maths.calendar_days import CalendarDaysGenerator
 from strata_python.maths.classification import (
     ClassificationGenerator,
     ClassificationParams,
@@ -19,6 +21,7 @@ from strata_python.maths.classification import (
     describe_predicate,
     eval_predicate,
 )
+from strata_python.maths.coin_model import CoinModelGenerator
 from strata_python.maths.column_addition import (
     ColumnAdditionGenerator,
     ColumnAdditionParams,
@@ -26,12 +29,14 @@ from strata_python.maths.column_addition import (
     compute_carries,
     sum_without_carries,
 )
+from strata_python.maths.comparison_count import ComparisonCountGenerator
 from strata_python.maths.comparison_signs import (
     ComparisonSignsGenerator,
     ComparisonSignsParams,
     check_comparison_signs,
     expected_signs,
 )
+from strata_python.maths.equation_from_picture import EquationFromPictureGenerator
 from strata_python.maths.fact_family import (
     FactFamilyGenerator,
     FactFamilyParams,
@@ -56,6 +61,10 @@ from strata_python.maths.fraction_shading import (
     FractionShadingParams,
     check_fraction_shading,
 )
+from strata_python.maths.game_engine import GameEngineGenerator
+from strata_python.maths.inequality_set import InequalitySetGenerator
+from strata_python.maths.manipulatives import ManipulativesGenerator
+from strata_python.maths.measure_compare import MeasureCompareGenerator
 from strata_python.maths.measurement_conversion import (
     UNITS,
     MeasurementConversionGenerator,
@@ -81,6 +90,7 @@ from strata_python.maths.number_grid import (
     build_number_grid,
     check_number_grid,
 )
+from strata_python.maths.number_line_marking import NumberLineMarkingGenerator
 from strata_python.maths.number_order import (
     NumberOrderGenerator,
     NumberOrderParams,
@@ -104,6 +114,10 @@ from strata_python.maths.operation_chain import (
     check_operation_chain,
     run_chain,
 )
+from strata_python.maths.part_whole import PartWholeGenerator
+from strata_python.maths.path_count import PathCountGenerator
+from strata_python.maths.pattern_continue import PatternContinueGenerator
+from strata_python.maths.pen_canvas import PenCanvasGenerator
 from strata_python.maths.place_value import (
     PlaceValueGenerator,
     PlaceValueParams,
@@ -111,6 +125,7 @@ from strata_python.maths.place_value import (
     expanded_form,
     value_to_digits,
 )
+from strata_python.maths.position_ordinal import PositionOrdinalGenerator
 from strata_python.maths.prime_list import (
     PrimeListGenerator,
     PrimeListParams,
@@ -125,6 +140,10 @@ from strata_python.maths.roman_numerals import (
     int_to_roman,
     roman_to_int,
 )
+from strata_python.maths.rubric_marker import RubricMarkerGenerator
+from strata_python.maths.rule_rewrite import RuleRewriteGenerator
+from strata_python.maths.sequence_rule import SequenceRuleGenerator
+from strata_python.maths.shape_attributes import ShapeAttributesGenerator
 from strata_python.maths.shape_properties import (
     GRID_SEEDS,
     SOLID_SHAPES,
@@ -135,6 +154,7 @@ from strata_python.maths.shape_properties import (
     solid_property_count,
     validate_grid_rows,
 )
+from strata_python.maths.word_problem_story import WordProblemStoryGenerator
 from strata_python.templates.model import Generator, GeneratorRegistry
 
 MATHS_GENERATORS: tuple[Generator, ...] = (
@@ -159,6 +179,26 @@ MATHS_GENERATORS: tuple[Generator, ...] = (
     PrimeListGenerator(),
     ShapePropertiesGenerator(),
     FoldLinesGenerator(),
+    ArrowDiagramGenerator(),
+    CalendarDaysGenerator(),
+    CoinModelGenerator(),
+    ComparisonCountGenerator(),
+    EquationFromPictureGenerator(),
+    GameEngineGenerator(),
+    InequalitySetGenerator(),
+    ManipulativesGenerator(),
+    MeasureCompareGenerator(),
+    NumberLineMarkingGenerator(),
+    PartWholeGenerator(),
+    PathCountGenerator(),
+    PatternContinueGenerator(),
+    PenCanvasGenerator(),
+    PositionOrdinalGenerator(),
+    RubricMarkerGenerator(),
+    RuleRewriteGenerator(),
+    SequenceRuleGenerator(),
+    ShapeAttributesGenerator(),
+    WordProblemStoryGenerator(),
 )
 
 
@@ -179,16 +219,21 @@ __all__ = [
     "SOLID_SHAPES",
     "SYMMETRY_STEPS",
     "UNITS",
+    "ArrowDiagramGenerator",
     "BarModelGenerator",
     "BarModelParams",
     "BranchingArrowsGenerator",
     "BranchingArrowsParams",
+    "CalendarDaysGenerator",
     "ClassificationGenerator",
     "ClassificationParams",
+    "CoinModelGenerator",
     "ColumnAdditionGenerator",
     "ColumnAdditionParams",
+    "ComparisonCountGenerator",
     "ComparisonSignsGenerator",
     "ComparisonSignsParams",
+    "EquationFromPictureGenerator",
     "FactFamilyGenerator",
     "FactFamilyParams",
     "FactorListGenerator",
@@ -197,6 +242,10 @@ __all__ = [
     "FoldLinesParams",
     "FractionShadingGenerator",
     "FractionShadingParams",
+    "GameEngineGenerator",
+    "InequalitySetGenerator",
+    "ManipulativesGenerator",
+    "MeasureCompareGenerator",
     "MeasurementConversionGenerator",
     "MeasurementConversionParams",
     "MissingDigitGenerator",
@@ -205,6 +254,7 @@ __all__ = [
     "MissingEquationParams",
     "NumberGridGenerator",
     "NumberGridParams",
+    "NumberLineMarkingGenerator",
     "NumberOrderGenerator",
     "NumberOrderParams",
     "NumberPyramidGenerator",
@@ -213,14 +263,24 @@ __all__ = [
     "NumberSequenceParams",
     "OperationChainGenerator",
     "OperationChainParams",
+    "PartWholeGenerator",
+    "PathCountGenerator",
+    "PatternContinueGenerator",
+    "PenCanvasGenerator",
     "PlaceValueGenerator",
     "PlaceValueParams",
+    "PositionOrdinalGenerator",
     "PrimeListGenerator",
     "PrimeListParams",
     "RomanNumeralsGenerator",
     "RomanNumeralsParams",
+    "RubricMarkerGenerator",
+    "RuleRewriteGenerator",
+    "SequenceRuleGenerator",
+    "ShapeAttributesGenerator",
     "ShapePropertiesGenerator",
     "ShapePropertiesParams",
+    "WordProblemStoryGenerator",
     "all_generators",
     "apply_branch_op",
     "build_number_grid",

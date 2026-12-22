@@ -116,29 +116,49 @@ def _registry() -> GeneratorRegistry:
 
 def test_registry_registers_all_maths_generators() -> None:
     reg = _registry()
-    assert len(MATHS_GENERATORS) == 21
+    assert len(MATHS_GENERATORS) == 41
     assert [g.ref for g in reg.list()] == [
+        "strata.maths.arrow_diagram",
         "strata.maths.bar_model",
         "strata.maths.branching_arrows",
+        "strata.maths.calendar_days",
         "strata.maths.classification",
+        "strata.maths.coin_model",
         "strata.maths.column_addition",
+        "strata.maths.comparison_count",
         "strata.maths.comparison_signs",
+        "strata.maths.equation_from_picture",
         "strata.maths.fact_family",
         "strata.maths.factor_list",
         "strata.maths.fold_lines",
         "strata.maths.fraction_shading",
+        "strata.maths.game_engine",
+        "strata.maths.inequality_set",
+        "strata.maths.manipulatives",
+        "strata.maths.measure_compare",
         "strata.maths.measurement_conversion",
         "strata.maths.missing_digit",
         "strata.maths.missing_equation",
         "strata.maths.number_grid",
+        "strata.maths.number_line_marking",
         "strata.maths.number_order",
         "strata.maths.number_pyramid",
         "strata.maths.number_sequence",
         "strata.maths.operation_chain",
+        "strata.maths.part_whole",
+        "strata.maths.path_count",
+        "strata.maths.pattern_continue",
+        "strata.maths.pen_canvas",
         "strata.maths.place_value",
+        "strata.maths.position_ordinal",
         "strata.maths.prime_list",
         "strata.maths.roman_numerals",
+        "strata.maths.rubric_marker",
+        "strata.maths.rule_rewrite",
+        "strata.maths.sequence_rule",
+        "strata.maths.shape_attributes",
         "strata.maths.shape_properties",
+        "strata.maths.word_problem_story",
     ]
     for cap in reg.capabilities():
         assert cap["allowed_scoring"] == ["verifier_check"]
