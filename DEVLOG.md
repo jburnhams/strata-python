@@ -4,6 +4,14 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-22
 
+**Number-line drawing, settable clock and calendar ops.** Asked: build server-side marking for the MEP specs `number-line-drawing` and `clock-and-calendar`.
+- `src/strata_python/maths/number_line_marking.py`: jump chains, `ask`, `pictures`, arcs on `join-line`, `join-pairs`, `steps`; `maths/feedback.py`: their messages.
+- `src/strata_python/rubric.py`: the `uses` constraint, because a relation alone accepts 1+7=8 for a picture of 2 and 6.
+- **new** `src/strata_python/clock.py`, `tests/unit/test_mep_clock.py`; `maths/manipulatives.py`: `variant="clock"`, so no new family.
+- `src/strata_python/maths/calendar_days.py`: `weekday_of`, `weekday_count`, `today`, `today="device"` with `device_date`.
+- `tests/unit/test_mep_number_line_marking.py`, `tests/unit/test_mep_calendar_days.py`; AGENTS.md, README.md.
+- The clock spec contradicts itself: 12:45 for a target of 9:00 is `invalid_value` in worked example 1 and `hands_swapped` in the acceptance checks. It is `hands_swapped`; other off-step minutes are `invalid_value`. A board that snaps the long hand to 12 can never send it.
+
 **Captures accept pen recordings.** Jonathan asked for pen recordings to be saved and checked.
 
 - `src/strata_python/captures/store.py`: `ink` may be a `strata.ink` recording, validated by `ink_recording.InkRecording`.

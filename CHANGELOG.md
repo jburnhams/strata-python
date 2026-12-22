@@ -6,6 +6,9 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `number_line_marking` drawing (MEP `number-line-drawing`): `jumps[i]` may be `{from, sizes}` (a chain of unequal jumps, negative back, with `alternatives` for other accepted orders), `lines[i].ask` puts label boxes on chosen ticks only (that line's response row is `{"tick": value}`), `lines[i].pictures` stands pictures on ticks, a `join-line` line may carry arcs (`jumps`, null for none), and new tasks `join-pairs` (`pairs`, `optional`) and `steps` (`distance`, `step_lengths`). `rubric` constraints gain `uses` (`{"uses": ["a", "b"], "is": [[2, 6]]}`), so an equation takes only the pictured numbers.
+- A settable clock (MEP `clock-and-calendar`): `strata_python.clock`, and `manipulatives` `variant="clock"` (stimulus kind `clock_set`), whole hours only.
+- `calendar_days` ops `weekday_of`, `weekday_count` and `today`, and `today="device"` for `relative` and `today`: the app calls `calendar_days.resolve_today(params, local_date)` when the question is first shown, builds the round from the result and stores it with the attempt. A board told `needs_today` must not offer the round unresolved.
 - `strata.maths.growing_pattern@1` (MEP `growing-patterns`): growing runs, differences, shape progressions, "change one thing" rows, carry-on-with-your-own-rule numbers, free patterns with a count, authored continuations and shading.
 - `strata.maths.combinations@1` (MEP `tables-and-combinations`): keep different ways to share, pick to a total, pay with coins or split cards equally (including "cannot be done"), and write take-away chains. `rule_rewrite` tables take up to 24 columns, `own_columns` (0 to 4) and `ask_k`.
 - `strata.maths.mirror_fold@1` (MEP `mirror-and-fold`): draw the other half across an axis, mirror a domino's dots, finish or cut a folded ribbon to a length. The response is a pen canvas event log.

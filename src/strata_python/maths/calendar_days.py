@@ -1,7 +1,8 @@
 """`strata.maths.calendar_days@1`: weekdays, months, seasons, dates and simple calendar sums (MEP calendar-days spec).
 
 Every answer is worked out from a date stated in the params with `datetime` and `calendar`; the device clock is never
-read, so the same params give the same answer on any day. Weeks start on Monday; seasons are the UK meteorological ones.
+read, so the same params give the same answer on any day. `today="device"` is the one question about the pupil's own
+day: the app calls `resolve_today` once, when it is first shown, and stores the frozen params with the attempt. Weeks start on Monday; seasons are the UK meteorological ones.
 Open questions (birth month, favourite) answer "answered", never wrong, and `redact` removes what was said from a
 record before it is stored."""
 
@@ -38,6 +39,7 @@ __all__ = [
     "expected_answer",
     "month_span",
     "redact",
+    "resolve_today",
     "season_of",
 ]
 
@@ -55,8 +57,9 @@ SEASONS: dict[str, tuple[int, ...]] = {
 
 Op = Literal[
     "weekday_nth", "relative", "read_date", "month_facts", "own_month", "span", "season_of", "month_ordinal",
-    "group_by_length", "numeric_date", "convert", "order", "days_left",
+    "group_by_length", "numeric_date", "convert", "order", "days_left", "weekday_of", "weekday_count", "today",
 ]  # fmt: skip
+Weekday = Literal["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 Show = Literal["none", "week_strip", "month", "year", "month_strip", "wheel"]
 _OPEN_OPS = frozenset({"own_month"})
 
@@ -65,7 +68,9 @@ class CalendarDaysParams(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     op: Op
-    today: dt.date | None = None
+    today: dt.date | Literal["device"] | None = None
+    device_date: dt.date | None = None  # what `today="device"` resolved to; set by `resolve_today`
+    weekday: Weekday | None = None
     year: int | None = Field(default=None, ge=2000, le=2099)
     date: dt.date | None = None
     end: dt.date | None = None
@@ -85,7 +90,14 @@ class CalendarDaysParams(BaseModel):
 
     @model_validator(mode="after")
     def _validate_op(self) -> CalendarDaysParams:
-        for name, value in (("today", self.today), ("date", self.date), ("end", self.end)):
+        if self.today == "device":
+            if self.op not in ("relative", "today"):
+                raise ValueError("today='device' is only for relative and today.")
+            if self.offset is not None and not -2 <= self.offset <= 2:
+                raise ValueError("an offset from the device's day is -2 to 2.")
+        elif self.device_date is not None:
+            raise ValueError("device_date goes with today='device'.")
+        for name, value in (("today", self.day_today), ("date", self.date), ("end", self.end)):
             if value is not None and not 2000 <= value.year <= 2099:
                 raise ValueError(f"{name} must be between 2000 and 2099.")
         if self.date and self.end and self.end < self.date:
@@ -102,17 +114,24 @@ class CalendarDaysParams(BaseModel):
             "convert": ("n", "unit"),
             "order": ("items",),
             "days_left": ("today", "end"),
+            "weekday_of": ("date",),
+            "weekday_count": ("year", "n", "weekday"),
+            "today": ("today",),
         }
         missing = [f for f in need.get(self.op, ()) if getattr(self, f) is None]
         if missing:
             raise ValueError(f"{self.op} needs {', '.join(missing)}.")
         if self.op == "read_date" and self.show in ("none", "wheel"):
             raise ValueError("read_date needs a calendar to read.")
+        if self.op == "weekday_of" and self.show in ("none", "wheel"):
+            raise ValueError("weekday_of needs a calendar to read.")
+        if self.op == "weekday_count" and self.show not in ("none", "year"):
+            raise ValueError("weekday_count shows the year.")
         if self.offset == 0:
             raise ValueError("offset must not be zero.")
         if self.op == "weekday_nth" and self.ask != "weekend" and cast("int", self.n) > 7:
             raise ValueError("a weekday number is 1 to 7.")
-        if self.op in ("month_ordinal", "season_of") and self.n is not None and self.n > 12:
+        if self.op in ("month_ordinal", "season_of", "weekday_count") and self.n is not None and self.n > 12:
             raise ValueError("a month number is 1 to 12.")
         if self.op == "month_facts":
             if self.ask not in ("days_in_february", "starting_with"):
@@ -127,18 +146,27 @@ class CalendarDaysParams(BaseModel):
             raise ValueError("month_ordinal asks name or number.")
         if self.op == "convert" and self.unit == "months" and cast("int", self.n) % 12:
             raise ValueError("months to years needs a whole number of years.")
-        if self.op == "days_left" and cast("dt.date", self.end) < cast("dt.date", self.today):
+        if self.op == "days_left" and cast("dt.date", self.end) < cast("dt.date", self.day_today):
             raise ValueError("end must not be before today.")
         if self.op == "order":
             items = cast("tuple[str, ...]", self.items)
             names = WEEKDAYS if items[0] in WEEKDAYS else MONTHS
             if len(set(items)) != len(items) or any(i not in names for i in items):
                 raise ValueError("order needs distinct weekday names or distinct month names.")
-        if self.open and self.op == "order":
+        if self.open and self.op in ("order", "today"):
             raise ValueError("an order question has a right answer, so it is not open.")
         if self.own == "christmas" and self.op == "own_month" and self.open:
             raise ValueError("Christmas is December, not an open question.")
         return self
+
+    @property
+    def day_today(self) -> dt.date | None:
+        """The day the question calls today: the authored one, or the device's once resolved."""
+        return self.device_date if self.today == "device" else self.today
+
+    @property
+    def unresolved(self) -> bool:
+        return self.today == "device" and self.device_date is None
 
     @property
     def is_open(self) -> bool:
@@ -157,6 +185,14 @@ def month_span(start: dt.date, end: dt.date) -> int:
         end += dt.timedelta(days=1)
     diff = (end.year - start.year) * 12 + end.month - start.month
     return max(diff - (end.day < start.day), 0)
+
+
+def resolve_today(p: CalendarDaysParams, today: dt.date) -> CalendarDaysParams:
+    """Freeze the device's local date into a `today="device"` question. A question already resolved keeps its date, so
+    one left open over midnight does not move. Raises for a date outside 2000..2099: do not offer the part then."""
+    if not p.unresolved:
+        return p
+    return CalendarDaysParams.model_validate({**p.model_dump(), "device_date": today})
 
 
 def _lengths(year: int | None) -> dict[int, int]:
@@ -178,7 +214,7 @@ def _date_json(day: dt.date) -> dict[str, int]:
 
 def expected_answer(p: CalendarDaysParams) -> Any:
     """The keyed answer in the spec's response shape; None for an open question."""
-    if p.is_open:
+    if p.is_open or p.unresolved:
         return None
     match p.op:
         case "weekday_nth":
@@ -186,10 +222,16 @@ def expected_answer(p: CalendarDaysParams) -> Any:
                 return ["Saturday", "Sunday"]
             return WEEKDAYS[cast("int", p.n) - 1]
         case "relative":
-            day = cast("dt.date", p.today) + dt.timedelta(days=cast("int", p.offset))
+            day = cast("dt.date", p.day_today) + dt.timedelta(days=cast("int", p.offset))
             return WEEKDAYS[day.weekday()]
-        case "read_date":
-            day = cast("dt.date", p.date)
+        case "weekday_of":
+            return WEEKDAYS[cast("dt.date", p.date).weekday()]
+        case "weekday_count":
+            weeks = calendar.monthcalendar(cast("int", p.year), cast("int", p.n))
+            column = WEEKDAYS.index(cast("str", p.weekday))
+            return sum(1 for week in weeks if week[column])
+        case "read_date" | "today":
+            day = cast("dt.date", p.date if p.op == "read_date" else p.day_today)
             return {"date": _date_json(day), "weekday": WEEKDAYS[day.weekday()]}
         case "month_facts":
             if p.ask == "days_in_february":
@@ -221,7 +263,7 @@ def expected_answer(p: CalendarDaysParams) -> Any:
             names = WEEKDAYS if items[0] in WEEKDAYS else MONTHS
             return sorted(items, key=names.index)
         case "days_left":
-            return (cast("dt.date", p.end) - cast("dt.date", p.today)).days
+            return (cast("dt.date", p.end) - cast("dt.date", p.day_today)).days
 
 
 def _name(value: object, names: Sequence[str]) -> str | None:
@@ -283,7 +325,7 @@ def _judge(p: CalendarDaysParams, value: object) -> Verdict:
                 return right
             score = len(chosen & weekend) / len(chosen | weekend)
             return Verdict(False, score, "missing" if chosen < weekend else "extra" if chosen > weekend else _WRONG)
-        case "weekday_nth" | "relative":
+        case "weekday_nth" | "relative" | "weekday_of":
             got = _name(value, WEEKDAYS)
             if got is None:
                 return bad
@@ -291,16 +333,23 @@ def _judge(p: CalendarDaysParams, value: object) -> Verdict:
                 return right
             here = WEEKDAYS.index(got)
             if p.op == "relative":
-                back = cast("dt.date", p.today) - dt.timedelta(days=cast("int", p.offset))
+                back = cast("dt.date", p.day_today) - dt.timedelta(days=cast("int", p.offset))
                 if here == back.weekday():
                     return Verdict(False, 0.0, "wrong_direction")
-            elif here == (WEEKDAYS.index(want) - 1) % 7:
+            elif p.op == "weekday_nth" and here == (WEEKDAYS.index(want) - 1) % 7:
                 # Counting a week that starts on Sunday.
                 return Verdict(False, 0.0, "sunday_first")
             if abs(here - WEEKDAYS.index(want)) in (1, 6):
                 return Verdict(False, 0.0, "off_by_one")
             return Verdict(False, 0.0, _WRONG)
-        case "read_date":
+        case "weekday_count":
+            count = _int_in(value, 0, 31)
+            if count is None:
+                return bad
+            if count == want:
+                return right
+            return Verdict(False, 0.0, "off_by_one" if abs(count - want) == 1 else _WRONG)
+        case "read_date" | "today":
             if not isinstance(value, Mapping):
                 return bad
             m = cast("Mapping[str, object]", value)
@@ -441,6 +490,8 @@ def _judge_lengths(p: CalendarDaysParams, value: object, want: dict[str, Any]) -
 def check_calendar(p: CalendarDaysParams, response: Mapping[str, Any]) -> Verdict:
     """Judge `{"answer": X, "events": [...]}`. An open answer scores `answered`: it is neither right nor wrong."""
     value = response.get("answer")
+    if p.unresolved:
+        return Verdict(False, 0.0, "unscored")
     if p.is_open:
         if _open_ok(p, value):
             return Verdict(False, 0.0, "answered")
@@ -489,10 +540,19 @@ def _prompt(p: CalendarDaysParams) -> str:
                 return "Which days are the weekend?"
             return f"Monday is day 1 of the week. What is day {p.n}?"
         case "relative":
-            today = WEEKDAYS[cast("dt.date", p.today).weekday()]
             offset = cast("int", p.offset)
             verb = "was" if offset < 0 else "will it be"
-            return f"Today is {today}. What day {verb} {_relative_phrase(offset)}?"
+            asked = f"What day {verb} {_relative_phrase(offset)}?"
+            # Naming the device's day would give part of the printed question away.
+            if p.today == "device":
+                return asked
+            return f"Today is {WEEKDAYS[cast('dt.date', p.today).weekday()]}. {asked}"
+        case "today":
+            return "What is the date today, and what day of the week is it?"
+        case "weekday_of":
+            return f"What day of the week is {_prompt_date(p, cast('dt.date', p.date))}?"
+        case "weekday_count":
+            return f"How many {p.weekday}s are there in {MONTHS[cast('int', p.n) - 1]} {p.year}?"
         case "read_date":
             return "Which date is marked on the calendar, and what day of the week is it?"
         case "month_facts":
@@ -533,22 +593,27 @@ def _prompt(p: CalendarDaysParams) -> str:
         case "order":
             return "Put these in order."
         case "days_left":
-            today, end = _prompt_date(p, cast("dt.date", p.today)), _prompt_date(p, cast("dt.date", p.end))
+            today, end = _prompt_date(p, cast("dt.date", p.day_today)), _prompt_date(p, cast("dt.date", p.end))
             return f"Today is {today}. How many days until {end}?"
 
 
 def _calendar_json(p: CalendarDaysParams) -> dict[str, Any] | None:
     view = {"none": None, "wheel": None}.get(p.show, p.show)
+    if p.op == "weekday_count":
+        view = "year"  # the calendar is always there to count on
     if view is None:
         return None
     if p.op == "days_left":
-        marks = [cast("dt.date", p.today), cast("dt.date", p.end)]
+        marks = [cast("dt.date", p.day_today), cast("dt.date", p.end)]
+    elif p.op in ("weekday_of", "weekday_count", "today") or p.today == "device":
+        marks = []  # the day asked about is never marked
     else:
-        marks = [d for d in (p.date, p.end) if d is not None] or ([p.today] if p.today else [])
-    year = p.year or (marks[0].year if marks else 2018)
+        marks = [d for d in (p.date, p.end) if d is not None] or ([p.day_today] if p.day_today else [])
+    asked = p.date or p.day_today
+    year = p.year or (marks[0].year if marks else asked.year if asked else 2018)
     out: dict[str, Any] = {"view": view, "year": year, "marks": [d.isoformat() for d in marks]}
     if p.op == "days_left":
-        out["start"] = (p.date or cast("dt.date", p.today)).isoformat()
+        out["start"] = (p.date or cast("dt.date", p.day_today)).isoformat()
         out["weeks"] = 3
     return out
 
@@ -564,10 +629,12 @@ def _stimulus(p: CalendarDaysParams, prompt: str) -> dict[str, Any]:
         "ask": p.ask if p.op != "season_of" else "all" if p.n is None else "season",
         "unit": p.unit,
     }
-    if p.show == "wheel" and p.today is not None:
+    if p.show == "wheel" and isinstance(p.today, dt.date):
         out["wheel"] = {"highlight": WEEKDAYS[p.today.weekday()]}
     elif p.show == "wheel":
         out["wheel"] = {"highlight": None}
+    if p.unresolved:
+        out["needs_today"] = True
     if p.items is not None:
         out["items"] = list(p.items)
     walk = _walk(p)
@@ -583,6 +650,8 @@ def _round(unit: str, start: int, by: int) -> dict[str, Any]:
 def _walk(p: CalendarDaysParams) -> dict[str, Any] | None:
     """What the feedback steps through, from what the question itself states: round the wheel from a start, or over
     the days after one date. A marked date (read_date) is walked by the board from the mark."""
+    if p.today == "device":
+        return None  # a walk from today would say what today is
     match p.op:
         case "relative":
             return _round("day", cast("dt.date", p.today).weekday(), cast("int", p.offset))
@@ -603,7 +672,7 @@ def _walk(p: CalendarDaysParams) -> dict[str, Any] | None:
             start = cast("dt.date", p.date)
             return _round("month", start.month - 1, month_span(start, cast("dt.date", p.end)))
         case "span" | "days_left":
-            after = p.today if p.op == "days_left" else p.date
+            after = p.day_today if p.op == "days_left" else p.date
             return {
                 "unit": "date",
                 "after": cast("dt.date", after).isoformat(),
@@ -621,7 +690,7 @@ def _with_days(day: dt.date, offset: int) -> dt.date:
 def _random_params(rng: random.Random, op: Op | None) -> CalendarDaysParams:
     op = op or rng.choice(
         ("weekday_nth", "relative", "read_date", "month_facts", "span", "season_of", "month_ordinal",
-         "group_by_length", "numeric_date", "convert", "order", "days_left")
+         "group_by_length", "numeric_date", "convert", "order", "days_left", "weekday_of", "weekday_count")
     )  # fmt: skip
     year = rng.randint(2018, 2030)
     today = dt.date(year, 1, 1) + dt.timedelta(days=rng.randrange(365))
@@ -630,6 +699,12 @@ def _random_params(rng: random.Random, op: Op | None) -> CalendarDaysParams:
     day = rng.randint(1, length - 9)
     start = dt.date(year, month, day)
     match op:
+        case "weekday_of":
+            return CalendarDaysParams(op=op, date=today, show="year")
+        case "weekday_count":
+            return CalendarDaysParams(op=op, year=year, n=month, weekday=cast("Weekday", rng.choice(WEEKDAYS)))
+        case "today":
+            return CalendarDaysParams(op=op, today="device")
         case "weekday_nth":
             if rng.random() < 0.2:
                 return CalendarDaysParams(op=op, ask="weekend", show="week_strip")
@@ -740,12 +815,14 @@ class CalendarDaysGenerator:
     def sample_responses(self, built: BuiltRound, key: Mapping[str, Any]) -> SampleResponses:
         del built
         p = CalendarDaysParams.model_validate(key["params"])
+        if p.unresolved:
+            return SampleResponses(neutral=({"answer": "May", "events": []},))
         if p.is_open:
             return SampleResponses(neutral=({"answer": "May", "events": []},), invalid=({"answer": "Smarch"}, {}))
         want = expected_answer(p)
         traps: list[TrapResponse] = []
         if p.op == "relative":
-            back = cast("dt.date", p.today) - dt.timedelta(days=cast("int", p.offset))
+            back = cast("dt.date", p.day_today) - dt.timedelta(days=cast("int", p.offset))
             if WEEKDAYS[back.weekday()] != want:
                 traps.append(TrapResponse({"answer": WEEKDAYS[back.weekday()]}, "wrong_direction"))
         if p.op == "span" and p.ask != "months":
@@ -763,6 +840,6 @@ class CalendarDaysGenerator:
             issues.append("The keyed answer does not match the params.")
         if "answer" in built.stimulus:
             issues.append("Stimulus must not leak the answer.")
-        if not p.is_open and not check_calendar(p, {"answer": key["answer"]}).correct:
+        if not p.is_open and not p.unresolved and not check_calendar(p, {"answer": key["answer"]}).correct:
             issues.append("The keyed answer does not pass.")
         return issues

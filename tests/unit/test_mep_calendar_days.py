@@ -22,6 +22,7 @@ from strata_python.maths.calendar_days import (
     expected_answer,
     month_span,
     redact,
+    resolve_today,
 )
 from strata_python.templates.model import EmptyModel, Step, VerificationContext, Wording
 
@@ -185,3 +186,83 @@ def test_random_op_and_stimulus() -> None:
             for mark in cal["marks"]:
                 dt.date.fromisoformat(mark)
     assert calendar.monthrange(2018, 2)[1] == 28
+
+
+# ------------------------------------------------- clock-and-calendar
+
+
+def test_weekday_of_a_named_date_is_not_marked() -> None:
+    p = P(op="weekday_of", date="2018-06-03", show="year")
+    assert _ok(p, "Sunday")
+    assert check_calendar(p, {"answer": "Monday"}).reason == "off_by_one"
+    built = _build(CalendarDaysGeneratorParams(question=p), 0)
+    assert built.stimulus["calendar"] == {"view": "year", "year": 2018, "marks": []}
+    assert built.stimulus["prompt"] == "What day of the week is 3 June?"
+
+
+def test_weekday_count() -> None:
+    p = P(op="weekday_count", year=2018, n=1, weekday="Monday")
+    assert _ok(p, 5)
+    assert check_calendar(p, {"answer": 4}).reason == "off_by_one"
+    assert _ok(P(op="weekday_count", year=2018, n=6, weekday="Sunday"), 4)
+    built = _build(CalendarDaysGeneratorParams(question=p), 0)
+    assert built.stimulus["calendar"] == {"view": "year", "year": 2018, "marks": []}
+
+
+def test_device_today_is_frozen_when_resolved() -> None:
+    p = P(op="relative", today="device", offset=-1, show="wheel")
+    assert check_calendar(p, {"answer": "Tuesday"}).reason == "unscored"
+    waiting = _build(CalendarDaysGeneratorParams(question=p), 0)
+    assert waiting.stimulus["needs_today"] is True
+    assert GEN.verify_round(waiting, waiting.key) == []
+    assert GEN.sample_responses(waiting, waiting.key).neutral
+
+    frozen = resolve_today(p, dt.date(2026, 6, 3))
+    assert _ok(frozen, "Tuesday")
+    assert resolve_today(frozen, dt.date(2026, 6, 4)) is frozen
+    assert CalendarDaysParams.model_validate(frozen.model_dump(mode="json")) == frozen
+    built = _build(CalendarDaysGeneratorParams(question=frozen), 0)
+    assert built.stimulus["prompt"] == "What day was yesterday?"
+    assert built.stimulus["wheel"] == {"highlight": None}
+    assert "walk" not in built.stimulus
+    assert "needs_today" not in built.stimulus
+
+
+@pytest.mark.parametrize(
+    ("day", "offset", "weekday"),
+    [("2025-12-31", 1, "Thursday"), ("2026-01-01", -2, "Tuesday"), ("2028-02-29", 1, "Wednesday")],
+)
+def test_device_today_wraps(day: str, offset: int, weekday: str) -> None:
+    p = P(op="relative", today="device", offset=offset)
+    assert _ok(resolve_today(p, dt.date.fromisoformat(day)), weekday)
+
+
+def test_op_today() -> None:
+    p = resolve_today(P(op="today", today="device"), dt.date(2028, 2, 29))
+    good = {"date": {"day": 29, "month": 2, "year": 2028}, "weekday": "Tuesday"}
+    assert _ok(p, good)
+    assert check_calendar(p, {"answer": {**good, "weekday": "Monday"}}).reason == "wrong_weekday"
+    built = _build(CalendarDaysGeneratorParams(question=p), 0)
+    assert "2028" not in str(built.stimulus)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"op": "weekday_of", "date": "2018-06-03"},
+        {"op": "weekday_count", "year": 2018, "n": 13, "weekday": "Monday"},
+        {"op": "weekday_count", "year": 2018, "n": 1},
+        {"op": "weekday_count", "year": 2018, "n": 1, "weekday": "Monday", "show": "month"},
+        {"op": "relative", "today": "device", "offset": 3},
+        {"op": "days_left", "today": "device", "end": "2018-06-01"},
+        {"op": "relative", "today": "2018-01-01", "offset": 1, "device_date": "2018-01-01"},
+    ],
+)
+def test_bad_new_params(bad: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        P(**bad)
+
+
+def test_device_date_outside_the_range_is_refused() -> None:
+    with pytest.raises(ValidationError):
+        resolve_today(P(op="today", today="device"), dt.date(2100, 1, 1))

@@ -9,12 +9,14 @@ from typing import Any, cast
 import pytest
 from pydantic import ValidationError
 
+from strata_python.maths import maths_feedback
 from strata_python.maths.number_line_marking import (
     NumberLineMarkingGenerator,
     NumberLineMarkingParams,
     example_response,
     grade_number_line,
 )
+from strata_python.rubric import RubricParams, mark
 from strata_python.templates.model import BuiltRound, EmptyModel, Step, VerificationContext, Wording
 
 GEN = NumberLineMarkingGenerator()
@@ -202,3 +204,171 @@ def test_show_is_stimulus_only_and_stimulus_hides_answers() -> None:
     marked = _params(task="mark", lines=[{"start": 0, "end": 10, "targets": [2], "max_marks": 1}])
     assert not {"targets", "optional", "max_marks"} & set(_build(marked).stimulus["lines"][0])
     assert example_response(marked) == {"marks": [[2]]}
+
+
+# ------------------------------------------------- number-line-drawing
+
+
+def _chain(*sizes: int, start: int = 7, **kw: Any) -> NumberLineMarkingParams:
+    return _params(task="jumps", lines=[{"start": 0, "end": 20}], jumps=[{"from": start, "sizes": sizes, **kw}])
+
+
+def _reason(p: NumberLineMarkingParams, response: object) -> str | None:
+    return grade_number_line(p, response).verdict.reason
+
+
+def _sound(p: NumberLineMarkingParams) -> None:
+    built = _build(p)
+    assert GEN.verify_round(built, built.key) == []
+    samples = GEN.sample_responses(built, built.key)
+    assert all(GEN.check(built.key, r).correct for r in samples.valid)
+    assert not any(GEN.check(built.key, r).correct for r in samples.invalid)
+    for trap in samples.traps:
+        assert GEN.check(built.key, trap.response).reason == trap.misconception
+    json.dumps(built.stimulus)
+
+
+def test_chain_of_unequal_jumps() -> None:
+    p = _chain(3, 2)
+    _sound(p)
+    assert _ok(p, {"jumps": [[[7, 10], [10, 12]]]})
+    for wrong in ([[7, 12]], [[10, 12], [7, 10]], [[7, 9], [9, 12]], [[7, 10], [10, 13]], [[7, 10]]):
+        assert _reason(p, {"jumps": [wrong]}) == "wrong_jumps", wrong
+    assert _reason(p, {"jumps": [[]]}) == "missing_jumps"
+    stimulus = _build(p).stimulus
+    assert stimulus["starts"] == [7]
+    assert "sizes" not in json.dumps(stimulus)
+
+
+def test_chain_back_and_alternative_orders() -> None:
+    assert _ok(_chain(10, -5), {"jumps": [[[7, 17], [17, 12]]]})
+    either = _chain(3, 2, alternatives=[[2, 3]])
+    assert _ok(either, {"jumps": [[[7, 9], [9, 12]]]})
+    assert _ok(either, {"jumps": [[[7, 10], [10, 12]]], "landing": [12]})
+    # The same hop made twice is two hops.
+    there_and_back = _chain(2, -2, 2)
+    assert _ok(there_and_back, {"jumps": [[[7, 9], [9, 7], [7, 9]]]})
+    assert not _ok(there_and_back, {"jumps": [[[7, 9], [9, 7]]]})
+
+
+def test_show_and_join_line_arcs() -> None:
+    show = _params(task="show", lines=[{"start": 0, "end": 10}], jumps=[{"from": 0, "sizes": [2, 6]}])
+    assert _build(show).stimulus["arcs"] == [[[0, 2], [2, 8]]]
+    lines = [{"start": 0, "end": 10}, {"start": 0, "end": 10}]
+    cards = [{"id": "a", "label": "4 + 4 = 8", "line": "L1"}, {"id": "b", "label": "7 + 1 = 8"}]
+    joined = _params(task="join-line", lines=lines, cards=cards, jumps=[{"from": 0, "sizes": [4, 4]}, None])
+    _sound(joined)
+    assert _build(joined).stimulus["arcs"] == [[[0, 4], [4, 8]], []]
+    assert "arcs" not in _build(_params(task="join-line", lines=lines, cards=cards)).stimulus
+
+
+def test_label_only_the_asked_ticks() -> None:
+    line = {
+        "start": 0,
+        "end": 20,
+        "labels": [0, 5],
+        "ask": [3, 8, 10, 15, 20],
+        "pictures": [{"at": 3, "asset": "duck"}],
+    }
+    p = _params(task="label", lines=[line])
+    _sound(p)
+    good = {"3": 3, "8": 8, "10": 10, "15": 15, "20": 20}
+    assert _ok(p, {"labels": [good]})
+    assert _reason(p, {"labels": [{**good, "8": None}]}) == "blank"
+    assert _reason(p, {"labels": [{k: v for k, v in good.items() if k != "8"}]}) == "blank"
+    assert _reason(p, {"labels": [{**good, "8": 9}]}) == "off_by_one"
+    assert _reason(p, {"labels": [{**good, "8": 2}]}) == "wrong_number"
+    for bad in ({**good, "4": 4}, {**good, "8": "8"}, [3, 8]):
+        assert _reason(p, {"labels": [bad]}) == "invalid_value"
+    shown = _build(p).stimulus["lines"][0]
+    assert shown["ask"] == [3, 8, 10, 15, 20]
+    assert shown["pictures"] == [{"at": 3, "asset": "duck"}]
+
+
+def test_join_pairs() -> None:
+    pairs = [[0, 10], [1, 9], [2, 8], [3, 7], [4, 6]]
+    p = _params(
+        task="join-pairs", lines=[{"start": 0, "end": 10, "labels": list(range(11))}], pairs=pairs, optional=[5]
+    )
+    _sound(p)
+    assert _ok(p, {"joins": [[b, a] for a, b in reversed(pairs)]})
+    assert _ok(p, {"joins": [*pairs, [5, 5]]})
+    assert _reason(p, {"joins": pairs[1:]}) == "missing_point"
+    assert _reason(p, {"joins": [*pairs, [4, 4]]}) == "wrong_pair"
+    for bad in ([[1]], [[1, "9"]], 3, None):
+        assert _reason(p, {"joins": bad}) == "invalid_value"
+    assert "pairs" not in _build(p).stimulus
+
+
+def test_steps() -> None:
+    p = _params(task="steps", distance=12, step_lengths={"cockerel": 2, "duck": 1})
+    _sound(p)
+    answers = {"cockerel": 6, "duck": 12}
+    assert _ok(p, {"steps": {"cockerel": 1}, "answers": answers})  # laid steps are working
+    assert _reason(p, {"answers": {**answers, "duck": 11}}) == "off_by_one"
+    assert _reason(p, {"answers": {**answers, "duck": 6}}) == "wrong_number"
+    assert _reason(p, {"answers": {"cockerel": 6}}) == "blank"
+    for bad in ({"steps": answers}, {"answers": {**answers, "hen": 1}}, {"answers": {**answers, "duck": True}}):
+        assert _reason(p, bad) == "invalid_value"
+    stimulus = _build(p).stimulus
+    assert stimulus["places"] == [0, 12]
+    assert stimulus["walkers"] == [{"name": "cockerel", "length": 2}, {"name": "duck", "length": 1}]
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"task": "label", "lines": [{"start": 0, "end": 5, "ask": [6]}]},
+        {"task": "label", "lines": [{"start": 0, "end": 5, "labels": [1], "ask": [1]}]},
+        {"task": "label", "lines": [{"start": 0, "end": 5, "ask": [1], "spare": True}]},
+        {"task": "mark", "lines": [{"start": 0, "end": 5, "targets": [1], "ask": [2]}]},
+        {"task": "label", "lines": [{"start": 0, "end": 5, "pictures": [{"at": 9, "asset": "duck"}]}]},
+        {"task": "join-pairs", "lines": [{"start": 0, "end": 5}]},
+        {"task": "join-pairs", "lines": [{"start": 0, "end": 5}], "pairs": [[1, 6]]},
+        {"task": "join-pairs", "lines": [{"start": 0, "end": 5}], "pairs": [[1, 4], [4, 1]]},
+        {"task": "join-pairs"},
+        {"task": "steps", "distance": 12, "step_lengths": {"a": 5}},
+        {"task": "steps", "distance": 31, "step_lengths": {"a": 1}},
+        {"task": "steps"},
+        {"task": "jumps", "lines": [{"start": 0, "end": 5}], "jumps": [None]},
+        {"task": "jumps", "lines": [{"start": 0, "end": 5}], "jumps": [{"from": 0, "sizes": [6]}]},
+        {"task": "jumps", "lines": [{"start": 0, "end": 5}], "jumps": [{"from": 0, "sizes": [1, 0]}]},
+        {"task": "jumps", "lines": [{"start": 0, "end": 5}], "jumps": [{"from": 0, "sizes": [1], "size": 1}]},
+        {
+            "task": "jumps",
+            "lines": [{"start": 0, "end": 5}],
+            "jumps": [{"from": 0, "sizes": [1], "alternatives": [[2]]}],
+        },
+    ],
+)
+def test_invalid_drawing_params(kw: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        NumberLineMarkingParams.model_validate(kw)
+
+
+def test_equation_slots_take_only_the_pictured_numbers() -> None:
+    def marked(constraints: list[dict[str, Any]], **row: int) -> str:
+        slots = [{"id": i, "max": 20} for i in row]
+        r = RubricParams.model_validate(
+            {"prompt": "Write it.", "mode": "constraint", "input": "slots", "slots": slots, "constraints": constraints}
+        )
+        return mark(r, {"input": "slots", "rows": [row]}).status
+
+    printed = [{"relation": ["a", "+", "b", "=", "c"]}, {"uses": ["a", "b"], "is": [[2, 6]]}]
+    assert marked(printed, a=2, b=6, c=8) == marked(printed, a=6, b=2, c=8) == "correct"
+    assert marked(printed, a=1, b=7, c=8) != "correct"
+    either = [{"relation": ["a", "+", "b", "=", "c"]}, {"uses": ["a", "b"], "is": [[3, 9], [10, 2]]}]
+    assert marked(either, a=9, b=3, c=12) == "correct"
+    assert marked(either, a=6, b=6, c=12) != "correct"
+    with pytest.raises(ValidationError):
+        marked([{"uses": ["a"], "is": [[1, 2]]}], a=1)
+
+
+def test_drawing_feedback() -> None:
+    steps = _params(task="steps", distance=4, step_lengths={"a": 2})
+    chain = _chain(3, 2)
+    asked = _params(task="label", lines=[{"start": 0, "end": 5, "ask": [4, 2]}])
+    for p, response in ((steps, {"answers": {"a": 1}}), (chain, {"jumps": [[]]}), (asked, {"labels": [{}]})):
+        found = maths_feedback("number_line_marking", _build(p).key, response, 2)
+        assert found is not None
+        assert ("demo" in found) is (p is not steps)
