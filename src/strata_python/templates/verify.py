@@ -802,6 +802,15 @@ def _sweep_step(
 
         if not built.prompt.strip():
             once("SWEEP_BLANK_TEXT", "sweep", f"/steps/{step_idx}/prompt", "Prompt is empty.", seed)
+        if mode == "publish" and built.stimulus.get("needs_today"):
+            # The templates check rebuilds a round from its seed and has nowhere to take the device's date from.
+            once(
+                "SWEEP_NEEDS_TODAY",
+                "sweep",
+                f"/steps/{step_idx}",
+                "A round that waits for the device's date cannot be marked from a template.",
+                seed,
+            )
         _check_tokens_once(built.prompt, "/wording/prompt", step_idx, seed, seen_issues, issues)
         if built.say:
             _check_tokens_once(built.say, "/wording/say", step_idx, seed, seen_issues, issues)

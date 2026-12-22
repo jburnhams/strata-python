@@ -2,7 +2,35 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-22 (review of the games and clock work)
+
+**Review findings on the pull request fixed.**
+- `building.py`: rods are paired one-to-one with goal slots (close slots no longer collide); a log missing its oldest events is refused. `games/guess.py`: marks are capped so a game can always be finished.
+- `maths/calendar_days.py`: Monday-first whatever `calendar.setfirstweekday` says; a `year` that disagrees with the date is refused; a month view with no mark says its `month` (the board still has to read it).
+- `maths/path_count.py`: a `sum-route` route may not pass through a goal; repeated starts count once; the `exits` example no longer relies on a budgeted search.
+- `maths/manipulatives.py`: a box called "answer" is not a leak. `templates/verify.py`: device-date rounds cannot be published.
+- Calendar, number-line and path keys leave out defaults, so an older release can still mark them.
+- **new** `tests/unit/test_mep_review_312.py`; `test_mep_guess_routes_build.py`: the exits assertion checks the key, not the text.
+- Correction: drawing the guess secret apart from the game's seed does not hide it from someone who holds the round's seed.
+
+## 2026-12-22 (games, routes, building)
+
+**Server marking for MEP `board-games`, `routes-and-mazes` and `stick-and-build`.**
+- **new** `src/strata_python/games/guess.py`; `maths/game_engine.py`: `guess` params, rounds and checks. A module beside `engine.py`, which is all cards, dice and counters. A generated round's secret is drawn into the key, because the browser is sent the seed.
+- `src/strata_python/maths/path_count.py`: `exits`, `min_routes`, `background`, `draw_roads`, `colours`; `maths/feedback.py`: the `exits` message.
+- **new** `src/strata_python/building.py`; `maths/manipulatives.py`: the `rods` and `cubes` variants. `count` and `copy` send the drawing as polygons, not heights.
+- **new** `tests/unit/test_mep_guess_routes_build.py` (also enumerates the printed stick-move answers); `tests/unit/test_mep_path_count.py`: an empty `sum-route` is now `no_route`, as the spec says of blank answers.
+- Not here: authored maps, mazes and Reception game bindings (app content), the tally puzzles that need their page image, and the board behaviour (strata-react).
+
 ## 2026-12-22
+
+**Number-line drawing, settable clock and calendar ops.** Asked: build server-side marking for the MEP specs `number-line-drawing` and `clock-and-calendar`.
+- `src/strata_python/maths/number_line_marking.py`: jump chains, `ask`, `pictures`, arcs on `join-line`, `join-pairs`, `steps`; `maths/feedback.py`: their messages.
+- `src/strata_python/rubric.py`: the `uses` constraint, because a relation alone accepts 1+7=8 for a picture of 2 and 6.
+- **new** `src/strata_python/clock.py`, `tests/unit/test_mep_clock.py`; `maths/manipulatives.py`: `variant="clock"`, so no new family.
+- `src/strata_python/maths/calendar_days.py`: `weekday_of`, `weekday_count`, `today`, `today="device"` with `device_date`.
+- `tests/unit/test_mep_number_line_marking.py`, `tests/unit/test_mep_calendar_days.py`; AGENTS.md, README.md.
+- The clock spec contradicts itself: 12:45 for a target of 9:00 is `invalid_value` in worked example 1 and `hands_swapped` in the acceptance checks. It is `hands_swapped`; other off-step minutes are `invalid_value`. A board that snaps the long hand to 12 can never send it.
 
 **Captures accept pen recordings.** Jonathan asked for pen recordings to be saved and checked.
 

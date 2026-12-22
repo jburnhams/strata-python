@@ -48,18 +48,23 @@ def _number_line(p: numbers.NumberLineMarkingParams, response: object, attempt: 
         "join-point": "Work out each card, then count along the line.",
         "join-line": "Check each card against every line.",
         "jumps": "Each jump must be the same size.",
+        "join-pairs": "Count along from one number of each pair.",
+        "steps": "Count the steps one at a time.",
     }.get(cast("str", p.task), "Look again.")
     if p.task == "colour" and {"green", "red"} <= set(p.colours):
         message = "Which numbers are even?"
+    if p.task == "jumps" and any(j is not None and j.sizes for j in p.jumps):
+        message = "Make each jump in turn, starting where the last one landed."
     demo: dict[str, Any] | None = None
     wrong = next((i for i, ok in enumerate(grade.items) if not ok), None)
-    if attempt >= 2 and wrong is not None:
+    # A pair or a walker is the whole answer to its part, so neither is demonstrated.
+    if attempt >= 2 and wrong is not None and p.task not in ("join-pairs", "steps"):
         good = numbers.example_response(p)
         if p.task == "mark":
             demo = {"line": wrong, "marks": good["marks"][wrong][:1]}
         elif p.task == "label":
             line = p.lines[wrong]
-            hidden = next((t for t in line.ticks if t not in line.labels), line.end)
+            hidden = min(line.ask) if line.ask else next((t for t in line.ticks if t not in line.labels), line.end)
             demo = {"line": wrong, "labels": {str(hidden): hidden}}
         elif p.task == "colour":
             row = cast("dict[str, str]", good["colours"][wrong])
@@ -153,6 +158,7 @@ def _path(p: paths.PathCountParams, response: Mapping[str, object], attempt: int
         "rank": "Walk to each place and count how far.",
         "all-routes": "Try turning in a different place each time.",
         "sum-route": "Walk your way and add each number.",
+        "exits": "Follow one path with your finger. Go straight on where paths cross.",
     }[p.task]
     if verdict.reason == "duplicate_route":
         message = "You drew that one already."

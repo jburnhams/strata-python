@@ -108,7 +108,7 @@ def test_worked_example_sum_route() -> None:
     assert check_path_count(p, {"paths": [["s", "g"]]}).reason == "gap"
     assert check_path_count(p, {"paths": [["a", "g"]]}).reason == "wrong_end"
     assert check_path_count(p, {"paths": [["s", "a", "s"]]}).reason == "revisit"
-    assert check_path_count(p, {"paths": []}).reason == "invalid_value"
+    assert check_path_count(p, {"paths": []}).reason == "no_route"
 
 
 def _fork(task: str, lengths: tuple[float, float], **kw: Any) -> PathCountParams:

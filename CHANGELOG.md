@@ -8,12 +8,25 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `number_line_marking` drawing (MEP `number-line-drawing`): `jumps[i]` may be `{from, sizes}` (a chain of unequal jumps, negative back, with `alternatives` for other accepted orders), `lines[i].ask` puts label boxes on chosen ticks only (that line's response row is `{"tick": value}`), `lines[i].pictures` stands pictures on ticks, a `join-line` line may carry arcs (`jumps`, null for none), and new tasks `join-pairs` (`pairs`, `optional`) and `steps` (`distance`, `step_lengths`). `rubric` constraints gain `uses` (`{"uses": ["a", "b"], "is": [[2, 6]]}`), so an equation takes only the pictured numbers.
+- A settable clock (MEP `clock-and-calendar`): `strata_python.clock`, and `manipulatives` `variant="clock"` (stimulus kind `clock_set`), whole hours only.
+- `calendar_days` ops `weekday_of`, `weekday_count` and `today`, and `today="device"` for `relative` and `today`: the app calls `calendar_days.resolve_today(params, local_date)` when the question is first shown, builds the round from the result and stores it with the attempt. A board told `needs_today` must not offer the round unresolved.
+- `strata_python.games.guess` (MEP `board-games`): the `guess` rules, a hidden number or logic shape found by yes/no questions, with `play`, `replay`, `example` and `check_game`. `game_engine` takes it as `game` or `rules="guess"`; step these rounds with `games.guess.play`, not `games.engine.play`.
+- `path_count` (MEP `routes-and-mazes`): task `exits` (where each entrance comes out), `min_routes` for `sum-route` (different routes; `duplicate_route`, `too_few`), and `background`, `draw_roads` and `colours` for the board.
+- `manipulatives` variants `rods` and `cubes` (MEP `stick-and-build`, `strata_python.building`): build a shape with coloured rods and count boxes; copy, count, build from a top view or build any shape of so many unit cubes.
 - `strata.maths.growing_pattern@1` (MEP `growing-patterns`): growing runs, differences, shape progressions, "change one thing" rows, carry-on-with-your-own-rule numbers, free patterns with a count, authored continuations and shading.
 - `strata.maths.combinations@1` (MEP `tables-and-combinations`): keep different ways to share, pick to a total, pay with coins or split cards equally (including "cannot be done"), and write take-away chains. `rule_rewrite` tables take up to 24 columns, `own_columns` (0 to 4) and `ask_k`.
 - `strata.maths.mirror_fold@1` (MEP `mirror-and-fold`): draw the other half across an axis, mirror a domino's dots, finish or cut a folded ribbon to a length. The response is a pen canvas event log.
 - `strata.maths.grid_work@1` (MEP `grid-and-shapes`): find a printed shape on a number grid (or cover an outline), follow a string of arrows, place picture pieces by square. `shape_attributes` triangles can lie on one triangle (`figure: "triangle"`, `side`), and copies can have their originals outside the grid (`reference: "outside"`).
 - `pen_canvas` handwriting (MEP `handwriting`): a `copyrow` task (digits and the signs `+ - = < >` in cells, copied or traced), a `write` task (words or numbers on a ruled region, sent with a `read` event of what the player read), a `shapes` task (draw so many squares, rectangles, triangles, circles), `relative` on a place task (more or fewer than a number), and sign templates in `digit_paths`. A reading that does not match is `done`, never wrong.
 - `captures.store.CaptureStore` keeps a whole pen recording (`strata.ink`, as strata-react records it) as an `ink` capture, as well as a list of strokes.
+
+### Changed
+
+- Templates: publishing now refuses a round that waits for the device's date (`calendar_days` `today="device"`), which a template check cannot mark.
+- `number_line_marking` `join-line`: `jumps`, once ignored, are now drawn as arcs and checked, so authored params with arcs that do not fit their lines are refused.
+- `replay_rods` and `replay_cubes` raise `ValueError` for a log that has lost its oldest events.
+- `path_count` `sum-route`: an empty `paths` is `no_route` (was `invalid_value`), and two or more different right routes now pass where only one path was taken.
 
 ## 1.0.24 (2026-12-22)
 

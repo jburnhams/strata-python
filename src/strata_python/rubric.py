@@ -345,7 +345,7 @@ _COMPARE = {"=", "<", ">", "<=", ">="}
 _ARITH = {"+", "-"}
 _KINDS = {
     "relation", "distinct", "equal", "parity", "sum", "filled", "family",
-    "difference", "extremes", "initial", "shape", "mirror",
+    "difference", "extremes", "initial", "shape", "mirror", "uses",
 }  # fmt: skip
 _DRAWN = ("shape", "mirror")
 # Judged over all the rows at once, not row by row.
@@ -382,6 +382,21 @@ def _check_constraint(c: Mapping[str, Any], slots: Mapping[str, Slot]) -> None:
             raise ValueError("parity needs is: odd or even")
         if kind == "sum" and type(c.get("is")) is not int:
             raise ValueError("sum needs is: an int")
+    elif kind == "uses":
+        ids = cast("list[object]", c["uses"])
+        known(ids)
+        wanted = c.get("is")
+        if (
+            not isinstance(wanted, list)
+            or not wanted
+            or not all(
+                isinstance(w, list)
+                and len(cast("list[object]", w)) == len(ids)
+                and all(type(v) is int for v in cast("list[object]", w))
+                for w in cast("list[object]", wanted)
+            )
+        ):
+            raise ValueError("uses needs is: lists of ints, one int per slot")
     elif kind == "filled":
         if type(cast("Mapping[str, object]", c["filled"]).get("min")) is not int:
             raise ValueError("filled needs min")
@@ -486,6 +501,10 @@ def _row_ok(c: Mapping[str, Any], row: Row) -> bool:
     values = [row.get(i) for i in cast("list[str]", c[kind])]
     if any(v is None for v in values):
         return False
+    if kind == "uses":
+        return all(type(v) is int for v in values) and any(
+            sorted(cast("list[int]", values)) == sorted(wanted) for wanted in cast("list[list[int]]", c["is"])
+        )
     if kind == "equal":
         return len(set(values)) == 1
     if kind == "parity":
@@ -507,6 +526,8 @@ def _describe(c: Mapping[str, Any]) -> str:
         return f"Is each of {', '.join(cast('list[str]', c['parity']))} an {c['is']} number?"
     if kind == "sum":
         return f"Do {', '.join(cast('list[str]', c['sum']))} add to {c['is']}?"
+    if kind == "uses":
+        return "Use the numbers in the picture."
     if kind == "distinct":
         return "Every answer must be different."
     if kind == "difference":

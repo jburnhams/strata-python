@@ -4,7 +4,10 @@ Mark, label, colour, hop along and join to points on whole-number lines (learnin
 `family-number-line-marking`). The caller supplies the values (what a picture or a sum is worth is not worked out here);
 this module only checks what was tapped. Every `items` list follows the lines (`mark`, `label`, `colour`, `jumps`) or
 the cards (`join-point`, `join-line`), so a board can keep what is right and clear the rest. No pixel tolerance: the
-board snaps to a tick before it records."""
+board snaps to a tick before it records.
+
+The `number-line-drawing` spec adds chains of unequal jumps, boxes on chosen ticks only, pictures on a line, `join-pairs`
+and `steps`. Every addition is an optional field, so earlier params and their responses mean what they did."""
 
 from __future__ import annotations
 
@@ -33,16 +36,24 @@ __all__ = [
     "LineSpec",
     "NumberLineMarkingGenerator",
     "NumberLineMarkingParams",
+    "PictureSpec",
     "example_response",
     "grade_number_line",
     "jump_chain",
 ]
 
-Task = Literal["mark", "label", "colour", "join-point", "join-line", "jumps", "show"]
+Task = Literal["mark", "label", "colour", "join-point", "join-line", "jumps", "show", "join-pairs", "steps"]
 Shape = Literal["straight", "vertical", "zigzag", "spiral"]
 
 _MAX_TICKS = 31
 _MAX_ITEMS = 200  # bound on any list in a response, so a hostile one cannot cost much
+
+
+class PictureSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    at: int
+    asset: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]*$", max_length=60)
 
 
 class LineSpec(BaseModel):
@@ -59,6 +70,8 @@ class LineSpec(BaseModel):
     optional: tuple[int, ...] = ()
     max_marks: int | None = Field(default=None, ge=1, le=31)
     spare: bool = False  # one extra label box past the end, which may stay blank or hold the next number
+    ask: tuple[int, ...] = ()  # label only: the ticks that get a box, when not every unprinted one does
+    pictures: tuple[PictureSpec, ...] = Field(default=(), max_length=10)
 
     @property
     def ticks(self) -> tuple[int, ...]:
@@ -73,7 +86,14 @@ class LineSpec(BaseModel):
         if len(self.ticks) > _MAX_TICKS:
             raise ValueError(f"a line has at most {_MAX_TICKS} ticks.")
         ticks = set(self.ticks)
-        for name in ("labels", "dots", "targets", "optional"):
+        if [p.at for p in self.pictures if p.at not in ticks]:
+            raise ValueError("pictures must stand on the line's ticks.")
+        if self.ask:
+            if len(set(self.ask)) != len(self.ask) or set(self.ask) & set(self.labels):
+                raise ValueError("ask must name different ticks, none of them printed in labels.")
+            if self.spare:
+                raise ValueError("a line has ask or spare, not both.")
+        for name in ("labels", "dots", "targets", "optional", "ask"):
             off = [v for v in getattr(self, name) if v not in ticks]
             if off:
                 raise ValueError(f"{name} {off} are not on the line.")
@@ -81,14 +101,31 @@ class LineSpec(BaseModel):
 
 
 class JumpSpec(BaseModel):
+    """Equal jumps (`size`, `count`) or a chain of `sizes`; negative goes back. `alternatives` are other accepted
+    orders of the same `sizes`, for a split whose order the page does not fix."""
+
     model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
 
     start: int = Field(alias="from", serialization_alias="from")
-    size: int
-    count: int | Literal["to-end"]
+    size: int | None = None
+    count: int | Literal["to-end"] | None = None
+    sizes: tuple[int, ...] = Field(default=(), max_length=10)
+    alternatives: tuple[tuple[int, ...], ...] = Field(default=(), max_length=10)
 
     @model_validator(mode="after")
     def _check(self) -> JumpSpec:
+        if self.sizes:
+            if self.size is not None or self.count is not None:
+                raise ValueError("a jump has sizes, or size and count, not both.")
+            if 0 in self.sizes:
+                raise ValueError("a jump size must not be 0.")
+            if any(sorted(other) != sorted(self.sizes) for other in self.alternatives):
+                raise ValueError("an alternative is another order of the same sizes.")
+            return self
+        if self.alternatives:
+            raise ValueError("alternatives need sizes.")
+        if self.size is None or self.count is None:
+            raise ValueError("a jump needs sizes, or size and count.")
         if self.size == 0:
             raise ValueError("a jump size must not be 0.")
         if isinstance(self.count, int) and not 1 <= self.count <= 10:
@@ -106,18 +143,23 @@ class CardSpec(BaseModel):
     pupil: bool = False  # join-point: the value is the pupil's own typed result (p043/q01)
 
 
-def jump_chain(line: LineSpec, jump: JumpSpec) -> list[tuple[int, int]]:
-    """The hops `[from, to]` of `jump` on `line`; `to-end` stops at the last landing inside the line."""
+def jump_chain(line: LineSpec, jump: JumpSpec, sizes: Sequence[int] | None = None) -> list[tuple[int, int]]:
+    """The hops `[from, to]` of `jump` on `line`; `to-end` stops at the last landing inside the line. `sizes` picks one
+    of the jump's `alternatives` instead of its own order."""
     ticks = set(line.ticks)
     if jump.start not in ticks:
         raise ValueError(f"a jump starts at {jump.start}, which is not on the line.")
     out: list[tuple[int, int]] = []
     here = jump.start
-    count = _MAX_TICKS if jump.count == "to-end" else jump.count
-    for _ in range(count):
-        there = here + jump.size
+    to_end = jump.count == "to-end"
+    steps = sizes or jump.sizes
+    if not steps:
+        count = _MAX_TICKS if to_end else cast("int", jump.count)
+        steps = (cast("int", jump.size),) * count
+    for size in steps:
+        there = here + size
         if there not in ticks:
-            if jump.count == "to-end" and (there < line.start or there > line.end):
+            if to_end and (there < line.start or there > line.end):
                 break
             raise ValueError(f"a jump lands at {there}, which is not on the line.")
         out.append((here, there))
@@ -136,7 +178,11 @@ class NumberLineMarkingParams(BaseModel):
     lines: tuple[LineSpec, ...] = Field(default=(), max_length=6)
     colours: dict[str, tuple[int, ...]] = Field(default_factory=dict)
     palette: tuple[str, ...] = ()
-    jumps: tuple[JumpSpec, ...] = ()
+    jumps: tuple[JumpSpec | None, ...] = ()  # None only in join-line, for a line with no arcs
+    pairs: tuple[tuple[int, int], ...] = Field(default=(), max_length=15)  # join-pairs
+    optional: tuple[int, ...] = Field(default=(), max_length=_MAX_TICKS)  # join-pairs: self-pairs that are ignored
+    distance: int | None = Field(default=None, ge=1, le=30)  # steps
+    step_lengths: dict[str, int] = Field(default_factory=dict[str, int], max_length=4)  # steps: walker to length
     cards: tuple[CardSpec, ...] = Field(default=(), max_length=20)
     instruction: str | None = None
 
@@ -145,10 +191,25 @@ class NumberLineMarkingParams(BaseModel):
 
     @model_validator(mode="after")
     def _check(self) -> NumberLineMarkingParams:
+        if (self.pairs or self.optional) and self.task != "join-pairs":
+            raise ValueError("pairs and optional are for join-pairs.")
+        if (self.distance is not None or self.step_lengths) and self.task != "steps":
+            raise ValueError("distance and step_lengths are for steps.")
+        if self.task != "label" and any(line.ask for line in self.lines):
+            raise ValueError("ask is only for label.")
+        if self.task == "steps":
+            if self.lines or self.colours or self.cards or self.jumps or self.palette:
+                raise ValueError("steps takes only distance and step_lengths.")
+            if self.distance is None or not self.step_lengths:
+                raise ValueError("steps needs distance and step_lengths.")
+            for name, length in self.step_lengths.items():
+                if not 1 <= len(name) <= 40 or length < 1 or self.distance % length:
+                    raise ValueError("every step length needs a short name and must divide the distance.")
+            return self
         if not self.lines:
             if self.colours or self.cards or self.jumps or self.palette:
                 raise ValueError("colours, cards, jumps and palette need lines.")
-            if self.task in ("join-line", "show"):
+            if self.task in ("join-line", "join-pairs", "show"):
                 raise ValueError(f"task {self.task} must be authored with lines.")
             return self
         if self.task is None:
@@ -167,7 +228,7 @@ class NumberLineMarkingParams(BaseModel):
                 if line.max_marks is not None and wanted > line.max_marks:
                     raise ValueError("max_marks is below the number of targets.")
         elif self.task == "label":
-            if all(set(line.labels) == set(line.ticks) and not line.spare for line in self.lines):
+            if all(set(line.labels) == set(line.ticks) and not line.spare and not line.ask for line in self.lines):
                 raise ValueError("label needs at least one box to fill.")
         elif self.task == "colour":
             if not 2 <= len(self.colours) <= 4:
@@ -184,7 +245,21 @@ class NumberLineMarkingParams(BaseModel):
                     raise ValueError(f"colour {colour} has a value off every line.")
             if not seen:
                 raise ValueError("colour needs at least one coloured value.")
+        elif self.task == "join-pairs":
+            if len(self.lines) != 1 or not self.pairs:
+                raise ValueError("join-pairs needs one line and 1 to 15 pairs.")
+            values = [v for pair in self.pairs for v in pair] + list(self.optional)
+            if any(v not in all_ticks for v in values):
+                raise ValueError("pairs and optional must be ticks of the line.")
+            if len({frozenset(pair) for pair in self.pairs}) != len(self.pairs):
+                raise ValueError("pairs must be different.")
         elif self.task in ("join-point", "join-line"):
+            if self.task == "join-line" and self.jumps:
+                if len(self.jumps) != len(self.lines):
+                    raise ValueError("jumps needs one entry per line (null for none).")
+                for line, jump in zip(self.lines, self.jumps, strict=True):
+                    if jump is not None:
+                        jump_chain(line, jump)
             if not self.cards:
                 raise ValueError(f"{self.task} needs cards.")
             for card in self.cards:
@@ -206,7 +281,10 @@ class NumberLineMarkingParams(BaseModel):
             if len(self.jumps) != len(self.lines):
                 raise ValueError("jumps needs one per line.")
             for line, jump in zip(self.lines, self.jumps, strict=True):
-                jump_chain(line, jump)
+                if jump is None:
+                    raise ValueError(f"{self.task} needs a jump for every line.")
+                for sizes in (jump.sizes, *jump.alternatives):
+                    jump_chain(line, jump, sizes)
         return self
 
 
@@ -273,14 +351,33 @@ _INSTRUCTIONS: dict[str, str] = {
     "join-line": "Join each card to its line.",
     "jumps": "Draw the jumps.",
     "show": "Look at the jumps.",
+    "join-pairs": "Join the pairs of numbers.",
+    "steps": "Count the steps.",
 }
+
+
+def _jump_list(p: NumberLineMarkingParams) -> list[JumpSpec]:
+    """The jumps of a `jumps` or `show` question, where validation has ruled out None."""
+    return cast("list[JumpSpec]", list(p.jumps))
+
+
+def _walks(p: NumberLineMarkingParams) -> dict[str, int]:
+    """The number of steps each walker takes."""
+    return {name: cast("int", p.distance) // length for name, length in p.step_lengths.items()}
 
 
 def _stimulus(p: NumberLineMarkingParams, instruction: str) -> dict[str, Any]:
     lines: list[dict[str, Any]] = []
     for i, line in enumerate(p.lines):
+        shown: dict[str, Any] = {}
+        # Left out when unused, so a line without them is sent as before.
+        if line.ask:
+            shown["ask"] = sorted(line.ask)
+        if line.pictures:
+            shown["pictures"] = [x.model_dump() for x in line.pictures]
         lines.append(
             {
+                **shown,
                 "id": p.line_id(i),
                 "start": line.start,
                 "end": line.end,
@@ -297,9 +394,15 @@ def _stimulus(p: NumberLineMarkingParams, instruction: str) -> dict[str, Any]:
     if p.task in ("join-point", "join-line"):
         out["cards"] = [{"id": c.id, "label": c.label, **({"pupil": True} if c.pupil else {})} for c in p.cards]
     if p.task == "jumps":
-        out["starts"] = [j.start for j in p.jumps]
-    if p.task == "show":
-        out["arcs"] = [[list(h) for h in jump_chain(line, j)] for line, j in zip(p.lines, p.jumps, strict=True)]
+        out["starts"] = [j.start for j in _jump_list(p)]
+    if p.task == "show" or (p.task == "join-line" and p.jumps):
+        out["arcs"] = [
+            [] if j is None else [list(h) for h in jump_chain(line, j)]
+            for line, j in zip(p.lines, p.jumps, strict=True)
+        ]
+    if p.task == "steps":
+        out["places"] = [0, p.distance]
+        out["walkers"] = [{"name": name, "length": length} for name, length in p.step_lengths.items()]
     return out
 
 
@@ -309,8 +412,15 @@ def example_response(p: NumberLineMarkingParams) -> dict[str, Any]:
         return {"marks": [sorted(set(line.targets)) for line in p.lines]}
     if p.task == "label":
         return {
-            "labels": [list(line.ticks) + ([None] if line.spare else []) for line in p.lines],
+            "labels": [
+                {str(t): t for t in sorted(line.ask)} if line.ask else list(line.ticks) + ([None] if line.spare else [])
+                for line in p.lines
+            ],
         }
+    if p.task == "join-pairs":
+        return {"joins": [list(pair) for pair in p.pairs]}
+    if p.task == "steps":
+        return {"answers": _walks(p), "steps": _walks(p)}
     if p.task == "colour":
         by_value = {v: c for c, values in p.colours.items() for v in values}
         return {"colours": [{str(t): by_value[t] for t in line.ticks if t in by_value} for line in p.lines]}
@@ -322,7 +432,7 @@ def example_response(p: NumberLineMarkingParams) -> dict[str, Any]:
     if p.task == "join-line":
         return {"joins": [{"card": c.id, "line": c.line} for c in p.cards if c.line is not None]}
     if p.task == "jumps":
-        return {"jumps": [[list(h) for h in jump_chain(ln, j)] for ln, j in zip(p.lines, p.jumps, strict=True)]}
+        return {"jumps": [[list(h) for h in jump_chain(ln, j)] for ln, j in zip(p.lines, _jump_list(p), strict=True)]}
     return {}
 
 
@@ -393,6 +503,22 @@ def _mark(p: NumberLineMarkingParams, response: Mapping[str, object]) -> LineGra
     return _grade(items, reason)
 
 
+def _asked(line: LineSpec, row: object) -> tuple[bool, str | None] | None:
+    """Whether every asked box holds its tick's value, and why not; None for a malformed row."""
+    if not isinstance(row, Mapping):
+        return None
+    got = cast("Mapping[object, object]", row)
+    if not set(got) <= {str(t) for t in line.ask} or not all(v is None or is_strict_int(v) for v in got.values()):
+        return None
+    wrong = [(got.get(str(t)), t) for t in line.ask if got.get(str(t)) != t]
+    if not wrong:
+        return True, None
+    if any(g is None for g, _ in wrong):
+        return False, "blank"
+    near = all(abs(cast("int", g) - t) == line.step for g, t in wrong)
+    return False, "off_by_one" if near else "wrong_number"
+
+
 def _label(p: NumberLineMarkingParams, response: Mapping[str, object]) -> LineGrade:
     rows = _seq(response.get("labels"), len(p.lines))
     if rows is None:
@@ -400,6 +526,13 @@ def _label(p: NumberLineMarkingParams, response: Mapping[str, object]) -> LineGr
     items: list[bool] = []
     reason: str | None = None
     for line, row in zip(p.lines, rows, strict=True):
+        if line.ask:
+            found = _asked(line, row)
+            if found is None:
+                return _invalid()
+            reason = reason or found[1]
+            items.append(found[0])
+            continue
         boxes = list(line.ticks)
         values = _seq(row)
         if values is None:
@@ -530,23 +663,34 @@ def _jumps(p: NumberLineMarkingParams, response: Mapping[str, object]) -> LineGr
         return _invalid()
     items: list[bool] = []
     reason: str | None = None
-    for line, jump, row in zip(p.lines, p.jumps, rows, strict=True):
+    jumps = _jump_list(p)
+    landings: list[int] = []
+    for line, jump, row in zip(p.lines, jumps, rows, strict=True):
         hops = _seq(row)
         if hops is None:
             return _invalid()
-        got: set[tuple[int, int]] = set()
+        drawn: list[tuple[int, int]] = []
         for hop in hops:
             pair = _ints(hop)
             if pair is None or len(pair) != 2:
                 return _invalid()
-            got.add((pair[0], pair[1]))
+            drawn.append((pair[0], pair[1]))
         want = jump_chain(line, jump)
+        landings.append(want[-1][1])
+        if jump.sizes:
+            # A chain of unequal jumps is read in order: each hop starts where the one before landed.
+            ok = any(drawn == jump_chain(line, jump, sizes) for sizes in (jump.sizes, *jump.alternatives))
+            if not ok:
+                reason = reason or ("wrong_jumps" if drawn else "missing_jumps")
+            items.append(ok)
+            continue
+        got = set(drawn)
         ok = got == set(want) and len(hops) == len(want)
         if not ok and reason is None:
             sizes = {b - a for a, b in got}
             if not got:
                 reason = "missing_jumps"
-            elif min(a for a, _ in got) != jump.start and jump.size > 0:
+            elif min(a for a, _ in got) != jump.start and cast("int", jump.size) > 0:
                 reason = "wrong_start"
             elif sizes - {jump.size}:
                 reason = "wrong_size"
@@ -560,10 +704,48 @@ def _jumps(p: NumberLineMarkingParams, response: Mapping[str, object]) -> LineGr
         ends = _ints(landing)
         if ends is None or len(ends) != len(p.lines):
             return _invalid()
-        for i, (line, jump, end) in enumerate(zip(p.lines, p.jumps, ends, strict=True)):
-            if end != jump_chain(line, jump)[-1][1]:
+        for i, (want_end, end) in enumerate(zip(landings, ends, strict=True)):
+            if end != want_end:
                 items[i] = False
                 reason = reason or "wrong_landing"
+    return _grade(items, reason)
+
+
+def _join_pairs(p: NumberLineMarkingParams, response: Mapping[str, object]) -> LineGrade:
+    entries = _seq(response.get("joins"))
+    if entries is None:
+        return _invalid()
+    got: set[frozenset[int]] = set()
+    for entry in entries:
+        pair = _ints(entry)
+        if pair is None or len(pair) != 2:
+            return _invalid()
+        got.add(frozenset(pair))
+    want = [frozenset(pair) for pair in p.pairs]
+    extra = got - set(want) - {frozenset((v,)) for v in p.optional}
+    items = tuple(pair in got for pair in want)
+    if all(items) and not extra:
+        return LineGrade(Verdict(True, 1.0), items)
+    score = sum(items) / (len(items) + len(extra))
+    return LineGrade(Verdict(False, score, "wrong_pair" if extra else "missing_point"), items)
+
+
+def _steps(p: NumberLineMarkingParams, response: Mapping[str, object]) -> LineGrade:
+    """Only the typed `answers` are scored; the steps laid on the board (`steps`) are working."""
+    raw = response.get("answers")
+    want = _walks(p)
+    if not isinstance(raw, Mapping):
+        return _invalid()
+    got = cast("Mapping[object, object]", raw)
+    if not set(got) <= set(want) or not all(v is None or is_strict_int(v) for v in got.values()):
+        return _invalid()
+    items = [got.get(name) == count for name, count in want.items()]
+    wrong = [(got.get(name), count) for name, count in want.items() if got.get(name) != count]
+    reason = None
+    if any(g is None for g, _ in wrong):
+        reason = "blank"
+    elif wrong:
+        reason = "off_by_one" if all(abs(cast("int", g) - c) == 1 for g, c in wrong) else "wrong_number"
     return _grade(items, reason)
 
 
@@ -589,6 +771,10 @@ def grade_number_line(
         return _join(p, r, validator)
     if p.task == "jumps":
         return _jumps(p, r)
+    if p.task == "join-pairs":
+        return _join_pairs(p, r)
+    if p.task == "steps":
+        return _steps(p, r)
     return _invalid()
 
 
@@ -600,7 +786,19 @@ def _broken(p: NumberLineMarkingParams) -> tuple[dict[str, Any], str]:
         marks = [list(row) for row in cast("list[list[int]]", good["marks"])]
         marks[i] = marks[i][1:]
         return {"marks": marks}, "missing_point"
+    if p.task == "join-pairs":
+        return {"joins": cast("list[list[int]]", good["joins"])[1:]}, "missing_point"
+    if p.task == "steps":
+        answers = dict(cast("dict[str, int]", good["answers"]))
+        name = next(iter(answers))
+        answers[name] += 1
+        return {**good, "answers": answers}, "off_by_one"
     if p.task == "label":
+        asked = next((i for i, line in enumerate(p.lines) if line.ask), None)
+        if asked is not None:
+            rows = list(cast("list[Any]", good["labels"]))
+            rows[asked] = {k: v for k, v in rows[asked].items() if k != next(iter(rows[asked]))}
+            return {"labels": rows}, "blank"
         labels = [list(row) for row in cast("list[list[int | None]]", good["labels"])]
         for i, line in enumerate(p.lines):
             hidden = [j for j, t in enumerate(line.ticks) if t not in line.labels]
@@ -620,6 +818,8 @@ def _broken(p: NumberLineMarkingParams) -> tuple[dict[str, Any], str]:
         return {**good, "joins": joins[1:]}, "unjoined"
     hops = [list(row) for row in cast("list[list[list[int]]]", good["jumps"])]
     hops[0] = hops[0][:-1]
+    if _jump_list(p)[0].sizes:
+        return {"jumps": hops}, "wrong_jumps" if hops[0] else "missing_jumps"
     return {"jumps": hops}, "stopped_early" if hops[0] else "missing_jumps"
 
 
@@ -664,7 +864,7 @@ class NumberLineMarkingGenerator:
     ) -> BuiltRound:
         del ctx, data, step
         p = cast("NumberLineMarkingParams", params)
-        if not p.lines:
+        if not p.lines and p.task != "steps":
             p = _random_params(p.task, rng)
         instruction = p.instruction or _INSTRUCTIONS[cast("str", p.task)]
         prompt = format_text(wording.prompt, instruction, {"instruction": instruction})
@@ -674,7 +874,8 @@ class NumberLineMarkingGenerator:
             say=say,
             answer=None,
             stimulus=_stimulus(p, prompt),
-            key={"params": p.model_dump(mode="json", by_alias=True)},
+            # Defaults are left out so an older release, which forbids fields it does not know, can still mark the round.
+            key={"params": p.model_dump(mode="json", by_alias=True, exclude_defaults=True)},
         )
 
     def check(self, key: Mapping[str, Any], response: Mapping[str, Any]) -> Verdict:
@@ -699,7 +900,7 @@ class NumberLineMarkingGenerator:
         if not grade_number_line(p, example_response(p)).verdict.correct:
             issues.append("The example response is not accepted.")
         text = built.stimulus
-        leaked = {"targets", "optional", "max_marks", "colours"} & set(text)
+        leaked = {"targets", "optional", "max_marks", "colours", "pairs", "sizes", "alternatives"} & set(text)
         for line in cast("list[dict[str, Any]]", text.get("lines", [])):
             leaked |= {"targets", "optional", "max_marks"} & set(line)
         for card in cast("list[dict[str, Any]]", text.get("cards", [])):

@@ -1,6 +1,7 @@
 """`strata.maths.path_count@1`: routes on an authored map (MEP path-count spec).
 
-Reach, length, crossings, closest and furthest, sum-to-target and finding every route. Every answer is computed from the
+Reach, length, crossings, closest and furthest, sum-to-target, finding every route and saying where each entrance comes
+out (MEP routes-and-mazes spec). Every answer is computed from the
 graph, never keyed by hand; the stimulus carries the map only, with no lengths or counts. Lengths are polyline lengths
 in the map's 0 to 1 units. The wobbly-finger snapping of a drag lives in the board (strata-react `PathMap`), which sends
 node ids."""
@@ -38,13 +39,14 @@ __all__ = [
     "all_routes",
     "check_path_count",
     "crossing_counts",
+    "exits",
     "extreme_routes",
     "reachable",
     "route_length",
     "shortest_distance",
 ]
 
-Task = Literal["extreme", "compare", "reach", "crossings", "rank", "all-routes", "sum-route"]
+Task = Literal["extreme", "compare", "reach", "crossings", "rank", "all-routes", "sum-route", "exits"]
 # Search budget for path enumeration: authored maps are small, and a hostile one must not hang the server.
 _MAX_VISITS = 200_000
 _MAX_PATH = 60
@@ -97,6 +99,13 @@ class PathCountParams(BaseModel):
     grids: int | None = Field(default=None, ge=1, le=_MAX_PATHS_SENT)
     # The question as read to the pupil; a story map names its own people and places.
     question: str | None = Field(default=None, max_length=300)
+    # sum-route: how many different routes are asked for.
+    min_routes: int = Field(default=1, ge=1, le=6)
+    # Page art drawn under the map; `draw_roads` is false when it already shows the paths (they still steer a trace).
+    background: str | None = Field(default=None, min_length=1, max_length=100, pattern=r"^[A-Za-z0-9._/-]+$")
+    draw_roads: bool = True
+    # One per route or start, for the pupil's lines.
+    colours: tuple[str, ...] = Field(default=(), max_length=6)
 
     @model_validator(mode="after")
     def _check(self) -> PathCountParams:
@@ -120,6 +129,22 @@ class PathCountParams(BaseModel):
                     raise ValueError(f"route {route.id} does not follow the roads.")
         elif not self.starts or not self.goals:
             raise ValueError(f"{self.task} needs starts and goals.")
+        if self.min_routes != 1 and self.task != "sum-route":
+            raise ValueError("min_routes is for sum-route.")
+        if self.min_routes > 1 and len(all_routes(self, limit=self.min_routes)) < self.min_routes:
+            raise ValueError("the map has fewer routes than min_routes asks for.")
+        if any(not 0 < len(c) <= 20 for c in self.colours):
+            raise ValueError("a colour is 1 to 20 characters.")
+        if self.colours and len(self.colours) < (len(self.starts) if self.task == "exits" else self.min_routes):
+            raise ValueError("colours need one for each route or start.")
+        if self.task == "exits":
+            if not 2 <= len(self.starts) <= 6 or not 2 <= len(self.goals) <= 6 or self.trace:
+                raise ValueError("exits needs 2 to 6 starts and goals, and no trace flag.")
+            if len(set(self.starts)) != len(self.starts) or set(self.starts) & set(self.goals):
+                raise ValueError("exits needs different starts, none of them a goal.")
+            found = exits(self)
+            if any(len(g) != 1 for g in found.values()) or len({g[0] for g in found.values() if g}) != len(found):
+                raise ValueError("every start must reach exactly one goal, all of them different.")
         if self.task == "sum-route" and (self.target_sum is None or any(n.value is None for n in self.nodes)):
             raise ValueError("sum-route needs target_sum and a value on every node.")
         if self.task in ("all-routes", "sum-route", "crossings") and not all_routes(self, limit=1):
@@ -234,9 +259,46 @@ def all_routes(p: PathCountParams, limit: int = 1000) -> list[list[str]]:
                 path.pop()
                 seen.discard(nxt)
 
-    for start in p.starts:
+    for start in dict.fromkeys(p.starts):  # a start listed twice is still one set of routes
         walk([start], {start}, values[start])
     return found
+
+
+def exits(p: PathCountParams) -> dict[str, list[str]]:
+    """For each start, the goals it can reach without walking on through another goal."""
+    adj = _adjacency(p)
+    ends = set(p.goals)
+    out: dict[str, list[str]] = {}
+    for start in p.starts:
+        seen, todo = {start}, [start]
+        while todo:
+            here = todo.pop()
+            if here in ends:
+                continue
+            fresh = [n for n in adj[here] if n not in seen]
+            seen.update(fresh)
+            todo += fresh
+        out[start] = sorted(seen & ends)
+    return out
+
+
+def _way_to(p: PathCountParams, start: str, goal: str) -> list[str]:
+    """One route from `start` to a goal it reaches. Breadth first, so unlike `all_routes` no dead end can use up a
+    search budget before the route is found."""
+    adj = _adjacency(p)
+    before: dict[str, str] = {}
+    todo = [start]
+    for here in todo:  # grows as it is walked
+        if here in p.goals and here != start:
+            continue
+        for n in sorted(adj[here]):
+            if n != start and n not in before:
+                before[n] = here
+                todo.append(n)
+    path = [goal]
+    while path[-1] != start:
+        path.append(before[path[-1]])
+    return path[::-1]
 
 
 def extreme_routes(p: PathCountParams) -> list[str]:
@@ -399,20 +461,66 @@ def check_path_count(p: PathCountParams, response: Mapping[str, Any]) -> Verdict
                 near = any(abs(count - c) == 1 for c in counts)
                 verdict = Verdict(False, 0.0, "off_by_one" if near else "wrong_count")
         case "sum-route":
-            sent = _paths(response)
-            if not sent or len(sent) != 1:
-                return bad
-            fault = _route_fault(p, sent[0])
-            if fault:
-                return Verdict(False, 0.0, fault)
-            values = {n.id: n.value or 0 for n in p.nodes}
-            total = sum(values[n] for n in sent[0])
-            return right if total == p.target_sum else Verdict(False, 0.0, "wrong_sum")
+            return _check_sum_routes(p, response)
+        case "exits":
+            return _check_exits(p, response)
         case "all-routes":
             return _check_all_routes(p, response)
     if verdict.correct and traced is not None and _route_fault(p, traced[0]) is not None:
         return Verdict(False, 0.5, _route_fault(p, traced[0]))
     return verdict
+
+
+def _check_sum_routes(p: PathCountParams, response: Mapping[str, Any]) -> Verdict:
+    sent = _paths(response)
+    if sent is None:
+        return Verdict(False, 0.0, "invalid_value")
+    drawn = [r for r in sent if r]
+    if not drawn:
+        return Verdict(False, 0.0, "no_route")
+    values = {n.id: n.value or 0 for n in p.nodes}
+    for route in drawn:
+        fault = _route_fault(p, route)
+        # A route ends at the first goal it meets, as `all_routes` has it.
+        if fault is None and set(route[1:-1]) & set(p.goals):
+            fault = "wrong_end"
+        if fault is None and sum(values[n] for n in route) != p.target_sum:
+            fault = "wrong_sum"
+        if fault:
+            return Verdict(False, 0.0, fault)
+    distinct = len({tuple(r) for r in drawn})
+    score = min(1.0, distinct / p.min_routes)
+    if distinct != len(drawn):
+        return Verdict(False, score, "duplicate_route")
+    return Verdict(True, 1.0) if distinct >= p.min_routes else Verdict(False, score, "too_few")
+
+
+def _check_exits(p: PathCountParams, response: Mapping[str, Any]) -> Verdict:
+    """The chosen goal for each start; `paths` is optional working, only required to follow the roads."""
+    bad = Verdict(False, 0.0, "invalid_value")
+    raw = response.get("exits", {})
+    sent = _paths(response) if "paths" in response else []
+    if not isinstance(raw, Mapping) or sent is None:
+        return bad
+    chosen = cast("Mapping[object, object]", raw)
+    if set(chosen) - set(p.starts) or any(v not in p.goals for v in chosen.values()):
+        return bad
+    if not chosen:
+        return Verdict(False, 0.0, "empty")
+    for path in sent:
+        if len(path) < 2:
+            if path and path[0] not in _node_map(p):
+                return bad
+            continue
+        if len(set(path)) != len(path):
+            return Verdict(False, 0.0, "revisit")
+        if route_length(p, path) is None:
+            return Verdict(False, 0.0, "gap")
+    want = {s: g[0] for s, g in exits(p).items()}
+    hits = sum(chosen.get(s) == g for s, g in want.items())
+    if hits == len(want):
+        return Verdict(True, 1.0)
+    return Verdict(False, hits / len(want), "incomplete" if len(chosen) < len(want) else "wrong_exit")
 
 
 def _check_all_routes(p: PathCountParams, response: Mapping[str, Any]) -> Verdict:
@@ -453,7 +561,10 @@ def _example_response(p: PathCountParams) -> dict[str, Any]:
         case "crossings":
             out = {"count": min(crossing_counts(p))}
         case "sum-route":
-            out = {"paths": all_routes(p, limit=1)}
+            out = {"paths": all_routes(p, limit=p.min_routes)}
+        case "exits":
+            found = {s: g[0] for s, g in exits(p).items()}
+            out = {"exits": found, "paths": [_way_to(p, s, g) for s, g in found.items()]}
         case "all-routes":
             routes = all_routes(p)
             out = {"paths": routes, "total": len(routes)}
@@ -519,6 +630,18 @@ def _random_reach(rng: random.Random) -> PathCountParams:
     return PathCountParams(task="reach", nodes=tuple(nodes), edges=tuple(kept), starts=tuple(starts), goals=(goal,))
 
 
+def _random_exits(rng: random.Random) -> PathCountParams:
+    """A woven maze: three paths that cross over one another without joining."""
+    heights = (0.2, 0.5, 0.8)
+    order = rng.sample(range(3), 3)
+    nodes = [Node(id=f"s{i}", x=0.1, y=y) for i, y in enumerate(heights)]
+    nodes += [Node(id=f"g{i}", x=0.9, y=y) for i, y in enumerate(heights)]
+    edges = [Edge(a=f"s{i}", b=f"g{g}", points=((0.35, heights[i]), (0.65, heights[g]))) for i, g in enumerate(order)]
+    return PathCountParams(
+        task="exits", nodes=tuple(nodes), edges=tuple(edges), starts=("s0", "s1", "s2"), goals=("g0", "g1", "g2")
+    )
+
+
 def _random_params(rng: random.Random, task: Task | None) -> PathCountParams:
     task = task or rng.choice(("extreme", "reach", "crossings", "rank", "all-routes", "sum-route"))
     if task == "extreme":
@@ -528,6 +651,8 @@ def _random_params(rng: random.Random, task: Task | None) -> PathCountParams:
         return base.model_copy(update={"task": "compare", "routes": base.routes[:2]})
     if task == "reach":
         return _random_reach(rng)
+    if task == "exits":
+        return _random_exits(rng)
     if task == "all-routes":
         w, h = rng.choice(_ROUTE_SHAPES)
         nodes, edges = _grid(w, h)
@@ -579,7 +704,11 @@ def _prompt(p: PathCountParams) -> str:
         case "all-routes":
             return "Find every way to the flag, going only up or right."
         case "sum-route":
+            if p.min_routes > 1:
+                return f"Show {p.min_routes} different ways whose numbers add up to {p.target_sum}."
             return f"Find a way whose numbers add up to {p.target_sum}."
+        case "exits":
+            return "Where does each one come out?"
 
 
 class PathCountGeneratorParams(BaseModel):
@@ -649,6 +778,15 @@ class PathCountGenerator:
         }
         if p.task == "sum-route":
             stimulus["target_sum"] = p.target_sum
+        # Sent only when used, so older maps are sent as before.
+        if p.min_routes > 1:
+            stimulus["min_routes"] = p.min_routes
+        if p.background:
+            stimulus["background"] = p.background
+        if not p.draw_roads:
+            stimulus["draw_roads"] = False
+        if p.colours:
+            stimulus["colours"] = list(p.colours)
         if p.task == "all-routes":
             # A made-up grid has at most 10 routes, so 10 maps say nothing about how many there are.
             stimulus["grids"] = p.grids or 10
@@ -657,7 +795,8 @@ class PathCountGenerator:
             say=format_text(wording.say, prompt.replace("{", "{{").replace("}", "}}"), {}),
             answer=str(example),
             stimulus=stimulus,
-            key={"params": p.model_dump(mode="json")},
+            # Defaults are left out so an older release, which forbids fields it does not know, can still mark the round.
+            key={"params": p.model_dump(mode="json", exclude_defaults=True)},
         )
 
     def check(self, key: Mapping[str, Any], response: Mapping[str, Any]) -> Verdict:
@@ -674,7 +813,12 @@ class PathCountGenerator:
             traps.append(TrapResponse({"paths": [*routes, routes[0]], "total": len(routes)}, "duplicate_route"))
         if p.task == "sum-route":
             route = good["paths"][0]
-            traps.append(TrapResponse({"paths": [[route[0], route[-1]]]}, "gap"))
+            # Start to finish in one stride is a gap unless they really are joined.
+            if route_length(p, [route[0], route[-1]]) is None:
+                traps.append(TrapResponse({"paths": [[route[0], route[-1]]]}, "gap"))
+            traps.append(TrapResponse({"paths": [route, route]}, "duplicate_route"))
+        if p.task == "exits":
+            traps.append(TrapResponse({"exits": {}}, "empty"))
         return SampleResponses(
             valid=(good,),
             invalid=({}, {"choice": ["nope"]}, {"count": True}, {"paths": "x"}, {"reach": {"nope": True}}),
