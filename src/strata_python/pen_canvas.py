@@ -954,13 +954,12 @@ def _place(params: CanvasParams, task: PlaceTask, state: State) -> TaskResult:
         return _free(task, n > 0, facts)
     low, high = (task.count, task.count) if isinstance(task.count, int) else (task.count.min, task.count.max)
     reason: str | None = None
-    if n == 0 and 0 not in task.also:
+    counted = n in task.also  # an accepted count is still held to the ink
+    if n == 0 and not counted:
         reason = "empty"
-    elif n in task.also:
-        pass
-    elif n < low:
+    elif not counted and n < low:
         reason = "too_few"
-    elif n > high:
+    elif not counted and n > high:
         reason = "too_many"
     elif task.ink and (
         any(s.ink != task.ink for m in marks for s in m) or any(s.ink not in (None, task.ink) for s in stamps)
