@@ -12,6 +12,7 @@ Why each change was made and which files it touched, newest day first. For what 
 - Calendar, number-line and path keys leave out defaults, so an older release can still mark them.
 - **new** `tests/unit/test_mep_review_312.py`; `test_mep_guess_routes_build.py`: the exits assertion checks the key, not the text.
 - Correction: drawing the guess secret apart from the game's seed does not hide it from someone who holds the round's seed.
+
 ## 2026-12-22 (ruler, draw and cut, arrange pieces, symmetry)
 
 **Server marking for MEP `ruler`, `draw-and-cut`, `arrange-pieces` and `symmetry-design`.**
@@ -21,6 +22,7 @@ Why each change was made and which files it touched, newest day first. For what 
 - `maths/manipulatives.py`: `matchstick_board` takes `moves` (the `moves` rule already allowed 2). `maths/__init__.py`, `maths/feedback.py`.
 - **new** `tests/unit/test_mep_geometry.py`; `test_maths_families.py`, `test_maths_wave2.py`: 48 generators.
 - Not here: snapping, rulers, turning handles and other board behaviour (strata-react); cutting non-convex shapes; authored items, rabbit art and copy-master sizes (app content).
+
 ## 2026-12-22 (lists, loops, puzzles and sentences)
 
 **Server marking for MEP `chance-and-lists`, `ring-groups`, `sort-by-own-rule`, `other-interactions`, `product-puzzles`, `times-divide-composer` and the Year 2 addendum of `number-line-drawing`.**
@@ -155,6 +157,7 @@ Why each change was made and which files it touched, newest day first. For what 
 - `src/strata_python/rubric.py`, `rubric_drawing.py` (**new**), `maths/rubric_marker.py`: drawings, ages, fewest and most, first letters, two more families, picture choices, the answer after a second try, the judge eval.
 - `src/strata_python/maths/word_problem_story.py`: `act_out`; sharing with a rule now has several answers (it had one, against the spec). `maths/arrow_diagram.py`: `machine`.
 - `tests/unit/test_mep_{rubric,story}_gaps.py` (**new**), `test_mep_game_engine.py`, `CHANGELOG.md`, `AGENTS.md`.
+
 ## 2026-12-22 (tracing and colouring in)
 
 **Recordings and a colouring score.** Asked for: tracing and colouring-in exercises that score how closely a line follows a shape and how well colour stays inside, with every raw sample kept.

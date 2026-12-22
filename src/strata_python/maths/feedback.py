@@ -12,18 +12,16 @@ from typing import Any, cast
 
 from strata_python import pen_canvas as surface
 from strata_python.maths import arrange_pieces as arrange
-from strata_python.maths import draw_cut as cutting
 from strata_python.maths import chance_lists as chance
+from strata_python.maths import draw_cut as cutting
 from strata_python.maths import interactions as small
 from strata_python.maths import measure_compare as measure
 from strata_python.maths import mirror_fold as mirror
-from strata_python.maths import own_sort
-from strata_python.maths import product_puzzles as products
 from strata_python.maths import number_line_marking as numbers
 from strata_python.maths import own_sort
 from strata_python.maths import path_count as paths
-from strata_python.maths import ruler as rulers
 from strata_python.maths import product_puzzles as products
+from strata_python.maths import ruler as rulers
 from strata_python.maths import shape_attributes as shapes
 from strata_python.maths._parts import Part
 
@@ -248,6 +246,8 @@ def _drawing(kind: str, parts: list[Part] | None) -> Feedback:
     reason = next((r for _, r in failed if r != "empty"), "empty")
     message = _DRAWING[kind].get(reason, "Look at this one again.")
     return _out(message, [r is None for _, r in parts], highlight=[name for name, _ in failed])
+
+
 _SMALL: dict[str, str] = {
     "wrong_number": "Listen again.",
     "wrong_mark": "Work out the left side again. Is that one true?",
