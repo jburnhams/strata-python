@@ -176,7 +176,17 @@ class PenCanvasGenerator:
         if not surface.accepts(params, surface.solve(params)):
             issues.append("The round's own solution does not pass.")
         text = repr(built.stimulus)
-        for word in ("'correct'", "'pairs'", "'rule'", "'count'", "'group':", "'paths'"):
+        for word in (
+            "'correct'",
+            "'pairs'",
+            "'rule'",
+            "'count'",
+            "'group':",
+            "'paths'",
+            "'relate'",
+            "'inkAt'",
+            "'optional'",
+        ):
             if word in text:
                 issues.append(f"Stimulus must not leak {word}.")
         return issues

@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `pen_canvas` colouring by rule (MEP `colour-rules`): a colour task takes a list of rules that must all hold; new rules `countRange`, `same` (and `differ`), `distinct`, `perGroup`, `compare` with `<=`/`>=`, no `total`, and `among`; `optional` objects and `allowBlank`. A place task takes `relate` (counts between regions), `inkAt` and `allowBlank`; a select task takes `count` (any that many). Scene objects take `label` and `labelFrom`. The stimulus gains `allow_blank` and `tap_crosses` for the board.
+
 ## 1.0.23 (2026-12-22)
 
 ### Added

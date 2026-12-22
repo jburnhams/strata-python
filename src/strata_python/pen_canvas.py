@@ -37,9 +37,14 @@ __all__ = [
     "CanvasParams",
     "CanvasResult",
     "ColourTask",
+    "Distinct",
+    "InkAt",
     "InkError",
+    "InkRange",
     "JoinTask",
+    "PerGroup",
     "PlaceTask",
+    "Relation",
     "RouteTask",
     "Scene",
     "SceneObject",
@@ -177,6 +182,8 @@ class SceneObject(_Model):
     line: bool = False
     group: str | None = None
     fill: str | None = None
+    label: str | None = Field(default=None, max_length=40)  # printed on the object: a sum, a letter, a word
+    label_from: Ident | None = Field(default=None, alias="labelFrom")  # shows what the pupil typed in that box
 
 
 class SceneRegion(_Model):
@@ -202,31 +209,120 @@ class Scene(_Model):
 Ink = Literal["red", "blue", "green", "yellow", "brown", "black", "pink", "violet"]
 
 
+class InkRange(_Model):
+    min: int = Field(ge=0, le=200)
+    max: int = Field(ge=0, le=200)
+
+    @model_validator(mode="after")
+    def _order(self) -> InkRange:
+        if self.min > self.max:
+            raise ValueError("count min must be <= max")
+        return self
+
+
+Group = Annotated[list[Ident], Field(min_length=1, max_length=50)]
+
+
+class Distinct(_Model):
+    """Every unit (object ids in position order) fully coloured, no two alike; `need` units where the book has spares."""
+
+    units: list[Group] = Field(min_length=2, max_length=50)
+    inks: list[Ink] = Field(min_length=1, max_length=8)
+    unordered: bool = False  # red then white is the same as white then red
+    need: int | None = Field(default=None, ge=1, le=50)
+
+    @model_validator(mode="after")
+    def _enough(self) -> Distinct:
+        if len({len(u) for u in self.units}) != 1:
+            raise ValueError("every unit of distinct has the same number of objects")
+        n, k = len(self.inks), len(self.units[0])
+        ways = math.comb(n + k - 1, k) if self.unordered else n**k
+        if (self.need or len(self.units)) > min(ways, len(self.units)):
+            raise ValueError("there are not enough different ways, or units, to colour")
+        return self
+
+
+class PerGroup(_Model):
+    """Each group holds exactly `each` of each ink and nothing else, or is wholly one ink out of `one_of`."""
+
+    groups: list[Group] = Field(min_length=1, max_length=50)
+    each: dict[Ink, int] | None = None
+    one_of: list[Ink] | None = Field(default=None, alias="oneOf", min_length=1, max_length=8)
+
+    @model_validator(mode="after")
+    def _one(self) -> PerGroup:
+        if (self.each is None) == (self.one_of is None):
+            raise ValueError("per_group has exactly one of each or one_of")
+        if self.each is not None:
+            if any(n < 0 for n in self.each.values()):
+                raise ValueError("counts must not be negative")
+            if any(sum(self.each.values()) > len(g) for g in self.groups):
+                raise ValueError("counts need more targets than there are")
+        return self
+
+
 class ColourRule(_Model):
     ids: dict[str, Ink] | None = None
     counts: dict[Ink, int] | None = None
-    compare: tuple[Ink, Literal[">", "<", "="], Ink] | None = None
+    compare: tuple[Ink, Literal[">", "<", "=", "<=", ">="], Ink] | None = None
     total: int | None = Field(default=None, ge=1, le=200)
+    count_range: dict[Ink, InkRange] | None = Field(default=None, alias="countRange")
+    same: list[Group] | None = Field(default=None, min_length=1, max_length=50)  # one colour within each group
+    differ: bool = False  # and, with `same`, a different colour for each group
+    distinct: Distinct | None = None
+    per_group: PerGroup | None = Field(default=None, alias="perGroup")
+    among: list[Ident] | None = Field(default=None, min_length=1, max_length=200)  # which targets are counted
 
     @model_validator(mode="after")
     def _one(self) -> ColourRule:
-        if sum(x is not None for x in (self.ids, self.counts, self.compare)) != 1:
-            raise ValueError("a colour rule has exactly one of ids, counts or compare")
-        if (self.compare is None) != (self.total is None):
-            raise ValueError("compare needs total")
+        kinds = (self.ids, self.counts, self.compare, self.count_range, self.same, self.distinct, self.per_group)
+        if sum(x is not None for x in kinds) != 1:
+            raise ValueError(
+                "a colour rule has exactly one of ids, counts, compare, count_range, same, distinct or per_group"
+            )
+        if self.total is not None and self.compare is None:
+            raise ValueError("total goes with compare")
+        if self.differ and self.same is None:
+            raise ValueError("differ goes with same")
         if self.counts is not None and any(n < 0 for n in self.counts.values()):
             raise ValueError("counts must not be negative")
         if self.compare is not None and self.compare[0] == self.compare[2]:
             raise ValueError("compare needs two different inks")
         return self
 
+    def inks(self) -> set[str]:
+        """The inks the rule names."""
+        if self.ids is not None:
+            return set(self.ids.values())
+        if self.counts is not None:
+            return set(self.counts)
+        if self.count_range is not None:
+            return set(self.count_range)
+        if self.compare is not None:
+            return {self.compare[0], self.compare[2]}
+        if self.distinct is not None:
+            return set(self.distinct.inks)
+        if self.per_group is not None:
+            return set(self.per_group.each or self.per_group.one_of or [])
+        return set()
+
+    def ids_used(self) -> set[str]:
+        groups = self.same or (self.distinct.units if self.distinct else None)
+        groups = groups or (self.per_group.groups if self.per_group else [])
+        return {*(self.ids or {}), *(self.among or []), *(i for g in groups for i in g)}
+
 
 class ColourTask(_Task):
     id: Ident
     type: Literal["colour"] = "colour"
     targets: list[Ident] = Field(min_length=1, max_length=200)
-    rule: ColourRule | Literal["any"] = "any"
+    rule: ColourRule | Annotated[list[ColourRule], Field(min_length=1, max_length=8)] | Literal["any"] = "any"
     others: Literal["blank", "ignore"] = "blank"
+    optional: list[Ident] = Field(default_factory=list[Ident], max_length=200)  # coloured or blank, either is right
+    allow_blank: bool = Field(default=False, alias="allowBlank")  # nothing coloured can be the answer
+
+    def rules(self) -> list[ColourRule]:
+        return [] if self.rule == "any" else [self.rule] if isinstance(self.rule, ColourRule) else self.rule
 
 
 class CountRange(_Model):
@@ -240,6 +336,22 @@ class CountRange(_Model):
         return self
 
 
+class Relation(_Model):
+    """How many are in one region (or a number) against another, and by how many."""
+
+    a: Ident | Annotated[int, Field(ge=0, le=30)]
+    op: Literal[">", "<", "=", "<=", ">="]
+    b: Ident | Annotated[int, Field(ge=0, le=30)]
+    diff: int | None = Field(default=None, ge=0, le=30)
+
+
+class InkAt(_Model):
+    """The colours of the marks in a region: all of these, or only ones from among these."""
+
+    inks: list[Ink] = Field(min_length=1, max_length=8)
+    all: bool = False
+
+
 class PlaceTask(_Task):
     id: Ident
     type: Literal["place"] = "place"
@@ -248,6 +360,9 @@ class PlaceTask(_Task):
     ink: Ink | None = None
     mark: Literal["mark", "stroke"] = "mark"
     also: list[Annotated[int, Field(ge=0, le=30)]] = Field(default_factory=list[int], max_length=10)  # also right
+    relate: list[Relation] = Field(default_factory=list["Relation"], max_length=12)  # between regions' counts
+    ink_at: dict[Ident, InkAt] = Field(default_factory=dict[str, "InkAt"], alias="inkAt", max_length=20)
+    allow_blank: bool = Field(default=False, alias="allowBlank")
 
 
 class SelectTask(_Task):
@@ -255,6 +370,7 @@ class SelectTask(_Task):
     type: Literal["select"] = "select"
     targets: list[Ident] = Field(min_length=1, max_length=200)
     correct: list[Ident] | None = None
+    count: Annotated[int, Field(ge=0, le=30)] | InkRange | None = None  # any this many, in place of `correct`
     mark: Literal["ring", "tick", "cross", "underline", "any"] = "any"
 
 
@@ -351,26 +467,25 @@ class CanvasParams(_Model):
             used: list[str] = []
             if isinstance(task, ColourTask):
                 used = [*task.targets]
-                rule = task.rule
-                if isinstance(rule, ColourRule):
-                    if rule.ids is not None:
-                        if not set(rule.ids) <= set(task.targets):
-                            raise ValueError("rule.ids must be targets")
-                        named = set(rule.ids.values())
-                    elif rule.counts is not None:
-                        named = set(rule.counts)
-                        if sum(rule.counts.values()) > len(task.targets):
-                            raise ValueError("counts need more targets than there are")
-                    else:
-                        first, _, second = cast("tuple[str, str, str]", rule.compare)
-                        named = {first, second}
-                        if cast("int", rule.total) > len(task.targets):
-                            raise ValueError("total is more than the targets")
-                    if not named <= set(self.inks):
+                if not set(task.optional) <= set(task.targets):
+                    raise ValueError("optional ids must be targets")
+                for rule in task.rules():
+                    if not rule.ids_used() <= set(task.targets):
+                        raise ValueError("a rule's ids must be targets")
+                    if rule.counts is not None and sum(rule.counts.values()) > len(rule.among or task.targets):
+                        raise ValueError("counts need more targets than there are")
+                    if rule.total is not None and rule.total > len(rule.among or task.targets):
+                        raise ValueError("total is more than the targets")
+                    if not rule.inks() <= set(self.inks):
                         raise ValueError("the rule uses an ink that is not offered")
             elif isinstance(task, PlaceTask):
                 if task.region not in regions:
                     raise ValueError(f"unknown region {task.region!r}")
+                named = [e for r in task.relate for e in (r.a, r.b) if isinstance(e, str)]
+                if missing := [i for i in [*named, *task.ink_at] if i not in regions]:
+                    raise ValueError(f"unknown regions {missing}")
+                if not {i for at in task.ink_at.values() for i in at.inks} <= set(self.inks):
+                    raise ValueError("the rule uses an ink that is not offered")
             elif isinstance(task, ShadeTask):
                 used = [*task.targets]
                 if task.ink is not None and task.ink not in self.inks:
@@ -381,6 +496,12 @@ class CanvasParams(_Model):
                 used = [*task.targets]
                 if task.correct is not None and not (task.correct and set(task.correct) <= set(task.targets)):
                     raise ValueError("correct must be a non-empty subset of targets")
+                if task.count is not None:
+                    if task.correct is not None:
+                        raise ValueError("a select has one of correct or count")
+                    most = task.count if isinstance(task.count, int) else task.count.max
+                    if most > len(task.targets):
+                        raise ValueError("count is more than the targets")
             elif isinstance(task, JoinTask):
                 used = [*task.left, *task.right]
             elif isinstance(task, TraceTask):
@@ -406,6 +527,8 @@ def stimulus(params: CanvasParams) -> dict[str, Any]:
                 "shape": [list(p) for p in o.shape],
                 **({"line": True} if o.line else {}),
                 **({"fill": o.fill} if o.fill else {}),
+                **({"label": o.label} if o.label else {}),
+                **({"labelFrom": o.label_from} if o.label_from else {}),
             }
             for o in params.scene.objects
         ],
@@ -423,6 +546,12 @@ def stimulus(params: CanvasParams) -> dict[str, Any]:
         out["stamp"] = {"kind": params.stamp.kind}
     if params.line_width is not None:
         out["line_width"] = params.line_width
+    # Only says that Done may be pressed on a blank sheet, never that blank is right: any sheet of such a round says it.
+    if any(isinstance(t, ColourTask | PlaceTask) and t.allow_blank for t in params.tasks):
+        out["allow_blank"] = True
+    # A tap crosses a thing out: the mark is in the instruction already, so this gives nothing away.
+    if any(isinstance(t, SelectTask) and t.mark == "cross" and t.count is not None for t in params.tasks):
+        out["tap_crosses"] = True
     return out
 
 
@@ -910,9 +1039,10 @@ def _colour(params: CanvasParams, task: ColourTask, state: State) -> TaskResult:
         share, ink = max((sum(c in cells_of for c in cells) / len(cells), ink) for ink, cells_of in cover.items())
         return ink if share >= limits.fill_share else None
 
-    colours = {i: ink for i in task.targets if (ink := ink_of(i))}
-    rule = task.rule
-    if not isinstance(rule, ColourRule):
+    scored = [i for i in task.targets if i not in task.optional]
+    colours = {i: ink for i in scored if (ink := ink_of(i))}
+    rules = task.rules()
+    if not rules:
         return _free(task, bool(colours), {"colours": colours})
     counts: dict[str, int] = {}
     for ink in colours.values():
@@ -923,86 +1053,189 @@ def _colour(params: CanvasParams, task: ColourTask, state: State) -> TaskResult:
             o.id for o in params.scene.objects if o.id not in task.targets and o.kind not in DECOR and ink_of(o.id)
         ]
     facts: dict[str, Any] = {"colours": colours, "counts": counts, "extras": extras}
-    if not colours and not extras:
+    blank = not colours and not extras
+    if blank and not task.allow_blank:
         return _judged(task, "empty", facts, task.targets)
-    reason: str | None = None
-    wrong: list[str] = []
-    if rule.ids is not None:
-        for ident, ink in rule.ids.items():
-            if colours.get(ident) != ink:
-                reason = "wrong_ink" if ident in colours else "not_coloured"
-                wrong.append(ident)
-                facts.setdefault("ink", ink)
+    verdicts = [_rule(rule, colours, scored) for rule in rules]
+    failed = next((v for v in verdicts if v.reason), None)
+    reason, wrong = (failed.reason, failed.wrong) if failed else (None, [])
+    if failed and failed.ink:
+        facts["ink"] = failed.ink
+    # A colour no rule asks for is wrong, unless a rule is about which things match rather than which colour.
+    if all(rule.ids is not None for rule in rules):
+        named = {i for rule in rules for i in rule.ids or {}}
         if task.others == "blank":
-            extras = [*extras, *(i for i in colours if i not in rule.ids)]
-    else:
-        if rule.counts is not None:
-            named = set(rule.counts)
-            for ink, n in rule.counts.items():
-                if counts.get(ink, 0) != n:
-                    reason = "wrong_count"
-                    facts.setdefault("ink", ink)
-                    wrong.extend(i for i, c in colours.items() if c == ink)
-        else:
-            a, op, b = cast("tuple[str, str, str]", rule.compare)
-            total = cast("int", rule.total)
-            named = {a, b}
-            x, y = counts.get(a, 0), counts.get(b, 0)
-            if not (x > y if op == ">" else x < y if op == "<" else x == y):
-                reason = "wrong_comparison"
-            elif x + y != total:
-                reason = "wrong_count"
-            if reason:
-                facts.setdefault("ink", a)
-                wrong = list(colours)
-        if task.others == "blank":
-            other = [i for i, c in colours.items() if c not in named]
-            if other and reason is None:
-                reason = "wrong_ink"
-                wrong = other
+            extras = [*extras, *(i for i in colours if i not in named)]
+    elif task.others == "blank" and all(rule.inks() for rule in rules):
+        inks = set[str]().union(*(rule.inks() for rule in rules))
+        other = [i for i, c in colours.items() if c not in inks]
+        if other and reason is None:
+            reason, wrong = "wrong_ink", other
     if extras and reason is None:
         reason, wrong = "coloured_extra", extras
-    if rule.ids is not None:
-        right = sum(colours.get(i) == ink for i, ink in rule.ids.items())
-        share = right / (len(rule.ids) + len(set(colours) - set(rule.ids)) + len(extras))
-    else:
-        if rule.counts is not None:
-            total = sum(rule.counts.values())
-            right = sum(min(n, counts.get(ink, 0)) for ink, n in rule.counts.items())
-        else:
-            a, _, b = cast("tuple[str, str, str]", rule.compare)
-            total = cast("int", rule.total)
-            right = min(total, counts.get(a, 0) + counts.get(b, 0))
-        share = right / max(total, len(colours) + len(extras), 1)
+    share = sum(v.share for v in verdicts) / len(verdicts)
+    if blank and reason:
+        return _judged(task, "empty", facts, task.targets)
     return _judged(task, reason, facts, wrong or (task.targets if reason else []), min(share, 0.99))
 
 
-def _place(params: CanvasParams, task: PlaceTask, state: State) -> TaskResult:
-    region = next(r for r in params.scene.regions if r.id == task.region).polygon
+@dataclass(frozen=True)
+class _Verdict:
+    reason: str | None
+    share: float  # how much of this rule is right
+    wrong: list[str] = field(default_factory=list[str])
+    ink: str | None = None
+
+
+def _rule(rule: ColourRule, colours: Mapping[str, str], targets: Sequence[str]) -> _Verdict:
+    """One rule against the colours on the targets."""
+    if rule.ids is not None:
+        missed = [i for i, ink in rule.ids.items() if colours.get(i) != ink]
+        stray = set(colours) - set(rule.ids)
+        share = (len(rule.ids) - len(missed)) / max(len(rule.ids) + len(stray), 1)
+        if not missed:
+            return _Verdict(None, share)
+        reason = "wrong_ink" if missed[-1] in colours else "not_coloured"
+        return _Verdict(reason, share, missed, rule.ids[missed[0]])
+    among = list(rule.among or targets)
+    here = {i: colours[i] for i in among if i in colours}
+    have: dict[str, int] = {}
+    for ink in here.values():
+        have[ink] = have.get(ink, 0) + 1
+    if rule.counts is not None:
+        off = [ink for ink, n in rule.counts.items() if have.get(ink, 0) != n]
+        total = sum(rule.counts.values())
+        right = sum(min(n, have.get(ink, 0)) for ink, n in rule.counts.items())
+        share = right / max(total, len(here), 1) if off or len(here) != total else 1.0
+        if not off:
+            return _Verdict(None, share)
+        return _Verdict("wrong_count", share, [i for i, c in here.items() if c in off], off[0])
+    if rule.count_range is not None:
+        off = [ink for ink, r in rule.count_range.items() if not r.min <= have.get(ink, 0) <= r.max]
+        share = 1 - len(off) / len(rule.count_range)
+        if not off:
+            return _Verdict(None, share)
+        return _Verdict("wrong_count", share, [i for i, c in here.items() if c in off], off[0])
+    if rule.compare is not None:
+        a, op, b = rule.compare
+        x, y = have.get(a, 0), have.get(b, 0)
+        total = x + y if rule.total is None else rule.total
+        share = min(total, x + y) / max(total, len(here), 1)
+        reason = None
+        if not _compares(x, op, y):
+            reason = "wrong_comparison"
+        elif x + y != total:
+            reason = "wrong_count"
+        return _Verdict(reason, share, list(here) if reason else [], a if reason else None)
+    if rule.same is not None:
+        bad = [g for g in rule.same if any(i not in colours for i in g) or len({colours[i] for i in g}) != 1]
+        if rule.differ:
+            used = [colours.get(g[0]) for g in rule.same]
+            bad += [g for g, ink in zip(rule.same, used, strict=True) if g not in bad and used.count(ink) > 1]
+        share = 1 - len(bad) / len(rule.same)
+        return _Verdict("not_same" if bad else None, share, [i for g in bad for i in g])
+    if rule.distinct is not None:
+        d = rule.distinct
+        need = d.need or len(d.units)
+        seen: dict[tuple[str, ...], list[str]] = {}
+        partial: list[str] = []
+        repeated: list[str] = []
+        for unit in d.units:
+            inks = tuple(colours.get(i, "") for i in unit)
+            if not any(inks):
+                continue
+            if not all(inks) or not set(inks) <= set(d.inks):
+                partial += unit
+                continue
+            key = tuple(sorted(inks)) if d.unordered else inks
+            if key in seen:
+                repeated += [*seen[key], *unit]
+            seen[key] = unit
+        share = min(len(seen), need) / need
+        if repeated or partial or len(seen) < need:
+            wrong = repeated or partial or [i for u in d.units for i in u if i not in colours]
+            return _Verdict("not_distinct", share, list(dict.fromkeys(wrong)))
+        return _Verdict(None, share)
+    p = cast("PerGroup", rule.per_group)
+    bad: list[list[str]] = []
+    for group in p.groups:
+        inks = [colours.get(i) for i in group]
+        if p.each is not None:
+            got = {ink: inks.count(ink) for ink in {*inks, *p.each} if ink}
+            ok = got == dict(p.each)
+        else:
+            ok = len(set(inks)) == 1 and inks[0] in (p.one_of or [])
+        if not ok:
+            bad.append(group)
+    share = 1 - len(bad) / len(p.groups)
+    return _Verdict("wrong_count" if bad else None, share, [i for g in bad for i in g])
+
+
+def _compares(x: int, op: str, y: int) -> bool:
+    return {">": x > y, "<": x < y, "=": x == y, "<=": x <= y, ">=": x >= y}[op]
+
+
+def _in_region(
+    params: CanvasParams, task: PlaceTask, state: State, ident: str
+) -> tuple[list[list[Stroke]], list[Placed]]:
+    """The marks and stamps in one region."""
+    region = next(r for r in params.scene.regions if r.id == ident).polygon
     strokes = [s for s in state.strokes if _share_in(s, region) > 0.5]
     marks = _marks(strokes, _limits(params.tolerances, task.tolerances), merge=task.mark == "mark")
-    stamps = [s for s in state.stamps if _inside(s.at, region)]
+    return marks, [s for s in state.stamps if _inside(s.at, region)]
+
+
+def _place(params: CanvasParams, task: PlaceTask, state: State) -> TaskResult:
+    marks, stamps = _in_region(params, task, state, task.region)
     n = len(marks) + len(stamps)
     facts: dict[str, Any] = {"count": n, "strokes": len(marks), "stamps": len(stamps)}
-    if task.count is None:
+    if task.count is None and not task.relate and not task.ink_at:
         return _free(task, n > 0, facts)
-    low, high = (task.count, task.count) if isinstance(task.count, int) else (task.count.min, task.count.max)
     reason: str | None = None
-    counted = n in task.also  # an accepted count is still held to the ink
-    if n == 0 and not counted:
-        reason = "empty"
-    elif not counted and n < low:
-        reason = "too_few"
-    elif not counted and n > high:
-        reason = "too_many"
-    elif task.ink and (
-        any(s.ink != task.ink for m in marks for s in m) or any(s.ink not in (None, task.ink) for s in stamps)
+    wrong: list[str] = []
+    share = 1.0
+    if task.count is not None:
+        low, high = (task.count, task.count) if isinstance(task.count, int) else (task.count.min, task.count.max)
+        counted = n in task.also  # an accepted count is still held to the ink
+        if n == 0 and not counted:
+            reason = "empty"
+        elif not counted and n < low:
+            reason = "too_few"
+        elif not counted and n > high:
+            reason = "too_many"
+        near = min([min(max(n, low), high), *task.also], key=lambda wanted: abs(n - wanted))
+        share = max(0.0, 1 - abs(n - near) / max(near, 1))
+    if (
+        reason is None
+        and task.ink
+        and (any(s.ink != task.ink for m in marks for s in m) or any(s.ink not in (None, task.ink) for s in stamps))
     ):
         reason = "wrong_ink"
         facts["ink"] = task.ink
-    near = min([min(max(n, low), high), *task.also], key=lambda wanted: abs(n - wanted))
-    share = max(0.0, 1 - abs(n - near) / max(near, 1))
-    return _judged(task, reason, facts, [task.region] if reason else [], min(share, 0.99))
+    if reason:
+        wrong = [task.region]
+
+    used = {e for r in task.relate for e in (r.a, r.b) if isinstance(e, str)} | set(task.ink_at)
+    found = {i: _in_region(params, task, state, i) for i in used}
+    counts = {i: len(m) + len(t) for i, (m, t) in found.items()}
+    if task.relate or task.ink_at:
+        facts["regions"] = counts
+        if not any(counts.values()) and n == 0 and not task.allow_blank:
+            return _judged(task, "empty", facts, sorted(used))
+    for r in task.relate:
+        x, y = (e if isinstance(e, int) else counts[e] for e in (r.a, r.b))
+        if not _compares(x, r.op, y) or (r.diff is not None and abs(x - y) != r.diff):
+            reason = reason or "wrong_comparison"
+            wrong += [e for e in (r.a, r.b) if isinstance(e, str)]
+    for ident, at in task.ink_at.items():
+        here_marks, here_stamps = found[ident]
+        inks = {s.ink for m in here_marks for s in m} | {s.ink for s in here_stamps if s.ink}
+        if not (set(at.inks) <= inks if at.all else inks <= set(at.inks)):
+            reason = reason or "wrong_ink"
+            wrong.append(ident)
+    if reason == "empty" and task.allow_blank and task.count is None:
+        reason = None
+    return _judged(task, reason, facts, list(dict.fromkeys(wrong)), min(share, 0.99))
 
 
 def _is_ring(stroke: Stroke, limits: _Limits) -> bool:
@@ -1087,6 +1320,15 @@ def _select(params: CanvasParams, task: SelectTask, state: State) -> TaskResult:
         selected |= {i for i in task.targets if i in state.fills}
         selected |= {i for s in state.stamps if (i := _near(task.targets, s.at, objects, limits.select_pad))}
     facts: dict[str, Any] = {"selected": sorted(selected), "ambiguous": ambiguous}
+    if task.count is not None:
+        low, high = (task.count, task.count) if isinstance(task.count, int) else (task.count.min, task.count.max)
+        n = len(selected)
+        if low <= n <= high and (n or not ambiguous):
+            return _judged(task, None, facts)
+        if not selected:
+            return _judged(task, "ambiguous" if ambiguous else "empty", facts, task.targets)
+        reason = "too_few" if n < low else "too_many"
+        return _judged(task, reason, facts, sorted(selected), max(0.0, min(n, high) / max(n, low, 1)))
     if task.correct is None:
         return _free(task, bool(selected) or ambiguous > 0, facts)
     want = set(task.correct)
@@ -1425,6 +1667,8 @@ _SENTENCES: dict[str, str] = {
     "unfinished": "Colour in the white bits too.",
     "coloured_extra": "Leave the others blank.",
     "wrong_comparison": "Count each colour again.",
+    "not_same": "Colour the ones that match the same.",
+    "not_distinct": "Make each one different.",
 }
 
 
@@ -1441,6 +1685,8 @@ def feedback(params: CanvasParams, response: object) -> dict[str, Any]:
         ink = task.facts.get("ink")
         if task.type == "shade" and reason == "wrong_ink":
             message = f"Use the {ink} one."
+        elif task.type == "place" and reason == "wrong_comparison":
+            message = "Count each group again."
         elif reason in ("wrong_count", "wrong_ink") and ink:
             message = f"Count the {ink} ones again."
         else:
@@ -1648,6 +1894,75 @@ def _route_path(task: RouteTask, start: SceneObject, end: SceneObject, pad: floa
     return [a, b]
 
 
+def _colouring(params: CanvasParams, rule: ColourRule, targets: Sequence[str]) -> dict[str, str]:
+    """A colouring that satisfies one rule."""
+    among = list(rule.among or targets)
+    if rule.ids is not None:
+        return dict(rule.ids)
+    if rule.counts is not None or rule.count_range is not None:
+        counts: dict[str, int] = {str(k): v for k, v in (rule.counts or {}).items()}
+        counts |= {str(k): r.min for k, r in (rule.count_range or {}).items()}
+        queue = iter(among)
+        return {next(queue): ink for ink, n in counts.items() for _ in range(n)}
+    if rule.compare is not None:
+        a, op, b = rule.compare
+        total = rule.total or (1 if op in "<>" else 2)
+        x = {"=": total // 2, "<=": total // 2, ">=": total - total // 2, ">": total // 2 + 1, "<": (total - 1) // 2}[
+            op
+        ]
+        queue = iter(among)
+        return {next(queue): ink for ink, n in ((a, x), (b, total - x)) for _ in range(n)}
+    if rule.same is not None:
+        inks = params.inks
+        return {i: inks[k % len(inks) if rule.differ else 0] for k, g in enumerate(rule.same) for i in g}
+    if rule.distinct is not None:
+        d = rule.distinct
+        choose = itertools.combinations_with_replacement if d.unordered else None
+        size = len(d.units[0])
+        ways = choose(d.inks, size) if choose else itertools.product(d.inks, repeat=size)
+        units = d.units[: d.need or len(d.units)]
+        return {i: ink for unit, way in zip(units, ways, strict=False) for i, ink in zip(unit, way, strict=True)}
+    p = cast("PerGroup", rule.per_group)
+    out: dict[str, str] = {}
+    for group in p.groups:
+        if p.each is None:
+            out |= dict.fromkeys(group, (p.one_of or [])[0])
+        else:
+            queue = iter(group)
+            out |= {next(queue): ink for ink, n in p.each.items() for _ in range(n)}
+    return out
+
+
+def _placing(task: PlaceTask) -> dict[str, int]:
+    """How many marks to put in each region so that the count and every relation hold."""
+    low, high = 1, 1
+    if task.count is not None:
+        low, high = (task.count, task.count) if isinstance(task.count, int) else (task.count.min, task.count.max)
+    named = [e for r in task.relate for e in (r.a, r.b) if isinstance(e, str)]
+    ids = list(dict.fromkeys([task.region, *named, *task.ink_at]))
+    need = {i: max(1, len(at.inks) if at.all else 1) for i, at in task.ink_at.items()}
+    if not task.relate:
+        counts = dict.fromkeys(ids, 0) | need
+        counts[task.region] = low if task.count is not None else max(1, counts[task.region])
+        return counts
+    ranges = [
+        range(low, high + 1) if i == task.region and task.count is not None else range(need.get(i, 0), 13)
+        for i in ids[:5]
+    ]
+    best: dict[str, int] = {}
+    for values in itertools.product(*ranges):
+        counts = dict(zip(ids, values, strict=False))
+        fits = all(
+            _compares(x, r.op, y) and (r.diff is None or abs(x - y) == r.diff)
+            for r in task.relate
+            for x, y in [tuple(e if isinstance(e, int) else counts.get(e, 0) for e in (r.a, r.b))]
+        )
+        better = not best or (sum(counts.values()) or 99) < (sum(best.values()) or 99)
+        if fits and (sum(values) or task.allow_blank) and better:
+            best = counts
+    return best
+
+
 def solve(params: CanvasParams) -> dict[str, Any]:
     """A response that passes every task, for checking generated rounds and for tests."""
     events: list[dict[str, Any]] = []
@@ -1667,39 +1982,32 @@ def solve(params: CanvasParams) -> dict[str, Any]:
     pen = params.inks[0]
     for task in params.tasks:
         if isinstance(task, ColourTask):
-            rule = task.rule
-            if not isinstance(rule, ColourRule):
+            if not task.rules():
                 add("fill", object=task.targets[0], ink=pen)
                 continue
             wanted: dict[str, str] = {}
-            if rule.ids is not None:
-                wanted = dict(rule.ids)
-            else:
-                if rule.counts is not None:
-                    counts: dict[str, int] = {str(k): v for k, v in rule.counts.items()}
-                else:
-                    a, op, b = cast("tuple[str, str, str]", rule.compare)
-                    total = cast("int", rule.total)
-                    x = total // 2 if op == "=" else total // 2 + 1 if op == ">" else (total - 1) // 2
-                    counts = {a: x, b: total - x}
-                queue = iter(task.targets)
-                for ink, n in counts.items():
-                    for _ in range(n):
-                        wanted[next(queue)] = ink
+            for rule in task.rules():
+                wanted |= _colouring(params, rule, [i for i in task.targets if i not in task.optional])
             for ident, ink in wanted.items():
                 add("fill", object=ident, ink=ink)
         elif isinstance(task, PlaceTask):
-            region = next(r for r in params.scene.regions if r.id == task.region).polygon
-            x0, y0, x1, y1 = _box(region)
-            n = 1 if task.count is None else task.count if isinstance(task.count, int) else task.count.min
-            for i in range(n):
-                at = (x0 + (x1 - x0) * (i % 6 + 1) / 7, y0 + (y1 - y0) * (i // 6 + 1) / 7)
-                if params.stamp:
-                    add("stamp", id=f"s{len(events)}", kind=params.stamp.kind, at=[round(at[0], 1), round(at[1], 1)])
-                else:
-                    line([at, (at[0] + 20, at[1])], task.ink or pen)
+            for ident, n in _placing(task).items():
+                region = next(r for r in params.scene.regions if r.id == ident).polygon
+                x0, y0, x1, y1 = _box(region)
+                at_inks = task.ink_at.get(ident)
+                for i in range(n):
+                    at = (x0 + (x1 - x0) * (i % 6 + 1) / 7, y0 + (y1 - y0) * (i // 6 + 1) / 7)
+                    ink = at_inks.inks[i % len(at_inks.inks)] if at_inks else task.ink or pen
+                    if params.stamp:
+                        xy = [round(at[0], 1), round(at[1], 1)]
+                        add("stamp", id=f"s{len(events)}", kind=params.stamp.kind, at=xy, ink=ink)
+                    else:
+                        line([at, (at[0] + 20, at[1])], ink)
         elif isinstance(task, SelectTask):
-            for ident in task.correct or task.targets[:1]:
+            chosen = task.correct or task.targets[:1]
+            if task.count is not None:
+                chosen = task.targets[: task.count if isinstance(task.count, int) else task.count.min]
+            for ident in chosen:
                 line(mark_path(objects[ident].shape, task.mark), pen)
         elif isinstance(task, JoinTask):
             used: set[str] = set()
