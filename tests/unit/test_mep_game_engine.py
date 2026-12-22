@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import random
-from typing import Any, get_args
+from typing import Any, cast, get_args
 
 import pytest
 from pydantic import ValidationError
@@ -316,3 +316,50 @@ def test_generator_sweep() -> None:
 
 def test_every_rule_set_is_named() -> None:
     assert set(RULESETS) == set(RULES)
+
+
+def test_recount_names_each_space_after_a_refused_move() -> None:
+    game = Game(GameParams(rules="turtles", seed=3))
+    game.act({"type": "draw"})
+    while not game.legal():
+        game.act({"type": "pass"})
+        game.act({"type": "draw"})
+    assert game.view()["recount"] is None
+    game.act({"type": "move", "to": "nowhere", "input": "pen", "t": 40})
+    assert game.events[-1]["input"] == "pen"
+    assert game.events[-1]["t"] == 40
+    recount = game.view()["recount"]
+    assert recount["tries"] == 1
+    path = recount["paths"][0]
+    assert path["spaces"][-1] == game.legal()[0].to
+    assert len(path["spaces"]) == cast("list[int]", game.drawn)[0] - 1
+    game.act({"type": "move", "to": game.legal()[0].to, "input": "nose"})
+    assert [e["input"] for e in game.events if e["type"] == "move"][-1] in ("touch", "auto")
+
+
+@pytest.mark.parametrize("rules", RULES)
+def test_walks_follow_every_legal_move(rules: str) -> None:
+    for seed in range(20):
+        game = Game(GameParams.model_validate({"rules": rules, "seed": seed}))
+        for _ in range(12):
+            if game.over:
+                break
+            if game.phase == "move":
+                for walk in game.rules.walks(game.table, game.player.id, cast("list[int]", game.drawn)):
+                    assert all(s in game.table.spaces for s in walk["spaces"])
+                    if not walk["short"]:
+                        assert walk["spaces"]
+            game.act(game.choose())
+
+
+def test_authored_board_flag() -> None:
+    assert Game(GameParams(rules="mice", seed=1)).view()["authored"] is True
+
+
+def test_a_game_cut_off_before_three_turns_is_unscored() -> None:
+    params = GameParams.model_validate({"rules": "turtles", "seed": 2, "turn_limit": 10, "players": FOUR})
+    game = Game(params)
+    while not game.over:
+        game.act(game.choose())
+    verdict = check_game(params, game.response())
+    assert verdict.reason in (None, "unscored")

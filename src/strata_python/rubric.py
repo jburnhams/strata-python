@@ -25,11 +25,12 @@ import itertools
 import json
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from strata_python import rubric_drawing
 from strata_python.exercises import Verdict
 
 __all__ = [
@@ -39,6 +40,7 @@ __all__ = [
     "RubricParams",
     "Slot",
     "count_solutions",
+    "eval_rubric",
     "example_rows",
     "family_checkers",
     "mark",
@@ -50,7 +52,7 @@ __all__ = [
 ]
 
 Mode = Literal["accept", "constraint", "explain", "open", "private", "completion"]
-Input = Literal["choice", "number", "text", "speech", "slots", "completion"]
+Input = Literal["choice", "number", "text", "speech", "slots", "completion", "drawing"]
 Status = Literal["correct", "incorrect", "partial", "answered", "unsure", "unscored"]
 Marker = Literal["exact", "constraint", "model", "none"]
 
@@ -108,6 +110,8 @@ class RubricParams(_Model):
     mode: Mode
     input: Input = "text"
     choices: tuple[str, ...] = Field(default=(), max_length=8)
+    # A picture-scene sprite for a choice ("apple": "apple"), so a child who cannot read yet can still choose.
+    choice_pictures: dict[str, str] = Field(default_factory=dict[str, str], max_length=8)
     accept: tuple[Accept, ...] = Field(default=(), max_length=30)
     reject: tuple[str, ...] = Field(default=(), max_length=30)  # words that contradict an `any` answer
     need: Literal["any", "all"] | Need = "any"
@@ -127,6 +131,13 @@ class RubricParams(_Model):
             raise ValueError("explain needs a rubric")
         if self.mode == "constraint" and not self.constraints:
             raise ValueError("constraint needs constraints")
+        if not set(self.choice_pictures) <= set(self.choices):
+            raise ValueError("choice_pictures must name choices")
+        if self.input != "drawing" and any(_constraint_kind(c) in _DRAWN for c in self.constraints):
+            raise ValueError("shape and mirror constraints need drawing input")
+        drawn = [_constraint_kind(c) in _DRAWN for c in self.constraints]
+        if self.input == "drawing" and self.mode == "constraint" and not all(drawn):
+            raise ValueError("a drawing is marked by shape and mirror constraints only")
         ids = [s.id for s in self.slots]
         if len(set(ids)) != len(ids):
             raise ValueError("slot ids must be unique")
@@ -329,11 +340,17 @@ def _mark_accept(params: RubricParams, texts: list[str], fuzzy: bool) -> Mark:
 
 _COMPARE = {"=", "<", ">", "<=", ">="}
 _ARITH = {"+", "-"}
-_KINDS = {"relation", "distinct", "equal", "parity", "sum", "filled", "family"}
+_KINDS = {
+    "relation", "distinct", "equal", "parity", "sum", "filled", "family",
+    "difference", "extremes", "initial", "shape", "mirror",
+}  # fmt: skip
+_DRAWN = ("shape", "mirror")
+# Judged over all the rows at once, not row by row.
+_TABLE = ("filled", "distinct", "family", "extremes", "initial", *_DRAWN)
 
 
 def _constraint_kind(c: Mapping[str, Any]) -> str:
-    keys = set(c) - {"is", "unordered", "within", "params"}
+    keys = set(c) - {"is", "unordered", "within", "params", "words", "min"}
     if len(keys) != 1 or not keys <= _KINDS:
         raise ValueError(f"unknown constraint {dict(c)!r}")
     return next(iter(keys))
@@ -365,6 +382,26 @@ def _check_constraint(c: Mapping[str, Any], slots: Mapping[str, Slot]) -> None:
     elif kind == "filled":
         if type(cast("Mapping[str, object]", c["filled"]).get("min")) is not int:
             raise ValueError("filled needs min")
+    elif kind == "difference":
+        d = cast("Mapping[str, object]", c["difference"])
+        for key in ("a", "b", "is"):
+            pair = cast("list[object]", d.get(key, []))
+            if len(pair) != 2:
+                raise ValueError("difference needs a, b and is, each [years, months]")
+            known(pair)
+    elif kind == "extremes":
+        known(cast("list[object]", c["extremes"]))
+    elif kind == "initial":
+        known(cast("list[object]", c["initial"]))
+        letter = c.get("is")
+        if not isinstance(letter, str) or len(letter) != 1 or not letter.isalpha():
+            raise ValueError("initial needs is: a letter")
+    elif kind == "shape":
+        if c["shape"] not in rubric_drawing.SHAPES:
+            raise ValueError(f"shape is one of {', '.join(rubric_drawing.SHAPES)}")
+    elif kind == "mirror":
+        if c["mirror"] not in ("vertical", "horizontal"):
+            raise ValueError("mirror is vertical or horizontal")
     elif not isinstance(c["family"], str):
         raise ValueError("family needs a name")
 
@@ -423,6 +460,15 @@ def _row_ok(c: Mapping[str, Any], row: Row) -> bool:
     kind = _constraint_kind(c)
     if kind == "relation":
         return _relation(cast("list[object]", c["relation"]), row)
+    if kind == "difference":
+        d = cast("Mapping[str, list[str]]", c["difference"])
+        months: list[int] = []
+        for key in ("a", "b", "is"):
+            y, m = (row.get(i) for i in d[key])
+            if type(y) is not int or type(m) is not int or not 0 <= m <= 11:
+                return False
+            months.append(12 * y + m)
+        return months[0] - months[1] == months[2]
     values = [row.get(i) for i in cast("list[str]", c[kind])]
     if any(v is None for v in values):
         return False
@@ -449,6 +495,16 @@ def _describe(c: Mapping[str, Any]) -> str:
         return f"Do {', '.join(cast('list[str]', c['sum']))} add to {c['is']}?"
     if kind == "distinct":
         return "Every answer must be different."
+    if kind == "difference":
+        return "Take the younger age from the older one. Count the months too."
+    if kind == "extremes":
+        return "One answer must use the fewest and one the most."
+    if kind == "initial":
+        return f"Does it start with {c['is']}?"
+    if kind == "shape":
+        return f"Draw a {c['shape']} with its line joined up."
+    if kind == "mirror":
+        return "Make both halves match."
     return "Fill in more answers."
 
 
@@ -486,7 +542,40 @@ def _key(row: Row, ids: Sequence[str], unordered: bool) -> tuple[str, ...]:
     return tuple(sorted(values) if unordered else values)
 
 
-def _mark_constraints(params: RubricParams, response: Mapping[str, Any], families: Mapping[str, FamilyCheck]) -> Mark:
+def _mark_drawing(params: RubricParams, response: Mapping[str, Any]) -> Mark:
+    lines = rubric_drawing.lines_of(response)
+    if lines is None:
+        return Mark("incorrect", "constraint", reason="invalid_value")
+    if not lines:
+        return Mark("incorrect", "constraint", reason="blank", feedback="Draw your picture first.")
+    shapes = rubric_drawing.shape_names(lines)
+    met: list[str] = []
+    unmet: list[tuple[str, Mapping[str, Any]]] = []
+    for i, c in enumerate(params.constraints):
+        if _constraint_kind(c) == "shape":
+            ok = sum(c["shape"] in names for names in shapes) >= c.get("min", 1)
+        else:
+            ok = rubric_drawing.is_symmetrical(lines, str(c["mirror"]))
+        if ok:
+            met.append(_constraint_id(c, i))
+        else:
+            unmet.append((_constraint_id(c, i), c))
+    if not unmet:
+        return Mark("correct", "constraint", tuple(met), feedback=params.sentence or "")
+    status: Status = "partial" if met else "incorrect"
+    ids = tuple(u for u, _ in unmet)
+    hint = params.hint or _describe(unmet[0][1])
+    return Mark(status, "constraint", tuple(met), ids, _constraint_kind(unmet[0][1]), hint)
+
+
+def _mark_constraints(
+    params: RubricParams,
+    response: Mapping[str, Any],
+    families: Mapping[str, FamilyCheck],
+    dictionary: Callable[[str], bool] | None = None,
+) -> Mark:
+    if params.input == "drawing":
+        return _mark_drawing(params, response)
     family = [c for c in params.constraints if "family" in c]
     if family:
         verdicts: list[Verdict] = []
@@ -514,6 +603,29 @@ def _mark_constraints(params: RubricParams, response: Mapping[str, Any], familie
         cid = _constraint_id(c, i)
         if kind == "filled":
             ok = len(rows) >= cast("int", c["filled"]["min"])
+        elif kind == "extremes":
+            sums = [[r.get(i) for i in c["extremes"]] for r in rows]
+            if any(type(v) is not int for row in sums for v in row):
+                ok = False
+            else:
+                totals = [sum(cast("list[int]", row)) for row in sums]
+                ok = bool(totals) and totals.count(min(totals)) == 1 and totals.count(max(totals)) == 1
+        elif kind == "initial":
+            listed = {str(w).lower() for w in c.get("words", [])}
+            if not listed and dictionary is None:
+                return Mark("unscored")
+            letter = str(c["is"]).lower()
+            results = [
+                all(
+                    isinstance(v := r.get(i), str)
+                    and v.startswith(letter)
+                    and (v in listed or bool(dictionary and dictionary(v)))
+                    for i in c["initial"]
+                )
+                for r in rows
+            ]
+            good = [g and x for g, x in zip(good, results, strict=True)]
+            ok = bool(rows) and all(results)
         elif kind == "distinct" and not c.get("within"):
             keys = [_key(r, c["distinct"], bool(c.get("unordered"))) for r in rows]
             ok = len(set(keys)) == len(keys)
@@ -550,6 +662,8 @@ def count_solutions(params: RubricParams, limit: int = 100) -> int:
 
 
 def _solutions(params: RubricParams, limit: int) -> list[Row]:
+    if any(_constraint_kind(c) in ("initial", *_DRAWN) for c in params.constraints):
+        raise ValueError("words and drawings cannot be brute forced")
     domains: list[Sequence[object]] = []
     size = 1
     for s in params.slots:
@@ -567,9 +681,7 @@ def _solutions(params: RubricParams, limit: int) -> list[Row]:
         size *= max(1, width)
         if size > _BUDGET:
             raise ValueError("too many combinations to try")
-    per_row = [
-        c for c in params.constraints if _constraint_kind(c) not in ("filled", "distinct", "family") or c.get("within")
-    ]
+    per_row = [c for c in params.constraints if _constraint_kind(c) not in _TABLE or c.get("within")]
     distinct = [c for c in params.constraints if _constraint_kind(c) == "distinct" and not c.get("within")]
     seen: list[set[tuple[str, ...]]] = [set() for _ in distinct]
     out: list[Row] = []
@@ -624,13 +736,26 @@ def _largest(candidates: list[tuple[Row, list[tuple[str, ...]]]], found: list[Ro
 def example_rows(params: RubricParams) -> list[Row] | None:
     """One passing set of rows, or None when there are too few solutions."""
     needed = max([_rows_needed(params), *(c["filled"]["min"] for c in params.constraints if "filled" in c)])
+    extremes = [c["extremes"] for c in params.constraints if "extremes" in c]
+    if extremes:
+        # The first rows found may tie for fewest or most, so look further and keep a set that does not.
+        pool = _solutions(params, 40)
+        for n, combo in enumerate(itertools.combinations(pool, needed)):
+            if n > _BUDGET // 100:
+                break
+            totals = [[sum(cast("int", r[i]) for i in ids) for r in combo] for ids in extremes]
+            if all(t.count(min(t)) == 1 and t.count(max(t)) == 1 for t in totals):
+                return list(combo)
+        return None
     rows = _solutions(params, needed)
     return rows if len(rows) >= needed else None
 
 
 def family_checkers() -> dict[str, FamilyCheck]:
     """The built-in families a `{"family": ...}` constraint may name, each judged by that generator's own `check`."""
+    from strata_python.maths.equation_from_picture import EquationPictureParams, check_equation_from_picture
     from strata_python.maths.inequality_set import InequalitySetGenerator
+    from strata_python.maths.part_whole import PartWholeParams, check_part_whole
     from strata_python.maths.sequence_rule import SequenceRuleGenerator
 
     def wrap(check: Callable[[Mapping[str, Any], Mapping[str, Any]], Verdict]) -> FamilyCheck:
@@ -642,7 +767,15 @@ def family_checkers() -> dict[str, FamilyCheck]:
 
         return run
 
+    def equation(key: Mapping[str, Any], response: Mapping[str, Any]) -> Verdict:
+        return check_equation_from_picture(EquationPictureParams.model_validate(key["params"]), response)
+
+    def part_whole(key: Mapping[str, Any], response: Mapping[str, Any]) -> Verdict:
+        return check_part_whole(PartWholeParams.model_validate(key["params"]), response)
+
     return {
+        "equation_from_picture": wrap(equation),
+        "part_whole": wrap(part_whole),
         "inequality_set": wrap(InequalitySetGenerator().check),
         "sequence_rule": wrap(SequenceRuleGenerator().check),
     }
@@ -758,13 +891,17 @@ def _texts(params: RubricParams, response: Mapping[str, Any]) -> list[str] | Non
 
 
 def _mark(
-    params: RubricParams, response: Mapping[str, Any], judge: Judge | None, families: Mapping[str, FamilyCheck]
+    params: RubricParams,
+    response: Mapping[str, Any],
+    judge: Judge | None,
+    families: Mapping[str, FamilyCheck],
+    dictionary: Callable[[str], bool] | None,
 ) -> Mark:
     if params.mode == "completion":
         done = response.get("done") is True and response.get("by") in ("adult", "pupil")
         return Mark("answered", "none") if done else Mark("incorrect", reason="not_done")
     if params.mode == "constraint":
-        return _mark_constraints(params, response, families)
+        return _mark_constraints(params, response, families, dictionary)
     # Only where nothing is scored may filled slots stand as an answer; elsewhere they are checked like any other.
     unscored = params.mode in ("open", "private") or (params.mode == "accept" and not params.accept)
     if unscored and response.get("input") == "slots":
@@ -798,15 +935,53 @@ def mark(
     *,
     judge: Judge | None = None,
     families: Mapping[str, FamilyCheck] | None = None,
+    dictionary: Callable[[str], bool] | None = None,
 ) -> Mark:
     """Mark a response. Private answers are checked here only and never reach the judge."""
     checkers = families if families is not None else family_checkers()
     if params.private or params.mode == "private":
         judge = None
-    result = _mark(params, response, judge, checkers)
+    result = _mark(params, response, judge, checkers, dictionary)
     if params.private or params.mode == "private":
         return Mark(result.status, result.marker)
+    attempt = response.get("attempt")
+    if result.status in ("incorrect", "partial") and type(attempt) is int and attempt >= _MAX_CONFIDENT_ATTEMPT:
+        shown = _one_answer(params)
+        if shown:
+            return replace(result, feedback=f"{result.feedback} One answer is: {shown}".strip())
     return result
+
+
+def _one_answer(params: RubricParams) -> str:
+    """A valid answer to show after the second try, or "" where none can be written down."""
+    if params.sentence:
+        return params.sentence
+    if params.mode == "accept" and params.accept:
+        needed = 1 if params.need == "any" else len(params.accept) if params.need == "all" else params.need.min
+        return ", ".join(a.value for a in params.accept[:needed])
+    if params.mode == "explain" and params.rubric is not None:
+        return params.rubric.examples.passing[0]
+    if params.mode == "constraint":
+        try:
+            rows = example_rows(params)
+        except (ValueError, KeyError):
+            return ""
+        return "; ".join(", ".join(f"{k} {v}" for k, v in row.items()) for row in rows or [])
+    return ""
+
+
+def eval_rubric(params: RubricParams, judge: Judge) -> dict[str, Any]:
+    """How often `judge` agrees with the authored examples, for choosing the model that marks `explain` answers."""
+    if params.rubric is None:
+        raise ValueError("only an explain rubric has examples.")
+    wrong: list[dict[str, str]] = []
+    cases = [(t, True) for t in params.rubric.examples.passing] + [(t, False) for t in params.rubric.examples.failing]
+    for text, expected in cases:
+        status = _mark_explain(params, text, judge).status
+        # `answered` means the model failed, which is never agreement.
+        if status == "answered" or (status == "correct") is not expected:
+            wrong.append({"text": text, "expected": "pass" if expected else "fail", "got": status})
+    return {"total": len(cases), "agreed": len(cases) - len(wrong), "wrong": wrong}
 
 
 def stored_record(params: RubricParams, response: Mapping[str, Any], result: Mark) -> dict[str, Any]:
@@ -839,6 +1014,8 @@ def stimulus(params: RubricParams, choices: Sequence[str] | None = None) -> dict
             {k: v for k, v in s.model_dump().items() if v is not None and k != "rows"} for s in params.slots
         ]
         out["rows"] = _rows_needed(params)
+    if params.choice_pictures:
+        out["choice_pictures"] = dict(params.choice_pictures)
     if params.mode == "completion":
         out["input"] = "completion"
     if params.private or params.mode == "private":

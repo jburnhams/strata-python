@@ -79,6 +79,33 @@ class Ruleset:
         table.at[move.piece] = move.to
         return []
 
+    def walks(self, table: Table, player: str, drawn: Sequence[int]) -> list[dict[str, Any]]:
+        """The spaces each legal move passes over, in order; with no legal move, how far the throw gets (`short`)."""
+        moves = self.moves(table, player, drawn)
+        if moves:
+            return [
+                {"piece": m.piece, "from": m.source, "spaces": self.path(table, player, m), "short": False}
+                for m in moves
+            ]
+        out: list[dict[str, Any]] = []
+        for piece, at in table.at.items():
+            if table.owner[piece] == player:
+                spaces = self.overshoot(table, player, at, drawn)
+                if spaces is not None:
+                    out.append({"piece": piece, "from": at, "spaces": spaces, "short": True})
+        return out
+
+    def path(self, table: Table, player: str, move: Move) -> list[str]:
+        route = table.routes.get(player)
+        if route and move.source in route and move.to in route:
+            return list(route[route.index(move.source) + 1 : route.index(move.to) + 1])
+        return [move.to]
+
+    def overshoot(self, table: Table, player: str, at: str, drawn: Sequence[int]) -> list[str] | None:
+        """The spaces left when a throw is too big to use (None where there is nothing to count along)."""
+        route = table.routes.get(player)
+        return list(route[route.index(at) + 1 :]) if route and at in route else None
+
     def winners(self, table: Table) -> list[str]:
         """Who has won, or an empty list while the game goes on."""
         return [p for p in table.players if self._home(table, p)]
@@ -168,6 +195,17 @@ class Hedgehog(Ruleset):
         if step == 0 or not 0 <= there <= self.circles:
             return []
         return [Move(player, table.at[player], f"{player}:{there}")]
+
+    def path(self, table: Table, player: str, move: Move) -> list[str]:
+        a, b = (int(x.rsplit(":", 1)[1]) for x in (move.source, move.to))
+        way = 1 if b > a else -1
+        return [f"{player}:{i}" for i in range(a + way, b + way, way)]
+
+    def overshoot(self, table: Table, player: str, at: str, drawn: Sequence[int]) -> list[str] | None:
+        end = 0 if self.variant == "remove" else self.circles
+        here = int(at.rsplit(":", 1)[1])
+        way = 1 if end >= here else -1
+        return [f"{player}:{i}" for i in range(here + way, end + way, way)]
 
 
 class Snails(Ruleset):
@@ -345,6 +383,27 @@ class GraphTrack(Ruleset):
     def value(self, table: Table, player: str, move: Move) -> float:
         return float(self.distance(table, player, move.source) - self.distance(table, player, move.to))
 
+    def path(self, table: Table, player: str, move: Move) -> list[str]:
+        """The shortest way along `next` from the move's source to where it lands."""
+        ways: list[list[str]] = [[move.source]]
+        seen = {move.source}
+        while ways:
+            way = ways.pop(0)
+            for n in table.spaces[way[-1]].next:
+                if n == move.to:
+                    return [*way[1:], n]
+                if n not in seen:
+                    seen.add(n)
+                    ways.append([*way, n])
+        return [move.to]
+
+    def overshoot(self, table: Table, player: str, at: str, drawn: Sequence[int]) -> list[str] | None:
+        out: list[str] = []
+        while table.spaces[at].next:
+            at = table.spaces[at].next[0]
+            out.append(at)
+        return out
+
 
 def _snake(ids: Sequence[str], columns: int) -> list[tuple[float, float]]:
     rows = (len(ids) + columns - 1) // columns
@@ -482,6 +541,11 @@ class Squares(Ruleset):
     def position(self, space: str) -> tuple[int, int]:
         x, y = space[1:].split("_")
         return int(x), int(y)
+
+    def path(self, table: Table, player: str, move: Move) -> list[str]:
+        (x, y), (a, b) = self.position(move.source), self.position(move.to)
+        steps = max(abs(a - x), abs(b - y))
+        return [self.cell(x + (a - x) * i // steps, y + (b - y) * i // steps) for i in range(1, steps + 1)]
 
     def setup(self, players: Sequence[str]) -> Table:
         n = self.side

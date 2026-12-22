@@ -119,6 +119,8 @@ class ArrowDiagramParams(BaseModel):
     numbers: tuple[int | None, ...] = Field(default=(), max_length=8)
     arrows: tuple[tuple[int, int, ArrowOp | None, int | None], ...] = Field(default=(), max_length=12)
     ops: tuple[ArrowOp, ...] = _ALL_OPS
+    # Draw each arrow as a function machine the number goes through.
+    machine: bool = False
 
     @model_validator(mode="after")
     def _check(self) -> ArrowDiagramParams:
@@ -291,6 +293,7 @@ class ArrowDiagramGenerator:
                 "numbers": list(p.numbers),
                 "arrows": [list(a) for a in p.arrows],
                 "ops": list(p.ops),
+                **({"machine": True} if p.machine else {}),
             },
             key={"params": p.model_dump(mode="json")},
         )
