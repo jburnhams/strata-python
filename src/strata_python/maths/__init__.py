@@ -29,6 +29,7 @@ from strata_python.maths.column_addition import (
     compute_carries,
     sum_without_carries,
 )
+from strata_python.maths.combinations import CombinationsGenerator
 from strata_python.maths.comparison_count import ComparisonCountGenerator
 from strata_python.maths.comparison_signs import (
     ComparisonSignsGenerator,
@@ -202,6 +203,7 @@ MATHS_GENERATORS: tuple[Generator, ...] = (
     SequenceRuleGenerator(),
     ShapeAttributesGenerator(),
     GridWorkGenerator(),
+    CombinationsGenerator(),
     MirrorFoldGenerator(),
     WordProblemStoryGenerator(),
 )
@@ -235,6 +237,7 @@ __all__ = [
     "CoinModelGenerator",
     "ColumnAdditionGenerator",
     "ColumnAdditionParams",
+    "CombinationsGenerator",
     "ComparisonCountGenerator",
     "ComparisonSignsGenerator",
     "ComparisonSignsParams",

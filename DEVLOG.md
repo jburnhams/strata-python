@@ -11,6 +11,9 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-22 (equation building)
 
+**Tables and combinations (MEP `tables-and-combinations`).**
+- **new** `src/strata_python/maths/combinations.py`, `tests/unit/test_mep_combinations.py`; `maths/rule_rewrite.py` (`own_columns`, `ask_k`, 24 columns); `maths/__init__.py`, the generator counts.
+
 **Mirror and fold (MEP `mirror-and-fold`).**
 - **new** `src/strata_python/maths/mirror_fold.py`, `tests/unit/test_mep_mirror_fold.py`; `maths/__init__.py`, the generator counts.
 
