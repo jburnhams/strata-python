@@ -158,28 +158,38 @@ def _generate(variant: str, rng: random.Random) -> tuple[ManipulativesSpec, dict
             {"zones": {"a": {kind: a}, "b": {kind: b}}},
             f"Put {a} in Box A. Put {words} Box A in Box B.",
         )
+    # Two boxes or three, with one rule about them.
+    count = rng.choice((2, 3))
+    zones = [{"id": i, "label": f"Box {i.upper()}"} for i in "abc"[:count]]
     rule = rng.choice(("same", "more", "odd"))
     if rule == "same":
-        each = rng.randint(3, 10)
-        total, a = 2 * each, each
-        second, words = {"relation": {"a": "a", "op": "=", "b": "b"}}, "Put the same number in each box."
-    elif rule == "more":
-        total = rng.randint(6, 20)
-        a = rng.randint(total // 2 + 1, total - 1)
-        second, words = {"relation": {"a": "a", "op": ">", "b": "b"}}, "Put more in Box A than in Box B."
+        each = rng.randint(3, 20 // count)
+        total = count * each
+        parts = [each] * count
+        extra = [{"relation": {"a": "a", "op": "=", "b": z["id"]}} for z in zones[1:]]
+        words = "Put the same number in each box."
     else:
         total = rng.randint(6, 20)
-        a = rng.randrange(1, total, 2)
-        second, words = {"parity": {"zone": "a", "is": "odd"}}, "Put an odd number in Box A."
+        if rule == "more":
+            first = rng.randint(total // 2 + 1, total - 1)
+            extra = [{"relation": {"a": "a", "op": ">", "b": z["id"]}} for z in zones[1:]]
+            words = "Put more in Box A than in " + ("each other box." if count == 3 else "Box B.")
+        else:
+            first = rng.randrange(1, total, 2)
+            extra = [{"parity": {"zone": "a", "is": "odd"}}]
+            words = "Put an odd number in Box A."
+        rest = total - first
+        parts = [first, rest] if count == 2 else [first, rest // 2, rest - rest // 2]
+    ids = [z["id"] for z in zones]
     spec = {
         "items": [{"kind": kind, "supply": total}],
         "zones": zones,
-        "rules": [{"total": {"zones": ["a", "b"], "value": total}}, second],
+        "rules": [{"total": {"zones": ids, "value": total}}, *extra],
     }
     return (
         ManipulativesSpec.model_validate(spec),
-        {"zones": {"a": {kind: a}, "b": {kind: total - a}}},
-        f"Share {total} between the two boxes. {words}",
+        {"zones": {i: {kind: n} if n else {} for i, n in zip(ids, parts, strict=True)}},
+        f"Share {total} between the {'two' if count == 2 else 'three'} boxes. {words}",
     )
 
 
