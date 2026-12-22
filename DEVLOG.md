@@ -11,6 +11,11 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-22 (equation building)
 
+**Handwriting marking.** Jonathan asked for the remaining MEP specs, and to use what strata-pen added for handwriting.
+- `src/strata_python/pen_canvas.py`: `copyrow`, `write`, `shapes`, `place.relative`, sign templates, a `read` event. Copied cells are marked by a new direction-aware distance: the old shape measure passed a mirrored 2 and a 5 for a 3. It has only been tried on generated wobbles, not children's strokes; the threshold is `cell_shape`.
+- **new** `tests/unit/test_pen_canvas_writing.py`.
+- Differs from the spec: writing is read by the player (strata-pen's reader, in strata-react), not a strata-models vision role; signs cannot be read, so number sentences are `done`.
+
 **Review fixes on the three MEP gap specs.** CodeRabbit's findings on #307.
 - `maths/_equation_composer.py`: number range checks, facts sheets need an instruction, requirements cannot exceed the lines, identical panels each count, mirrored spellings tried against templates, one set of shown sides per panel, rows without columns drawn in their rows, empty sheets draw.
 - `equations.py`: a mixed chain and its mirror are one statement. `maths/_mixed_scene.py`: facing is left or right (default right), rows scale together, a clumped scatter is refused.

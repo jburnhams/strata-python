@@ -4,11 +4,15 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `pen_canvas` handwriting (MEP `handwriting`): a `copyrow` task (digits and the signs `+ - = < >` in cells, copied or traced), a `write` task (words or numbers on a ruled region, sent with a `read` event of what the player read), a `shapes` task (draw so many squares, rectangles, triangles, circles), `relative` on a place task (more or fewer than a number), and sign templates in `digit_paths`. A reading that does not match is `done`, never wrong.
+- `captures.store.CaptureStore` keeps a whole pen recording (`strata.ink`, as strata-react records it) as an `ink` capture, as well as a list of strokes.
+
 ## 1.0.24 (2026-12-22)
 
 ### Added
 
-- `captures.store.CaptureStore` keeps a whole pen recording (`strata.ink`, as strata-react records it) as an `ink` capture, as well as a list of strokes.
 - `equation_from_picture` composed sheets (MEP `equation-composer`): the generator's `compose` param lets the pupil write their own statements (other relations and chains, expressions, facts, balances with a chosen number, signs between neighbours, sentences in words). Its stimulus has `mode: "compose"` with `panels`; `item` rounds are unchanged.
 - `comparison_count` mixed scenes (MEP `mixed-scene`): `objects` of several kinds drawn in one picture (`layout` scatter, row or free; `by`, `mark`, `prompt`), with the counts derived from them. The stimulus gains `picture`, `groups` and `mark`, and a group count may now reach 60 in a mixed scene.
 - `pen_canvas` joining cards (MEP `link-cards`): a join among `sets` of cards takes `groups`, `directed` arrows with `order` or `relations`, pairs with an ink, `combos` or `open`; a new `linesum` task numbers shape-number diagrams (`value` and `combo` events). Scene objects take `art`; a task in the stimulus says `directed`, `given`, `slots`, `nodes`, `lines` and `total` where the board needs them.
