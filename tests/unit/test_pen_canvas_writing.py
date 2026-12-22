@@ -72,6 +72,9 @@ def test_each_template_passes_its_own_cell(token: str) -> None:
         ("greater", "less", False),
         ("equals", "minus", False),
         ("plus", "minus", False),
+        # Two strokes each, so it is the shape that tells them apart and not the count.
+        ("equals", "plus", False),
+        ("plus", "equals", False),
         ("3", "5", False),
     ],
 )
@@ -186,6 +189,7 @@ def test_more_and_fewer_are_strict() -> None:
 
     more = place({"than": 3, "is": "more"})
     assert [only(more, marks(n)).status for n in (0, 3, 4)] == ["empty", "wrong", "correct"]
+    assert only(more, marks(3)).highlight == ["r"]
     fewer = place({"than": 3, "is": "fewer"}, allowBlank=True)
     assert [only(fewer, marks(n)).status for n in (0, 2, 3)] == ["correct", "correct", "wrong"]
     with pytest.raises(ValidationError):
@@ -209,6 +213,9 @@ def test_the_made_answer_passes(params: pc.CanvasParams) -> None:
 def test_unknown_templates_are_refused() -> None:
     with pytest.raises(ValidationError):
         row(["x"])
+    cells = [{"id": i, "region": "r", "token": "1"} for i in ("a", "b")]
+    with pytest.raises(ValidationError, match="its own region"):
+        sheet({"id": "t", "type": "copyrow", "cells": cells}, [{"id": "r", "polygon": REGION}])
 
 
 @pytest.mark.parametrize("token", list("0123456789"))

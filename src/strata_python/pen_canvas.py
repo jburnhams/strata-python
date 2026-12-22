@@ -736,6 +736,9 @@ class CanvasParams(_Model):
             elif isinstance(task, CopyrowTask):
                 if len({c.id for c in task.cells}) != len(task.cells):
                     raise ValueError("cell ids must be unique")
+                # A stroke goes to one cell, so the second of two on one region could never be filled.
+                if len({c.region for c in task.cells}) != len(task.cells):
+                    raise ValueError("each cell has its own region")
                 if missing := [c.region for c in task.cells if c.region not in regions]:
                     raise ValueError(f"unknown regions {missing}")
                 if missing := [c.token for c in task.cells if c.token not in _DIGITS]:
@@ -1543,6 +1546,8 @@ def _place(params: CanvasParams, task: PlaceTask, state: State) -> TaskResult:
         elif relative.is_ == "fewer" and n >= relative.than:
             reason = "too_many"
         share = 0.0
+        if reason:
+            wrong = [task.region]
 
     used = {e for r in task.relate for e in (r.a, r.b) if isinstance(e, str)} | set(task.ink_at)
     found = {i: _in_region(params, task, state, i) for i in used}
@@ -2259,7 +2264,8 @@ def _shape_of(stroke: Stroke) -> Literal["square", "rectangle", "triangle", "cir
 
 
 def _shapes(params: CanvasParams, task: ShapesTask, state: State) -> TaskResult:
-    limits = replace(_limits(params.tolerances, task.tolerances), ring_gap=0.25, ring_join=40.0)
+    # Looser than a ring round a thing: a child's corners seldom meet. The sheet's or task's own values still win.
+    limits = _limits(Tolerances(ring_gap=0.25, ring_join=40.0), params.tolerances, task.tolerances)
     region = next(r.polygon for r in params.scene.regions if r.id == task.region)
     there = [s for s in state.strokes if _share_in(s, region) > 0.5]
     if not there:
