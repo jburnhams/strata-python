@@ -2996,8 +2996,9 @@ def _grouping(params: CanvasParams, task: GroupTask, colours: Mapping[str, str])
 def _lasso(at: Sequence[Point]) -> list[Point]:
     """A closed line enclosing these points and no other: a tiny square round each, joined by a lane along the top
     that is gone along twice and so encloses nothing."""
-    r, lane = 2.37, 1.13
+    r = 2.37
     ordered = sorted(at)
+    lane = min(y for _, y in ordered) - r - 1.13  # just above them, so the drawing stays short
     out: list[Point] = []
     for x, y in ordered:
         square = [(x + r, y - r), (x + r, y + r), (x - r, y + r), (x - r, y - r), (x + r, y - r)]

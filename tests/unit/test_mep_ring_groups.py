@@ -122,3 +122,20 @@ def test_questions_with_nothing_to_draw_are_refused() -> None:
         sheet(["ball"] * 2, {"size": 3})
     with pytest.raises(ValidationError):
         sheet(["ball"] * 4, {})
+
+
+def test_a_full_scene_of_things_can_be_solved() -> None:
+    objects = [
+        {"id": f"o{i}", "kind": "ball", "shape": [[x - 9, y - 9], [x + 9, y - 9], [x + 9, y + 9], [x - 9, y + 9]]}
+        for i in range(100)
+        for x, y in [(20 + 100 * (i % 10), 510 + 20 * (i // 10))]
+    ]
+    p = pc.CanvasParams.model_validate(
+        {
+            "scene": {"objects": objects},
+            "tools": ["pen"],
+            "inks": ["black"],
+            "tasks": [{"id": "g", "type": "group", "targets": [o["id"] for o in objects], "size": 2}],
+        }
+    )
+    assert pc.accepts(p, pc.solve(p))

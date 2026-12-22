@@ -639,7 +639,7 @@ def _route_fault(q: RoundRouteParams, part: Part, raw: object) -> str | None:
     got = as_map(raw, 2)
     if got is None or set(got) - {"route", "length"}:
         return "invalid_value"
-    route = as_list(got.get("route", []), 60)
+    route = as_list(got.get("route", []), 100)  # ten places, at most nine roads between two
     ids = {n.id for n in q.nodes}
     if route is None or not all(isinstance(r, str) and r in ids for r in route):
         return "invalid_value"
