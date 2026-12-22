@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from strata_python import ink
+from strata_python import pen_canvas as surface
 from strata_python.maths.pen_canvas import PenCanvasGenerator, PenCanvasParams, check_canvas
 from strata_python.templates.model import EmptyModel, Step, VerificationContext, Wording
 
@@ -24,10 +24,12 @@ def obj(ident: str, x: float, y: float = 200, **extra: Any) -> dict[str, Any]:
     return {"id": ident, "kind": extra.pop("kind", "thing"), "shape": square(x, y), **extra}
 
 
-def make(objects: list[dict[str, Any]], tasks: list[dict[str, Any]], **extra: Any) -> ink.CanvasParams:
+def make(objects: list[dict[str, Any]], tasks: list[dict[str, Any]], **extra: Any) -> surface.CanvasParams:
     regions = extra.pop("regions", [])
     body = {"tools": ["pen", "fill", "eraser"], "inks": ["red", "yellow", "black"], **extra}
-    return ink.CanvasParams.model_validate({"scene": {"objects": objects, "regions": regions}, "tasks": tasks, **body})
+    return surface.CanvasParams.model_validate(
+        {"scene": {"objects": objects, "regions": regions}, "tasks": tasks, **body}
+    )
 
 
 class Sheet:
@@ -55,8 +57,8 @@ class Sheet:
         return {"kind": "canvas", "version": 1, "events": self.events, "submittedAt": 9000}
 
 
-def one(params: ink.CanvasParams, sheet: Sheet) -> ink.TaskResult:
-    return ink.interpret(params, sheet.response).tasks[0]
+def one(params: surface.CanvasParams, sheet: Sheet) -> surface.TaskResult:
+    return surface.interpret(params, sheet.response).tasks[0]
 
 
 # -------------------------------------------------------------------------------- worked examples
@@ -78,13 +80,13 @@ def test_example_1_colour_counts() -> None:
     good = Sheet()
     for i in range(1, 6):
         good.fill(f"a{i}", "red" if i <= 2 else "yellow")
-    assert ink.accepts(COLOUR, good.response)
+    assert surface.accepts(COLOUR, good.response)
     bad = Sheet()
     for i in range(1, 6):
         bad.fill(f"a{i}", "red" if i <= 3 else "yellow")
     result = one(COLOUR, bad)
     assert (result.ok, result.reason, result.facts["counts"]) == (False, "wrong_count", {"red": 3, "yellow": 2})
-    assert ink.feedback(COLOUR, bad.response)["message"] == "Count the red ones again."
+    assert surface.feedback(COLOUR, bad.response)["message"] == "Count the red ones again."
 
 
 JOIN = make(
@@ -106,7 +108,7 @@ def test_example_2_one_to_one_join() -> None:
     good = Sheet()
     good.line((100, 100), (800, 400))
     good.line((800, 100), (100, 400))  # either direction
-    assert ink.accepts(JOIN, good.response)
+    assert surface.accepts(JOIN, good.response)
     bad = Sheet()
     bad.line((100, 100), (800, 100))
     bad.line((100, 400), (800, 100))
@@ -135,9 +137,9 @@ def test_join_by_attribute() -> None:
     good, bad = Sheet(), Sheet()
     good.line((100, 200), (500, 200))
     bad.line((100, 200), (800, 200))
-    assert ink.accepts(params, good.response)
+    assert surface.accepts(params, good.response)
     assert one(params, bad).reason == "mismatch"
-    assert "group" not in json.dumps(ink.stimulus(params))
+    assert "group" not in json.dumps(surface.stimulus(params))
 
 
 # -------------------------------------------------------------------------------- replay
@@ -148,34 +150,34 @@ def test_undo_clear_and_eraser_change_the_facts() -> None:
     red = sheet.fill("a1", "red")
     sheet.fill("a2", "red")
     undo = sheet.add("undo", target=red)
-    assert ink.replay(COLOUR, sheet.response).fills == {"a2": "red"}
+    assert surface.replay(COLOUR, sheet.response).fills == {"a2": "red"}
     sheet.events.pop()
     assert undo == 3
     erase = sheet.add("erase", targets=[red])
-    assert ink.replay(COLOUR, sheet.response).fills == {"a2": "red"}
+    assert surface.replay(COLOUR, sheet.response).fills == {"a2": "red"}
     sheet.add("undo", target=erase)
-    assert ink.replay(COLOUR, sheet.response).fills == {"a1": "red", "a2": "red"}
+    assert surface.replay(COLOUR, sheet.response).fills == {"a1": "red", "a2": "red"}
     clear = sheet.add("clear")
-    assert ink.replay(COLOUR, sheet.response).fills == {}
+    assert surface.replay(COLOUR, sheet.response).fills == {}
     sheet.add("undo", target=clear)
-    assert len(ink.replay(COLOUR, sheet.response).fills) == 2
+    assert len(surface.replay(COLOUR, sheet.response).fills) == 2
 
 
 def test_fill_twice_clears_and_other_ink_replaces() -> None:
     sheet = Sheet()
     sheet.fill("a1", "red")
     sheet.fill("a1", "red")
-    assert ink.replay(COLOUR, sheet.response).fills == {}
+    assert surface.replay(COLOUR, sheet.response).fills == {}
     sheet.fill("a1", "red")
     sheet.fill("a1", "yellow")
-    assert ink.replay(COLOUR, sheet.response).fills == {"a1": "yellow"}
+    assert surface.replay(COLOUR, sheet.response).fills == {"a1": "yellow"}
 
 
 def test_unstamp() -> None:
     sheet = Sheet()
     sheet.add("stamp", id="s1", kind="dot", at=[10, 10])
     sheet.add("unstamp", id="s1")
-    assert ink.replay(COLOUR, sheet.response).stamps == []
+    assert surface.replay(COLOUR, sheet.response).stamps == []
 
 
 def test_palm_touch_during_pen_writing_leaves_no_mark() -> None:
@@ -184,7 +186,7 @@ def test_palm_touch_during_pen_writing_leaves_no_mark() -> None:
     sheet.line((300, 300), (360, 360), pointer="touch", t=1500)  # during
     sheet.line((300, 300), (360, 360), pointer="touch", t=3900)  # under 2 s after
     sheet.line((300, 500), (360, 560), pointer="touch", t=4100)  # over 2 s after
-    state = ink.replay(COLOUR, sheet.response)
+    state = surface.replay(COLOUR, sheet.response)
     assert [s.seq for s in state.strokes] == [1, 4]
 
 
@@ -192,7 +194,7 @@ def test_noise_and_deliberate_dot() -> None:
     sheet = Sheet()
     sheet.line((10, 10), (11, 10), ms=100)
     sheet.line((50, 50), (51, 50), ms=900)
-    assert [s.seq for s in ink.replay(COLOUR, sheet.response).strokes] == [1]
+    assert [s.seq for s in surface.replay(COLOUR, sheet.response).strokes] == [1]
 
 
 def test_replays_identically_and_order_is_by_seq() -> None:
@@ -201,7 +203,7 @@ def test_replays_identically_and_order_is_by_seq() -> None:
         sheet.fill(f"a{i}", "red" if i <= 2 else "yellow")
     again = json.loads(json.dumps(sheet.response))
     again["events"].reverse()
-    assert ink.interpret(COLOUR, sheet.response) == ink.interpret(COLOUR, again)
+    assert surface.interpret(COLOUR, sheet.response) == surface.interpret(COLOUR, again)
 
 
 # -------------------------------------------------------------------------------- colour
@@ -219,7 +221,7 @@ def test_pen_colouring_needs_a_quarter_and_the_most_ink_wins() -> None:
     assert one(params, little).status == "empty"
     enough = Sheet()
     scribble(enough, 200, 200, "red", 2)
-    assert ink.accepts(params, enough.response)
+    assert surface.accepts(params, enough.response)
     mixed = Sheet()
     scribble(mixed, 200, 200, "red", 2)
     scribble(mixed, 200, 200, "yellow", 4)
@@ -234,13 +236,13 @@ def test_colour_others_blank_compare_any() -> None:
     sheet.fill("a", "red")
     sheet.fill("b", "red")
     sheet.fill("c", "yellow")
-    assert ink.accepts(params, sheet.response)
+    assert surface.accepts(params, sheet.response)
     sheet.fill("z", "black")
     assert one(params, sheet).reason == "coloured_extra"
     ignoring = make(
         objects, [{"id": "t", "type": "colour", "targets": ["a", "b", "c"], "rule": rule, "others": "ignore"}]
     )
-    assert ink.accepts(ignoring, sheet.response)
+    assert surface.accepts(ignoring, sheet.response)
     sheet.fill("a", "yellow")
     assert one(params, sheet).reason == "wrong_comparison"
     free = make(objects, [{"id": "t", "type": "colour", "targets": ["a"]}])
@@ -253,7 +255,7 @@ def test_colour_others_blank_compare_any() -> None:
 BOX = [{"id": "box", "polygon": square(500, 350, 200)}]
 
 
-def place(count: Any, **extra: Any) -> ink.CanvasParams:
+def place(count: Any, **extra: Any) -> surface.CanvasParams:
     return make(
         [obj("plate", 900, 600, kind="decor")],
         [{"id": "t", "type": "place", "region": "box", "count": count, **extra}],
@@ -270,7 +272,7 @@ def test_place_counts_marks_merges_close_strokes_and_ignores_outside() -> None:
     sheet.line((442, 300), (480, 300), t=500)  # one mark
     sheet.add("stamp", id="s1", kind="dot", at=[600, 400])
     sheet.line((900, 100), (950, 100))  # outside
-    assert ink.accepts(params, sheet.response)
+    assert surface.accepts(params, sheet.response)
     sheet.add("stamp", id="s2", kind="dot", at=[550, 400])
     assert one(params, sheet).reason == "too_many"
 
@@ -286,7 +288,7 @@ def test_sticks_are_not_merged() -> None:
 def test_place_range_ink_and_free() -> None:
     sheet = Sheet()
     sheet.line((400, 300), (440, 300), inkname="red")
-    assert ink.accepts(place({"min": 1, "max": 3}), sheet.response)
+    assert surface.accepts(place({"min": 1, "max": 3}), sheet.response)
     assert one(place(1, ink="yellow"), sheet).reason == "wrong_ink"
     assert one(place(2), sheet).reason == "too_few"
     assert one(place(None), sheet).status == "done"
@@ -297,7 +299,7 @@ def test_place_range_ink_and_free() -> None:
 # -------------------------------------------------------------------------------- select
 
 
-def select(mark: str, correct: list[str] | None = None) -> ink.CanvasParams:
+def select(mark: str, correct: list[str] | None = None) -> surface.CanvasParams:
     return make(
         [obj("a", 200), obj("b", 500), obj("c", 800)],
         [{"id": "t", "type": "select", "targets": ["a", "b", "c"], "correct": correct or ["a"], "mark": mark}],
@@ -311,7 +313,7 @@ def ring(sheet: Sheet, cx: float, cy: float = 200, r: float = 70) -> None:
 def test_ring() -> None:
     sheet = Sheet()
     ring(sheet, 200)
-    assert ink.accepts(select("ring"), sheet.response)
+    assert surface.accepts(select("ring"), sheet.response)
     ring(sheet, 800)
     assert one(select("ring"), sheet).reason == "extra"
     big = Sheet()
@@ -325,22 +327,22 @@ def test_ring() -> None:
 def test_tick_cross_underline_and_any() -> None:
     tick = Sheet()
     tick.line((180, 200), (200, 220), (230, 180))
-    assert ink.accepts(select("tick"), tick.response)
+    assert surface.accepts(select("tick"), tick.response)
     cross = Sheet()
     cross.line((170, 170), (230, 230), t=0)
     cross.line((230, 170), (170, 230), t=400)
-    assert ink.accepts(select("cross"), cross.response)
+    assert surface.accepts(select("cross"), cross.response)
     under = Sheet()
     under.line((160, 275), (240, 275))
-    assert ink.accepts(select("underline"), under.response)
-    assert ink.accepts(select("any"), under.response)
+    assert surface.accepts(select("underline"), under.response)
+    assert surface.accepts(select("any"), under.response)
     tap = Sheet()
     tap.line((200, 200), ms=80)
-    assert ink.accepts(select("any"), tap.response)
+    assert surface.accepts(select("any"), tap.response)
     assert one(select("tick"), tap).status == "empty"
     filled = Sheet()
     filled.fill("a", "red")
-    assert ink.accepts(select("any"), filled.response)
+    assert surface.accepts(select("any"), filled.response)
 
 
 def test_select_missing_wrong_and_free() -> None:
@@ -356,8 +358,8 @@ def test_select_missing_wrong_and_free() -> None:
 # -------------------------------------------------------------------------------- trace
 
 
-def trace(name: str = "1", **extra: Any) -> ink.CanvasParams:
-    paths = ink.digit_paths(name, 300, 100, 400)
+def trace(name: str = "1", **extra: Any) -> surface.CanvasParams:
+    paths = surface.digit_paths(name, 300, 100, 400)
     regions = extra.pop("regions", [])
     return make(
         [{"id": "g", "kind": "guide", "shape": paths[0], "line": True}],
@@ -373,24 +375,24 @@ def follow(sheet: Sheet, path: list[XY], dx: float = 0) -> None:
 @pytest.mark.parametrize("name", [*"0123456789", "square", "triangle", "circle"])
 def test_tracing_each_template_passes_and_reversing_is_caught(name: str) -> None:
     params = trace(name, ordered=True)
-    paths = ink.digit_paths(name, 300, 100, 400)
+    paths = surface.digit_paths(name, 300, 100, 400)
     good, back = Sheet(), Sheet()
     for path in paths:
-        follow(good, ink.resample(path, 20))
-        follow(back, list(reversed(ink.resample(path, 20))))
-    assert ink.accepts(params, good.response), one(params, good)
+        follow(good, surface.resample(path, 20))
+        follow(back, list(reversed(surface.resample(path, 20))))
+    assert surface.accepts(params, good.response), one(params, good)
     assert one(params, back).reason in ("wrong_start", "wrong_direction")
 
 
 def test_trace_coverage_tolerance_and_scribble() -> None:
-    paths = ink.digit_paths("1", 300, 100, 400)
+    paths = surface.digit_paths("1", 300, 100, 400)
     params = trace("1")
     near, half, scrawl = Sheet(), Sheet(), Sheet()
-    follow(near, ink.resample(paths[0], 20), dx=20)
-    assert ink.accepts(params, near.response)
+    follow(near, surface.resample(paths[0], 20), dx=20)
+    assert surface.accepts(params, near.response)
     follow(half, paths[0][:2])
     assert one(params, half).reason == "incomplete"
-    follow(scrawl, ink.resample(paths[0], 20))
+    follow(scrawl, surface.resample(paths[0], 20))
     for i in range(20):
         scrawl.line((300, 100 + 20 * i), (600, 100 + 20 * i))
     assert one(params, scrawl).reason == "off_line"
@@ -400,25 +402,25 @@ def test_trace_coverage_tolerance_and_scribble() -> None:
 def test_freehand_copies() -> None:
     cells = [{"id": f"t-copy{k}", "polygon": square(150 + 300 * (k - 1), 600, 90)} for k in (1, 2)]
     params = trace("1", copies=2, regions=cells)
-    paths = ink.digit_paths("1", 300, 100, 400)
+    paths = surface.digit_paths("1", 300, 100, 400)
 
     def copy(sheet: Sheet, cell: int, name: str) -> None:
-        for path in ink.digit_paths(name, 110 + 300 * (cell - 1), 540, 120):
-            follow(sheet, ink.resample(path, 10))
+        for path in surface.digit_paths(name, 110 + 300 * (cell - 1), 540, 120):
+            follow(sheet, surface.resample(path, 10))
 
     sheet = Sheet()
-    follow(sheet, ink.resample(paths[0], 20))
+    follow(sheet, surface.resample(paths[0], 20))
     copy(sheet, 1, "1")
     assert one(params, sheet).reason == "copy_missing"
     copy(sheet, 2, "1")
-    assert ink.accepts(params, sheet.response), one(params, sheet)
+    assert surface.accepts(params, sheet.response), one(params, sheet)
     wrong = Sheet()
-    follow(wrong, ink.resample(paths[0], 20))
+    follow(wrong, surface.resample(paths[0], 20))
     wrong.line((60, 600), (240, 600))  # a flat line is not a one
     copy(wrong, 2, "1")
     assert one(params, wrong).reason == "copy_shape"
     lax = trace("1", copies=2, regions=cells, check_copies=False)
-    assert ink.accepts(lax, wrong.response)
+    assert surface.accepts(lax, wrong.response)
 
 
 def test_trace_without_a_reference_is_never_wrong() -> None:
@@ -453,9 +455,9 @@ def test_route() -> None:
     short.line((100, 350), (500, 350))
     parts.line((100, 350), (500, 350))
     parts.line((505, 350), (900, 350))
-    assert ink.accepts(ROUTE, good.response)
-    assert ink.accepts(ROUTE, back.response)
-    assert ink.accepts(ROUTE, parts.response)
+    assert surface.accepts(ROUTE, good.response)
+    assert surface.accepts(ROUTE, back.response)
+    assert surface.accepts(ROUTE, parts.response)
     assert one(ROUTE, out).reason == "left_path"
     assert one(ROUTE, short).reason == "not_connected"
     assert one(ROUTE, Sheet()).status == "empty"
@@ -504,8 +506,8 @@ def body(*events: Any) -> dict[str, Any]:
 def test_malformed_responses_are_invalid_not_errors(response: object) -> None:
     verdict = check_canvas(COLOUR, response)
     assert (verdict.correct, verdict.reason) == (False, "invalid_value")
-    assert not ink.accepts(COLOUR, response)
-    assert ink.feedback(COLOUR, response)["task"] is None
+    assert not surface.accepts(COLOUR, response)
+    assert surface.feedback(COLOUR, response)["task"] is None
 
 
 def test_unknown_event_and_size_limits() -> None:
@@ -540,7 +542,7 @@ def test_bad_params_are_refused(change: dict[str, Any]) -> None:
         "tasks": [{"id": "t", "type": "colour", "targets": ["a"]}],
     }
     with pytest.raises(ValidationError):
-        ink.CanvasParams.model_validate(good | change)
+        surface.CanvasParams.model_validate(good | change)
 
 
 # -------------------------------------------------------------------------------- generator
@@ -595,4 +597,4 @@ def test_authored_route_and_unknown_generated_type() -> None:
     assert built.stimulus["tasks"] == [{"id": "t", "type": "route"}]
     assert generator.verify_round(built, built.key) == []
     with pytest.raises(ValueError, match="author"):
-        ink.generate(1, "route")
+        surface.generate(1, "route")

@@ -1,0 +1,1445 @@
+"""Pen-canvas engine: replay a recorded pen/tap event log over a printed scene, read it into facts and score tasks.
+
+The React `PenCanvas` draws and records; only this module judges (the answer key never reaches the browser). A response
+is `{"kind":"canvas","version":1,"events":[...],"submittedAt":ms}` in scene units (the scene is 1000 by 700), so the
+same events give the same result on any screen. Pure standard library and pydantic, no clock, no randomness in scoring.
+
+    result = interpret(params, response)   # per-task status, reason, facts, ids to highlight
+    accepts(params, response)              # every task passes
+
+Choices made where the spec was silent (component spec pen-canvas):
+- An `erase` event `{type: "erase", targets: [seq, ...]}` records the eraser; `undo {target}` removes that event
+  (so undoing an erase brings the marks back). Undo of an undo is not an event a client makes and is rejected.
+- A stroke under 8 units is a deliberate dot (kept) if it lasted under 500 ms, else it is noise (a resting hand).
+- A finger stroke overlapping a pen stroke, or starting within 2 s after one, is a palm and leaves no mark (the
+  component already refuses it; this covers a client that does not).
+- Route: the line may be drawn from either end.
+- `copies` of a trace are read from scene regions named `<task id>-copy<k>`, k from 1.
+- A blank sheet is `empty`, which is not a pass, for free tasks too; they still never report `ok: False`.
+"""
+
+from __future__ import annotations
+
+import itertools
+import json
+import math
+import random
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Annotated, Any, Literal, cast
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+__all__ = [
+    "CanvasParams",
+    "CanvasResult",
+    "ColourTask",
+    "InkError",
+    "JoinTask",
+    "PlaceTask",
+    "RouteTask",
+    "Scene",
+    "SceneObject",
+    "SceneRegion",
+    "SelectTask",
+    "State",
+    "Stroke",
+    "TaskResult",
+    "TraceTask",
+    "accepts",
+    "digit_paths",
+    "feedback",
+    "generate",
+    "interpret",
+    "replay",
+    "resample",
+    "solve",
+    "stimulus",
+]
+
+SIZE = (1000, 700)
+INKS = ("red", "blue", "green", "yellow", "brown", "black", "pink", "violet")
+TOOLS = ("pen", "fill", "stamp", "eraser")
+
+MAX_EVENTS = 2000
+MAX_POINTS = 40_000
+MAX_BYTES = 1_000_000
+MAX_TRAVEL = 200_000.0  # total drawn length, so hostile zigzags cannot make scoring slow
+
+TAP_MOVE = 12.0
+TAP_MS = 500
+NOISE_LENGTH = 8.0
+MERGE_DISTANCE = 15.0
+MERGE_MS = 800
+PEN_NEAR_MS = 2000
+BRUSH_RADIUS = 10.0
+FILL_SHARE = 0.25
+JOIN_PAD = 30.0
+SELECT_PAD = 20.0
+UNDERLINE_BELOW = 60.0
+DECOR = frozenset({"guide", "decor"})
+
+Point = tuple[float, float]
+
+
+# --------------------------------------------------------------------------------------------------- parameters
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True, allow_inf_nan=False)
+
+
+Ident = Annotated[str, Field(min_length=1, max_length=64)]
+XY = tuple[float, float]
+
+
+class SceneObject(_Model):
+    """A printed thing: a closed polygon, or a polyline when `line` is true."""
+
+    id: Ident
+    kind: Ident
+    shape: list[XY] = Field(min_length=1, max_length=200)
+    line: bool = False
+    group: str | None = None
+    fill: str | None = None
+
+
+class SceneRegion(_Model):
+    id: Ident
+    polygon: list[XY] = Field(min_length=3, max_length=200)
+
+
+class Scene(_Model):
+    size: tuple[int, int] = SIZE
+    objects: list[SceneObject] = Field(min_length=1, max_length=200)
+    regions: list[SceneRegion] = Field(default_factory=list[SceneRegion], max_length=50)
+
+    @model_validator(mode="after")
+    def _check(self) -> Scene:
+        if self.size != SIZE:
+            raise ValueError("scene.size must be [1000, 700]")
+        ids = [o.id for o in self.objects] + [r.id for r in self.regions]
+        if len(ids) != len(set(ids)):
+            raise ValueError("scene ids must be unique")
+        return self
+
+
+Ink = Literal["red", "blue", "green", "yellow", "brown", "black", "pink", "violet"]
+
+
+class ColourRule(_Model):
+    ids: dict[str, Ink] | None = None
+    counts: dict[Ink, int] | None = None
+    compare: tuple[Ink, Literal[">", "<", "="], Ink] | None = None
+    total: int | None = Field(default=None, ge=1, le=200)
+
+    @model_validator(mode="after")
+    def _one(self) -> ColourRule:
+        if sum(x is not None for x in (self.ids, self.counts, self.compare)) != 1:
+            raise ValueError("a colour rule has exactly one of ids, counts or compare")
+        if (self.compare is None) != (self.total is None):
+            raise ValueError("compare needs total")
+        if self.counts is not None and any(n < 0 for n in self.counts.values()):
+            raise ValueError("counts must not be negative")
+        if self.compare is not None and self.compare[0] == self.compare[2]:
+            raise ValueError("compare needs two different inks")
+        return self
+
+
+class ColourTask(_Model):
+    id: Ident
+    type: Literal["colour"] = "colour"
+    targets: list[Ident] = Field(min_length=1, max_length=200)
+    rule: ColourRule | Literal["any"] = "any"
+    others: Literal["blank", "ignore"] = "blank"
+
+
+class CountRange(_Model):
+    min: int = Field(ge=1, le=30)
+    max: int = Field(ge=1, le=30)
+
+    @model_validator(mode="after")
+    def _order(self) -> CountRange:
+        if self.min > self.max:
+            raise ValueError("count min must be <= max")
+        return self
+
+
+class PlaceTask(_Model):
+    id: Ident
+    type: Literal["place"] = "place"
+    region: Ident
+    count: Annotated[int, Field(ge=1, le=30)] | CountRange | None = None
+    ink: Ink | None = None
+    mark: Literal["mark", "stroke"] = "mark"
+
+
+class SelectTask(_Model):
+    id: Ident
+    type: Literal["select"] = "select"
+    targets: list[Ident] = Field(min_length=1, max_length=200)
+    correct: list[Ident] | None = None
+    mark: Literal["ring", "tick", "cross", "underline", "any"] = "any"
+
+
+class JoinTask(_Model):
+    id: Ident
+    type: Literal["join"] = "join"
+    left: list[Ident] = Field(min_length=1, max_length=50)
+    right: list[Ident] = Field(min_length=1, max_length=50)
+    pairs: list[tuple[Ident, Ident]] | None = None
+    by: Literal["group", "kind", "fill"] | None = None
+    one_to_one: bool = Field(default=False, alias="oneToOne")
+
+    @model_validator(mode="after")
+    def _check(self) -> JoinTask:
+        if (self.pairs is None) == (self.by is None):
+            raise ValueError("a join needs exactly one of pairs or by")
+        if set(self.left) & set(self.right):
+            raise ValueError("an object cannot be on both sides of a join")
+        if self.pairs is not None:
+            if not self.pairs:
+                raise ValueError("pairs must not be empty")
+            if any(a not in self.left or b not in self.right for a, b in self.pairs):
+                raise ValueError("pairs must name a left and a right id")
+        return self
+
+
+class TraceTask(_Model):
+    id: Ident
+    type: Literal["trace"] = "trace"
+    paths: list[Annotated[list[XY], Field(min_length=2, max_length=500)]] = Field(
+        default_factory=list[list[XY]], max_length=20
+    )
+    tolerance: float = Field(default=30.0, gt=0, le=200)
+    coverage: float = Field(default=0.8, gt=0, le=1)
+    copies: int = Field(default=0, ge=0, le=20)
+    ordered: bool = False
+    check_copies: bool = True
+
+
+class RouteTask(_Model):
+    id: Ident
+    type: Literal["route"] = "route"
+    corridor: list[XY] = Field(min_length=3, max_length=200)
+    start: Ident
+    end: Ident
+    ink: Ink | None = None
+
+
+Task = Annotated[ColourTask | PlaceTask | SelectTask | JoinTask | TraceTask | RouteTask, Field(discriminator="type")]
+
+
+class Stamp(_Model):
+    kind: Ident
+
+
+class CanvasParams(_Model):
+    scene: Scene
+    tools: list[Literal["pen", "fill", "stamp", "eraser"]] = Field(min_length=1, max_length=4)
+    inks: list[Ink] = Field(min_length=1, max_length=8)
+    tasks: list[Task] = Field(min_length=1, max_length=8)
+    stamp: Stamp | None = None
+    instruction: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def _refs(self) -> CanvasParams:
+        if len(set(self.tools)) != len(self.tools) or len(set(self.inks)) != len(self.inks):
+            raise ValueError("tools and inks must not repeat")
+        if (self.stamp is not None) != ("stamp" in self.tools):
+            raise ValueError("stamp is given exactly when the stamp tool is")
+        if len({t.id for t in self.tasks}) != len(self.tasks):
+            raise ValueError("task ids must be unique")
+        objects = {o.id for o in self.scene.objects}
+        regions = {r.id for r in self.scene.regions}
+        for task in self.tasks:
+            used: list[str] = []
+            if isinstance(task, ColourTask):
+                used = [*task.targets]
+                rule = task.rule
+                if isinstance(rule, ColourRule):
+                    if rule.ids is not None:
+                        if not set(rule.ids) <= set(task.targets):
+                            raise ValueError("rule.ids must be targets")
+                        named = set(rule.ids.values())
+                    elif rule.counts is not None:
+                        named = set(rule.counts)
+                        if sum(rule.counts.values()) > len(task.targets):
+                            raise ValueError("counts need more targets than there are")
+                    else:
+                        first, _, second = cast("tuple[str, str, str]", rule.compare)
+                        named = {first, second}
+                        if cast("int", rule.total) > len(task.targets):
+                            raise ValueError("total is more than the targets")
+                    if not named <= set(self.inks):
+                        raise ValueError("the rule uses an ink that is not offered")
+            elif isinstance(task, PlaceTask):
+                if task.region not in regions:
+                    raise ValueError(f"unknown region {task.region!r}")
+            elif isinstance(task, SelectTask):
+                used = [*task.targets]
+                if task.correct is not None and not (task.correct and set(task.correct) <= set(task.targets)):
+                    raise ValueError("correct must be a non-empty subset of targets")
+            elif isinstance(task, JoinTask):
+                used = [*task.left, *task.right]
+            elif isinstance(task, TraceTask):
+                for k in range(1, task.copies + 1):
+                    if f"{task.id}-copy{k}" not in regions:
+                        raise ValueError(f"missing freehand cell region {task.id}-copy{k}")
+            else:
+                used = [task.start, task.end]
+            unknown = [i for i in used if i not in objects]
+            if unknown:
+                raise ValueError(f"unknown object ids {unknown}")
+        return self
+
+
+def stimulus(params: CanvasParams) -> dict[str, Any]:
+    """What the browser is given: the printed scene and task names, never an answer, rule, pair, count or group."""
+    scene = {
+        "size": list(SIZE),
+        "objects": [
+            {
+                "id": o.id,
+                "kind": o.kind,
+                "shape": [list(p) for p in o.shape],
+                **({"line": True} if o.line else {}),
+                **({"fill": o.fill} if o.fill else {}),
+            }
+            for o in params.scene.objects
+        ],
+        "regions": [{"id": r.id, "polygon": [list(p) for p in r.polygon]} for r in params.scene.regions],
+    }
+    out: dict[str, Any] = {
+        "kind": "pen_canvas",
+        "scene": scene,
+        "tools": list(params.tools),
+        "inks": list(params.inks),
+        "instruction": params.instruction,
+        "tasks": [{"id": t.id, "type": t.type} for t in params.tasks],
+    }
+    if params.stamp:
+        out["stamp"] = {"kind": params.stamp.kind}
+    return out
+
+
+# --------------------------------------------------------------------------------------------------- events
+
+
+class InkError(ValueError):
+    """A response that cannot be read; `reason` is a fixed word."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+@dataclass(frozen=True)
+class Stroke:
+    seq: int
+    t: float
+    pointer: str
+    ink: str
+    points: tuple[Point, ...]
+    duration: float
+    length: float
+
+    @property
+    def end(self) -> float:
+        return self.t + self.duration
+
+
+@dataclass(frozen=True)
+class Placed:
+    seq: int
+    id: str
+    kind: str
+    at: Point
+    ink: str | None
+
+
+@dataclass
+class State:
+    """What is on the sheet after undo, erase and clear."""
+
+    strokes: list[Stroke] = field(default_factory=list[Stroke])
+    fills: dict[str, str] = field(default_factory=dict[str, str])
+    stamps: list[Placed] = field(default_factory=list[Placed])
+
+
+def _number(value: object, low: float, high: float) -> float:
+    if type(value) is not int and type(value) is not float:
+        raise InkError("invalid_value")
+    try:
+        number = float(value)
+    except OverflowError:
+        raise InkError("invalid_value") from None
+    if not math.isfinite(number) or not low <= number <= high:
+        raise InkError("invalid_value")
+    return number
+
+
+def _whole(value: object) -> int:
+    if type(value) is not int or not 0 <= value <= 10**9:
+        raise InkError("invalid_value")
+    return value
+
+
+def _word(value: object) -> str:
+    if type(value) is not str or not 0 < len(value) <= 64:
+        raise InkError("invalid_value")
+    return value
+
+
+def _xy(value: object) -> Point:
+    if not isinstance(value, (list, tuple)):
+        raise InkError("invalid_value")
+    pair = cast("Sequence[object]", value)
+    if len(pair) < 2:
+        raise InkError("invalid_value")
+    return (_number(pair[0], -100, SIZE[0] + 100), _number(pair[1], -100, SIZE[1] + 100))
+
+
+def replay(params: CanvasParams, response: object) -> State:
+    """Read the event log into the state of the sheet; raise `InkError` for anything malformed or oversized."""
+    if not isinstance(response, Mapping):
+        raise InkError("invalid_value")
+    body = cast("Mapping[str, object]", response)
+    if body.get("kind") != "canvas" or type(body.get("version")) is not int or body.get("version") != 1:
+        raise InkError("invalid_value")
+    raw = body.get("events")
+    if not isinstance(raw, list):
+        raise InkError("invalid_value")
+    events = cast("list[object]", raw)
+    if len(events) > MAX_EVENTS:
+        raise InkError("too_large")
+
+    objects = {o.id for o in params.scene.objects}
+    parsed: list[tuple[int, str, object]] = []
+    seqs: set[int] = set()
+    stamp_ids: set[str] = set()
+    pen: list[tuple[float, float]] = []
+    points_total = 0
+    travel = 0.0
+    size = 0
+    for item in events:
+        if not isinstance(item, Mapping):
+            raise InkError("invalid_value")
+        event = cast("Mapping[str, object]", item)
+        seq = _whole(event.get("seq"))
+        if seq in seqs:
+            raise InkError("invalid_value")
+        seqs.add(seq)
+        t = _number(event.get("t", 0), 0, 1e12)
+        kind = event.get("type")
+        data: object = None
+        if kind == "stroke":
+            pointer = event.get("pointer")
+            if pointer not in ("pen", "touch", "mouse"):
+                raise InkError("invalid_value")
+            ink = _word(event.get("ink"))
+            if ink not in params.inks:
+                raise InkError("invalid_value")
+            pts = event.get("points")
+            if not isinstance(pts, list) or not pts:
+                raise InkError("invalid_value")
+            pts = cast("list[object]", pts)
+            points_total += len(pts)
+            if points_total > MAX_POINTS:
+                raise InkError("too_large")
+            path: list[Point] = []
+            duration = 0.0
+            for p in pts:
+                path.append(_xy(p))
+                quad = cast("Sequence[object]", p)
+                if len(quad) > 2:
+                    duration = max(duration, _number(quad[2], 0, 1e9))
+                if len(quad) > 3:
+                    _number(quad[3], 0, 1)
+                size += 8 * len(quad)
+            length = _length(path)
+            travel += length
+            if travel > MAX_TRAVEL:
+                raise InkError("too_large")
+            data = Stroke(seq, t, cast("str", pointer), ink, tuple(path), duration, length)
+            if pointer == "pen":
+                pen.append((t, t + duration))
+        elif kind == "fill":
+            target = _word(event.get("object"))
+            ink = _word(event.get("ink"))
+            if target not in objects or ink not in params.inks:
+                raise InkError("invalid_value")
+            data = (target, ink)
+        elif kind == "stamp":
+            ident = _word(event.get("id"))
+            if ident in stamp_ids:
+                raise InkError("invalid_value")
+            stamp_ids.add(ident)
+            ink_raw = event.get("ink")
+            data = Placed(
+                seq, ident, _word(event.get("kind")), _xy(event.get("at")), None if ink_raw is None else _word(ink_raw)
+            )
+        elif kind == "unstamp":
+            data = _word(event.get("id"))
+        elif kind == "erase":
+            targets = event.get("targets")
+            if not isinstance(targets, list) or len(cast("list[object]", targets)) > MAX_EVENTS:
+                raise InkError("invalid_value")
+            data = [_whole(x) for x in cast("list[object]", targets)]
+            size += 8 * len(data)
+        elif kind == "undo":
+            data = _whole(event.get("target"))
+        elif kind != "clear":
+            raise InkError("unknown_event")
+        size += 60
+        parsed.append((seq, cast("str", kind), data))
+    if size > MAX_BYTES or len(json.dumps([e[1] for e in parsed])) > MAX_BYTES:
+        raise InkError("too_large")
+
+    parsed.sort(key=lambda e: e[0])
+    kinds = {seq: kind for seq, kind, _ in parsed}
+    undone: set[int] = set()
+    for _, kind, data in parsed:
+        if kind == "undo":
+            target = cast("int", data)
+            if kinds.get(target) == "undo":
+                raise InkError("invalid_value")
+            undone.add(target)
+
+    live: dict[int, tuple[str, object]] = {}
+    for seq, kind, data in parsed:
+        if kind == "undo" or seq in undone:
+            continue
+        if kind == "clear":
+            live.clear()
+        elif kind == "erase":
+            for target in cast("list[int]", data):
+                live.pop(target, None)
+        elif kind == "unstamp":
+            for key, (k, d) in list(live.items()):
+                if k == "stamp" and cast("Placed", d).id == data:
+                    del live[key]
+        else:
+            live[seq] = (kind, data)
+
+    state = State()
+    for kind, data in live.values():
+        if kind == "stroke":
+            stroke = cast("Stroke", data)
+            if stroke.pointer == "touch" and any(
+                stroke.t <= end + PEN_NEAR_MS and stroke.end >= start for start, end in pen
+            ):
+                continue
+            if stroke.length < NOISE_LENGTH and stroke.duration >= TAP_MS:
+                continue
+            state.strokes.append(stroke)
+        elif kind == "fill":
+            target, ink = cast("tuple[str, str]", data)
+            if state.fills.get(target) == ink:
+                del state.fills[target]
+            else:
+                state.fills[target] = ink
+        else:
+            state.stamps.append(cast("Placed", data))
+    return state
+
+
+# --------------------------------------------------------------------------------------------------- geometry
+
+
+def _length(path: Sequence[Point]) -> float:
+    return sum(math.dist(a, b) for a, b in itertools.pairwise(path))
+
+
+def resample(path: Sequence[Point], step: float) -> list[Point]:
+    """The polyline with points no further apart than `step`."""
+    out = [path[0]]
+    for a, b in itertools.pairwise(path):
+        d = math.dist(a, b)
+        n = max(1, math.ceil(d / step))
+        out.extend((a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n) for k in range(1, n + 1))
+    return out
+
+
+def _inside(p: Point, poly: Sequence[Point]) -> bool:
+    x, y = p
+    inside = False
+    for (x1, y1), (x2, y2) in zip(poly, [*poly[1:], poly[0]], strict=True):
+        if (y1 > y) != (y2 > y) and x < x1 + (x2 - x1) * (y - y1) / (y2 - y1):
+            inside = not inside
+    return inside
+
+
+def _segment(p: Point, a: Point, b: Point) -> float:
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    norm = dx * dx + dy * dy
+    t = 0.0 if not norm else max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / norm))
+    return math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy)
+
+
+def _distance(p: Point, obj: SceneObject) -> float:
+    """0 inside a closed object, else the distance to its edge."""
+    shape = obj.shape
+    if len(shape) == 1:
+        return math.dist(p, shape[0])
+    if not obj.line and len(shape) >= 3 and _inside(p, shape):
+        return 0.0
+    ends = shape[1:] if obj.line else [*shape[1:], shape[0]]
+    return min(_segment(p, a, b) for a, b in zip(shape, ends, strict=False))
+
+
+def _box(points: Sequence[Point]) -> tuple[float, float, float, float]:
+    xs = [p[0] for p in points]
+    ys = [p[1] for p in points]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _centre(points: Sequence[Point]) -> Point:
+    x0, y0, x1, y1 = _box(points)
+    return (x0 + x1) / 2, (y0 + y1) / 2
+
+
+def _mean(points: Sequence[Point]) -> Point:
+    return sum(p[0] for p in points) / len(points), sum(p[1] for p in points) / len(points)
+
+
+def _share_in(stroke: Stroke, poly: Sequence[Point]) -> float:
+    pts = resample(stroke.points, 5)
+    return sum(_inside(p, poly) for p in pts) / len(pts)
+
+
+def _near(obj_ids: Iterable[str], p: Point, objects: Mapping[str, SceneObject], pad: float) -> str | None:
+    """The object within `pad` of `p`, nearest edge first then nearest centre."""
+    best: tuple[float, float, str] | None = None
+    for ident in obj_ids:
+        obj = objects[ident]
+        d = _distance(p, obj)
+        if d <= pad:
+            cand = (d, math.dist(p, _centre(obj.shape)), ident)
+            best = min(best, cand) if best else cand
+    return best[2] if best else None
+
+
+class _Cloud:
+    """Points bucketed for "is anything within r of p" queries."""
+
+    def __init__(self, points: Iterable[Point], r: float) -> None:
+        self.r = r
+        self.cells: dict[tuple[int, int], list[Point]] = {}
+        for p in points:
+            self.cells.setdefault((int(p[0] // r), int(p[1] // r)), []).append(p)
+
+    def near(self, p: Point) -> bool:
+        cx, cy = int(p[0] // self.r), int(p[1] // self.r)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for q in self.cells.get((cx + dx, cy + dy), ()):
+                    if math.dist(p, q) <= self.r:
+                        return True
+        return False
+
+
+def _marks(strokes: Sequence[Stroke], merge: bool = True) -> list[list[Stroke]]:
+    """Group strokes into marks: same ink, closer than 15 units and no more than 800 ms apart."""
+    ordered = sorted(strokes, key=lambda s: (s.t, s.seq))
+    if not merge:
+        return [[s] for s in ordered]
+    parent = list(range(len(ordered)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    cells: dict[tuple[int, int], dict[int, list[Point]]] = {}
+    for i, stroke in enumerate(ordered):
+        points = resample(stroke.points, 5)
+        for p in points:
+            cx, cy = int(p[0] // MERGE_DISTANCE), int(p[1] // MERGE_DISTANCE)
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    for j, others in cells.get((cx + dx, cy + dy), {}).items():
+                        other = ordered[j]
+                        if other.ink != stroke.ink or find(i) == find(j) or stroke.t - other.end > MERGE_MS:
+                            continue
+                        if any(math.dist(p, q) < MERGE_DISTANCE for q in others):
+                            parent[find(i)] = find(j)
+        for p in points:
+            cell = (int(p[0] // MERGE_DISTANCE), int(p[1] // MERGE_DISTANCE))
+            cells.setdefault(cell, {}).setdefault(i, []).append(p)
+    groups: dict[int, list[Stroke]] = {}
+    for i, stroke in enumerate(ordered):
+        groups.setdefault(find(i), []).append(stroke)
+    return list(groups.values())
+
+
+def _covered_cells(strokes: Sequence[Stroke]) -> dict[str, set[tuple[int, int]]]:
+    """For each ink, the 5-unit cells a 20-unit brush along its strokes reaches."""
+    out: dict[str, set[tuple[int, int]]] = {}
+    reach = int(BRUSH_RADIUS // 5) + 1
+    disc: dict[tuple[int, int], None] = {}
+    for stroke in strokes:
+        cells = out.setdefault(stroke.ink, set())
+        for x, y in resample(stroke.points, 5):
+            cx, cy = int(x // 5), int(y // 5)
+            key = (cx, cy)
+            if key in disc and key in cells:
+                continue
+            disc[key] = None
+            for i in range(cx - reach, cx + reach + 1):
+                for j in range(cy - reach, cy + reach + 1):
+                    if math.hypot(i * 5 + 2.5 - x, j * 5 + 2.5 - y) <= BRUSH_RADIUS:
+                        cells.add((i, j))
+    return out
+
+
+def _polygon_cells(poly: Sequence[Point]) -> list[tuple[int, int]]:
+    """The 5-unit cells whose centre is in the polygon, by scanline."""
+    _, y0, _, y1 = _box(poly)
+    edges = list(zip(poly, [*poly[1:], poly[0]], strict=True))
+    out: list[tuple[int, int]] = []
+    for j in range(max(-20, int(y0 // 5)), min(SIZE[1] // 5 + 20, int(y1 // 5) + 1)):
+        y = j * 5 + 2.5
+        xs = sorted(a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) for a, b in edges if (a[1] > y) != (b[1] > y))
+        for left, right in zip(xs[::2], xs[1::2], strict=False):
+            first = max(-20, math.ceil((left - 2.5) / 5))
+            last = min(SIZE[0] // 5 + 20, math.floor((right - 2.5) / 5))
+            out.extend((i, j) for i in range(first, last + 1))
+    return out
+
+
+# --------------------------------------------------------------------------------------------------- scoring
+
+
+@dataclass
+class TaskResult:
+    """One task's outcome. `ok` is None when there is no rule to check (never marked wrong)."""
+
+    id: str
+    type: str
+    ok: bool | None
+    status: Literal["correct", "wrong", "done", "empty"]
+    reason: str | None = None
+    facts: dict[str, Any] = field(default_factory=dict[str, Any])
+    highlight: list[str] = field(default_factory=list[str])
+
+    @property
+    def passed(self) -> bool:
+        return self.status in ("correct", "done")
+
+
+def _free(task: PlaceTask | SelectTask | ColourTask | TraceTask, done: bool, facts: dict[str, Any]) -> TaskResult:
+    return TaskResult(task.id, task.type, None, "done" if done else "empty", None if done else "empty", facts)
+
+
+def _judged(
+    task: ColourTask | PlaceTask | SelectTask | JoinTask | TraceTask | RouteTask,
+    reason: str | None,
+    facts: dict[str, Any],
+    highlight: Sequence[str] = (),
+) -> TaskResult:
+    status: Literal["correct", "wrong", "empty"] = (
+        "correct" if reason is None else "empty" if reason == "empty" else "wrong"
+    )
+    return TaskResult(task.id, task.type, reason is None, status, reason, facts, list(highlight))
+
+
+def _colour(params: CanvasParams, task: ColourTask, state: State) -> TaskResult:
+    objects = {o.id: o for o in params.scene.objects}
+    cover = _covered_cells(state.strokes)
+
+    def ink_of(ident: str) -> str | None:
+        if ident in state.fills:
+            return state.fills[ident]
+        obj = objects[ident]
+        if obj.line or len(obj.shape) < 3 or not cover:
+            return None
+        cells = _polygon_cells(obj.shape)
+        if not cells:
+            return None
+        share, ink = max((sum(c in cells_of for c in cells) / len(cells), ink) for ink, cells_of in cover.items())
+        return ink if share >= FILL_SHARE else None
+
+    colours = {i: ink for i in task.targets if (ink := ink_of(i))}
+    rule = task.rule
+    if not isinstance(rule, ColourRule):
+        return _free(task, bool(colours), {"colours": colours})
+    counts: dict[str, int] = {}
+    for ink in colours.values():
+        counts[ink] = counts.get(ink, 0) + 1
+    extras: list[str] = []
+    if task.others == "blank":
+        extras = [
+            o.id for o in params.scene.objects if o.id not in task.targets and o.kind not in DECOR and ink_of(o.id)
+        ]
+    facts: dict[str, Any] = {"colours": colours, "counts": counts, "extras": extras}
+    if not colours and not extras:
+        return _judged(task, "empty", facts, task.targets)
+    reason: str | None = None
+    wrong: list[str] = []
+    if rule.ids is not None:
+        for ident, ink in rule.ids.items():
+            if colours.get(ident) != ink:
+                reason = "wrong_ink" if ident in colours else "not_coloured"
+                wrong.append(ident)
+                facts.setdefault("ink", ink)
+        if task.others == "blank":
+            extras = [*extras, *(i for i in colours if i not in rule.ids)]
+    else:
+        if rule.counts is not None:
+            named = set(rule.counts)
+            for ink, n in rule.counts.items():
+                if counts.get(ink, 0) != n:
+                    reason = "wrong_count"
+                    facts.setdefault("ink", ink)
+                    wrong.extend(i for i, c in colours.items() if c == ink)
+        else:
+            a, op, b = cast("tuple[str, str, str]", rule.compare)
+            total = cast("int", rule.total)
+            named = {a, b}
+            x, y = counts.get(a, 0), counts.get(b, 0)
+            if not (x > y if op == ">" else x < y if op == "<" else x == y):
+                reason = "wrong_comparison"
+            elif x + y != total:
+                reason = "wrong_count"
+            if reason:
+                facts.setdefault("ink", a)
+                wrong = list(colours)
+        if task.others == "blank":
+            other = [i for i, c in colours.items() if c not in named]
+            if other and reason is None:
+                reason = "wrong_ink"
+                wrong = other
+    if extras and reason is None:
+        reason, wrong = "coloured_extra", extras
+    return _judged(task, reason, facts, wrong or (task.targets if reason else []))
+
+
+def _place(params: CanvasParams, task: PlaceTask, state: State) -> TaskResult:
+    region = next(r for r in params.scene.regions if r.id == task.region).polygon
+    strokes = [s for s in state.strokes if _share_in(s, region) > 0.5]
+    marks = _marks(strokes, merge=task.mark == "mark")
+    stamps = [s for s in state.stamps if _inside(s.at, region)]
+    n = len(marks) + len(stamps)
+    facts: dict[str, Any] = {"count": n, "strokes": len(marks), "stamps": len(stamps)}
+    if task.count is None:
+        return _free(task, n > 0, facts)
+    low, high = (task.count, task.count) if isinstance(task.count, int) else (task.count.min, task.count.max)
+    reason: str | None = None
+    if n == 0:
+        reason = "empty"
+    elif n < low:
+        reason = "too_few"
+    elif n > high:
+        reason = "too_many"
+    elif task.ink and (
+        any(s.ink != task.ink for m in marks for s in m) or any(s.ink not in (None, task.ink) for s in stamps)
+    ):
+        reason = "wrong_ink"
+        facts["ink"] = task.ink
+    return _judged(task, reason, facts, [task.region] if reason else [])
+
+
+def _is_ring(stroke: Stroke) -> bool:
+    return (
+        len(stroke.points) >= 3
+        and stroke.length >= NOISE_LENGTH
+        and math.dist(stroke.points[0], stroke.points[-1]) < 0.25 * stroke.length
+    )
+
+
+def _below(p: Point, obj: SceneObject) -> bool:
+    x0, _, x1, y1 = _box(obj.shape)
+    return x0 - SELECT_PAD <= p[0] <= x1 + SELECT_PAD and y1 - 5 <= p[1] <= y1 + UNDERLINE_BELOW
+
+
+def _select(params: CanvasParams, task: SelectTask, state: State) -> TaskResult:
+    objects = {o.id: o for o in params.scene.objects}
+    selected: set[str] = set()
+    ambiguous = 0
+    for mark in _marks(state.strokes):
+        if task.mark in ("ring", "any"):
+            rings = [s for s in mark if _is_ring(s)]
+            enclosed = {i for s in rings for i in task.targets if _inside(_centre(objects[i].shape), list(s.points))}
+            if len(enclosed) == 1:
+                selected |= enclosed
+                continue
+            if len(enclosed) > 1:
+                ambiguous += 1
+                continue
+            if task.mark == "ring":
+                continue
+        if task.mark != "any" and sum(s.length for s in mark) < NOISE_LENGTH:
+            continue
+        centroid = _mean([p for s in mark for p in resample(s.points, 5)])
+        hit: str | None = None
+        if task.mark == "underline":
+            hit = next((i for i in task.targets if _below(centroid, objects[i])), None)
+        else:
+            hit = _near(task.targets, centroid, objects, SELECT_PAD)
+            if hit is None and task.mark == "any":
+                hit = next((i for i in task.targets if _below(centroid, objects[i])), None)
+        if hit:
+            selected.add(hit)
+    if task.mark == "any":
+        selected |= {i for i in task.targets if i in state.fills}
+        selected |= {i for s in state.stamps if (i := _near(task.targets, s.at, objects, SELECT_PAD))}
+    facts: dict[str, Any] = {"selected": sorted(selected), "ambiguous": ambiguous}
+    if task.correct is None:
+        return _free(task, bool(selected) or ambiguous > 0, facts)
+    want = set(task.correct)
+    if selected == want:
+        return _judged(task, None, facts)
+    if not selected:
+        return _judged(task, "ambiguous" if ambiguous else "empty", facts, task.targets)
+    extra = selected - want
+    reason = "wrong_choice" if extra and want - selected else "extra" if extra else "missing"
+    return _judged(task, reason, facts, sorted(extra))
+
+
+def _join(params: CanvasParams, task: JoinTask, state: State) -> TaskResult:
+    objects = {o.id: o for o in params.scene.objects}
+    ends = [*task.left, *task.right]
+    made: list[tuple[str, str]] = []
+    bad: list[str] = []
+    for stroke in sorted(state.strokes, key=lambda s: s.seq):
+        if stroke.length < NOISE_LENGTH:
+            continue
+        a = _near(ends, stroke.points[0], objects, JOIN_PAD)
+        b = _near(ends, stroke.points[-1], objects, JOIN_PAD)
+        if a is None or b is None or a == b:
+            continue
+        if a in task.right and b in task.left:
+            a, b = b, a
+        if a not in task.left or b not in task.right:
+            bad += [a, b]
+            continue
+        if (a, b) not in made:
+            made.append((a, b))
+        if task.pairs is not None:
+            fits = (a, b) in task.pairs
+        else:
+            value = getattr(objects[a], cast("str", task.by))
+            fits = value is not None and value == getattr(objects[b], cast("str", task.by))
+        if not fits:
+            bad += [a, b]
+    facts: dict[str, Any] = {"pairs": [list(p) for p in made]}
+    reason: str | None = None
+    used = [i for pair in made for i in pair]
+    reused = sorted({i for i in used if used.count(i) > 1})
+    if bad:
+        reason = "mismatch"
+    elif not made:
+        reason, bad = "empty", list(task.left)
+    elif task.one_to_one and reused:
+        reason, bad = "reused", reused
+    else:
+        joined = {a for a, _ in made}
+        need = min(len(task.left), len(task.right))
+        complete = len(made) >= need if task.one_to_one else set(task.left) <= joined
+        if not complete:
+            reason, bad = "missing", [i for i in task.left if i not in joined]
+    return _judged(task, reason, facts, sorted(set(bad)))
+
+
+def _arc(path: Sequence[Point], p: Point) -> float:
+    """How far along the path the nearest point to `p` is."""
+    best, at, run = math.inf, 0.0, 0.0
+    for a, b in itertools.pairwise(path):
+        d = math.dist(a, b)
+        near = _segment(p, a, b)
+        if near < best:
+            t = (
+                0.0
+                if not d
+                else max(0.0, min(1.0, ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / d / d))
+            )
+            best, at = near, run + t * d
+        run += d
+    return at
+
+
+def _direction(path: Sequence[Point], stroke: Stroke) -> float:
+    """Signed progress of the stroke along the path (positive is the reference direction)."""
+    total = _length(path)
+    closed = math.dist(path[0], path[-1]) < 10
+    progress = 0.0
+    last = _arc(path, stroke.points[0])
+    for p in resample(stroke.points, 10)[1:]:
+        at = _arc(path, p)
+        step = at - last
+        if closed and total:
+            step = (step + total / 2) % total - total / 2
+        progress += step
+        last = at
+    return progress
+
+
+def _unit(points: Sequence[Point]) -> list[Point]:
+    x0, y0, x1, y1 = _box(points)
+    scale = max(x1 - x0, y1 - y0) or 1.0
+    return [((x - (x0 + x1) / 2) / scale + 0.5, (y - (y0 + y1) / 2) / scale + 0.5) for x, y in points]
+
+
+def _shape_distance(drawn: Sequence[Stroke], paths: Sequence[Sequence[Point]]) -> float:
+    """Mean distance both ways between the drawing and the template, each scaled to the unit box."""
+
+    def sample(lines: Sequence[Sequence[Point]]) -> list[Point]:
+        total = sum(_length(line) for line in lines)
+        step = max(total / 120, 1.0)
+        return [p for line in lines for p in resample(line, step)]
+
+    a = _unit(sample([s.points for s in drawn]))
+    b = _unit(sample(paths))
+    one = sum(min(math.dist(p, q) for q in b) for p in a) / len(a)
+    two = sum(min(math.dist(p, q) for q in a) for p in b) / len(b)
+    return (one + two) / 2
+
+
+def _trace(params: CanvasParams, task: TraceTask, state: State) -> TaskResult:
+    regions = {r.id: r.polygon for r in params.scene.regions}
+    cells = [regions[f"{task.id}-copy{k}"] for k in range(1, task.copies + 1)]
+    free_cells = [
+        regions[f"{t.id}-copy{k}"] for t in params.tasks if isinstance(t, TraceTask) for k in range(1, t.copies + 1)
+    ]
+    real = [s for s in state.strokes if s.length >= NOISE_LENGTH]
+    if not task.paths:
+        done = bool(real) or bool(state.stamps)
+        return _free(task, done, {"strokes": len(real)})
+
+    others = [t for t in params.tasks if isinstance(t, TraceTask) and t.id != task.id and t.paths]
+    everything = [p for path in task.paths for p in path]
+    x0, y0, x1, y1 = _box(everything)
+    area = [(x0 - 100, y0 - 100), (x1 + 100, y0 - 100), (x1 + 100, y1 + 100), (x0 - 100, y1 + 100)]
+
+    def off(stroke: Stroke, t: TraceTask) -> float:
+        cloud = [p for path in t.paths for p in resample(path, 15)]
+        pts = resample(stroke.points, 15)
+        return sum(min(math.dist(p, q) for q in cloud) for p in pts) / len(pts)
+
+    drawn = [
+        s
+        for s in real
+        if _share_in(s, area) > 0.5
+        and not any(_share_in(s, c) > 0.5 for c in free_cells)
+        and not any(off(s, o) < off(s, task) for o in others)
+    ]
+    facts: dict[str, Any] = {"strokes": len(drawn)}
+    reason: str | None = None
+    if not drawn:
+        reason = "empty"
+    else:
+        tol = task.tolerance
+        ink = _Cloud((p for s in drawn for p in resample(s.points, 3)), tol)
+        reference = [p for path in task.paths for p in resample(path, 5)]
+        coverage = sum(ink.near(p) for p in reference) / len(reference)
+        guide = _Cloud((p for path in task.paths for p in resample(path, 3)), tol)
+        points = [p for s in drawn for p in resample(s.points, 5)]
+        precision = sum(guide.near(p) for p in points) / len(points)
+        facts |= {"coverage": round(coverage, 3), "precision": round(precision, 3)}
+        if coverage < task.coverage:
+            reason = "incomplete"
+        elif precision < 0.7:
+            reason = "off_line"
+        elif task.ordered:
+            for stroke in drawn:
+                path = min(
+                    task.paths,
+                    key=lambda line: (
+                        sum(
+                            min(_segment(p, a, b) for a, b in itertools.pairwise(line))
+                            for p in resample(stroke.points, 15)
+                        )
+                        / len(resample(stroke.points, 15))
+                    ),
+                )
+                if math.dist(stroke.points[0], path[0]) > 2 * tol:
+                    reason = "wrong_start"
+                elif _direction(path, stroke) <= 0:
+                    reason = "wrong_direction"
+                if reason:
+                    break
+    if task.copies:
+        distances: list[float | None] = []
+        for cell in cells:
+            inside = [s for s in real if _share_in(s, cell) > 0.5]
+            distances.append(_shape_distance(inside, task.paths) if inside else None)
+        facts["copies"] = [None if d is None else round(d, 3) for d in distances]
+        if all(d is None for d in distances) and reason == "empty":
+            pass
+        elif any(d is None for d in distances):
+            reason = reason or "copy_missing"
+        elif task.check_copies and any(d is not None and d > 0.2 for d in distances):
+            reason = reason or "copy_shape"
+    return _judged(task, reason, facts, [task.id] if reason else [])
+
+
+def _route(params: CanvasParams, task: RouteTask, state: State) -> TaskResult:
+    objects = {o.id: o for o in params.scene.objects}
+    strokes = sorted(
+        (s for s in state.strokes if s.length >= NOISE_LENGTH and (task.ink is None or s.ink == task.ink)),
+        key=lambda s: (s.t, s.seq),
+    )
+    chains: list[list[Point]] = []
+    for stroke in strokes:
+        if chains and math.dist(chains[-1][-1], stroke.points[0]) <= MERGE_DISTANCE:
+            chains[-1].extend(stroke.points)
+        else:
+            chains.append(list(stroke.points))
+    start, end = objects[task.start], objects[task.end]
+
+    def joins(chain: Sequence[Point]) -> bool:
+        a, b = chain[0], chain[-1]
+        return any(_distance(p, start) <= JOIN_PAD and _distance(q, end) <= JOIN_PAD for p, q in ((a, b), (b, a)))
+
+    best: float | None = None
+    for chain in chains:
+        if not joins(chain):
+            continue
+        points = resample(chain, 3)
+        outside = sum(
+            not _inside(p, task.corridor) and _distance(p, start) > JOIN_PAD and _distance(p, end) > JOIN_PAD
+            for p in points
+        ) / len(points)
+        best = outside if best is None else min(best, outside)
+    facts: dict[str, Any] = {"lines": len(chains), "outside": None if best is None else round(best, 3)}
+    reason = "empty" if not chains else "not_connected" if best is None else "left_path" if best > 0.03 else None
+    return _judged(task, reason, facts, [task.start, task.end] if reason else [])
+
+
+@dataclass
+class CanvasResult:
+    tasks: list[TaskResult]
+
+    @property
+    def passed(self) -> bool:
+        return all(t.passed for t in self.tasks)
+
+
+def interpret(params: CanvasParams, response: object) -> CanvasResult:
+    """Replay the response and judge every task. Raises `InkError` for an unreadable response."""
+    state = replay(params, response)
+    results: list[TaskResult] = []
+    for task in params.tasks:
+        if isinstance(task, ColourTask):
+            results.append(_colour(params, task, state))
+        elif isinstance(task, PlaceTask):
+            results.append(_place(params, task, state))
+        elif isinstance(task, SelectTask):
+            results.append(_select(params, task, state))
+        elif isinstance(task, JoinTask):
+            results.append(_join(params, task, state))
+        elif isinstance(task, TraceTask):
+            results.append(_trace(params, task, state))
+        else:
+            results.append(_route(params, task, state))
+    return CanvasResult(results)
+
+
+def accepts(params: CanvasParams, response: object) -> bool:
+    """True if every task passes; never raises for a bad response."""
+    try:
+        return interpret(params, response).passed
+    except InkError:
+        return False
+
+
+_SENTENCES: dict[str, str] = {
+    "empty": "Have a go first.",
+    "too_few": "Count again. There need to be more.",
+    "too_many": "Count again. There are too many.",
+    "missing": "There is one more to find.",
+    "extra": "Look again. One of these does not belong.",
+    "wrong_choice": "Look again at the ones you chose.",
+    "ambiguous": "Ring just one at a time.",
+    "mismatch": "This line joins two that do not match.",
+    "reused": "Join each one only once.",
+    "incomplete": "Go all the way along the grey line.",
+    "off_line": "Stay nearer the grey line.",
+    "wrong_start": "Start at the start of the grey line.",
+    "wrong_direction": "Go the other way along the line.",
+    "copy_missing": "Fill every box.",
+    "copy_shape": "Look at the shape and try that box again.",
+    "not_connected": "Draw one line from the start to the end.",
+    "left_path": "Stay inside the path.",
+    "not_coloured": "There is one more to colour.",
+    "coloured_extra": "Leave the others blank.",
+    "wrong_comparison": "Count each colour again.",
+}
+
+
+def feedback(params: CanvasParams, response: object) -> dict[str, Any]:
+    """One sentence about the first failing task, and the ids to highlight. The learner's work is kept."""
+    try:
+        result = interpret(params, response)
+    except InkError:
+        return {"task": None, "message": "Something did not come through. Try again.", "highlight": []}
+    for task in result.tasks:
+        if task.passed:
+            continue
+        reason = task.reason or "empty"
+        ink = task.facts.get("ink")
+        if reason in ("wrong_count", "wrong_ink") and ink:
+            message = f"Count the {ink} ones again."
+        else:
+            message = _SENTENCES.get(reason, "Look again.")
+        return {"task": task.id, "message": message, "highlight": task.highlight}
+    praise = "Well done." if any(t.status == "correct" for t in result.tasks) else "Nice work."
+    return {"task": None, "message": praise, "highlight": []}
+
+
+# --------------------------------------------------------------------------------------------------- generate
+
+_DIGITS: dict[str, list[list[tuple[float, float]]]] = {
+    "0": [[(50, 0), (20, 10), (5, 50), (20, 90), (50, 100), (80, 90), (95, 50), (80, 10), (50, 0)]],
+    "1": [[(30, 20), (55, 0), (55, 100)]],
+    "2": [[(15, 25), (30, 5), (60, 0), (80, 18), (78, 38), (15, 100), (90, 100)]],
+    "3": [[(18, 10), (55, 0), (80, 20), (70, 42), (40, 50), (72, 58), (85, 78), (60, 100), (15, 90)]],
+    "4": [[(60, 0), (8, 68), (92, 68)], [(68, 28), (68, 100)]],
+    "5": [[(22, 0), (18, 48), (55, 40), (85, 60), (80, 88), (50, 100), (15, 90)], [(22, 0), (82, 0)]],
+    "6": [[(72, 0), (35, 30), (15, 68), (28, 95), (60, 100), (82, 80), (72, 58), (45, 52), (18, 66)]],
+    "7": [[(12, 0), (90, 0), (40, 100)]],
+    "8": [[(50, 50), (22, 30), (35, 5), (65, 5), (78, 30), (50, 50), (18, 72), (32, 98), (68, 98), (82, 72), (50, 50)]],
+    "9": [[(80, 30), (55, 48), (25, 42), (18, 20), (42, 0), (72, 6), (80, 30), (76, 100)]],
+    "square": [[(0, 0), (0, 100), (100, 100), (100, 0), (0, 0)]],
+    "triangle": [[(50, 0), (0, 100), (100, 100), (50, 0)]],
+    "circle": [[(50 + 50 * math.sin(a * math.pi / 12), 50 - 50 * math.cos(a * math.pi / 12)) for a in range(25)]],
+}
+
+
+def digit_paths(name: str, x: float, y: float, size: float) -> list[list[tuple[float, float]]]:
+    """Reference strokes for a digit `0`-`9` or `square`, `triangle`, `circle`, in a box `size` high at (x, y)."""
+    k = size / 100
+    return [[(round(x + px * k, 1), round(y + py * k, 1)) for px, py in path] for path in _DIGITS[name]]
+
+
+_WORDS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
+_KINDS = {"circle": "circles", "square": "squares", "triangle": "triangles", "star": "stars", "heart": "hearts"}
+
+
+def _outline(kind: str, cx: float, cy: float, r: float) -> list[tuple[float, float]]:
+    def at(dx: float, dy: float) -> tuple[float, float]:
+        return (round(cx + dx * r, 1), round(cy + dy * r, 1))
+
+    if kind == "square":
+        return [at(-0.85, -0.85), at(0.85, -0.85), at(0.85, 0.85), at(-0.85, 0.85)]
+    if kind == "triangle":
+        return [at(0, -1), at(0.95, 0.75), at(-0.95, 0.75)]
+    if kind == "star":
+        return [
+            at(
+                math.sin(i * math.pi / 5) * (1 if i % 2 == 0 else 0.45),
+                -math.cos(i * math.pi / 5) * (1 if i % 2 == 0 else 0.45),
+            )
+            for i in range(10)
+        ]
+    if kind == "heart":
+        return [
+            at(0, 1),
+            at(-1, 0),
+            at(-0.95, -0.6),
+            at(-0.5, -0.85),
+            at(0, -0.4),
+            at(0.5, -0.85),
+            at(0.95, -0.6),
+            at(1, 0),
+        ]
+    return [at(math.cos(i * math.pi / 8), math.sin(i * math.pi / 8)) for i in range(16)]
+
+
+def _cells(rng: random.Random, n: int) -> list[tuple[float, float]]:
+    """`n` distinct places on a 4 by 3 grid that cannot overlap."""
+    places = [(140 + 240 * c, 150 + 200 * r) for r in range(3) for c in range(4)]
+    return rng.sample(places, n)
+
+
+def generate(rng: random.Random | int, task: str = "any") -> CanvasParams:
+    """A new round of one task type (`colour`, `place`, `join`, `select`, `trace`), deterministic for a seed."""
+    if isinstance(rng, int):
+        rng = random.Random(rng)  # noqa: S311 (a seeded layout, not a secret)
+    types = ("colour", "place", "join", "select", "trace")
+    chosen = rng.choice(types) if task == "any" else task
+    if chosen not in types:
+        raise ValueError(f"cannot generate a {task!r} round; author its params instead")
+    kind = rng.choice(sorted(_KINDS))
+    many = _KINDS[kind]
+    objects: list[SceneObject] = []
+    regions: list[SceneRegion] = []
+    stamp: Stamp | None = None
+    tools: list[str] = ["pen", "eraser"]
+    inks: list[str] = ["black"]
+    item: Any
+    if chosen == "colour":
+        n = rng.randint(3, 9)
+        k = rng.randint(1, n - 1)
+        ink = rng.choice(["red", "blue", "green"])
+        objects = [
+            SceneObject(id=f"o{i}", kind=kind, shape=_outline(kind, x, y, 70))
+            for i, (x, y) in enumerate(_cells(rng, n))
+        ]
+        tools, inks = ["fill", "eraser"], ["red", "blue", "green"]
+        item = ColourTask(id="t1", targets=[o.id for o in objects], rule=ColourRule(counts={cast("Ink", ink): k}))
+        text = f"Colour {_WORDS[k]} of the {many if k > 1 else kind} {ink}."
+        if k == 1:
+            text = f"Colour one of the {many} {ink}."
+    elif chosen == "place":
+        k = rng.randint(1, 9)
+        objects = [SceneObject(id="plate", kind="decor", shape=_outline("square", 500, 350, 300))]
+        regions = [SceneRegion(id="box", polygon=_outline("square", 500, 350, 300))]
+        tools, stamp = ["stamp", "eraser"], Stamp(kind=kind)
+        item = PlaceTask(id="t1", region="box", count=k)
+        text = f"Put {_WORDS[k]} {many if k > 1 else kind} in the box."
+    elif chosen == "join":
+        n = rng.randint(3, 5)
+        sizes = rng.sample(range(1, 7), n)
+        rows = [120 + i * 115 for i in range(n)]
+        right_order = rng.sample(range(n), n)
+        left: list[str] = []
+        right: list[str] = []
+        pairs: list[tuple[str, str]] = []
+        for side, x, order in (("l", 180, list(range(n))), ("r", 820, right_order)):
+            for row, which in enumerate(order):
+                ident = f"{side}{row}"
+                objects.append(
+                    SceneObject(
+                        id=ident, kind="card", shape=_outline("square", x, rows[row], 55), group=str(sizes[which])
+                    )
+                )
+                for d in range(sizes[which]):
+                    dot = _outline("circle", x - 28 + 28 * (d % 3), rows[row] - 14 + 28 * (d // 3), 10)
+                    objects.append(SceneObject(id=f"{ident}-{d}", kind="decor", shape=dot, fill="black"))
+                (left if side == "l" else right).append(ident)
+        for a in left:
+            for b in right:
+                groups = {o.id: o.group for o in objects}
+                if groups[a] == groups[b]:
+                    pairs.append((a, b))
+        item = JoinTask(id="t1", left=left, right=right, pairs=pairs, oneToOne=True)
+        text = "Draw a line to join the boxes that have the same number of dots."
+    elif chosen == "select":
+        other = rng.choice(sorted(set(_KINDS) - {kind}))
+        k = rng.randint(1, 2)
+        kinds = [kind] * k + [other] * (5 - k)
+        rng.shuffle(kinds)
+        objects = [
+            SceneObject(id=f"o{i}", kind=name, shape=_outline(name, x, y, 70))
+            for i, (name, (x, y)) in enumerate(zip(kinds, _cells(rng, 5), strict=True))
+        ]
+        item = SelectTask(id="t1", targets=[o.id for o in objects], correct=[o.id for o in objects if o.kind == kind])
+        text = f"Put a ring around {f'all the {many}' if k > 1 else f'the {kind}'}."
+    else:
+        name = rng.choice(sorted(_DIGITS))
+        paths = digit_paths(name, 320, 120, 440)
+        objects = [SceneObject(id=f"g{i}", kind="guide", shape=list(path), line=True) for i, path in enumerate(paths)]
+        item = TraceTask(id="t1", paths=paths, ordered=name.isdigit())
+        text = f"Trace over the grey {f'number {_WORDS[int(name)]}' if name.isdigit() else name}."
+    return CanvasParams(
+        scene=Scene(objects=objects, regions=regions),
+        tools=cast("list[Literal['pen', 'fill', 'stamp', 'eraser']]", tools),
+        inks=cast("list[Ink]", inks),
+        tasks=[item],
+        stamp=stamp,
+        instruction=text,
+    )
+
+
+def solve(params: CanvasParams) -> dict[str, Any]:
+    """A response that passes every task, for checking generated rounds and for tests."""
+    events: list[dict[str, Any]] = []
+
+    def add(event: str, **data: Any) -> None:
+        events.append({"seq": len(events) + 1, "t": len(events) * 3000, "type": event, **data})
+
+    def line(points: Sequence[Point], ink: str) -> None:
+        add(
+            "stroke",
+            pointer="pen",
+            ink=ink,
+            points=[[round(x, 1), round(y, 1), i * 10, 0.5] for i, (x, y) in enumerate(points)],
+        )
+
+    objects = {o.id: o for o in params.scene.objects}
+    pen = params.inks[0]
+    for task in params.tasks:
+        if isinstance(task, ColourTask):
+            rule = task.rule
+            if not isinstance(rule, ColourRule):
+                add("fill", object=task.targets[0], ink=pen)
+                continue
+            wanted: dict[str, str] = {}
+            if rule.ids is not None:
+                wanted = dict(rule.ids)
+            else:
+                if rule.counts is not None:
+                    counts: dict[str, int] = {str(k): v for k, v in rule.counts.items()}
+                else:
+                    a, op, b = cast("tuple[str, str, str]", rule.compare)
+                    total = cast("int", rule.total)
+                    x = total // 2 if op == "=" else total // 2 + 1 if op == ">" else (total - 1) // 2
+                    counts = {a: x, b: total - x}
+                queue = iter(task.targets)
+                for ink, n in counts.items():
+                    for _ in range(n):
+                        wanted[next(queue)] = ink
+            for ident, ink in wanted.items():
+                add("fill", object=ident, ink=ink)
+        elif isinstance(task, PlaceTask):
+            region = next(r for r in params.scene.regions if r.id == task.region).polygon
+            x0, y0, x1, y1 = _box(region)
+            n = 1 if task.count is None else task.count if isinstance(task.count, int) else task.count.min
+            for i in range(n):
+                at = (x0 + (x1 - x0) * (i % 6 + 1) / 7, y0 + (y1 - y0) * (i // 6 + 1) / 7)
+                if params.stamp:
+                    add("stamp", id=f"s{i}", kind=params.stamp.kind, at=[round(at[0], 1), round(at[1], 1)])
+                else:
+                    line([at, (at[0] + 20, at[1])], task.ink or pen)
+        elif isinstance(task, SelectTask):
+            for ident in task.correct or task.targets[:1]:
+                cx, cy = _centre(objects[ident].shape)
+                x0, y0, x1, y1 = _box(objects[ident].shape)
+                if task.mark in ("ring", "any"):
+                    r = max(x1 - x0, y1 - y0) / 2 + 10
+                    line([(cx + r * math.cos(i / 6), cy + r * math.sin(i / 6)) for i in range(38)], pen)
+                elif task.mark == "underline":
+                    line([(x0, y1 + 20), (x1, y1 + 20)], pen)
+                else:
+                    line([(cx - 15, cy), (cx, cy + 15), (cx + 20, cy - 15)], pen)
+        elif isinstance(task, JoinTask):
+            used: set[str] = set()
+            for a in task.left:
+                for b in task.right:
+                    by = task.by
+                    fits = (
+                        (a, b) in task.pairs
+                        if task.pairs is not None
+                        else (by is not None and getattr(objects[a], by) == getattr(objects[b], by))
+                    )
+                    if fits and a not in used and b not in used:
+                        line([_centre(objects[a].shape), _centre(objects[b].shape)], pen)
+                        used |= {a, b}
+                        break
+        elif isinstance(task, TraceTask):
+            for path in task.paths or [[(100.0, 100.0), (200.0, 200.0)]]:
+                line(resample(path, 20), pen)
+            regions = {r.id: r.polygon for r in params.scene.regions}
+            for k in range(1, task.copies + 1):
+                x0, y0, x1, y1 = _box(regions[f"{task.id}-copy{k}"])
+                every = [p for path in task.paths for p in path] or [(0.0, 0.0), (1.0, 1.0)]
+                bx0, by0, bx1, by1 = _box(every)
+                scale = 0.8 * min((x1 - x0) / ((bx1 - bx0) or 1), (y1 - y0) / ((by1 - by0) or 1))
+                for path in task.paths or [every]:
+                    line(
+                        [
+                            (
+                                (x0 + x1) / 2 + (x - (bx0 + bx1) / 2) * scale,
+                                (y0 + y1) / 2 + (y - (by0 + by1) / 2) * scale,
+                            )
+                            for x, y in path
+                        ],
+                        pen,
+                    )
+        else:
+            a, b = _centre(objects[task.start].shape), _centre(objects[task.end].shape)
+            line([a, b], task.ink or pen)
+    return {"kind": "canvas", "version": 1, "events": events, "submittedAt": len(events) * 3000 + 1000}

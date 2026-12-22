@@ -4,13 +4,16 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.0.20 (2026-12-22)
+
 ### Added
 
 - Twenty more `strata.maths.*@1` generators for picture and open questions, drawn by the boards of the next strata-react release: `pen_canvas`, `comparison_count`, `number_line_marking`, `equation_from_picture`, `position_ordinal`, `rubric_marker`, `inequality_set`, `pattern_continue`, `word_problem_story`, `measure_compare`, `manipulatives`, `arrow_diagram`, `rule_rewrite`, `calendar_days`, `shape_attributes`, `part_whole`, `sequence_rule`, `game_engine`, `coin_model`, `path_count`. `answered`, `review`, `unsure` and `unscored` verdict reasons are not wrong answers: do not count them as such.
-- The engines they share: `strata_python.scene` (picture scenes, layout, hit testing, replay), `ink` (stroke interpretation), `equations`, `manipulatives` (zone and matchstick rules), `rubric` (marking with an injected model judge) and `games` (seeded, replayable board games).
+- The engines they share: `strata_python.scene` (picture scenes, layout, hit testing, replay), `pen_canvas` (stroke and tap interpretation for one board; not the worksheet reader `ink`), `equations`, `manipulatives` (zone and matchstick rules), `rubric` (marking with an injected model judge) and `games` (seeded, replayable board games).
 
 ### Added
 
+- `strata_python.ink`: reads pen strokes drawn on a printed sheet (marks, rings and ticks, joins, colouring) and scores worksheet parts (`CountMarks`, `ColourObjects`, `RingObjects`, `JoinObjects`, `Done`) with per-part tolerances; `Drawing` and `Stroke` models for the strokes strata-react's `SketchPad` records.
 - `strata_python.templates.model`: added `"trial"` to `STATUSES` and `TemplateStatus` (`"draft" | "reviewed" | "trial" | "live" | "retired"`).
 - `strata_python.templates.trial` (re-exported from `strata_python.templates`): pure canary lifecycle policy helpers `is_perfect_review()`, `band_rank()`, `trial_queue_key()`, `select_trial_slots()` (global WIP cap default `4`, optional per-band cap default `2`, live refinements easiest-first `B0 -> B7` then unpublished easiest-first allowing ahead-of-band once earlier bands clear), `initial_trial_meta()`, and `evaluate_trial_progress()` (T1 calibration `3–5`, T2 ramp `6–10`, ahead-of-band direct-T2 fallback, and safety tripwires).
 - `strata_python.templates.store`: added nullable `trial_version` (`Integer`) and `trial_meta` (`Text` JSON, matching `review_summary`/`meta`/`payload`) on `round_templates` and `template_overlays` (defaulting to `None` on `StoredTemplate` / `StoredOverlay`), plus atomic retired-guarded `start_trial()`, `update_trial_meta()`, `promote_trial()` (recording `prior_live_version` and accepting `expected_version`/`expected_run_id`), `quarantine_trial()` (accepting `expected_version`/`expected_run_id`), and `rollback_live()` (accepting `expected_live_version`) on both `TemplateStore` and `OverlayStore`. Apps with existing databases **must** add nullable `trial_version` (`Integer`) and `trial_meta` (`Text`) columns to both `{prefix}_templates` (`round_templates` by default) and `{prefix}_overlays` (`template_overlays` by default), accounting for any custom table prefixes, before running the new store code. `export_release(..., include_drafts=True)` and `export_overlays(include_drafts=True)` preserve `status="trial"`, `trial_version`, `trial_meta`, rollback revisions referenced by `trial_meta["prior_live_version"]`, and extra `draft_versions` while default live-only exports stay unchanged.
