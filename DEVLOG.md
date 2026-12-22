@@ -2,6 +2,17 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-22 (`ink` removed)
+
+**`pen_canvas` takes tolerances, and what else `ink` had.** Asked for: "improve it to allow variable tolerances, and add any other features it lacks". The defaults mark as before.
+- `src/strata_python/pen_canvas.py`: `Tolerances` on the sheet and on each task (unset fields inherit, so a stored round reads back the same); direction and overlap for merging; `ring_join`; `overpaint`; `PlaceTask.also`; `TaskResult.score`. The noise and palm filters are sheet-only because they act before any task sees the strokes.
+- `tests/unit/test_mep_pen_canvas.py`: one test per new behaviour.
+- Not carried over: `ink`'s colour names for any hex value, as `PenCanvas` sends ink names.
+
+**Deleted `strata_python.ink`, a day after adding it.** `pen_canvas` arrived with the MEP work and reads the same strokes; its only app moved over. The owner chose to delete it in an ordinary release rather than deprecate it, although removals normally wait for a new first version number: nothing else found by code search imports it.
+- `src/strata_python/ink.py`, `tests/unit/test_ink.py`: deleted.
+- `AGENTS.md`, `maths/pen_canvas.py`: no longer name it.
+
 ## 2026-12-22 (audit: an unfixed Pillow advisory)
 
 **Releases were blocked by GHSA-rr9w-vmjp-9cg9 (Pillow 13.0.0, `ImageMath` integer crash), which has no fixed version.** The owner chose to ignore this one advisory until a fix ships. No code here uses `ImageMath`.

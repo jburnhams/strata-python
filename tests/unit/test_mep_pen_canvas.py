@@ -661,3 +661,111 @@ def test_route_solution_follows_a_corridor_that_turns() -> None:
         [{"id": "t", "type": "route", "start": "a", "end": "b", "corridor": corridor}],
     )
     assert check_canvas(params, surface.solve(params)).correct
+
+
+# ------------------------------------------------------------------------------ tolerances and partial credit
+
+FIFTH = [(x, 250.0) for x in (90.0, 140.0)]
+
+
+def sticks(count: int = 5, **extra: Any) -> surface.CanvasParams:
+    return make(
+        [obj("o", 900)],
+        [{"id": "t", "type": "place", "region": "box", "count": count, **extra.pop("task", {})}],
+        regions=[{"id": "box", "polygon": square(200, 200, 150)}],
+        **extra,
+    )
+
+
+def tallies(sheet: Sheet, n: int, gap: float = 30) -> None:
+    for i in range(n):
+        x = 100 + gap * i
+        sheet.line((x, 150), (x, 250), t=300 * i)
+
+
+def test_tolerances_are_inherited_field_by_field_and_survive_a_round_trip() -> None:
+    params = sticks(tolerances={"merge_distance": 25}, task={"tolerances": {"merge_ms": 0}})
+    again = surface.CanvasParams.model_validate(params.model_dump(mode="json", by_alias=True))
+    sheet = Sheet()
+    tallies(sheet, 5, gap=20)  # 20 apart: one mark at 25 unless each must follow the last at once
+    for event in sheet.events:
+        event["t"] *= 10
+    assert one(again, sheet).facts["count"] == 5
+    assert one(sticks(tolerances={"merge_distance": 25, "merge_ms": 1e12}), sheet).facts["count"] == 1
+
+
+def test_a_struck_fifth_tally_stays_its_own_mark_when_only_retraces_merge() -> None:
+    sheet = Sheet()
+    tallies(sheet, 4)
+    sheet.line((80, 230), (210, 170), t=1500)
+    sheet.line((101, 152), (101, 248), t=600_000)  # the first stick, gone over much later
+    assert one(sticks(), sheet).facts["count"] != 5
+    retrace = {"tolerances": {"merge_angle": 25, "merge_overlap": 0.6, "merge_ms": 1e12}}
+    assert one(sticks(task=retrace), sheet).ok is True
+
+
+def test_also_accepts_another_count_and_scores_how_near() -> None:
+    sheet = Sheet()
+    tallies(sheet, 4)
+    assert one(sticks(), sheet).score == 0.8
+    assert one(sticks(task={"also": [4]}), sheet).ok is True
+    assert one(sticks(task={"also": [0]}), Sheet()).ok is True
+    assert one(sticks(task={"also": [3]}), Sheet()).reason == "empty"
+
+
+@pytest.mark.parametrize("field", ["noise_length", "tap_ms", "palm_ms"])
+def test_only_the_sheet_decides_what_is_on_it(field: str) -> None:
+    with pytest.raises(ValidationError, match="only the sheet"):
+        sticks(task={"tolerances": {field: 1}})
+
+
+def test_sheet_noise_length_drops_longer_slow_scraps() -> None:
+    sheet = Sheet()
+    sheet.line((100, 150), (130, 150), ms=900)
+    assert one(sticks(1), sheet).ok is True
+    assert one(sticks(1, tolerances={"noise_length": 50}), sheet).reason == "empty"
+
+
+def test_a_ring_drawn_in_two_halves_counts_when_the_task_allows_it() -> None:
+    def params(**tolerances: Any) -> surface.CanvasParams:
+        return make(
+            [obj("a", 200), obj("b", 500)],
+            [
+                {
+                    "id": "t",
+                    "type": "select",
+                    "targets": ["a", "b"],
+                    "correct": ["a"],
+                    "mark": "ring",
+                    **tolerances,
+                }
+            ],
+        )
+
+    sheet = Sheet()
+    sheet.line((200, 110), (300, 120), (290, 280), (200, 290), t=0)
+    sheet.line((200, 112), (100, 120), (110, 280), (198, 292), t=60_000)  # drawn the other way round
+    sheet.line((700, 500), (760, 500), t=120_000)  # not part of any ring
+    sheet.line((200, 290), (400, 600), inkname="red", t=180_000)  # another colour does not join
+    assert one(params(), sheet).reason == "empty"
+    assert one(params(tolerances={"ring_join": 15}), sheet).ok is True
+    loose = Sheet()
+    loose.line((200, 110), (300, 120), t=0)
+    loose.line((300, 120), (320, 200), t=60_000)  # joins, but never comes round
+    assert one(params(tolerances={"ring_join": 15}), loose).reason == "empty"
+
+
+def test_overpainting_lets_the_later_colour_win() -> None:
+    def params(**tolerances: Any) -> surface.CanvasParams:
+        return make(
+            [obj("a", 200)],
+            [{"id": "t", "type": "colour", "targets": ["a"], "rule": {"ids": {"a": "yellow"}}, **tolerances}],
+        )
+
+    sheet = Sheet()
+    for y in range(155, 250, 10):
+        sheet.line((150, y), (250, y), inkname="red")
+    for y in range(155, 215, 10):
+        sheet.line((150, y), (250, y), inkname="yellow")
+    assert one(params(), sheet).reason == "wrong_ink"
+    assert one(params(tolerances={"overpaint": True}), sheet).ok is True
