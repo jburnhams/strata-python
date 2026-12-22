@@ -2,6 +2,15 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-22 (equation building)
+
+**MEP gap spec `equation-composer`.**
+- **new** `src/strata_python/maths/_equation_composer.py`: params, marking, an example answer and the stimulus.
+- `src/strata_python/maths/equation_from_picture.py`: `compose` beside `item`.
+- `src/strata_python/equations.py`: `parse_statement` for any relation, chains and expressions; `parse` is unchanged.
+- **new** `tests/unit/test_mep_equation_composer.py`: each table record's printed answer passes.
+- Differs from the spec: a picture may hold 60 things (not 40), for three heights of 13, 15 and 20.
+
 ## 2026-12-22 (mixed scenes)
 
 **MEP gap spec `mixed-scene`, as a mode of `comparison_count`.** It stops the groups doing the sorting for the pupil.

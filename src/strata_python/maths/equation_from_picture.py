@@ -29,6 +29,13 @@ from strata_python import scene as scenes
 from strata_python.equations import Sentence, Side, parse
 from strata_python.exercises import Verdict
 from strata_python.maths._common import format_text
+from strata_python.maths._equation_composer import (
+    ComposerParams,
+    check_composer,
+    composer_feedback,
+    composer_stimulus,
+    example_composer,
+)
 from strata_python.maths._picture_family import literal
 from strata_python.templates.model import (
     BuiltRound,
@@ -482,6 +489,8 @@ class EquationGeneratorParams(_Frozen):
     mode: Mode | Literal["any"] = "any"
     max_total: Literal[10, 20] = 10
     item: EquationPictureParams | None = None
+    # A sheet of the pupil's own statements (MEP equation-composer), in place of `item`.
+    compose: ComposerParams | None = None
 
 
 _KINDS = ("apple", "ball", "boat", "car", "duck", "egg", "fish", "flower", "leaf", "star", "sweet", "tree")
@@ -574,6 +583,8 @@ class EquationFromPictureGenerator:
     ) -> BuiltRound:
         del ctx, data, step
         p = cast("EquationGeneratorParams", params)
+        if p.compose is not None:
+            return self._composed(p.compose, wording, rng)
         item = p.item
         if item is None:
             modes: tuple[Mode, ...] = ("fixed", "family", "open", "change")
@@ -588,16 +599,38 @@ class EquationFromPictureGenerator:
             key={"item": item.model_dump(mode="json")},
         )
 
+    def _composed(self, item: ComposerParams, wording: Wording, rng: random.Random) -> BuiltRound:
+        prompt = format_text(wording.prompt, literal(item.instruction), {})
+        return BuiltRound(
+            prompt=prompt,
+            say=format_text(wording.say, literal(prompt), {}),
+            answer="; ".join(" ".join(s) for s in example_composer(item)["sentences"] if s),
+            stimulus=composer_stimulus(item, rng),
+            key={"compose": item.model_dump(mode="json")},
+        )
+
     def check(self, key: Mapping[str, Any], response: Mapping[str, Any]) -> Verdict:
+        if "compose" in key:
+            return check_composer(ComposerParams.model_validate(key["compose"]), response)
         return check_equation_from_picture(_item(key), response)
 
     def item_feedback(self, key: Mapping[str, Any], response: Mapping[str, Any]) -> ItemFeedback:
         """A mark and a sentence for each slot."""
-        slots = slot_feedback(_item(key), response)
+        if "compose" in key:
+            slots = composer_feedback(ComposerParams.model_validate(key["compose"]), response)
+        else:
+            slots = slot_feedback(_item(key), response)
         return ItemFeedback(tuple(s for s, _ in slots), tuple(m or None for _, m in slots))
 
     def sample_responses(self, built: BuiltRound, key: Mapping[str, Any]) -> SampleResponses:
         del built
+        if "compose" in key:
+            sheet = ComposerParams.model_validate(key["compose"])
+            return SampleResponses(
+                valid=(example_composer(sheet),),
+                invalid=({"sentences": "2+3=5"},),
+                traps=(TrapResponse(response={"sentences": []}, misconception="incomplete"),),
+            )
         item = _item(key)
         good = example(item)
         traps = [TrapResponse(response={"sentences": []}, misconception="incomplete")]
@@ -611,6 +644,12 @@ class EquationFromPictureGenerator:
         )
 
     def verify_round(self, built: BuiltRound, key: Mapping[str, Any]) -> list[str]:
+        if "compose" in key:
+            sheet = ComposerParams.model_validate(key["compose"])
+            problems = [] if check_composer(sheet, example_composer(sheet)).correct else ["No response passes."]
+            if {"sentences", "partitions", "removed", "facts", "group_by"} & set(built.stimulus):
+                problems.append("Stimulus must not leak the key.")
+            return problems
         item = _item(key)
         issues = scenes.check_alt(scenes.Scene.model_validate(built.stimulus["scene"]), built.stimulus["alt"], ())
         issues += scenes.layout_problems(scenes.Scene.model_validate(built.stimulus["scene"]))

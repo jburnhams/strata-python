@@ -10,15 +10,25 @@ Standard library only."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import operator
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import cast
 
-__all__ = ["MAX_NUMBER", "MAX_TOKENS", "Sentence", "Side", "parse"]
+__all__ = ["MAX_NUMBER", "MAX_TOKENS", "RELATIONS", "Sentence", "Side", "Statement", "parse", "parse_statement"]
 
 MAX_TOKENS = 25
 MAX_NUMBER = 1000
 _MINUS = ("-", "−")
+RELATIONS: dict[str, Callable[[int, int], bool]] = {
+    "=": operator.eq,
+    "<": operator.lt,
+    ">": operator.gt,
+    "≤": operator.le,
+    "≥": operator.ge,
+    "≠": operator.ne,
+}
+_MIRROR = {"=": "=", ">": "<", "≥": "≤"}
 
 
 @dataclass(frozen=True)
@@ -108,3 +118,66 @@ def parse(tokens: object, symbols: Mapping[str, int] | None = None) -> Sentence 
     if want_number or len(sides) != 1:
         return None
     return Sentence(sides[0], Side(tuple(terms), tuple(signs)))
+
+
+@dataclass(frozen=True)
+class Statement:
+    """Sides joined by relations: a sentence, a chain ("13<15<20") or, with no relation, an expression."""
+
+    sides: tuple[Side, ...]
+    relations: tuple[str, ...]  # one fewer than the sides
+
+    @property
+    def true(self) -> bool:
+        values = [s.value for s in self.sides]
+        return all(RELATIONS[r](a, b) for a, r, b in zip(values[:-1], self.relations, values[1:], strict=True))
+
+    def canonical(self, ordered: bool = False) -> str:
+        """The same for a statement and its mirror ("1<2" and "2>1"); addend order counts only when `ordered`."""
+
+        def text(side: Side) -> str:
+            if ordered or "-" in side.signs:
+                return side.text()
+            return "+".join(str(t) for t in sorted(side.terms))
+
+        parts = [text(s) for s in self.sides]
+        relations = list(self.relations)
+        if all(r in (">", "≥", "=") for r in relations) and any(r != "=" for r in relations):
+            parts.reverse()
+            relations = [_MIRROR[r] for r in reversed(relations)]
+        elif all(r in ("=", "≠") for r in relations) and len(set(relations)) <= 1:
+            parts.sort()
+        return parts[0] + "".join(r + p for r, p in zip(relations, parts[1:], strict=True))
+
+
+def parse_statement(tokens: object) -> Statement | None:
+    """Like `parse`, with any of the `RELATIONS` any number of times; None if the tokens spell no statement."""
+    if not isinstance(tokens, (list, tuple)):
+        return None
+    items = cast("Sequence[object]", tokens)
+    if not 1 <= len(items) <= MAX_TOKENS:
+        return None
+    sides: list[Side] = []
+    relations: list[str] = []
+    terms: list[int] = []
+    signs: list[str] = []
+    for at, token in enumerate(items):
+        if at % 2 == 0:
+            value = _number(token, {})
+            if value is None:
+                return None
+            terms.append(value)
+        elif token == "+":
+            signs.append("+")
+        elif token in _MINUS:
+            signs.append("-")
+        elif isinstance(token, str) and token in RELATIONS:
+            sides.append(Side(tuple(terms), tuple(signs)))
+            relations.append(token)
+            terms, signs = [], []
+        else:
+            return None
+    if len(items) % 2 == 0:
+        return None
+    sides.append(Side(tuple(terms), tuple(signs)))
+    return Statement(tuple(sides), tuple(relations))

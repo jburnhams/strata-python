@@ -1,6 +1,9 @@
 """Mixed scenes in `comparison_count` (MEP mixed-scene spec): counts come from the objects and the stimulus sorts
 nothing."""
 
+# ruff: noqa: S311
+# Seeded on purpose: a round is repeatable.
+
 from __future__ import annotations
 
 import json
@@ -70,7 +73,8 @@ def test_the_picture_holds_no_answer_and_nothing_hides(layout: str) -> None:
     stimulus = ComparisonCountGenerator().stimulus(q, random.Random(3))
     assert stimulus == ComparisonCountGenerator().stimulus(q, random.Random(3))
     assert (stimulus["scene"], stimulus["ids"], stimulus["groups"], stimulus["mark"]) == ([], [], [], True)
-    assert "where" not in stimulus and "class" not in json.dumps(stimulus)
+    assert "where" not in stimulus
+    assert "class" not in json.dumps(stimulus)
     laid = scene.Scene.model_validate(stimulus["picture"])
     assert scene.layout_problems(laid) == []
     boxes = [scene.bbox(laid, n.id) for n in laid.nodes]
