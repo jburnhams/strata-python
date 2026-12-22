@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.0.25 (2026-12-22)
+
 ### Added
 
 - `strata.maths.growing_pattern@1` (MEP `growing-patterns`): growing runs, differences, shape progressions, "change one thing" rows, carry-on-with-your-own-rule numbers, free patterns with a count, authored continuations and shading.
