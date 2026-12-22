@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-22 (MEP specs: feedback and gesture gaps)
+
+**Audited five MEP component specs against the build and closed the server side of the gaps.** The boards' gestures and motion are in strata-react.
+- `src/strata_python/maths/feedback.py` (**new**), `maths/__init__.py`: `maths_feedback`; values of an answer are never sent, only statuses.
+- `maths/measure_compare.py`: draw-taller item. `maths/path_count.py`: blank grids, wider height ratios, traced-route counts for authored questions only, because the generated prompt asks for the shortest way. `maths/number_line_marking.py`: line lengths.
+- `pen_canvas.py`: tolerances are task parameters. Tuning them needs recorded strokes, which this repo never holds.
+- `tests/unit/test_mep_gestures.py` (**new**): tolerances with shaky strokes, and the above.
+
 ## 2026-12-22 (audit: an unfixed Pillow advisory)
 
 **Releases were blocked by GHSA-rr9w-vmjp-9cg9 (Pillow 13.0.0, `ImageMath` integer crash), which has no fixed version.** The owner chose to ignore this one advisory until a fix ships. No code here uses `ImageMath`.

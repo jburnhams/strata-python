@@ -6,9 +6,18 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `strata.maths.maths_feedback(kind, key, response, attempt)`: the sentence, highlighted ids, per-item statuses and second-miss demonstration for `number_line_marking`, `measure_compare`, `shape_attributes`, `path_count` and `pen_canvas`.
+- `measure_compare`: a picture for the learner to draw taller than another (`draw_item`, `taller_than`; response `drawing`; the drawn item's `magnitude` is null).
+- `pen_canvas`: per-task tolerances (`share` for colouring, `pad` for ringing, joining and routes, `outside` for routes).
+- `path_count`: `grids` asks for that many blank maps for "every route".
 - Twenty more `strata.maths.*@1` generators for picture and open questions, drawn by the boards of the next strata-react release: `pen_canvas`, `comparison_count`, `number_line_marking`, `equation_from_picture`, `position_ordinal`, `rubric_marker`, `inequality_set`, `pattern_continue`, `word_problem_story`, `measure_compare`, `manipulatives`, `arrow_diagram`, `rule_rewrite`, `calendar_days`, `shape_attributes`, `part_whole`, `sequence_rule`, `game_engine`, `coin_model`, `path_count`. `answered`, `review`, `unsure` and `unscored` verdict reasons are not wrong answers: do not count them as such.
 - The engines they share: `strata_python.scene` (picture scenes, layout, hit testing, replay), `pen_canvas` (stroke and tap interpretation for one board; not the worksheet reader `ink`), `equations`, `manipulatives` (zone and matchstick rules), `rubric` (marking with an injected model judge) and `games` (seeded, replayable board games).
 - `SampleResponses.neutral`: responses `check` must leave unmarked (`answered`, `unscored`, `review`), so open and unscorable questions pass template verification.
+
+### Fixed
+
+- `path_count`: an authored traced question accepts the count of the route actually traced (generated "shortest way" rounds still need the shortest); height comparisons differ by at least a quarter.
+- `number_line_marking`: generated label and colour lines end at 10 or 20.
 
 ## 1.0.20 (2026-12-22)
 

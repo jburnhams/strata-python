@@ -232,10 +232,9 @@ def _random_params(task: str | None, rng: random.Random) -> NumberLineMarkingPar
             words = f"Tap every {'even' if parity == 0 else 'odd'} number between {low} and {high}."
         return NumberLineMarkingParams(task="mark", lines=(line,), instruction=words)
     if task == "label":
-        line = LineSpec(start=0, end=rng.choice((5, 7, 10)), labels=(0,))
+        line = LineSpec(start=0, end=end, labels=(0,))
         return NumberLineMarkingParams(task="label", lines=(line,), instruction="Write the number under each mark.")
     if task == "colour":
-        end = rng.choice((10, 12))
         line = LineSpec(start=0, end=end, labels=tuple(range(end + 1)))
         return NumberLineMarkingParams(
             task="colour",
