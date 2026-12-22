@@ -638,6 +638,9 @@ def _check_scoring(
     return built.target_word or json.dumps(built.key, sort_keys=True)
 
 
+_NEUTRAL_REASONS = frozenset({"answered", "unscored", "review"})
+
+
 def _check_sample_responses(
     gen: Generator,
     built: BuiltRound,
@@ -661,7 +664,7 @@ def _check_sample_responses(
             )
         return
     samples = cast("SampleResponses", sample_fn(built, built.key))
-    if not samples.valid:
+    if not samples.valid and not samples.neutral:
         _issue(
             issues,
             "SWEEP_CHECK_FAILED",
@@ -680,6 +683,18 @@ def _check_sample_responses(
                 "sweep",
                 "/generator",
                 f"check() rejected valid response {resp!r} (got correct={verdict.correct}, score={verdict.score}).",
+                step=step_idx,
+                seed=seed,
+            )
+    for resp in samples.neutral:
+        verdict = gen.check(built.key, resp)
+        if verdict.correct or verdict.score != 0.0 or verdict.reason not in _NEUTRAL_REASONS:
+            _issue(
+                issues,
+                "SWEEP_CHECK_FAILED",
+                "sweep",
+                "/generator",
+                f"check() marked neutral response {resp!r} (got correct={verdict.correct}, reason={verdict.reason!r}).",
                 step=step_idx,
                 seed=seed,
             )

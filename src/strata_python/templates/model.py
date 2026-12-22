@@ -322,6 +322,8 @@ class SampleResponses:
     valid: tuple[Mapping[str, Any], ...] = ()
     invalid: tuple[Mapping[str, Any], ...] = ()
     traps: tuple[TrapResponse, ...] = ()
+    # Responses that are deliberately not marked (open, personal or unscored): `check` must say so, never right or wrong.
+    neutral: tuple[Mapping[str, Any], ...] = ()
 
 
 @dataclass(frozen=True)

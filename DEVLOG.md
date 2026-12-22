@@ -2,6 +2,15 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-22 (MEP component specs: twenty families)
+
+**Built the top twenty components of the CIMT MEP build specs (private research repo), with the reusable engines here and the boards in strata-react.** The specs are the design; where one was ambiguous or too big, the module says what it does and the pull request lists what is left out. No book text or art is copied.
+- `src/strata_python/{scene,pen_canvas,equations,manipulatives,rubric}.py` and `games/` (**new**): the shared pure engines.
+- `src/strata_python/maths/` (**new** modules): one generator per family, `arrow_diagram` and `rule_rewrite` both from the rule-selection spec, and `_picture_family.py` shared by four.
+- `maths/__init__.py`: registered (41 generators). `tests/unit/test_mep_*.py` (**new**), `test_maths_families.py`, `test_maths_wave2.py`.
+- `AGENTS.md`, `README.md`, `CHANGELOG.md`: listed.
+- Review fixes (PR 298): the MEP engines and generators refuse unanswerable or ambiguous authored params, checkers stop marking drafts and incomplete input as wrong, and `templates/{model,verify}.py` gained `SampleResponses.neutral` for open and unscored samples. Tests in `tests/unit/test_mep_*.py` and `test_mep_review_fixes.py` (**new**).
+
 ## 2026-12-21 (reading pen strokes on a worksheet)
 
 **Added `strata_python.ink`.** Asked for: a pen canvas whose strokes become countable things (tally marks, closed shapes, filled regions, joins), hit-tested against printed objects and scored per part with per-part tolerances.

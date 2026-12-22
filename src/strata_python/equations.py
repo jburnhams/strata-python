@@ -1,0 +1,110 @@
+"""Addition and subtraction sentences as tile lists: parse, judge true, and give one canonical spelling.
+
+Shared by the MEP `equation-from-picture`, `part-whole` and `word-problem-story` families so that "5 = 2 + 3" and
+"2 + 3 = 5" are one fact everywhere. A sentence is a list of tokens (whole numbers, "+", "-" or "−", and exactly one
+"="); numbers and signs alternate. Input is untrusted, so everything is bounded and `parse` never raises.
+Standard library only."""
+
+# ruff: noqa: RUF001, RUF002, S105
+# The minus sign is the tile the learner sees; "token" is a sentence token, not a secret.
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import cast
+
+__all__ = ["MAX_NUMBER", "MAX_TOKENS", "Sentence", "Side", "parse"]
+
+MAX_TOKENS = 25
+MAX_NUMBER = 1000
+_MINUS = ("-", "−")
+
+
+@dataclass(frozen=True)
+class Side:
+    """One side of "=": the numbers in order and the sign before each number after the first."""
+
+    terms: tuple[int, ...]
+    signs: tuple[str, ...]  # "+" or "-", one fewer than the terms
+
+    @property
+    def value(self) -> int:
+        total = self.terms[0]
+        for sign, term in zip(self.signs, self.terms[1:], strict=True):
+            total += term if sign == "+" else -term
+        return total
+
+    def text(self) -> str:
+        out = str(self.terms[0])
+        for sign, term in zip(self.signs, self.terms[1:], strict=True):
+            out += f"{sign}{term}"
+        return out
+
+
+@dataclass(frozen=True)
+class Sentence:
+    """`left = right`."""
+
+    left: Side
+    right: Side
+
+    @property
+    def true(self) -> bool:
+        return self.left.value == self.right.value
+
+    def canonical(self) -> str:
+        """The same for a sentence and its mirror image ("5=2+3" and "2+3=5"); addend order is kept."""
+        a, b = sorted((self.left, self.right), key=lambda s: (-len(s.terms), s.text()))
+        return f"{a.text()}={b.text()}"
+
+    @property
+    def subtracts(self) -> bool:
+        return "-" in self.left.signs or "-" in self.right.signs
+
+
+def _number(token: object, symbols: Mapping[str, int]) -> int | None:
+    if type(token) is int:
+        return token if 0 <= token <= MAX_NUMBER else None
+    if not isinstance(token, str):
+        return None
+    if token in symbols:
+        return symbols[token]
+    if not (1 <= len(token) <= 4 and token.isascii() and token.isdigit()):
+        return None
+    value = int(token)
+    return value if value <= MAX_NUMBER else None
+
+
+def parse(tokens: object, symbols: Mapping[str, int] | None = None) -> Sentence | None:
+    """The sentence a token list spells, or None if it is not one. `symbols` names stand for numbers."""
+    if not isinstance(tokens, (list, tuple)):
+        return None
+    items = cast("Sequence[object]", tokens)
+    if not 3 <= len(items) <= MAX_TOKENS:
+        return None
+    sides: list[Side] = []
+    terms: list[int] = []
+    signs: list[str] = []
+    want_number = True
+    for token in items:
+        if want_number:
+            value = _number(token, symbols or {})
+            if value is None:
+                return None
+            terms.append(value)
+            want_number = False
+            continue
+        if token == "+":
+            signs.append("+")
+        elif token in _MINUS:
+            signs.append("-")
+        elif token == "=" and not sides:
+            sides.append(Side(tuple(terms), tuple(signs)))
+            terms, signs = [], []
+        else:
+            return None
+        want_number = True
+    if want_number or len(sides) != 1:
+        return None
+    return Sentence(sides[0], Side(tuple(terms), tuple(signs)))
