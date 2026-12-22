@@ -13,8 +13,11 @@ from typing import Any, cast
 from strata_python import pen_canvas as surface
 from strata_python.maths import arrange_pieces as arrange
 from strata_python.maths import draw_cut as cutting
+from strata_python.maths import chance_lists as chance
+from strata_python.maths import interactions as small
 from strata_python.maths import measure_compare as measure
 from strata_python.maths import mirror_fold as mirror
+from strata_python.maths import own_sort
 from strata_python.maths import number_line_marking as numbers
 from strata_python.maths import path_count as paths
 from strata_python.maths import ruler as rulers
@@ -242,6 +245,53 @@ def _drawing(kind: str, parts: list[Part] | None) -> Feedback:
     reason = next((r for _, r in failed if r != "empty"), "empty")
     message = _DRAWING[kind].get(reason, "Look at this one again.")
     return _out(message, [r is None for _, r in parts], highlight=[name for name, _ in failed])
+_SMALL: dict[str, str] = {
+    "wrong_number": "Listen again.",
+    "wrong_mark": "Work out the left side again. Is that one true?",
+    "not_corrected": "Change the sign or the number to put it right.",
+    "still_false": "It is still not true.",
+    "wrong_sum": "These cost more or less than the box says.",
+    "overspend": "These cost more than the purse holds.",
+    "addition_mismatch": "Your addition doesn't match your pictures.",
+    "empty": "Have a go at every one.",
+    "incomplete": "Fill every square.",
+    "not_round": "Begin and end at the start.",
+    "no_path": "There is no path between two of those places.",
+    "missed_place": "You have not been to every place.",
+    "wrong_length": "Add up the paths you walked again.",
+    "too_long": "That walk is too long. Find a shorter one.",
+}
+
+
+def _interaction(kind: str, question: Mapping[str, object], response: Mapping[str, object]) -> Feedback:
+    """The small interactions name the fault and which part has it, never the number asked for."""
+    if kind == "heard_count":
+        heard = small.HeardCountGenerator().judge(small.HeardCountParams.model_validate(question), response)
+        return _out(_RIGHT if heard.correct else "Listen again.")
+    if kind == "number_crossword":
+        grid = small.CrosswordParams.model_validate(question)
+        failed = small.CrosswordGenerator().failed(grid, response)
+        if isinstance(failed, str):
+            return _out(_SMALL.get(failed, "Look again."))
+        if not failed:
+            return _out(_RIGHT)
+        first = failed[0]
+        return _out(f"Look at the clue for {first.label} {first.dir}.", highlight=[f"{e.label} {e.dir}" for e in failed])
+    ids: list[str]
+    faults: list[str | None]
+    if kind == "mark_correct":
+        marked = small.MarkCorrectParams.model_validate(question)
+        ids, faults = [s.id for s in marked.statements], small.MarkCorrectGenerator().faults(marked, response)
+    elif kind == "basket_additions":
+        baskets = small.BasketParams.model_validate(question)
+        ids, faults = [b.id for b in baskets.boxes], small.BasketGenerator().faults(baskets, response)
+    else:
+        route = small.RoundRouteParams.model_validate(question)
+        ids, faults = [p.id for p in route.parts], small.RoundRouteGenerator().faults(route, response)
+    wrong = next((f for f in faults if f), None)
+    if wrong is None:
+        return _out(_RIGHT)
+    return _out(_SMALL.get(wrong, "Look again."), [f is None for f in faults], [i for i, f in zip(ids, faults, strict=True) if f])
 
 
 def maths_feedback(kind: str, key: Mapping[str, Any], response: object, attempt: int = 1) -> Feedback | None:
@@ -265,6 +315,14 @@ def maths_feedback(kind: str, key: Mapping[str, Any], response: object, attempt:
         return _shapes(shapes.ShapeAttributesParams.model_validate(key["question"]), answer)
     if kind == "path_count":
         return _path(paths.PathCountParams.model_validate(key["params"]), answer, attempt)
+    if kind in ("heard_count", "mark_correct", "basket_additions", "number_crossword", "round_route"):
+        return _interaction(kind, _map(key["question"]), answer)
+    if kind == "chance_lists":
+        found_chance = chance.chance_lists_feedback(chance.ChanceListsParams.model_validate(key["question"]), answer)
+        return _out(_RIGHT) if found_chance is None else _out(found_chance[0], highlight=found_chance[1])
+    if kind == "own_sort":
+        message = own_sort.own_sort_feedback(own_sort.OwnSortParams.model_validate(key["question"]), answer)
+        return _out(message or _RIGHT)
     if kind == "pen_canvas":
         found = surface.feedback(surface.CanvasParams.model_validate(key["canvas"]), response)
         return _out(found["message"], highlight=found["highlight"])

@@ -15,6 +15,7 @@ from strata_python.maths.branching_arrows import (
     check_branching_arrows,
 )
 from strata_python.maths.calendar_days import CalendarDaysGenerator
+from strata_python.maths.chance_lists import ChanceListsGenerator
 from strata_python.maths.classification import (
     ClassificationGenerator,
     ClassificationParams,
@@ -69,6 +70,13 @@ from strata_python.maths.game_engine import GameEngineGenerator
 from strata_python.maths.grid_work import GridWorkGenerator
 from strata_python.maths.growing_pattern import GrowingPatternGenerator
 from strata_python.maths.inequality_set import InequalitySetGenerator
+from strata_python.maths.interactions import (
+    BasketGenerator,
+    CrosswordGenerator,
+    HeardCountGenerator,
+    MarkCorrectGenerator,
+    RoundRouteGenerator,
+)
 from strata_python.maths.manipulatives import ManipulativesGenerator
 from strata_python.maths.measure_compare import MeasureCompareGenerator
 from strata_python.maths.measurement_conversion import (
@@ -122,6 +130,7 @@ from strata_python.maths.operation_chain import (
     run_chain,
 )
 from strata_python.maths.part_whole import PartWholeGenerator
+from strata_python.maths.own_sort import OwnSortGenerator
 from strata_python.maths.path_count import PathCountGenerator
 from strata_python.maths.pattern_continue import PatternContinueGenerator
 from strata_python.maths.pen_canvas import PenCanvasGenerator
@@ -214,6 +223,13 @@ MATHS_GENERATORS: tuple[Generator, ...] = (
     RulerGenerator(),
     DrawCutGenerator(),
     ArrangePiecesGenerator(),
+    ChanceListsGenerator(),
+    OwnSortGenerator(),
+    HeardCountGenerator(),
+    MarkCorrectGenerator(),
+    BasketGenerator(),
+    CrosswordGenerator(),
+    RoundRouteGenerator(),
 )
 
 
@@ -229,6 +245,13 @@ def register_maths_generators(registry: GeneratorRegistry) -> None:
 
 
 __all__ = [
+    "RoundRouteGenerator",
+    "OwnSortGenerator",
+    "MarkCorrectGenerator",
+    "HeardCountGenerator",
+    "CrosswordGenerator",
+    "ChanceListsGenerator",
+    "BasketGenerator",
     "GRID_SEEDS",
     "MATHS_GENERATORS",
     "SOLID_SHAPES",

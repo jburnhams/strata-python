@@ -116,13 +116,15 @@ def _registry() -> GeneratorRegistry:
 
 def test_registry_registers_all_maths_generators() -> None:
     reg = _registry()
-    assert len(MATHS_GENERATORS) == 48
+    assert len(MATHS_GENERATORS) == 52
     assert [g.ref for g in reg.list()] == [
         "strata.maths.arrange_pieces",
         "strata.maths.arrow_diagram",
         "strata.maths.bar_model",
+        "strata.maths.basket_additions",
         "strata.maths.branching_arrows",
         "strata.maths.calendar_days",
+        "strata.maths.chance_lists",
         "strata.maths.classification",
         "strata.maths.coin_model",
         "strata.maths.column_addition",
@@ -138,19 +140,23 @@ def test_registry_registers_all_maths_generators() -> None:
         "strata.maths.game_engine",
         "strata.maths.grid_work",
         "strata.maths.growing_pattern",
+        "strata.maths.heard_count",
         "strata.maths.inequality_set",
         "strata.maths.manipulatives",
+        "strata.maths.mark_correct",
         "strata.maths.measure_compare",
         "strata.maths.measurement_conversion",
         "strata.maths.mirror_fold",
         "strata.maths.missing_digit",
         "strata.maths.missing_equation",
+        "strata.maths.number_crossword",
         "strata.maths.number_grid",
         "strata.maths.number_line_marking",
         "strata.maths.number_order",
         "strata.maths.number_pyramid",
         "strata.maths.number_sequence",
         "strata.maths.operation_chain",
+        "strata.maths.own_sort",
         "strata.maths.part_whole",
         "strata.maths.path_count",
         "strata.maths.pattern_continue",
@@ -159,6 +165,7 @@ def test_registry_registers_all_maths_generators() -> None:
         "strata.maths.position_ordinal",
         "strata.maths.prime_list",
         "strata.maths.roman_numerals",
+        "strata.maths.round_route",
         "strata.maths.rubric_marker",
         "strata.maths.rule_rewrite",
         "strata.maths.ruler",
