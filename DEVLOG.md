@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-21 (reading pen strokes on a worksheet)
+
+**Added `strata_python.ink`.** Asked for: a pen canvas whose strokes become countable things (tally marks, closed shapes, filled regions, joins), hit-tested against printed objects and scored per part with per-part tolerances.
+- `src/strata_python/ink.py` (**new**): the stroke and sheet models, `marks`, `closed_shapes`, `ringed`, `joins`, `coverage`, `score`. Marking is bounded because it reads what a browser sends: points per response, samples compared in `marks` (only strokes in the part's place), cell checks per object in `coverage` (an error when spent, never a part-read), and joins compared as pairs, not joined-up names (both from review).
+- `tests/unit/test_ink.py` (**new**): deliberately wobbly lines, near misses, oversized input, hyphenated ids.
+- `CHANGELOG.md`, `AGENTS.md`: the new module.
+
 ## 2026-12-21 (WIP-capped, easiest-first `trial` canary lifecycle)
 
 **Extended `strata_python.templates` with the five-state `trial` canary lifecycle, pure policy helpers, store transitions, API endpoints, and export/import preservation.** Lets learning apps canary spotless revisions behind a WIP cap without taking already-live revisions offline or blocking routine updates on manual clicks. `trial_meta` is stored as JSON text in a nullable `Text` column to match `review_summary`, `spec`, `meta`, and `payload` across SQLite and Postgres.
