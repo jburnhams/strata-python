@@ -6,9 +6,15 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `manipulatives` zones take `paint` (kinds a thing may be coloured) and `dot_strip`; `manipulatives.feedback` and `pattern_continue.feedback` return a check's `item_statuses` and `item_messages` for the boards.
+- `part_whole` rows take `names` for their boxes, and `whole: null` for an open column (any a + b = c, answered `[a, b, c]`).
 - Twenty more `strata.maths.*@1` generators for picture and open questions, drawn by the boards of the next strata-react release: `pen_canvas`, `comparison_count`, `number_line_marking`, `equation_from_picture`, `position_ordinal`, `rubric_marker`, `inequality_set`, `pattern_continue`, `word_problem_story`, `measure_compare`, `manipulatives`, `arrow_diagram`, `rule_rewrite`, `calendar_days`, `shape_attributes`, `part_whole`, `sequence_rule`, `game_engine`, `coin_model`, `path_count`. `answered`, `review`, `unsure` and `unscored` verdict reasons are not wrong answers: do not count them as such.
 - The engines they share: `strata_python.scene` (picture scenes, layout, hit testing, replay), `pen_canvas` (stroke and tap interpretation for one board; not the worksheet reader `ink`), `equations`, `manipulatives` (zone and matchstick rules), `rubric` (marking with an injected model judge) and `games` (seeded, replayable board games).
 - `SampleResponses.neutral`: responses `check` must leave unmarked (`answered`, `unscored`, `review`), so open and unscorable questions pass template verification.
+
+### Fixed
+
+- Generated rounds match the MEP specs: `pattern_continue` varies one attribute (two only at level 3) and uses pictured objects too; `coin_model` `move` and `left` totals are 8 to 20; `manipulatives` `share` uses two or three boxes. A seed now gives a different round than in the unreleased first build.
 
 ## 1.0.20 (2026-12-22)
 

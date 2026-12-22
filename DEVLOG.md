@@ -2,6 +2,16 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-22 (MEP specs audit: picture-scene, manipulatives, coin-model, part-whole, pattern-continue)
+
+**Asked to audit the first build against the specs and fix the gaps.** It had skipped clauses, among them tap-to-colour, feedback wording for two families, open columns, and the generate() rules.
+- `src/strata_python/manipulatives.py`: `Zone.paint`, `Zone.dot_strip`, `feedback`.
+- `src/strata_python/maths/manipulatives.py`: `share` into two or three boxes.
+- `src/strata_python/maths/pattern_continue.py`: `feedback`; generator varies one attribute, two or objects as the spec says.
+- `src/strata_python/maths/part_whole.py`: `Row.names`, open `whole`.
+- `src/strata_python/maths/coin_model.py`: `move`/`left` totals 8 to 20.
+- **new** `tests/unit/test_mep_gaps_c.py`.
+
 ## 2026-12-22 (audit: an unfixed Pillow advisory)
 
 **Releases were blocked by GHSA-rr9w-vmjp-9cg9 (Pillow 13.0.0, `ImageMath` integer crash), which has no fixed version.** The owner chose to ignore this one advisory until a fix ships. No code here uses `ImageMath`.
