@@ -4,16 +4,21 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
-### Removed
-
-- `strata_python.ink` (published in 1.0.20): `strata_python.pen_canvas` does the same job. An app that imports it must declare its sheet as `pen_canvas.CanvasParams` and mark the `PenCanvas` response with `pen_canvas.interpret`.
-
 ### Added
 
 - `pen_canvas.Tolerances`: how forgiving the marking is, set as `CanvasParams.tolerances` for a sheet and `tolerances` on any task, field by field. It covers what was fixed before (mark merging distance and time, brush width and share for colouring, how near an object a line or tick must be, ring closure, trace precision, copy shape, route drift, the noise and palm filters) and three new choices, all off by default: merge only strokes that run the same way (`merge_angle`, `merge_overlap`), a ring drawn in several strokes (`ring_join`), and a later colour replacing an earlier one (`overpaint`).
 - `PlaceTask.also`: other counts that are right. `TaskResult.score`: 1 when passed, else how near.
+
+### Removed
+
+- `strata_python.ink` (published in 1.0.20 and 1.0.21): `strata_python.pen_canvas` does the same job. An app that imports it must declare its sheet as `pen_canvas.CanvasParams` and mark the `PenCanvas` response with `pen_canvas.interpret`.
+
+## 1.0.21 (2026-12-22)
+
+### Added
+
 - Twenty more `strata.maths.*@1` generators for picture and open questions, drawn by the boards of the next strata-react release: `pen_canvas`, `comparison_count`, `number_line_marking`, `equation_from_picture`, `position_ordinal`, `rubric_marker`, `inequality_set`, `pattern_continue`, `word_problem_story`, `measure_compare`, `manipulatives`, `arrow_diagram`, `rule_rewrite`, `calendar_days`, `shape_attributes`, `part_whole`, `sequence_rule`, `game_engine`, `coin_model`, `path_count`. `answered`, `review`, `unsure` and `unscored` verdict reasons are not wrong answers: do not count them as such.
-- The engines they share: `strata_python.scene` (picture scenes, layout, hit testing, replay), `pen_canvas` (stroke and tap interpretation for one board), `equations`, `manipulatives` (zone and matchstick rules), `rubric` (marking with an injected model judge) and `games` (seeded, replayable board games).
+- The engines they share: `strata_python.scene` (picture scenes, layout, hit testing, replay), `pen_canvas` (stroke and tap interpretation for one board; not the worksheet reader `ink`), `equations`, `manipulatives` (zone and matchstick rules), `rubric` (marking with an injected model judge) and `games` (seeded, replayable board games).
 - `SampleResponses.neutral`: responses `check` must leave unmarked (`answered`, `unscored`, `review`), so open and unscorable questions pass template verification.
 
 ## 1.0.20 (2026-12-22)
