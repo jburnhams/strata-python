@@ -2,6 +2,16 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-22 (audit of five MEP component specs)
+
+**Asked to audit calendar-days, comparison-count, position-ordinal, inequality-set and equation-from-picture against their specs and fix every gap.** The boards are in strata-react; here are the data they need and the rules that were missing.
+- `maths/calendar_days.py`: weekend question, `walk` for the wheel feedback, February judged by the year drawn.
+- `maths/comparison_count.py`: 20% rule enforced, `same` length usually has an answer, `where`/`target`/`choose` in the stimulus.
+- `maths/position_ordinal.py`: names only when used, stated `ask` in the stimulus, the six speeds of the spec.
+- `maths/inequality_set.py`, `maths/equation_from_picture.py`: `item_feedback`; ovals and pots scenes; chain take-away; open pictures draw three different kinds.
+- `templates/{model,runtime,api}.py`: `ItemFeedback`, `ItemVerdict`, optional `item_statuses`/`item_messages` on a check (left out when a generator has none).
+- `tests/unit/test_mep_feedback_channel.py` (**new**).
+
 ## 2026-12-22 (audit: an unfixed Pillow advisory)
 
 **Releases were blocked by GHSA-rr9w-vmjp-9cg9 (Pillow 13.0.0, `ImageMath` integer crash), which has no fixed version.** The owner chose to ignore this one advisory until a fix ships. No code here uses `ImageMath`.

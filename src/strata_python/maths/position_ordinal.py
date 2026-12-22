@@ -451,7 +451,17 @@ _ORDERS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         "the seasons, from spring",
         (("Spring", "flower"), ("Summer", "star"), ("Autumn", "leaf"), ("Winter", "toadstool")),
     ),
-    ("slowest to fastest", (("Snail", "snail"), ("Walker", "person"), ("Car", "car"), ("Plane", "plane"))),
+    (
+        "slowest to fastest",
+        (
+            ("Snail", "snail"),
+            ("Walker", "person"),
+            ("Skater", "skater"),
+            ("Bicycle", "bicycle"),
+            ("Car", "car"),
+            ("Plane", "plane"),
+        ),
+    ),
     ("shortest to tallest", (("Mouse", "mouse"), ("Dog", "dog"), ("Horse", "horse"), ("Giraffe", "giraffe"))),
 )
 
@@ -589,8 +599,10 @@ class PositionOrdinalGenerator(PictureFamily[PositionOrdinalParams]):
     def stimulus(self, q: PositionOrdinalParams, rng: random.Random) -> dict[str, Any]:
         ask = q.ask
         want = _answer(q)
-        # Names are drawn only when the question or its answer is by name.
-        named = ask.op not in ("pick_by_position",)
+        # Names are drawn only when the question uses them: it names a figure, asks who, or orders named cards.
+        prompt = _prompt(q)
+        used = any(i.name and re.search(rf"\b{re.escape(i.name)}\b", prompt) for i in q.items)
+        named = ask.op != "pick_by_position" and (used or ask.op == "order" or prompt.startswith("Who "))
         items = [
             {"id": i.id, "name": i.name if named else "", "kind": i.kind, "row": i.row, "col": i.col,
              "region": i.region, "facing": i.facing, "tags": list(i.tags) if ask.filter else []}
@@ -605,7 +617,15 @@ class PositionOrdinalGenerator(PictureFamily[PositionOrdinalParams]):
             "op": ask.op,
             "layout": q.layout,
             "items": items,
-            "prompt": _prompt(q),
+            "prompt": prompt,
+            # What the question states, so the feedback can show the counting.
+            "ask": {
+                "from": ask.start,
+                "ref": list(q.refs),
+                "direction": ask.direction,
+                "filter": ask.filter,
+                "picks": [{"colour": p.colour, "from": p.start} for p in ask.picks],
+            },
             "answer": next(iter(want)),
             "regions": ask.op == "region" and "side" in want,
             "multiple": "ids" in want and ask.op not in ("nth",),

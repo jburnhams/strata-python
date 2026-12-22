@@ -33,6 +33,7 @@ from strata_python.maths._picture_family import literal
 from strata_python.templates.model import (
     BuiltRound,
     EmptyModel,
+    ItemFeedback,
     SampleResponses,
     Step,
     TrapResponse,
@@ -198,6 +199,13 @@ def all_sentences(p: EquationPictureParams) -> dict[str, Sentence]:
             a, b = parts
             sentences.append(Sentence(_diff(total, a), _sum_side((b,))))
             sentences.append(Sentence(_diff(total, b), _sum_side((a,))))
+    if p.mode == "open" and len(p.scene) > 2 and p.max_operands >= len(p.scene):
+        # One line that takes groups away from the whole one by one, "18-5-4-3=6".
+        counts = [g.count for g in p.scene]
+        for left in range(len(counts)):
+            for taken in itertools.permutations(counts[:left] + counts[left + 1 :]):
+                chain = Side((sum(counts), *taken), ("-",) * len(taken))
+                sentences.append(Sentence(chain, _sum_side((counts[left],))))
     if p.mode == "open":
         for sides in expressions.values():
             for a, b in itertools.combinations(sides, 2):
@@ -497,7 +505,9 @@ def _make(mode: Mode, max_total: int, rng: random.Random) -> EquationPicturePara
     elif mode == "open":
         counts = [rng.randint(1, max_total // 3) for _ in range(3)]
         data = {
-            "scene": [{"id": i, "kind": k, "count": c} for i, k, c in zip("abc", _KINDS[:3], counts, strict=True)],
+            "scene": [
+                {"id": i, "kind": k, "count": c} for i, k, c in zip("abc", rng.sample(_KINDS, 3), counts, strict=True)
+            ],
             "partitions": [[["a", "b"], ["c"]], [["a"], ["b", "c"]]],
             "slots": _free(2),
         }
@@ -580,6 +590,11 @@ class EquationFromPictureGenerator:
 
     def check(self, key: Mapping[str, Any], response: Mapping[str, Any]) -> Verdict:
         return check_equation_from_picture(_item(key), response)
+
+    def item_feedback(self, key: Mapping[str, Any], response: Mapping[str, Any]) -> ItemFeedback:
+        """A mark and a sentence for each slot."""
+        slots = slot_feedback(_item(key), response)
+        return ItemFeedback(tuple(s for s, _ in slots), tuple(m or None for _, m in slots))
 
     def sample_responses(self, built: BuiltRound, key: Mapping[str, Any]) -> SampleResponses:
         del built

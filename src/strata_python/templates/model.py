@@ -13,7 +13,7 @@ import random
 import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Literal, Protocol, runtime_checkable
+from typing import Any, Literal, NamedTuple, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -313,6 +313,14 @@ class TrapResponse:
 
     response: Mapping[str, Any]
     misconception: str
+
+
+class ItemFeedback(NamedTuple):
+    """Per-slot or per-statement marks and sentences for a board (`item_statuses`, `item_messages`). A generator
+    offers them by defining `item_feedback(key, response)`."""
+
+    statuses: tuple[str | None, ...]
+    messages: tuple[str | None, ...]
 
 
 @dataclass(frozen=True)

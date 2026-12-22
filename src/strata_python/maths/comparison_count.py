@@ -6,6 +6,7 @@ numbers as exact integers (no bools, floats or words)."""
 
 from __future__ import annotations
 
+import itertools
 import random
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal, cast
@@ -142,6 +143,11 @@ class ComparisonCountParams(BaseModel):
             raise ValueError(f"{ask.op} counts things")
         if ask.op == "total" and ask.target is not None and ask.target < sum(self.value(i) for i in self.matching()):
             raise ValueError("target is already passed")
+        if ask.dimension != "count":
+            # Drawn to scale: a smaller difference cannot be seen.
+            sizes = sorted({self.value(i) for i in used})
+            if any(b * 5 < a * 6 for a, b in itertools.pairwise(sizes)):
+                raise ValueError("different sizes must differ by at least 20%")
         if ask.op == "extreme" and ask.direction not in ("most", "least"):
             raise ValueError("extreme asks most or least")
         if ask.op == "relative" and (ask.ref is None or ask.direction not in ("more", "fewer", "same")):
@@ -358,6 +364,11 @@ def generate_comparison_count(
         ask["signs"] = list(SIGNS) if rng.random() < 0.3 else ["<", ">", "="]
     elif op == "match":
         counts[1] = counts[0]
+    if op == "relative" and ask["direction"] == "same" and rng.random() < 0.8:
+        # Without a twin "the same length as" would always be nobody.
+        i = kinds.index(ask["ref"])
+        j = (i + 1) % number
+        counts[j], sizes[j] = counts[i], sizes[i]
     items = [
         {
             "id": kind,
@@ -458,6 +469,11 @@ class ComparisonCountGenerator(PictureFamily[ComparisonCountParams]):
             "difference": ask.difference,
             "signs": list(ask.signs) if ask.op == "signs" else [],
             "require_all": ask.op == "signs" and q.require_all,
+            # Stated in the question; the feedback counts the right things with them.
+            "where": dict(ask.where) if ask.where else None,
+            "target": ask.target,
+            # "Choose a set": the answer is one of the pictured groups, not one built.
+            "choose": ask.op == "make" and len(ask.ids) > 1,
         }
 
     def example(self, q: ComparisonCountParams) -> dict[str, Any]:

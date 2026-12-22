@@ -27,6 +27,7 @@ from strata_python.templates.runtime import (
     DEFAULT_MIN_CHOICES,
     DEFAULT_SEED_LIMIT,
     BlindTemplateRoundOut,
+    ItemVerdict,
     RuntimeTemplate,
     TemplateCheckIn,
     TemplateCheckOut,
@@ -508,7 +509,12 @@ class TemplateService:
             include_draft=include_draft,
             fallback=fallback,
         )
-        return TemplateCheckOut(correct=verdict.correct, score=verdict.score, reason=verdict.reason)
+        out = TemplateCheckOut(correct=verdict.correct, score=verdict.score, reason=verdict.reason)
+        if isinstance(verdict, ItemVerdict) and verdict.items is not None:
+            # Set only when a generator has them, so the answer of every other family is unchanged.
+            out.item_statuses = list(verdict.items.statuses)
+            out.item_messages = list(verdict.items.messages)
+        return out
 
 
 def make_templates_router(
@@ -687,7 +693,7 @@ def make_templates_router(
             except ValueError as exc:
                 raise HTTPException(400, str(exc)) from exc
 
-        @router.post("/{template_id}/check", response_model=TemplateCheckOut)
+        @router.post("/{template_id}/check", response_model=TemplateCheckOut, response_model_exclude_unset=True)
         def post_check(template_id: str, body: TemplateCheckIn) -> TemplateCheckOut:  # pyright: ignore[reportUnusedFunction]
             try:
                 validate_round_bounds(
