@@ -6,6 +6,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `strata.maths.grid_work@1` (MEP `grid-and-shapes`): find a printed shape on a number grid (or cover an outline), follow a string of arrows, place picture pieces by square. `shape_attributes` triangles can lie on one triangle (`figure: "triangle"`, `side`), and copies can have their originals outside the grid (`reference: "outside"`).
 - `pen_canvas` handwriting (MEP `handwriting`): a `copyrow` task (digits and the signs `+ - = < >` in cells, copied or traced), a `write` task (words or numbers on a ruled region, sent with a `read` event of what the player read), a `shapes` task (draw so many squares, rectangles, triangles, circles), `relative` on a place task (more or fewer than a number), and sign templates in `digit_paths`. A reading that does not match is `done`, never wrong.
 - `captures.store.CaptureStore` keeps a whole pen recording (`strata.ink`, as strata-react records it) as an `ink` capture, as well as a list of strokes.
 

@@ -11,6 +11,10 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-22 (equation building)
 
+**Grid work (MEP `grid-and-shapes`).**
+- **new** `src/strata_python/maths/grid_work.py`, `tests/unit/test_mep_grid_work.py`.
+- `maths/shape_attributes.py`: the triangle figure and outside originals; `maths/__init__.py`, the generator counts.
+
 **Handwriting marking.** Jonathan asked for the remaining MEP specs, and to use what strata-pen added for handwriting.
 - `src/strata_python/pen_canvas.py`: `copyrow`, `write`, `shapes`, `place.relative`, sign templates, a `read` event. Copied cells are marked by a new direction-aware distance: the old shape measure passed a mirrored 2 and a 5 for a 3. It has only been tried on generated wobbles, not children's strokes; the threshold is `cell_shape`.
 - **new** `tests/unit/test_pen_canvas_writing.py`.
