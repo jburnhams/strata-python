@@ -21,7 +21,7 @@ Why it is shaped so (Flashtap, 2026-12-08: "capture-only speech and ink"):
   compares a content hash, so the same bytes are a duplicate (the stored row comes back) and other bytes are a
   `Conflict` (409). Checks happen before anything is written.
 - A file is checked for what it claims to be (a WAV has a RIFF header; ink is a JSON list of strokes, each a list of
-  `[x, y, t]` points) and for a size limit, so a client cannot park arbitrary files here. A capture's file name is its
+  `[x, y, t]` points, or a whole `strata.ink` recording, `ink_recording`) and for a size limit, so a client cannot park arbitrary files here. A capture's file name is its
   id, which must be a safe name, so no path the client sends reaches the file system.
 """
 
@@ -42,6 +42,7 @@ from sqlalchemy import Column, Float, Index, Integer, MetaData, String, Table, T
 from sqlalchemy.engine import Engine, Row
 from sqlalchemy.exc import IntegrityError
 
+from strata_python.ink_recording import InkRecording
 from strata_python.tasks import Conflict
 
 Kind = Literal["speech", "ink"]
@@ -132,7 +133,8 @@ def _capture(r: Row[Any]) -> Capture:
 
 
 def check_data(kind: str, data: bytes) -> None:
-    """Refuse bytes that are not what `kind` says: a WAV (RIFF/WAVE) or ink (JSON list of strokes of `[x, y, t]`)."""
+    """Refuse bytes that are not what `kind` says: a WAV (RIFF/WAVE) or ink (a JSON list of strokes of `[x, y, t]`, or
+    a `strata.ink` recording)."""
     if kind == "speech":
         if len(data) < 12 or data[:4] != b"RIFF" or data[8:12] != b"WAVE":
             raise ValueError("a speech capture is a WAV file")
@@ -143,6 +145,9 @@ def check_data(kind: str, data: bytes) -> None:
         strokes: object = json.loads(data)
     except ValueError as e:
         raise ValueError("ink is a JSON list of strokes") from e
+    if isinstance(strokes, dict):
+        InkRecording.model_validate(strokes)  # raises ValueError (pydantic's) for a hostile or broken one
+        return
     if not _strokes(strokes):
         raise ValueError("ink is a non-empty list of strokes, each a list of [x, y, t] points")
 
