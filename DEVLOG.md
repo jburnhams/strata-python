@@ -2,6 +2,36 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-22 (equation building)
+
+**Review fixes on the three MEP gap specs.** CodeRabbit's findings on #307.
+- `maths/_equation_composer.py`: number range checks, facts sheets need an instruction, requirements cannot exceed the lines, identical panels each count, mirrored spellings tried against templates, one set of shown sides per panel, rows without columns drawn in their rows, empty sheets draw.
+- `equations.py`: a mixed chain and its mirror are one statement. `maths/_mixed_scene.py`: facing is left or right (default right), rows scale together, a clumped scatter is refused.
+- `pen_canvas.py`: typed numbers and kept choices are not stamps, unranked arrows are wrong, symbol keys cannot collide, the number bank is kept while searching; one task of choices and no shared line-sum nodes per sheet.
+- strata-agent's findings: numbers from 70 up are spelled, free-text values make safe group ids, a free layout without places is refused, `mark: false` draws nothing tappable, a reversed inked arrow reports its direction.
+- Tests in the three `test_mep_*` files.
+
+**MEP gap spec `equation-composer`.**
+- **new** `src/strata_python/maths/_equation_composer.py`: params, marking, an example answer and the stimulus.
+- `src/strata_python/maths/equation_from_picture.py`: `compose` beside `item`.
+- `src/strata_python/equations.py`: `parse_statement` for any relation, chains and expressions; `parse` is unchanged.
+- **new** `tests/unit/test_mep_equation_composer.py`: each table record's printed answer passes.
+- Differs from the spec: a picture may hold 60 things (not 40), for three heights of 13, 15 and 20.
+
+## 2026-12-22 (mixed scenes)
+
+**MEP gap spec `mixed-scene`, as a mode of `comparison_count`.** It stops the groups doing the sorting for the pupil.
+- **new** `src/strata_python/maths/_mixed_scene.py`: groups from objects; the picture, laid out by `scene` with small kinds kept out of one clump.
+- `src/strata_python/maths/comparison_count.py`: the new params and stimulus; stated groups are unchanged.
+- **new** `tests/unit/test_mep_mixed_scene.py`.
+
+## 2026-12-22 (joining cards)
+
+**MEP gap spec `link-cards`.**
+- `src/strata_python/pen_canvas.py`: the join modes and `linesum`; the two-sided join is judged as before.
+- `src/strata_python/maths/pen_canvas.py`: new keys checked for leaks.
+- **new** `tests/unit/test_mep_link_cards.py`.
+
 ## 2026-12-22 (colouring by rule)
 
 **MEP gap spec `colour-rules`.** 33 book questions have a rule, not one picture, as their answer.

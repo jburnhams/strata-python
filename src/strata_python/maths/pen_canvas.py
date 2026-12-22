@@ -83,7 +83,8 @@ def _traps(params: surface.CanvasParams, solved: dict[str, Any]) -> list[TrapRes
             if task.mark == "any":
                 extra["points"] = [[sum(p[0] for p in shape) / len(shape), sum(p[1] for p in shape) / len(shape), 0]]
     elif isinstance(task, surface.JoinTask) and task.pairs is not None:
-        wrong_pair = next(((a, b) for a in task.left for b in task.right if (a, b) not in task.pairs), None)
+        right = [(a, b) for a, b, _ in task.wanted()]
+        wrong_pair = next(((a, b) for a in task.left for b in task.right if (a, b) not in right), None)
         if wrong_pair is not None:
             ends: list[list[float]] = []
             for ident in wrong_pair:
@@ -186,6 +187,10 @@ class PenCanvasGenerator:
             "'relate'",
             "'inkAt'",
             "'optional'",
+            "'rank':",
+            "'groups':",
+            "'sizes':",
+            "'require':",
         ):
             if word in text:
                 issues.append(f"Stimulus must not leak {word}.")

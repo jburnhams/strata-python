@@ -27,6 +27,7 @@ import itertools
 import json
 import math
 import random
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Annotated, Any, Literal, cast
@@ -41,7 +42,13 @@ __all__ = [
     "InkAt",
     "InkError",
     "InkRange",
+    "JoinCombos",
+    "JoinOrder",
+    "JoinPair",
+    "JoinRelations",
     "JoinTask",
+    "LineNode",
+    "LinesumTask",
     "PerGroup",
     "PlaceTask",
     "Relation",
@@ -184,6 +191,7 @@ class SceneObject(_Model):
     fill: str | None = None
     label: str | None = Field(default=None, max_length=40)  # printed on the object: a sum, a letter, a word
     label_from: Ident | None = Field(default=None, alias="labelFrom")  # shows what the pupil typed in that box
+    art: str | None = Field(default=None, max_length=64)  # a picture id the player draws inside the shape
 
 
 class SceneRegion(_Model):
@@ -378,26 +386,146 @@ class SelectTask(_Task):
     mark: Literal["ring", "tick", "cross", "underline", "any"] = "any"
 
 
+class JoinPair(_Model):
+    a: Ident
+    b: Ident
+    ink: Ink | None = None  # the colour this line or arrow must be
+
+
+class JoinOrder(_Model):
+    """Arrows derived from a ranking: from each lower rank to each higher, none between equals."""
+
+    rank: dict[Ident, int] = Field(min_length=2, max_length=20)
+    require: Literal["all", "cover"] = "all"  # every such arrow, or at least those between neighbouring ranks
+    given: list[tuple[Ident, Ident]] = Field(default_factory=list[tuple[str, str]], max_length=100)  # printed
+
+
+class JoinRelations(_Model):
+    """A colour for each relation between two sizes ("red for not more than"): every pair it holds for is joined."""
+
+    sizes: dict[Ident, int] = Field(min_length=2, max_length=10)
+    inks: dict[Ink, Literal[">", "<", "=", "<=", ">="]] = Field(min_length=1, max_length=4)
+
+
+class JoinCombos(_Model):
+    """Different choices of one card from each slot (a meal: main, side, pudding)."""
+
+    slots: list[Group] = Field(min_length=2, max_length=5)
+    distinct: int = Field(ge=1, le=20)
+
+    @model_validator(mode="after")
+    def _enough(self) -> JoinCombos:
+        cards = [i for slot in self.slots for i in slot]
+        if len(cards) != len(set(cards)):
+            raise ValueError("a card is in one slot")
+        if self.distinct > math.prod(len(slot) for slot in self.slots):
+            raise ValueError("there are not that many different choices")
+        return self
+
+
 class JoinTask(_Task):
+    """Lines between `left` and `right`, or, with `sets` and the other rules, between any cards."""
+
     id: Ident
     type: Literal["join"] = "join"
-    left: list[Ident] = Field(min_length=1, max_length=50)
-    right: list[Ident] = Field(min_length=1, max_length=50)
-    pairs: list[tuple[Ident, Ident]] | None = None
+    left: list[Ident] = Field(default_factory=list[Ident], max_length=50)
+    right: list[Ident] = Field(default_factory=list[Ident], max_length=50)
+    sets: list[Group] | None = Field(default=None, min_length=1, max_length=20)
+    pairs: list[tuple[Ident, Ident] | JoinPair] | None = None
     by: Literal["group", "kind", "fill"] | None = None
     one_to_one: bool = Field(default=False, alias="oneToOne")
+    groups: list[Group] | None = Field(default=None, min_length=1, max_length=20)  # each ends up connected
+    directed: bool = False  # an arrow, from where the line starts to where it ends
+    order: JoinOrder | None = None
+    relations: JoinRelations | None = None
+    combos: JoinCombos | None = None
+    open: bool = False  # any line between two different sets counts; never wrong
+
+    @property
+    def plain(self) -> bool:
+        """The original two-sided join."""
+        return bool(self.left)
+
+    def cards(self) -> list[str]:
+        if self.plain:
+            return [*self.left, *self.right]
+        found = [i for g in [*(self.sets or []), *(self.groups or [])] for i in g]
+        found += [*(self.order.rank if self.order else []), *(self.relations.sizes if self.relations else [])]
+        found += [i for slot in (self.combos.slots if self.combos else []) for i in slot]
+        found += [i for a, b, _ in self.wanted() for i in (a, b)]
+        return list(dict.fromkeys(found))
+
+    def wanted(self) -> list[tuple[str, str, str | None]]:
+        return [(p.a, p.b, p.ink) if isinstance(p, JoinPair) else (*p, None) for p in self.pairs or []]
 
     @model_validator(mode="after")
     def _check(self) -> JoinTask:
-        if (self.pairs is None) == (self.by is None):
-            raise ValueError("a join needs exactly one of pairs or by")
-        if set(self.left) & set(self.right):
-            raise ValueError("an object cannot be on both sides of a join")
-        if self.pairs is not None:
-            if not self.pairs:
-                raise ValueError("pairs must not be empty")
-            if any(a not in self.left or b not in self.right for a, b in self.pairs):
+        modes = (
+            self.pairs is not None,
+            self.by is not None,
+            self.groups is not None,
+            self.order is not None,
+            self.relations is not None,
+            self.combos is not None,
+            self.open,
+        )
+        if sum(modes) != 1:
+            raise ValueError("a join needs exactly one of pairs, by, groups, order, relations, combos or open")
+        if self.pairs is not None and not self.pairs:
+            raise ValueError("pairs must not be empty")
+        if self.plain or self.right:
+            if not self.left or not self.right or self.sets is not None:
+                raise ValueError("a join has left and right, or else sets")
+            if set(self.left) & set(self.right):
+                raise ValueError("an object cannot be on both sides of a join")
+            if not (self.pairs is not None or self.by is not None) or self.directed:
+                raise ValueError("left and right go with pairs or by, and no arrows")
+            if any(a not in self.left or b not in self.right or ink for a, b, ink in self.wanted()):
                 raise ValueError("pairs must name a left and a right id")
+        else:
+            if self.by is not None or self.one_to_one:
+                raise ValueError("by and oneToOne go with left and right")
+            if self.open and (self.sets is None or len(self.sets) < 2):
+                raise ValueError("an open join needs at least two sets")
+            if any(len(g) < 2 for g in self.groups or []):
+                raise ValueError("a group has at least two cards")
+            if (self.order or self.relations) and not self.directed:
+                raise ValueError("order and relations are arrows: set directed")
+            if self.sets is not None and self.pairs is not None:
+                cards = {i for g in self.sets for i in g}
+                if any(a not in cards or b not in cards or a == b for a, b, _ in self.wanted()):
+                    raise ValueError("pairs must name two cards of the sets")
+        if self.order is not None and any(i not in self.order.rank for pair in self.order.given for i in pair):
+            raise ValueError("given arrows join ranked cards")
+        return self
+
+
+class LineNode(_Model):
+    id: Ident  # a scene object
+    symbol: str | None = Field(default=None, max_length=16)  # equal symbols stand for equal numbers
+    given: int | None = Field(default=None, ge=0, le=999)
+
+
+class LinesumTask(_Task):
+    """Number each node so that every line adds up to the total; any solution passes."""
+
+    id: Ident
+    type: Literal["linesum"] = "linesum"
+    nodes: list[LineNode] = Field(min_length=2, max_length=20)
+    lines: list[Group] = Field(min_length=1, max_length=20)
+    total: int = Field(ge=0, le=999)
+    min: int = Field(default=1, ge=0, le=999)
+    values: list[int] | None = None  # the numbers to use, each as often as it is listed
+    same_symbol: bool = Field(default=True, alias="sameSymbol")
+    print_total: bool = Field(default=True, alias="printTotal")  # the book says the total
+
+    @model_validator(mode="after")
+    def _check(self) -> LinesumTask:
+        ids = [n.id for n in self.nodes]
+        if len(ids) != len(set(ids)) or not {i for line in self.lines for i in line} <= set(ids):
+            raise ValueError("lines join the nodes, each named once")
+        if self.values is not None and len(self.values) != sum(n.given is None for n in self.nodes):
+            raise ValueError("values has one number for each empty node")
         return self
 
 
@@ -439,7 +567,8 @@ class RouteTask(_Task):
 
 
 Task = Annotated[
-    ColourTask | PlaceTask | SelectTask | JoinTask | TraceTask | RouteTask | ShadeTask, Field(discriminator="type")
+    ColourTask | PlaceTask | SelectTask | JoinTask | TraceTask | RouteTask | ShadeTask | LinesumTask,
+    Field(discriminator="type"),
 ]
 
 
@@ -465,6 +594,12 @@ class CanvasParams(_Model):
             raise ValueError("stamp is given exactly when the stamp tool is")
         if len({t.id for t in self.tasks}) != len(self.tasks):
             raise ValueError("task ids must be unique")
+        # A kept choice or a typed number does not say which task it answers.
+        if sum(isinstance(t, JoinTask) and t.combos is not None for t in self.tasks) > 1:
+            raise ValueError("a sheet has one task of choices")
+        nodes = [n.id for t in self.tasks if isinstance(t, LinesumTask) for n in t.nodes]
+        if len(nodes) != len(set(nodes)):
+            raise ValueError("line-sum diagrams do not share nodes")
         objects = {o.id for o in self.scene.objects}
         regions = {r.id for r in self.scene.regions}
         for task in self.tasks:
@@ -510,7 +645,13 @@ class CanvasParams(_Model):
                     if most > len(task.targets):
                         raise ValueError("count is more than the targets")
             elif isinstance(task, JoinTask):
-                used = [*task.left, *task.right]
+                used = task.cards()
+                if not {ink for *_, ink in task.wanted() if ink} | set(
+                    task.relations.inks if task.relations else []
+                ) <= set(self.inks):
+                    raise ValueError("the rule uses an ink that is not offered")
+            elif isinstance(task, LinesumTask):
+                used = [n.id for n in task.nodes]
             elif isinstance(task, TraceTask):
                 for k in range(1, task.copies + 1):
                     if f"{task.id}-copy{k}" not in regions:
@@ -521,6 +662,24 @@ class CanvasParams(_Model):
             if unknown:
                 raise ValueError(f"unknown object ids {unknown}")
         return self
+
+
+def _shown(task: Task) -> dict[str, Any]:
+    """What the board must know to take a task's answer: never which answer is right."""
+    out: dict[str, Any] = {"id": task.id, "type": task.type}
+    if isinstance(task, JoinTask):
+        if task.directed:
+            out["directed"] = True
+        if task.order and task.order.given:
+            out["given"] = [list(pair) for pair in task.order.given]
+        if task.combos:
+            out["slots"] = [list(slot) for slot in task.combos.slots]
+    elif isinstance(task, LinesumTask):
+        out["nodes"] = [n.model_dump(exclude_none=True) for n in task.nodes]
+        out["lines"] = [list(line) for line in task.lines]
+        if task.print_total:
+            out["total"] = task.total
+    return out
 
 
 def stimulus(params: CanvasParams) -> dict[str, Any]:
@@ -536,6 +695,7 @@ def stimulus(params: CanvasParams) -> dict[str, Any]:
                 **({"fill": o.fill} if o.fill else {}),
                 **({"label": o.label} if o.label else {}),
                 **({"labelFrom": o.label_from} if o.label_from else {}),
+                **({"art": o.art} if o.art else {}),
             }
             for o in params.scene.objects
         ],
@@ -547,7 +707,7 @@ def stimulus(params: CanvasParams) -> dict[str, Any]:
         "tools": list(params.tools),
         "inks": list(params.inks),
         "instruction": params.instruction,
-        "tasks": [{"id": t.id, "type": t.type} for t in params.tasks],
+        "tasks": [_shown(t) for t in params.tasks],
     }
     if params.stamp:
         out["stamp"] = {"kind": params.stamp.kind}
@@ -604,6 +764,8 @@ class State:
     strokes: list[Stroke] = field(default_factory=list[Stroke])
     fills: dict[str, str] = field(default_factory=dict[str, str])
     stamps: list[Placed] = field(default_factory=list[Placed])
+    values: dict[str, int] = field(default_factory=dict[str, int])
+    combos: list[tuple[str, ...]] = field(default_factory=list[tuple[str, ...]])
 
 
 def _number(value: object, low: float, high: float) -> float:
@@ -704,6 +866,21 @@ def replay(params: CanvasParams, response: object) -> State:
             data = Stroke(seq, t, cast("str", pointer), ink, tuple(path), duration, length)
             if pointer == "pen":
                 pen.append((t, t + duration))
+        elif kind == "value":
+            node = _word(event.get("node"))
+            if node not in {n.id for t in params.tasks if isinstance(t, LinesumTask) for n in t.nodes}:
+                raise InkError("invalid_value")
+            value = event.get("value")
+            data = (node, None if value is None else _whole(value))
+            size += 24
+        elif kind == "combo":
+            chosen = event.get("ids")
+            if not isinstance(chosen, list) or not 0 < len(cast("list[object]", chosen)) <= 5:
+                raise InkError("invalid_value")
+            data = tuple(_word(i) for i in cast("list[object]", chosen))
+            if not set(data) <= objects:
+                raise InkError("invalid_value")
+            size += 16 * len(data)
         elif kind == "fill":
             target = _word(event.get("object"))
             ink = _word(event.get("ink"))
@@ -766,6 +943,15 @@ def replay(params: CanvasParams, response: object) -> State:
 
     state = State()
     for kind, data in live.values():
+        if kind == "value":
+            node, value = cast("tuple[str, int | None]", data)
+            if value is None:
+                state.values.pop(node, None)
+            else:
+                state.values[node] = value
+        elif kind == "combo":
+            state.combos.append(cast("tuple[str, ...]", data))
+    for kind, data in live.values():
         if kind == "stroke":
             stroke = cast("Stroke", data)
             if stroke.pointer == "touch" and any(
@@ -781,7 +967,7 @@ def replay(params: CanvasParams, response: object) -> State:
                 del state.fills[target]
             else:
                 state.fills[target] = ink
-        else:
+        elif kind == "stamp":
             state.stamps.append(cast("Placed", data))
     return state
 
@@ -1016,7 +1202,7 @@ def _free(task: PlaceTask | SelectTask | ColourTask | TraceTask, done: bool, fac
 
 
 def _judged(
-    task: ColourTask | PlaceTask | SelectTask | JoinTask | TraceTask | RouteTask | ShadeTask,
+    task: Task,
     reason: str | None,
     facts: dict[str, Any],
     highlight: Sequence[str] = (),
@@ -1352,9 +1538,14 @@ def _select(params: CanvasParams, task: SelectTask, state: State) -> TaskResult:
 
 
 def _join(params: CanvasParams, task: JoinTask, state: State) -> TaskResult:
+    if task.combos:
+        return _combos(task, state)
+    if not task.plain:
+        return _links(params, task, state)
     objects = {o.id: o for o in params.scene.objects}
     limits = _limits(params.tolerances, task.tolerances)
     ends = [*task.left, *task.right]
+    wanted = [(a, b) for a, b, _ in task.wanted()]
     made: list[tuple[str, str]] = []
     bad: list[str] = []
     for stroke in sorted(state.strokes, key=lambda s: s.seq):
@@ -1372,7 +1563,7 @@ def _join(params: CanvasParams, task: JoinTask, state: State) -> TaskResult:
         if (a, b) not in made:
             made.append((a, b))
         if task.pairs is not None:
-            fits = (a, b) in task.pairs
+            fits = (a, b) in wanted
         else:
             value = getattr(objects[a], cast("str", task.by))
             fits = value is not None and value == getattr(objects[b], cast("str", task.by))
@@ -1395,7 +1586,7 @@ def _join(params: CanvasParams, task: JoinTask, state: State) -> TaskResult:
         if not complete:
             reason, bad = "missing", [i for i in task.left if i not in joined]
     if task.pairs is not None:
-        share = _overlap(set(made), set(task.pairs))
+        share = _overlap(set(made), set(wanted))
     else:
         by = cast("str", task.by)
         good = sum(
@@ -1403,6 +1594,172 @@ def _join(params: CanvasParams, task: JoinTask, state: State) -> TaskResult:
         )
         share = good / max(len(made), min(len(task.left), len(task.right)), 1)
     return _judged(task, reason, facts, sorted(set(bad)), min(share, 0.99))
+
+
+def _combos(task: JoinTask, state: State) -> TaskResult:
+    combos = cast("JoinCombos", task.combos)
+    good: list[frozenset[str]] = []
+    reason: str | None = None
+    wrong: list[str] = []
+    for chosen in state.combos:
+        one_each = len(chosen) == len(combos.slots) and all(
+            sum(i in slot for i in chosen) == 1 for slot in combos.slots
+        )
+        if not one_each:
+            reason, wrong = reason or "mismatch", list(chosen)
+        elif frozenset(chosen) in good:
+            reason, wrong = reason or "reused", list(chosen)
+        else:
+            good.append(frozenset(chosen))
+    facts: dict[str, Any] = {"combos": [list(c) for c in state.combos], "distinct": len(good)}
+    if not state.combos:
+        reason = "empty"
+    elif reason is None and len(good) < combos.distinct:
+        reason = "missing"
+    return _judged(task, reason, facts, wrong, min(len(good) / combos.distinct, 0.99))
+
+
+def _connected(group: Sequence[str], lines: Iterable[tuple[str, str]]) -> bool:
+    reached = {group[0]}
+    lines = list(lines)
+    while grown := {y for a, b in lines for x, y in ((a, b), (b, a)) if x in reached and y not in reached}:
+        reached |= grown
+    return set(group) <= reached
+
+
+def _links(params: CanvasParams, task: JoinTask, state: State) -> TaskResult:
+    """Lines or arrows among cards: authored pairs, groups, an ordering, coloured relations or anything at all."""
+    objects = {o.id: o for o in params.scene.objects}
+    limits = _limits(params.tolerances, task.tolerances)
+    cards = task.cards()
+    made: list[tuple[str, str, str]] = []
+    for stroke in sorted(state.strokes, key=lambda s: s.seq):
+        if stroke.length < limits.noise_length:
+            continue
+        a = _near(cards, stroke.points[0], objects, limits.join_pad)
+        b = _near(cards, stroke.points[-1], objects, limits.join_pad)
+        if a is not None and b is not None and a != b:
+            made.append((a, b, stroke.ink))
+    either = not task.directed
+    lines = {(a, b) for a, b, _ in made}
+    facts: dict[str, Any] = {"pairs": [[a, b] for a, b, _ in made]}
+    if task.open:
+        sets = {i: k for k, group in enumerate(task.sets or []) for i in group}
+        done = any(sets[a] != sets[b] for a, b in lines)
+        status: Literal["done", "empty"] = "done" if done else "empty"
+        return TaskResult(task.id, task.type, None, status, None if done else "empty", facts, score=float(done))
+    if not made and not (task.order and task.order.given):
+        return _judged(task, "empty", facts, cards)
+
+    bad: list[str] = []
+    reason: str | None = None
+
+    def fail(why: str, *ids: str) -> None:
+        nonlocal reason
+        reason = reason or why
+        bad.extend(ids)
+
+    right = 0
+    need = 0
+    if task.pairs is not None:
+        wanted = task.wanted()
+        found: set[int] = set()
+        for a, b, ink in made:
+            here = [k for k, (x, y, _) in enumerate(wanted) if (x, y) == (a, b) or (either and (y, x) == (a, b))]
+            fits = [k for k in here if wanted[k][2] in (None, ink)]
+            if fits:
+                found.update(fits)
+            elif here:
+                fail("wrong_ink", a, b)
+            else:
+                fail("wrong_direction" if any((x, y) == (b, a) for x, y, _ in wanted) else "mismatch", a, b)
+        right, need = len(found), len(wanted)
+        for k, (a, b, _) in enumerate(wanted):
+            if k not in found:
+                fail("missing", a, b)
+    elif task.groups is not None:
+        group = {i: k for k, g in enumerate(task.groups) for i in g}
+        for a, b in lines:
+            if group.get(a) is None or group.get(a) != group.get(b):
+                fail("mismatch", a, b)
+        for g in task.groups:
+            need += 1
+            if _connected(g, lines):
+                right += 1
+            else:
+                fail("missing", *g)
+    elif task.order is not None:
+        rank = task.order.rank
+        drawn = lines | set(task.order.given)
+        for a, b in lines:
+            if a not in rank or b not in rank or rank[a] == rank[b]:
+                fail("mismatch", a, b)
+            elif rank[a] > rank[b]:
+                fail("wrong_direction", a, b)
+        levels = sorted(set(rank.values()))
+        above = dict(itertools.pairwise(levels))
+        for a in rank:
+            for b in rank:
+                due = rank[a] < rank[b] if task.order.require == "all" else above.get(rank[a]) == rank[b]
+                if due:
+                    need += 1
+                    if (a, b) in drawn:
+                        right += 1
+                    else:
+                        fail("missing", a, b)
+        if not lines and reason:
+            reason = "empty"
+    else:
+        relations = cast("JoinRelations", task.relations)
+        sizes = relations.sizes
+        for a, b, ink in made:
+            op = relations.inks.get(cast("Any", ink))
+            if a not in sizes or b not in sizes or op is None or not _compares(sizes[a], op, sizes[b]):
+                fail("mismatch", a, b)
+        for a, b in itertools.permutations(sizes, 2):
+            accepted = {ink for ink, op in relations.inks.items() if _compares(sizes[a], op, sizes[b])}
+            if accepted:
+                need += 1
+                if any((x, y) == (a, b) and ink in accepted for x, y, ink in made):
+                    right += 1
+                else:
+                    fail("missing", a, b)
+    share = right / max(need, len(lines), 1)
+    return _judged(task, reason, facts, sorted(set(bad)), min(share, 0.99))
+
+
+def _linesum(task: LinesumTask, state: State) -> TaskResult:
+    values = {n.id: n.given if n.given is not None else state.values.get(n.id) for n in task.nodes}
+    typed = [state.values[n.id] for n in task.nodes if n.given is None and n.id in state.values]
+    facts: dict[str, Any] = {"values": {i: v for i, v in values.items() if v is not None}}
+    changed = [n.id for n in task.nodes if n.given is not None and state.values.get(n.id, n.given) != n.given]
+    sums = [
+        all(values[i] is not None for i in line) and sum(cast("int", values[i]) for i in line) == task.total
+        for line in task.lines
+    ]
+    share = sum(sums) / len(sums)
+    if not typed:
+        return _judged(task, "empty", facts, [n.id for n in task.nodes if n.given is None])
+    reason: str | None = None
+    wrong: list[str] = []
+    if changed:
+        reason, wrong = "mismatch", changed
+    elif blank := [i for i, v in values.items() if v is None]:
+        reason, wrong = "missing", blank
+    elif low := [n.id for n in task.nodes if n.given is None and cast("int", values[n.id]) < task.min]:
+        reason, wrong = "too_small", low
+    elif task.same_symbol and (
+        uneven := [
+            n.id for n in task.nodes if n.symbol and len({values[m.id] for m in task.nodes if m.symbol == n.symbol}) > 1
+        ]
+    ):
+        reason, wrong = "not_same", uneven
+    elif not all(sums):
+        reason = "wrong_sum"
+        wrong = list(dict.fromkeys(i for line, ok in zip(task.lines, sums, strict=True) if not ok for i in line))
+    elif task.values is not None and sorted(typed) != sorted(task.values):
+        reason, wrong = "wrong_values", [n.id for n in task.nodes if n.given is None]
+    return _judged(task, reason, facts, wrong, min(share, 0.99))
 
 
 def _arc(path: Sequence[Point], p: Point) -> float:
@@ -1641,6 +1998,8 @@ def interpret(params: CanvasParams, response: object) -> CanvasResult:
             results.append(_trace(params, task, state))
         elif isinstance(task, ShadeTask):
             results.append(_shade(params, task, state))
+        elif isinstance(task, LinesumTask):
+            results.append(_linesum(task, state))
         else:
             results.append(_route(params, task, state))
     return CanvasResult(results)
@@ -1679,6 +2038,9 @@ _SENTENCES: dict[str, str] = {
     "wrong_comparison": "Count each colour again.",
     "not_same": "Colour the ones that match the same.",
     "not_distinct": "Make each one different.",
+    "too_small": "Use bigger numbers.",
+    "wrong_sum": "Add up each line again.",
+    "wrong_values": "Use each of the numbers once.",
 }
 
 
@@ -1693,7 +2055,13 @@ def feedback(params: CanvasParams, response: object) -> dict[str, Any]:
             continue
         reason = task.reason or "empty"
         ink = task.facts.get("ink")
-        if task.type == "shade" and reason == "wrong_ink":
+        if task.type == "linesum" and reason == "not_same":
+            message = "The same shape is the same number."
+        elif task.type == "join" and reason == "wrong_direction":
+            message = "An arrow points the wrong way."
+        elif task.type == "join" and reason == "reused":
+            message = "Make each one different." if task.facts.get("combos") else _SENTENCES[reason]
+        elif task.type == "shade" and reason == "wrong_ink":
             message = f"Use the {ink} one."
         elif task.type == "place" and reason == "wrong_comparison":
             message = "Count each group again."
@@ -1832,7 +2200,7 @@ def generate(rng: random.Random | int, task: str = "any") -> CanvasParams:
                 groups = {o.id: o.group for o in objects}
                 if groups[a] == groups[b]:
                     pairs.append((a, b))
-        item = JoinTask(id="t1", left=left, right=right, pairs=pairs, oneToOne=True)
+        item = JoinTask(id="t1", left=left, right=right, pairs=[*pairs], oneToOne=True)
         text = "Draw a line to join the boxes that have the same number of dots."
     elif chosen == "select":
         other = rng.choice(sorted(set(_KINDS) - {kind}))
@@ -1986,6 +2354,80 @@ def _placing(task: PlaceTask) -> dict[str, int]:
     return counts
 
 
+def _between(a: SceneObject, b: SceneObject) -> list[Point]:
+    return [_centre(a.shape), _centre(b.shape)]
+
+
+def _lines_for(task: JoinTask) -> list[tuple[str, str, str | None]]:
+    """The lines that satisfy a join among cards."""
+    if task.pairs is not None:
+        return task.wanted()
+    if task.groups is not None:
+        return [(a, b, None) for g in task.groups for a, b in itertools.pairwise(g)]
+    if task.open:
+        first, second, *_ = task.sets or []
+        return [(first[0], second[0], None)]
+    if task.order is not None:
+        rank = task.order.rank
+        above = dict(itertools.pairwise(sorted(set(rank.values()))))
+        return [
+            (a, b, None)
+            for a in rank
+            for b in rank
+            if (rank[a] < rank[b] if task.order.require == "all" else above.get(rank[a]) == rank[b])
+            and (a, b) not in task.order.given
+        ]
+    relations = cast("JoinRelations", task.relations)
+    out: list[tuple[str, str, str | None]] = []
+    for a, b in itertools.permutations(relations.sizes, 2):
+        ink = next(
+            (i for i, op in relations.inks.items() if _compares(relations.sizes[a], op, relations.sizes[b])), None
+        )
+        if ink:
+            out.append((a, b, ink))
+    return out
+
+
+def _numbering(task: LinesumTask) -> dict[str, int]:
+    """Numbers for the empty nodes; nothing when a search this long finds none."""
+    # Tagged, so that a symbol spelt like another node's id is not that node.
+    keys = {n.id: (f"s:{n.symbol}" if n.symbol and task.same_symbol else f"n:{n.id}") for n in task.nodes}
+    known = {keys[n.id]: n.given for n in task.nodes if n.given is not None}
+    free = list(dict.fromkeys(k for k in keys.values() if k not in known))
+    empty = [n.id for n in task.nodes if n.given is None]
+    lines = [[keys[i] for i in line] for line in task.lines]
+    choices = sorted(set(task.values)) if task.values is not None else range(task.min, task.total + 1)
+    steps = 0
+    size = {k: sum(keys[i] == k for i in empty) for k in free}  # how many empty nodes each key fills
+    bank = None if task.values is None else Counter(task.values)
+
+    def place(k: int) -> bool:
+        nonlocal steps
+        for line in lines:
+            have = [known[key] for key in line if key in known]
+            if sum(have) > task.total or (len(have) == len(line) and sum(have) != task.total):
+                return False
+        if k == len(free):
+            return task.values is None or sorted(known[keys[i]] for i in empty) == sorted(task.values)
+        for value in choices:
+            steps += 1
+            if steps > 200_000:
+                return False
+            if bank is not None:
+                if bank[value] < size[free[k]]:
+                    continue
+                bank[value] -= size[free[k]]
+            known[free[k]] = value
+            if place(k + 1):
+                return True
+            del known[free[k]]
+            if bank is not None:
+                bank[value] += size[free[k]]
+        return False
+
+    return {i: known[keys[i]] for i in empty} if place(0) else {}
+
+
 def solve(params: CanvasParams) -> dict[str, Any]:
     """A response that passes every task, for checking generated rounds and for tests."""
     events: list[dict[str, Any]] = []
@@ -2032,13 +2474,22 @@ def solve(params: CanvasParams) -> dict[str, Any]:
                 chosen = task.targets[: task.count if isinstance(task.count, int) else task.count.min]
             for ident in chosen:
                 line(mark_path(objects[ident].shape, task.mark), pen)
+        elif isinstance(task, JoinTask) and task.combos:
+            for chosen in itertools.islice(itertools.product(*task.combos.slots), task.combos.distinct):
+                add("combo", ids=list(chosen))
+        elif isinstance(task, JoinTask) and not task.plain:
+            for a, b, ink in _lines_for(task):
+                line(_between(objects[a], objects[b]), ink or pen)
+        elif isinstance(task, LinesumTask):
+            for node, value in _numbering(task).items():
+                add("value", node=node, value=value)
         elif isinstance(task, JoinTask):
             used: set[str] = set()
             for a in task.left:
                 for b in task.right:
                     by = task.by
                     fits = (
-                        (a, b) in task.pairs
+                        (a, b, None) in task.wanted()
                         if task.pairs is not None
                         else (by is not None and getattr(objects[a], by) == getattr(objects[b], by))
                     )
