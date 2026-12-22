@@ -84,6 +84,34 @@ class PublishIn(BaseModel):
     seeds: int | None = Field(default=None, ge=1, le=5000)
 
 
+class StartTrialIn(BaseModel):
+    version: int = Field(ge=1)
+    meta: dict[str, Any] | None = None
+    note: str | None = None
+
+
+class PromoteTrialIn(BaseModel):
+    note: str | None = None
+    expected_version: int | None = Field(default=None, ge=1)
+    expected_run_id: str | None = None
+    seeds: int | None = Field(default=None, ge=1, le=5000)
+
+
+class QuarantineTrialIn(BaseModel):
+    reason: str = Field(min_length=1)
+    meta: dict[str, Any] | None = None
+    expected_version: int | None = Field(default=None, ge=1)
+    expected_run_id: str | None = None
+    note: str | None = None
+
+
+class RollbackLiveIn(BaseModel):
+    version: int | None = Field(default=None, ge=1)
+    expected_live_version: int | None = Field(default=None, ge=1)
+    note: str | None = None
+    seeds: int | None = Field(default=None, ge=1, le=5000)
+
+
 class TemplateSummary(ApiModel):
     id: str
     status: TemplateStatus
@@ -91,6 +119,8 @@ class TemplateSummary(ApiModel):
     latest_version: int
     note: str
     updated_at: datetime
+    trial_version: int | None = None
+    trial_meta: dict[str, Any] | None = None
 
 
 class TemplateVersionOut(ApiModel):
@@ -107,6 +137,7 @@ class TemplateVersionOut(ApiModel):
 class TemplateDetail(TemplateSummary):
     live: TemplateVersionOut | None
     latest: TemplateVersionOut | None
+    trial: TemplateVersionOut | None = None
 
 
 class SaveVersionOut(ApiModel):
@@ -127,6 +158,8 @@ def _summary(row: StoredTemplate) -> TemplateSummary:
         latest_version=row.latest_version,
         note=row.note,
         updated_at=row.updated_at,
+        trial_version=row.trial_version,
+        trial_meta=row.trial_meta,
     )
 
 
@@ -200,10 +233,12 @@ class TemplateService:
             return None
         live = self.store.get_version(template_id, row.live_version) if row.live_version is not None else None
         latest = self.store.get_version(template_id, row.latest_version)
+        trial = self.store.get_version(template_id, row.trial_version) if row.trial_version is not None else None
         return TemplateDetail(
             **_summary(row).model_dump(),
             live=None if live is None else _version_out(live),
             latest=None if latest is None else _version_out(latest),
+            trial=None if trial is None else _version_out(trial),
         )
 
     def verify_spec(
@@ -280,6 +315,99 @@ class TemplateService:
             body.version,
             review_summary=verification_summary(report),
             note=body.note,
+        )
+        return PublishOut(template=_summary(updated), report=report), report
+
+    def start_trial(self, template_id: str, body: StartTrialIn) -> TemplateSummary:
+        """Start a canary trial for `body.version`."""
+        return _summary(self.store.start_trial(template_id, body.version, meta=body.meta, note=body.note))
+
+    def promote_trial(
+        self,
+        template_id: str,
+        body: PromoteTrialIn | None = None,
+    ) -> tuple[PublishOut | None, VerificationReport | None]:
+        """Verify the active `trial_version` in `publish` mode before promoting it to `live_version`."""
+        row = self.store.get_template(template_id)
+        if row is None:
+            return None, None
+        if row.status == "retired":
+            raise ValueError(f"Template {template_id!r} is retired and cannot be promoted.")
+        if row.trial_version is None:
+            raise ValueError(f"Template {template_id!r} has no active trial_version.")
+        target_ver = row.trial_version
+        expected_ver = None if body is None else body.expected_version
+        expected_run = None if body is None else body.expected_run_id
+        if expected_ver is not None and target_ver != expected_ver:
+            raise ValueError(f"Template {template_id!r} trial_version is {target_ver}, expected {expected_ver}.")
+        current_run = None if row.trial_meta is None else row.trial_meta.get("run_id")
+        if expected_run is not None and current_run != expected_run:
+            raise ValueError(f"Template {template_id!r} trial run_id is {current_run!r}, expected {expected_run!r}.")
+        seeds = None if body is None else body.seeds
+        report = self.verify_version(template_id, target_ver, mode="publish", seeds=seeds)
+        if report is None:
+            return None, None
+        if not report.ok:
+            return None, report
+        updated = self.store.promote_trial(
+            template_id,
+            review_summary=verification_summary(report),
+            expected_version=target_ver,
+            expected_run_id=current_run if expected_run is None and isinstance(current_run, str) else expected_run,
+            note=None if body is None else body.note,
+        )
+        return PublishOut(template=_summary(updated), report=report), report
+
+    def quarantine_trial(self, template_id: str, body: QuarantineTrialIn) -> TemplateSummary:
+        """Quarantine an active trial back to `draft` or clear `trial_version` while keeping `live_version` serving."""
+        return _summary(
+            self.store.quarantine_trial(
+                template_id,
+                reason=body.reason,
+                meta=body.meta,
+                expected_version=body.expected_version,
+                expected_run_id=body.expected_run_id,
+                note=body.note,
+            )
+        )
+
+    def rollback_live(
+        self,
+        template_id: str,
+        body: RollbackLiveIn | None = None,
+    ) -> tuple[PublishOut | None, VerificationReport | None]:
+        """Verify the target rollback revision in `publish` mode before making it live.
+
+        Pass explicit `version` and `expected_live_version` when retries must be idempotent."""
+        row = self.store.get_template(template_id)
+        if row is None:
+            return None, None
+        if row.status == "retired":
+            raise ValueError(f"Template {template_id!r} is retired and cannot be rolled back.")
+        if row.live_version is None:
+            raise ValueError(f"Template {template_id!r} has no live_version to roll back.")
+        expected_live = None if body is None else body.expected_live_version
+        if expected_live is not None and row.live_version != expected_live:
+            raise ValueError(f"Template {template_id!r} live_version is {row.live_version}, expected {expected_live}.")
+        req_ver = None if body is None else body.version
+        if req_ver is None:
+            prior = None if row.trial_meta is None else row.trial_meta.get("prior_live_version")
+            if not isinstance(prior, int) or isinstance(prior, bool) or prior < 1:
+                raise ValueError(f"Template {template_id!r} has no recorded prior_live_version to roll back to.")
+            target_ver = prior
+        else:
+            target_ver = req_ver
+        seeds = None if body is None else body.seeds
+        report = self.verify_version(template_id, target_ver, mode="publish", seeds=seeds)
+        if report is None:
+            return None, None
+        if not report.ok:
+            return None, report
+        updated = self.store.rollback_live(
+            template_id,
+            version=target_ver,
+            expected_live_version=row.live_version,
+            note=None if body is None else body.note,
         )
         return PublishOut(template=_summary(updated), report=report), report
 
@@ -467,6 +595,61 @@ def make_templates_router(
             raise HTTPException(400, str(exc)) from exc
         if report is None:
             raise HTTPException(404, f"no version {body.version} for template {template_id}")
+        if out is None:
+            return JSONResponse(status_code=400, content=report.model_dump(mode="json"))
+        return out
+
+    @router.post("/{template_id}/trial", response_model=TemplateSummary)
+    def post_start_trial(template_id: str, body: StartTrialIn) -> TemplateSummary:  # pyright: ignore[reportUnusedFunction]
+        try:
+            return service_factory().start_trial(template_id, body)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @router.post("/{template_id}/trial/promote", response_model=PublishOut)
+    def post_promote_trial(  # pyright: ignore[reportUnusedFunction]
+        template_id: str,
+        body: PromoteTrialIn | None = None,
+    ) -> Any:
+        try:
+            out, report = service_factory().promote_trial(template_id, body)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if report is None:
+            raise HTTPException(404, f"no active trial for template {template_id}")
+        if out is None:
+            return JSONResponse(status_code=400, content=report.model_dump(mode="json"))
+        return out
+
+    @router.post("/{template_id}/trial/quarantine", response_model=TemplateSummary)
+    def post_quarantine_trial(  # pyright: ignore[reportUnusedFunction]
+        template_id: str,
+        body: QuarantineTrialIn,
+    ) -> TemplateSummary:
+        try:
+            return service_factory().quarantine_trial(template_id, body)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @router.post("/{template_id}/rollback", response_model=PublishOut)
+    def post_rollback_live(  # pyright: ignore[reportUnusedFunction]
+        template_id: str,
+        body: RollbackLiveIn | None = None,
+    ) -> Any:
+        try:
+            out, report = service_factory().rollback_live(template_id, body)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if report is None:
+            raise HTTPException(404, f"rollback target not found for template {template_id}")
         if out is None:
             return JSONResponse(status_code=400, content=report.model_dump(mode="json"))
         return out
