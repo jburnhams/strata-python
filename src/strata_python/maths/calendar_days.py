@@ -576,19 +576,40 @@ def _stimulus(p: CalendarDaysParams, prompt: str) -> dict[str, Any]:
     return out
 
 
+def _round(unit: str, start: int, by: int) -> dict[str, Any]:
+    return {"unit": unit, "from": start, "by": by}
+
+
 def _walk(p: CalendarDaysParams) -> dict[str, Any] | None:
-    """What the feedback steps round, from what the question itself states: the wheel, where to start and how far.
-    Day counts (span, days left) are walked over the calendar's marks by the board."""
+    """What the feedback steps through, from what the question itself states: round the wheel from a start, or over
+    the days after one date. A marked date (read_date) is walked by the board from the mark."""
     match p.op:
         case "relative":
-            return {"unit": "day", "from": cast("dt.date", p.today).weekday(), "by": p.offset}
-        case "weekday_nth" if p.ask != "weekend":
-            return {"unit": "day", "from": 0, "by": cast("int", p.n) - 1}
+            return _round("day", cast("dt.date", p.today).weekday(), cast("int", p.offset))
+        case "weekday_nth":
+            return _round("day", 0, 6 if p.ask == "weekend" else cast("int", p.n) - 1)
         case "month_ordinal":
-            return {"unit": "month", "from": 0, "by": cast("int", p.n) - 1}
+            return _round("month", 0, cast("int", p.n) - 1)
+        case "season_of":
+            return _round("month", 0, 11 if p.n is None else p.n - 1)
+        case "month_facts" | "group_by_length" | "convert":
+            return _round("month", 0, 11)
+        case "numeric_date":
+            return _round("month", 0, cast("dt.date", p.date).month - 1)
+        case "order":
+            days = cast("tuple[str, ...]", p.items)[0] in WEEKDAYS
+            return _round("day" if days else "month", 0, 6 if days else 11)
         case "span" if p.ask == "months":
             start = cast("dt.date", p.date)
-            return {"unit": "month", "from": start.month - 1, "by": month_span(start, cast("dt.date", p.end))}
+            return _round("month", start.month - 1, month_span(start, cast("dt.date", p.end)))
+        case "span" | "days_left":
+            after = p.today if p.op == "days_left" else p.date
+            return {
+                "unit": "date",
+                "after": cast("dt.date", after).isoformat(),
+                "upto": cast("dt.date", p.end).isoformat(),
+                "inclusive": p.op == "days_left",
+            }
         case _:
             return None
 

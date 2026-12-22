@@ -148,3 +148,12 @@ def test_every_equation_example_is_accepted_over_100_seeds() -> None:
         modes.add(item.mode)
         assert eq.accepts(item, eq.example(item)), seed
     assert len(modes) == 4
+
+
+@pytest.mark.parametrize("op", ["span", "days_left"])
+def test_day_counts_are_walked_between_the_stated_dates(op: str) -> None:
+    for seed in range(30):
+        p = cal._random_params(random.Random(seed), op)  # pyright: ignore[reportPrivateUsage, reportArgumentType]
+        walk = _walk(p)
+        assert isinstance(walk, dict)
+        assert set(walk) >= {"unit", "after", "upto", "inclusive"}
