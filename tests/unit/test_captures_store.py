@@ -180,3 +180,7 @@ def test_an_ink_capture_may_be_a_pen_recording() -> None:
     check_data("ink", json.dumps(recording).encode())
     with pytest.raises(ValueError, match=r"strata\.ink"):
         check_data("ink", json.dumps({**recording, "version": 2}).encode())
+    stroke = {"seq": 1, "t": 0, "type": "stroke", "pointer": "pen", "tool": "draw", "ink": "black", "width": 2}
+    for bad in [{"format": "other"}, {"events": [{**stroke, "end": "up", "samples": []}]}]:
+        with pytest.raises(ValueError, match=r"strata\.ink"):
+            check_data("ink", json.dumps({**recording, **bad}).encode())
