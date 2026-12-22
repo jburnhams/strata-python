@@ -12,6 +12,15 @@ Why each change was made and which files it touched, newest day first. For what 
 - Calendar, number-line and path keys leave out defaults, so an older release can still mark them.
 - **new** `tests/unit/test_mep_review_312.py`; `test_mep_guess_routes_build.py`: the exits assertion checks the key, not the text.
 - Correction: drawing the guess secret apart from the game's seed does not hide it from someone who holds the round's seed.
+## 2026-12-22 (ruler, draw and cut, arrange pieces, symmetry)
+
+**Server marking for MEP `ruler`, `draw-and-cut`, `arrange-pieces` and `symmetry-design`.**
+- **new** `src/strata_python/maths/ruler.py`, `draw_cut.py`, `arrange_pieces.py`: three families; each refuses a question whose own example does not pass, and nothing searches for an arrangement (authors give a `witness` where one cannot be worked out).
+- **new** `maths/_symmetry.py`; `maths/mirror_fold.py`: the `axes`, `design`, `piece` and coloured `half` tasks. The old `half`, `dots` and `strip` paths are unchanged.
+- **new** `maths/_geometry.py`, `_marks.py` (the canvas log with extra events; palm and noise rules stay `pen_canvas.replay`'s), `_parts.py`.
+- `maths/manipulatives.py`: `matchstick_board` takes `moves` (the `moves` rule already allowed 2). `maths/__init__.py`, `maths/feedback.py`.
+- **new** `tests/unit/test_mep_geometry.py`; `test_maths_families.py`, `test_maths_wave2.py`: 48 generators.
+- Not here: snapping, rulers, turning handles and other board behaviour (strata-react); cutting non-convex shapes; authored items, rabbit art and copy-master sizes (app content).
 
 ## 2026-12-22 (games, routes, building)
 

@@ -5,6 +5,7 @@ JSON-serialisable `BuiltRound` payloads whose `stimulus` never leaks answer keys
 
 from __future__ import annotations
 
+from strata_python.maths.arrange_pieces import ArrangePiecesGenerator
 from strata_python.maths.arrow_diagram import ArrowDiagramGenerator
 from strata_python.maths.bar_model import BarModelGenerator, BarModelParams, check_bar_model
 from strata_python.maths.branching_arrows import (
@@ -37,6 +38,7 @@ from strata_python.maths.comparison_signs import (
     check_comparison_signs,
     expected_signs,
 )
+from strata_python.maths.draw_cut import DrawCutGenerator
 from strata_python.maths.equation_from_picture import EquationFromPictureGenerator
 from strata_python.maths.fact_family import (
     FactFamilyGenerator,
@@ -147,6 +149,7 @@ from strata_python.maths.roman_numerals import (
 )
 from strata_python.maths.rubric_marker import RubricMarkerGenerator
 from strata_python.maths.rule_rewrite import RuleRewriteGenerator
+from strata_python.maths.ruler import RulerGenerator
 from strata_python.maths.sequence_rule import SequenceRuleGenerator
 from strata_python.maths.shape_attributes import ShapeAttributesGenerator
 from strata_python.maths.shape_properties import (
@@ -208,6 +211,9 @@ MATHS_GENERATORS: tuple[Generator, ...] = (
     GrowingPatternGenerator(),
     MirrorFoldGenerator(),
     WordProblemStoryGenerator(),
+    RulerGenerator(),
+    DrawCutGenerator(),
+    ArrangePiecesGenerator(),
 )
 
 
@@ -228,6 +234,7 @@ __all__ = [
     "SOLID_SHAPES",
     "SYMMETRY_STEPS",
     "UNITS",
+    "ArrangePiecesGenerator",
     "ArrowDiagramGenerator",
     "BarModelGenerator",
     "BarModelParams",
@@ -243,6 +250,7 @@ __all__ = [
     "ComparisonCountGenerator",
     "ComparisonSignsGenerator",
     "ComparisonSignsParams",
+    "DrawCutGenerator",
     "EquationFromPictureGenerator",
     "FactFamilyGenerator",
     "FactFamilyParams",
@@ -289,6 +297,7 @@ __all__ = [
     "RomanNumeralsParams",
     "RubricMarkerGenerator",
     "RuleRewriteGenerator",
+    "RulerGenerator",
     "SequenceRuleGenerator",
     "ShapeAttributesGenerator",
     "ShapePropertiesGenerator",

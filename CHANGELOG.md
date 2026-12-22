@@ -8,6 +8,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `strata.maths.ruler@1` (MEP `ruler`): estimate then measure lines, measure sides and write the perimeter sentence, draw a line of a length and tick its parts, ink a share of a line, place things a distance apart. Boards need stimulus kind `ruler`.
+- `strata.maths.draw_cut@1` (MEP `draw-and-cut`): draw figures on dots, cut convex shapes and discs, ink edges by class or by equal length. Stimulus kind `draw_cut`.
+- `strata.maths.arrange_pieces@1` (MEP `arrange-pieces`): join two pieces into different shapes, make a bigger copy of a shape, one-eared rabbits, tile a floor. Stimulus kind `arrange_pieces`. `matchstick_board(shown, moves=2)` states a puzzle that moves two sticks.
+- `strata.maths.mirror_fold@1` (MEP `symmetry-design`): tasks `axes`, `design` and `piece`, and `half` with coloured regions (`items[].fills`) or two axes (`items[].second_axis`).
+- `maths_feedback` answers for `ruler`, `draw_cut`, `arrange_pieces` and the symmetry tasks of `mirror_fold`.
 - `number_line_marking` drawing (MEP `number-line-drawing`): `jumps[i]` may be `{from, sizes}` (a chain of unequal jumps, negative back, with `alternatives` for other accepted orders), `lines[i].ask` puts label boxes on chosen ticks only (that line's response row is `{"tick": value}`), `lines[i].pictures` stands pictures on ticks, a `join-line` line may carry arcs (`jumps`, null for none), and new tasks `join-pairs` (`pairs`, `optional`) and `steps` (`distance`, `step_lengths`). `rubric` constraints gain `uses` (`{"uses": ["a", "b"], "is": [[2, 6]]}`), so an equation takes only the pictured numbers.
 - A settable clock (MEP `clock-and-calendar`): `strata_python.clock`, and `manipulatives` `variant="clock"` (stimulus kind `clock_set`), whole hours only.
 - `calendar_days` ops `weekday_of`, `weekday_count` and `today`, and `today="device"` for `relative` and `today`: the app calls `calendar_days.resolve_today(params, local_date)` when the question is first shown, builds the round from the result and stores it with the attempt. A board told `needs_today` must not offer the round unresolved.

@@ -116,8 +116,9 @@ def _registry() -> GeneratorRegistry:
 
 def test_registry_registers_all_maths_generators() -> None:
     reg = _registry()
-    assert len(MATHS_GENERATORS) == 45
+    assert len(MATHS_GENERATORS) == 48
     assert [g.ref for g in reg.list()] == [
+        "strata.maths.arrange_pieces",
         "strata.maths.arrow_diagram",
         "strata.maths.bar_model",
         "strata.maths.branching_arrows",
@@ -128,6 +129,7 @@ def test_registry_registers_all_maths_generators() -> None:
         "strata.maths.combinations",
         "strata.maths.comparison_count",
         "strata.maths.comparison_signs",
+        "strata.maths.draw_cut",
         "strata.maths.equation_from_picture",
         "strata.maths.fact_family",
         "strata.maths.factor_list",
@@ -159,6 +161,7 @@ def test_registry_registers_all_maths_generators() -> None:
         "strata.maths.roman_numerals",
         "strata.maths.rubric_marker",
         "strata.maths.rule_rewrite",
+        "strata.maths.ruler",
         "strata.maths.sequence_rule",
         "strata.maths.shape_attributes",
         "strata.maths.shape_properties",
@@ -333,6 +336,30 @@ def test_common_helpers_edge_cases() -> None:
                     scaffolding="stretch",
                     params={"denominators": [2, 3, 4], "subdivide_max": 2, "arrangements": 3},
                 ),
+            ),
+        ),
+        _template(
+            "ruler",
+            "strata.maths.ruler",
+            (
+                Step(label="supported", scaffolding="supported", params={"task": "draw"}),
+                Step(label="independent", scaffolding="independent", params={"task": "estimate_measure"}),
+            ),
+        ),
+        _template(
+            "draw_cut",
+            "strata.maths.draw_cut",
+            (
+                Step(label="supported", scaffolding="supported", params={"task": "shape"}),
+                Step(label="independent", scaffolding="independent", params={"task": "cut"}),
+            ),
+        ),
+        _template(
+            "arrange_pieces",
+            "strata.maths.arrange_pieces",
+            (
+                Step(label="supported", scaffolding="supported", params={"task": "tile"}),
+                Step(label="independent", scaffolding="independent", params={"task": "join"}),
             ),
         ),
     ],

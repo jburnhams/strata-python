@@ -1,7 +1,8 @@
 """`strata.maths.mirror_fold@1` (MEP mirror-and-fold spec): draw the other half of a picture across its axis or fold,
 put the matching dots on the other side, or finish or cut a folded ribbon to a length.
 
-The response is the pen canvas's event log, in its scene of 1000 by 700."""
+The response is the pen canvas's event log, in its scene of 1000 by 700. The symmetry-design spec's tasks (`axes`,
+`design`, `piece`, and `half` with colours or two axes) are in `_symmetry`."""
 
 from __future__ import annotations
 
@@ -14,9 +15,11 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from strata_python import pen_canvas
 from strata_python.exercises import Verdict
+from strata_python.maths import _symmetry as symmetry
+from strata_python.maths._parts import Part, verdict
 from strata_python.maths._picture_family import BAD, PictureFamily
 
-__all__ = ["MirrorFoldGenerator", "MirrorFoldParams", "check_mirror_fold", "example_mirror_fold"]
+__all__ = ["MirrorFoldGenerator", "MirrorFoldParams", "check_mirror_fold", "example_mirror_fold", "mirror_fold_parts"]
 
 Point = tuple[float, float]
 Path = tuple[Point, ...]
@@ -38,9 +41,22 @@ class _Frozen(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
 
+class Printed(_Frozen):
+    """One coloured cell or region of a printed example design."""
+
+    cell: tuple[int, int] | None = None
+    region: str | None = None
+    ink: symmetry.Ink
+
+
 class MirrorItem(_Frozen):
     id: str = Field(pattern=r"^[a-z0-9-]{1,20}$")
-    axis: tuple[Point, Point]
+    axis: tuple[Point, Point] | None = None  # every task but `axes`
+    second_axis: tuple[Point, Point] | None = None  # `half`: mirror across both
+    fills: tuple[symmetry.Fill, ...] = Field(default=(), max_length=12)  # `half`: colours to mirror
+    outline: tuple[Point, ...] = Field(default=(), max_length=24)  # `axes`
+    regions: tuple[symmetry.Figure, ...] = Field(default=(), max_length=40)  # `axes`: its colours
+    given_axis: tuple[Point, Point] | None = None  # `axes`: printed, need not be drawn
     given: tuple[Path, ...] = Field(default=(), max_length=20)  # lines on one side of the axis
     answer: tuple[Path, ...] = Field(default=(), max_length=20)  # default: the reflection of `given`
     dots: tuple[Point, ...] = Field(default=(), max_length=9)
@@ -54,8 +70,20 @@ class Strip(_Frozen):
 class MirrorFoldParams(_Frozen):
     """One stated question."""
 
-    task: Literal["half", "dots", "strip"]
-    items: tuple[MirrorItem, ...] = Field(default=(), max_length=8)
+    task: Literal["half", "dots", "strip", "axes", "design", "piece"]
+    items: tuple[MirrorItem, ...] = Field(default=(), max_length=11)
+    need: Literal["all"] | int = "all"  # `axes`: how many each item requires
+    count_box: bool = False
+    grid: symmetry.Grid | None = None
+    cells: int | None = Field(default=None, ge=1, le=144)
+    inks: tuple[symmetry.Ink, ...] = Field(default=("red",), min_length=1, max_length=8)
+    regions: tuple[symmetry.Region, ...] = Field(default=(), max_length=24)  # `design`: such as butterfly wings
+    designs: symmetry.Designs = symmetry.Designs()
+    draw_axis: bool = False
+    example: tuple[Printed, ...] = Field(default=(), max_length=60)  # a printed design that may not be handed back
+    pieces: tuple[symmetry.Tile, ...] = Field(default=(), max_length=30)
+    placed: symmetry.Placed | None = None
+    axis: tuple[Point, Point] | None = None  # `piece`
     tolerance: float = Field(default=30.0, gt=0, le=100)
     strip: Strip | None = None
     units_per_cm: float = Field(default=_CM, gt=0, le=500)
@@ -65,6 +93,11 @@ class MirrorFoldParams(_Frozen):
 
     @model_validator(mode="after")
     def _check(self) -> MirrorFoldParams:
+        if _symmetrical(self):
+            symmetry.validate(self)
+            if not check_mirror_fold(self, example_mirror_fold(self)).correct:
+                raise ValueError("this question cannot be answered as stated")
+            return self
         if self.task == "strip":
             if self.strip is None or self.items:
                 raise ValueError("a strip task has a strip and no items")
@@ -81,7 +114,7 @@ class MirrorFoldParams(_Frozen):
         if not self.items or self.strip is not None or len({i.id for i in self.items}) != len(self.items):
             raise ValueError("items need their own ids")
         for item in self.items:
-            if math.dist(*item.axis) < 1:
+            if item.axis is None or math.dist(*item.axis) < 1:
                 raise ValueError("an axis is two points apart")
             drawn = item.dots if self.task == "dots" else [p for path in item.given for p in path]
             if not drawn or (self.task == "half" and any(len(p) < 2 for p in item.given)):
@@ -92,14 +125,24 @@ class MirrorFoldParams(_Frozen):
         return self
 
 
+def _symmetrical(q: MirrorFoldParams) -> bool:
+    return q.task in ("axes", "design", "piece") or (
+        q.task == "half" and any(i.fills or i.second_axis for i in q.items)
+    )
+
+
+def _axis(item: MirrorItem) -> tuple[Point, Point]:
+    return cast("tuple[Point, Point]", item.axis)
+
+
 def _side(item: MirrorItem, p: Point) -> int:
-    (ax, ay), (bx, by) = item.axis
+    (ax, ay), (bx, by) = _axis(item)
     cross = (bx - ax) * (p[1] - ay) - (by - ay) * (p[0] - ax)
-    return 0 if abs(cross) / math.dist(*item.axis) < 2 else 1 if cross > 0 else -1
+    return 0 if abs(cross) / math.dist(*_axis(item)) < 2 else 1 if cross > 0 else -1
 
 
 def _reflect(item: MirrorItem, p: Point) -> Point:
-    (ax, ay), (bx, by) = item.axis
+    (ax, ay), (bx, by) = _axis(item)
     dx, dy = bx - ax, by - ay
     t = ((p[0] - ax) * dx + (p[1] - ay) * dy) / (dx * dx + dy * dy)
     return (round(2 * (ax + t * dx) - p[0], 1), round(2 * (ay + t * dy) - p[1], 1))
@@ -248,8 +291,16 @@ def _strip(q: MirrorFoldParams, strokes: Sequence[pen_canvas.Stroke]) -> str | N
     return None if sum(a > target for a, _ in crossed) / len(crossed) >= 0.8 else "wrong_piece"
 
 
+def mirror_fold_parts(q: MirrorFoldParams, response: Mapping[str, object]) -> list[Part] | None:
+    """For the symmetry-design tasks, each item with why it is wrong; None otherwise."""
+    return symmetry.judge(q, response) if _symmetrical(q) else None
+
+
 def check_mirror_fold(q: MirrorFoldParams, response: Mapping[str, object]) -> Verdict:
     """Judge an untrusted response; never raises."""
+    if _symmetrical(q):
+        parts = symmetry.judge(q, response)
+        return BAD if parts is None else verdict(parts)
     try:
         strokes = pen_canvas.replay(_SHEET, response).strokes
     except pen_canvas.InkError:
@@ -288,6 +339,8 @@ def _dot(p: Point) -> list[Point]:
 
 def example_mirror_fold(q: MirrorFoldParams) -> dict[str, Any]:
     """A correct response."""
+    if _symmetrical(q):
+        return symmetry.example(q)
     if q.task == "half":
         return _response([path for item in q.items for path in _answer(item)])
     if q.task == "dots":
@@ -303,6 +356,20 @@ def example_mirror_fold(q: MirrorFoldParams) -> dict[str, Any]:
 def _made(rng: random.Random, task: str | None) -> MirrorFoldParams:
     task = task or rng.choice(("half", "dots", "strip"))
     axis = ((500.0, 150.0), (500.0, 550.0))
+    if task == "axes":
+        w, h = rng.choice(((300, 300), (400, 200), (200, 400)))
+        outline = [[300, 200], [300 + w, 200], [300 + w, 200 + h], [300, 200 + h]]
+        return MirrorFoldParams.model_validate(
+            {"task": task, "items": [{"id": "a", "outline": outline}], "count_box": True}
+        )
+    if task == "design":
+        spec = {"grid": {"cols": 4, "rows": 4}, "cells": rng.choice((6, 8)), "designs": {"need": 2}, "draw_axis": True}
+        return MirrorFoldParams.model_validate({"task": task, **spec})
+    if task == "piece":
+        tile: dict[str, Any] = {"id": "t", "shape": "triangle", "colour": "black", "size": "large"}
+        tile["polygon"] = [[-60, -40], [60, -40], [-60, 40]]
+        placed = {"piece": "t", "at": [350, rng.randint(200, 500)], "turn": rng.choice((0, 90, 180, 270))}
+        return MirrorFoldParams.model_validate({"task": task, "pieces": [tile], "placed": placed, "axis": axis})
     if task == "half":
         # Left halves of shapes that are not the same turned over as slid across.
         halves = (
@@ -324,6 +391,15 @@ def _made(rng: random.Random, task: str | None) -> MirrorFoldParams:
 
 
 def _prompt(q: MirrorFoldParams) -> str:
+    if q.task == "axes":
+        return "Draw every mirror line." + (" Write how many." if q.count_box else "")
+    if q.task == "design":
+        how = f"Colour {q.cells} squares" if q.cells else "Colour it"
+        return how + " to make a symmetrical design." + (" Draw its mirror line." if q.draw_axis else "")
+    if q.task == "piece":
+        return "Put down the mirror image of the piece."
+    if q.task == "half" and _symmetrical(q):
+        return "Draw and colour the other half."
     if q.task == "half":
         return "Draw the other half."
     if q.task == "dots":
@@ -333,7 +409,7 @@ def _prompt(q: MirrorFoldParams) -> str:
 
 
 class MirrorFoldGeneratorParams(_Frozen):
-    task: Literal["half", "dots", "strip"] | None = None
+    task: Literal["half", "dots", "strip", "axes", "design", "piece"] | None = None
     spec: MirrorFoldParams | None = None
 
 
@@ -358,11 +434,41 @@ class MirrorFoldGenerator(PictureFamily[MirrorFoldParams]):
                 "mode": q.mode,
                 "units_per_cm": q.units_per_cm,  # for the ruler
             }
-        else:
+        elif q.task == "design":
+            grid = cast("symmetry.Grid", q.grid)
+            out |= {
+                "boxes": [f"g{n + 1}" for n in range(grid.boxes)],
+                "inks": list(q.inks),
+                "draw_axis": q.draw_axis,
+                "example": [e.model_dump(mode="json", exclude_none=True) for e in q.example],
+            }
+            if q.regions:
+                out["regions"] = [r.model_dump(mode="json") for r in q.regions]
+            else:
+                out["grid"] = {"cols": grid.cols, "rows": grid.rows, "origin": [50, 50], "cell": grid.cell}
+            if q.cells:
+                out["cells"] = q.cells
+        elif q.task == "piece":
+            out |= {
+                "pieces": [p.model_dump(mode="json") for p in q.pieces],
+                "placed": cast("symmetry.Placed", q.placed).model_dump(mode="json"),
+                "axis": [list(p) for p in cast("tuple[Point, Point]", q.axis)],
+                "turn_step": 45,
+            }
+        elif q.task == "axes":
+            out["count_box"] = q.count_box
             out["items"] = [
-                {"id": i.id, "axis": [list(p) for p in i.axis]}
+                i.model_dump(mode="json", include={"id", "outline", "regions", "given_axis"}, exclude_none=True)
+                for i in q.items
+            ]
+        else:
+            out["inks"] = ["black", *dict.fromkeys(f.ink for i in q.items for f in i.fills)]
+            out["items"] = [
+                {"id": i.id, "axis": [list(p) for p in _axis(i)]}
                 | ({"given": [[list(p) for p in path] for path in i.given]} if q.task == "half" else {})
                 | ({"dots": [list(p) for p in i.dots]} if q.task == "dots" else {})
+                | ({"second_axis": [list(p) for p in i.second_axis]} if i.second_axis else {})
+                | ({"fills": [f.model_dump(mode="json") for f in i.fills]} if i.fills else {})
                 for i in q.items
             ]
         return out
