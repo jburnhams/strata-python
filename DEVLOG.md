@@ -2,6 +2,11 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-22 (audit: an unfixed Pillow advisory)
+
+**Releases were blocked by GHSA-rr9w-vmjp-9cg9 (Pillow 13.0.0, `ImageMath` integer crash), which has no fixed version.** The owner chose to ignore this one advisory until a fix ships. No code here uses `ImageMath`.
+- `.github/workflows/ci.yml`: the `audit` job passes `--ignore-until-fixed` for that id.
+
 ## 2026-12-22 (MEP component specs: twenty families)
 
 **Built the top twenty components of the CIMT MEP build specs (private research repo), with the reusable engines here and the boards in strata-react.** The specs are the design; where one was ambiguous or too big, the module says what it does and the pull request lists what is left out. No book text or art is copied.
