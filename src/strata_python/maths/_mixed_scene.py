@@ -1,0 +1,169 @@
+"""The mixed scene of `comparison_count` (MEP mixed-scene spec): objects of different kinds drawn together, so that the
+pupil does the sorting before counting.
+
+The counted groups are derived from the objects, so a count is never stated; `ask.where` picks by what can be seen (kind,
+size, colour, facing) or by `class`, a word for several kinds. In `scatter` no kind smaller than the majority is left as
+one cluster, or its place in the picture would do the sorting again."""
+
+from __future__ import annotations
+
+import itertools
+import math
+import random
+from collections.abc import Mapping, Sequence
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from strata_python import scene
+
+__all__ = ["SceneObjectSpec", "group_items", "mixed_picture"]
+
+SHAPES = ("circle", "square", "triangle")
+SIZES: dict[str, float] = {"small": 70.0, "medium": 100.0, "large": 130.0}
+# What a `where` may select by: each is drawn, but `class`, which is a word for kinds.
+SEEN = ("kind", "size", "colour", "facing", "class")
+_TRIES = 200
+
+
+class SceneObjectSpec(BaseModel):
+    """One thing in the picture."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str = Field(pattern=r"^[a-z0-9-]+$", max_length=40)
+    kind: str = Field(pattern=r"^[a-z0-9 -]+$", max_length=40)
+    at: tuple[float, float] | None = None
+    size: Literal["small", "medium", "large"] = "medium"
+    attributes: dict[str, str] = Field(default_factory=dict, max_length=6)
+
+    def value(self, key: str) -> str | None:
+        return self.kind if key == "kind" else self.size if key == "size" else self.attributes.get(key)
+
+
+def group_items(objects: Sequence[SceneObjectSpec], by: str, where: Mapping[str, str]) -> list[dict[str, Any]]:
+    """One counted group for each value of `by`, holding the number of its objects that `where` selects."""
+    if unknown := [k for k in (by, *where) if k not in SEEN]:
+        raise ValueError(f"a picture cannot show {unknown[0]!r}")
+    groups: dict[str, int] = {}
+    for thing in objects:
+        key = thing.value(by)
+        if key is None:
+            raise ValueError(f"{thing.id} has no {by}")
+        groups[key] = groups.get(key, 0) + all(thing.value(k) == v for k, v in where.items())
+    if not any(groups.values()):
+        raise ValueError("nothing in the picture is asked about")
+    return [{"id": key.replace(" ", "-"), "label": key, "count": n} for key, n in groups.items()]
+
+
+def _colour(thing: SceneObjectSpec) -> str | None:
+    colour = thing.attributes.get("colour")
+    if colour is not None and colour not in scene.COLOURS:
+        raise ValueError(f"no colour {colour!r}")
+    return colour
+
+
+def _node(ident: str, thing: SceneObjectSpec, size: float, at: tuple[float, float] | None) -> dict[str, Any]:
+    colour = _colour(thing)
+    shape = thing.kind in SHAPES
+    props: dict[str, Any] = {"form": thing.kind} if shape else {"kind": thing.kind}
+    if shape and thing.kind != "circle":
+        points = [[0, 0], [1, 0], [1, 1], [0, 1]] if thing.kind == "square" else [[0.5, 0], [1, 1], [0, 1]]
+        props = {"form": "polygon", "points": points}
+    if colour:
+        props["colour"] = colour
+    out: dict[str, Any] = {"id": ident, "type": "shape" if shape else "object", "size": round(size, 1), "props": props}
+    if thing.attributes.get("facing") == "left":
+        out["flip"] = True
+    if at is not None:
+        out["at"] = [round(at[0], 1), round(at[1], 1)]
+    return out
+
+
+def _one_cluster(points: Sequence[tuple[float, float]], member: Sequence[bool]) -> bool:
+    """True when the members hang together: joined through pairs that no third object lies between."""
+    mine = [i for i, m in enumerate(member) if m]
+    reached = {mine[0]}
+    edge = [mine[0]]
+    while edge:
+        a = edge.pop()
+        for b in mine:
+            if b in reached:
+                continue
+            d = math.dist(points[a], points[b])
+            between = any(
+                max(math.dist(points[a], p), math.dist(points[b], p)) < d
+                for i, p in enumerate(points)
+                if i not in (a, b)
+            )
+            if not between:
+                reached.add(b)
+                edge.append(b)
+    return len(reached) == len(mine)
+
+
+def _clusters(laid: scene.Scene, kinds: Sequence[str]) -> int:
+    """How many kinds, each at most half the picture and two or more, sit in one cluster."""
+    points = [n.at for n in laid.nodes]
+    found = 0
+    for kind in set(kinds):
+        member = [k == kind for k in kinds]
+        if 2 <= sum(member) <= len(kinds) // 2:
+            found += _one_cluster(points, member)
+    return found
+
+
+def _row(sizes: Sequence[float]) -> list[tuple[float, float, float]]:
+    """Places in reading order, ten to a row: x, y and the size that fits."""
+    columns = min(len(sizes), 10)
+    rows = math.ceil(len(sizes) / columns)
+    cell = min(1000 / columns, 700 / rows)
+    top = (700 - cell * rows) / 2
+    return [
+        (
+            cell * (i % columns + 0.5) + (1000 - cell * columns) / 2,
+            top + cell * (i // columns + 0.5),
+            min(s, cell * 0.85),
+        )
+        for i, s in enumerate(sizes)
+    ]
+
+
+def mixed_picture(
+    objects: Sequence[SceneObjectSpec], layout: Literal["free", "scatter", "row"], rng: random.Random
+) -> dict[str, Any]:
+    """The picture, as `strata_python.scene` draws it. Node ids say nothing about what a node is."""
+    area = sum(SIZES[o.size] ** 2 for o in objects)
+    # Scattered things need room around them: a third of the view at most is covered.
+    scale = min(1.0, math.sqrt(1000 * 700 / 3 / area))
+    sizes = [SIZES[o.size] * scale for o in objects]
+    if layout == "row":
+        nodes = [
+            _node(f"o{i + 1}", o, size, (x, y))
+            for i, (o, (x, y, size)) in enumerate(zip(objects, _row(sizes), strict=True))
+        ]
+        laid = scene.build({"layout": "free", "nodes": nodes}, 0)
+    elif layout == "free" and all(o.at for o in objects):
+        nodes = [_node(f"o{i + 1}", o, size, o.at) for i, (o, size) in enumerate(zip(objects, sizes, strict=True))]
+        laid = scene.build({"layout": "free", "nodes": nodes}, 0)
+    else:
+        best: tuple[int, scene.Scene] | None = None
+        for _ in range(_TRIES):
+            order = list(range(len(objects)))
+            rng.shuffle(order)
+            nodes = [_node(f"o{i + 1}", objects[j], sizes[j], objects[j].at) for i, j in enumerate(order)]
+            made = scene.build({"layout": "scatter", "nodes": nodes}, rng.randrange(2**31))
+            score = _clusters(made, [objects[j].kind for j in order])
+            if not scene.layout_problems(made) and (best is None or score < best[0]):
+                best = (score, made)
+            if best and best[0] == 0:
+                break
+        if best is None:
+            raise ValueError("the objects do not fit the picture")
+        laid = best[1]
+    boxes = [scene.bbox(laid, n.id) for n in laid.nodes]
+    if scene.layout_problems(laid) or any(
+        scene.overlap_fraction(a, b) > 0 for a, b in itertools.combinations(boxes, 2)
+    ):
+        raise ValueError("objects overlap or leave the picture")
+    return {**laid.to_dict(), "nodes": [{**n, "interactive": "tap"} for n in laid.to_dict()["nodes"]]}

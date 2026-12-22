@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-22 (mixed scenes)
+
+**MEP gap spec `mixed-scene`, as a mode of `comparison_count`.** It stops the groups doing the sorting for the pupil.
+- **new** `src/strata_python/maths/_mixed_scene.py`: groups from objects; the picture, laid out by `scene` with small kinds kept out of one clump.
+- `src/strata_python/maths/comparison_count.py`: the new params and stimulus; stated groups are unchanged.
+- **new** `tests/unit/test_mep_mixed_scene.py`.
+
 ## 2026-12-22 (joining cards)
 
 **MEP gap spec `link-cards`.**

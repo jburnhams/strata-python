@@ -14,6 +14,7 @@ from typing import Any, Literal, cast
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from strata_python.exercises import Verdict
+from strata_python.maths._mixed_scene import SceneObjectSpec, group_items, mixed_picture
 from strata_python.maths._picture_family import (
     BAD,
     PictureFamily,
@@ -59,7 +60,7 @@ class ComparisonItem(BaseModel):
 
     id: str = Field(pattern=r"^[a-z0-9-]+$", max_length=40)
     label: str = Field(min_length=1, max_length=40)
-    count: int | None = Field(default=None, ge=0, le=20)
+    count: int | None = Field(default=None, ge=0, le=60)
     magnitude: Magnitude | None = None
     attributes: dict[str, str] = Field(default_factory=dict, max_length=10)
 
@@ -87,6 +88,26 @@ class ComparisonCountParams(BaseModel):
     items: tuple[ComparisonItem, ...] = Field(min_length=1, max_length=12)
     ask: ComparisonAsk
     require_all: bool = False
+    # A mixed scene (MEP mixed-scene): each thing is drawn once and `items` are the groups counted from them.
+    objects: tuple[SceneObjectSpec, ...] = Field(default=(), max_length=60)
+    layout: Literal["free", "scatter", "row"] = "scatter"
+    by: str = "kind"  # what the groups of `compare` and `extreme` are told apart by
+    mark: bool = False  # the pupil may tap each thing counted; never judged
+    prompt: str | None = Field(default=None, max_length=200)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_objects(cls, data: object) -> object:
+        """In a mixed scene the groups and their counts come from the objects, never from the params."""
+        if not isinstance(data, Mapping):
+            return data
+        given = dict(cast("Mapping[str, Any]", data))
+        if not given.get("objects"):
+            return given
+        objects = [SceneObjectSpec.model_validate(o) for o in cast("Sequence[object]", given["objects"])]
+        ask = ComparisonAsk.model_validate(given.get("ask"))
+        given["items"] = group_items(objects, cast("str", given.get("by", "kind")), ask.where or {})
+        return given
 
     def item(self, item_id: str) -> ComparisonItem:
         return next(i for i in self.items if i.id == item_id)
@@ -106,12 +127,22 @@ class ComparisonCountParams(BaseModel):
         return cast("int", getattr(item.magnitude, self.ask.dimension))
 
     def matching(self) -> list[str]:
-        where = self.ask.where or {}
+        # The groups of a mixed scene are already counted by `where`.
+        where = {} if self.objects else self.ask.where or {}
         return [i for i in self.flat_ids() if all(self.item(i).attributes.get(k) == v for k, v in where.items())]
 
     @model_validator(mode="after")
     def _check(self) -> ComparisonCountParams:
         ask = self.ask
+        if self.objects:
+            if ask.op not in ("count", "total", "compare", "extreme") or ask.dimension != "count":
+                raise ValueError("a mixed scene asks to count, total, compare or find the most or fewest")
+            if not self.prompt:
+                raise ValueError("a mixed scene needs the question in words")
+            if len({o.id for o in self.objects}) != len(self.objects) or len(self.objects) < 2:
+                raise ValueError("a mixed scene has 2 or more objects with unique ids")
+        elif any((i.count or 0) > 20 for i in self.items):
+            raise ValueError("a group has at most 20 things")
         known = {i.id for i in self.items}
         if len(known) != len(self.items):
             raise ValueError("item ids must be unique")
@@ -460,8 +491,23 @@ class ComparisonCountGenerator(PictureFamily[ComparisonCountParams]):
         return p.spec or generate_comparison_count(rng, p.op, p.tie_probability)
 
     def stimulus(self, q: ComparisonCountParams, rng: random.Random) -> dict[str, Any]:
-        del rng
         ask = q.ask
+        if q.objects:
+            # Neither groups nor counts: sorting the things is the learner's part.
+            chooses = ask.op in ("compare", "extreme")
+            return {
+                "kind": "comparison_count",
+                "op": ask.op,
+                "scene": [],
+                "prompt": q.prompt,
+                "dimension": "count",
+                "ids": [list(s) for s in q.sides()] if ask.op == "compare" else list(q.flat_ids()) if chooses else [],
+                "groups": [{"id": i.id, "label": i.label} for i in q.items] if chooses else [],
+                "difference": ask.difference,
+                "signs": [],
+                "mark": q.mark,
+                "picture": mixed_picture(q.objects, q.layout, rng),
+            }
         return {
             "kind": "comparison_count",
             "op": ask.op,
