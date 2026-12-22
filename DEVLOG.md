@@ -11,6 +11,9 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-22 (equation building)
 
+**Growing patterns (MEP `growing-patterns`).**
+- **new** `src/strata_python/maths/growing_pattern.py`, `tests/unit/test_mep_growing_pattern.py`; `maths/__init__.py`, the generator counts. A generator of its own, where the spec said modes of `pattern_continue`, so the repeating-unit one is unchanged.
+
 **Tables and combinations (MEP `tables-and-combinations`).**
 - **new** `src/strata_python/maths/combinations.py`, `tests/unit/test_mep_combinations.py`; `maths/rule_rewrite.py` (`own_columns`, `ask_k`, 24 columns); `maths/__init__.py`, the generator counts.
 

@@ -65,6 +65,7 @@ from strata_python.maths.fraction_shading import (
 )
 from strata_python.maths.game_engine import GameEngineGenerator
 from strata_python.maths.grid_work import GridWorkGenerator
+from strata_python.maths.growing_pattern import GrowingPatternGenerator
 from strata_python.maths.inequality_set import InequalitySetGenerator
 from strata_python.maths.manipulatives import ManipulativesGenerator
 from strata_python.maths.measure_compare import MeasureCompareGenerator
@@ -204,6 +205,7 @@ MATHS_GENERATORS: tuple[Generator, ...] = (
     ShapeAttributesGenerator(),
     GridWorkGenerator(),
     CombinationsGenerator(),
+    GrowingPatternGenerator(),
     MirrorFoldGenerator(),
     WordProblemStoryGenerator(),
 )
@@ -252,6 +254,7 @@ __all__ = [
     "FractionShadingParams",
     "GameEngineGenerator",
     "GridWorkGenerator",
+    "GrowingPatternGenerator",
     "InequalitySetGenerator",
     "ManipulativesGenerator",
     "MeasureCompareGenerator",

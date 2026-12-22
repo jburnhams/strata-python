@@ -6,6 +6,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `strata.maths.growing_pattern@1` (MEP `growing-patterns`): growing runs, differences, shape progressions, "change one thing" rows, carry-on-with-your-own-rule numbers, free patterns with a count, authored continuations and shading.
 - `strata.maths.combinations@1` (MEP `tables-and-combinations`): keep different ways to share, pick to a total, pay with coins or split cards equally (including "cannot be done"), and write take-away chains. `rule_rewrite` tables take up to 24 columns, `own_columns` (0 to 4) and `ask_k`.
 - `strata.maths.mirror_fold@1` (MEP `mirror-and-fold`): draw the other half across an axis, mirror a domino's dots, finish or cut a folded ribbon to a length. The response is a pen canvas event log.
 - `strata.maths.grid_work@1` (MEP `grid-and-shapes`): find a printed shape on a number grid (or cover an outline), follow a string of arrows, place picture pieces by square. `shape_attributes` triangles can lie on one triangle (`figure: "triangle"`, `side`), and copies can have their originals outside the grid (`reference: "outside"`).

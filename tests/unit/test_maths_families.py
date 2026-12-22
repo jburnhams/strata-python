@@ -116,7 +116,7 @@ def _registry() -> GeneratorRegistry:
 
 def test_registry_registers_all_maths_generators() -> None:
     reg = _registry()
-    assert len(MATHS_GENERATORS) == 44
+    assert len(MATHS_GENERATORS) == 45
     assert [g.ref for g in reg.list()] == [
         "strata.maths.arrow_diagram",
         "strata.maths.bar_model",
@@ -135,6 +135,7 @@ def test_registry_registers_all_maths_generators() -> None:
         "strata.maths.fraction_shading",
         "strata.maths.game_engine",
         "strata.maths.grid_work",
+        "strata.maths.growing_pattern",
         "strata.maths.inequality_set",
         "strata.maths.manipulatives",
         "strata.maths.measure_compare",
