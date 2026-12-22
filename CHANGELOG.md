@@ -6,12 +6,13 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `pen_canvas.Tolerances`: how forgiving the marking is, set as `CanvasParams.tolerances` for a sheet and `tolerances` on any task, field by field. It covers what was fixed before (mark merging distance and time, brush radius and share for colouring, how near an object a line or tick must be, ring closure, trace precision, copy shape, route drift, the noise and palm filters) and three new choices, all off by default: merge only strokes that run the same way (`merge_angle`, `merge_overlap`), a ring drawn in several strokes (`ring_join`), and a later colour replacing an earlier one (`overpaint`).
+- `PlaceTask.also`: other counts that are right. `TaskResult.score`: 1 when passed, else how near.
 - Calendar, comparison, position, inequality and equation-from-picture rounds now carry what a board needs for feedback: `walk` (calendar), `where`, `target`, `choose` (comparison) and `ask` (position).
 - `calendar_days` can ask which days are the weekend (`op=weekday_nth, ask=weekend`, answered with a list of days); `equation_from_picture` open pictures accept one line that takes several groups away; `inequality_set` scenes can be `ovals` or `pots`.
 - A template check of `inequality_set` or `equation_from_picture` returns `item_statuses` (and, for sentences, `item_messages`) for the board; a generator offers them through `item_feedback`.
 - `strata.maths.maths_feedback(kind, key, response, attempt)`: the sentence, highlighted ids, per-item statuses and second-miss demonstration for `number_line_marking`, `measure_compare`, `shape_attributes`, `path_count` and `pen_canvas`.
 - `measure_compare`: a picture for the learner to draw taller than another (`draw_item`, `taller_than`; response `drawing`; the drawn item's `magnitude` is null).
-- `pen_canvas`: per-task tolerances (`share` for colouring, `pad` for ringing, joining and routes, `outside` for routes).
 - `path_count`: `grids` asks for that many blank maps for "every route".
 - `manipulatives` zones take `paint` (kinds a thing may be coloured) and `dot_strip`; `manipulatives.feedback` and `pattern_continue.feedback` return a check's `item_statuses` and `item_messages` for the boards.
 - `part_whole` rows take `names` for their boxes, and `whole: null` for an open column (any a + b = c, answered `[a, b, c]`).
@@ -25,6 +26,15 @@ What each release adds or changes for an app that depends on strata-python, newe
 - `path_count`: an authored traced question accepts the count of the route actually traced (generated "shortest way" rounds still need the shortest); height comparisons differ by at least a quarter.
 - `number_line_marking`: generated label and colour lines end at 10 or 20.
 - Generated rounds match the MEP specs: `pattern_continue` varies one attribute (two only at level 3) and uses pictured objects too; `coin_model` `move` and `left` totals are 8 to 20; `manipulatives` `share` uses two or three boxes. A seed now gives a different round than in the unreleased first build.
+- An "every route" map set by an app must offer a map per route: with more than 10 routes, set `grids` to at least the route count.
+- `measure_compare`: the item to draw must be the tallest, is shown last, and the prompt always asks for the drawing and follows `direction`. `part_whole` compares split identities without an open column's total. `manipulatives` painting can no longer add to a kind that is not a paint, `solve` finds recoloured boards, and `feedback` marks the zones of failed `any_of` and relation rules, and says why when the board itself was broken.
+- Rubric marking: drawings no longer depend on where they sit, huge ones are read quickly, unscored drawings are `answered`, first letters read the word as typed, far fewest-and-most answers are found, and a `shape` `min` must be 1 or more.
+- Games: a throw of no steps is not recounted as an overshoot, and a recounted path has as many steps as the throw.
+- Generated `inequality_set` and `arrow_diagram` rounds keep `scene` and `machine`; `comparison_count` "choose a set" needs a group that answers; spoken patterns say colour and shape; story feedback no longer blames a sign that gives the same number; malformed arrows are marked, not raised.
+
+### Removed
+
+- `strata_python.ink` (published in 1.0.20 and 1.0.21): `strata_python.pen_canvas` does the same job. An app that imports it must declare its sheet as `pen_canvas.CanvasParams` and mark the `PenCanvas` response with `pen_canvas.interpret`.
 
 ## 1.0.21 (2026-12-22)
 

@@ -138,7 +138,7 @@ def test_on_an_authored_question_the_traced_route_gives_its_own_count() -> None:
     p = paths.PathCountParams(task="crossings", nodes=tuple(nodes), edges=tuple(edges), starts=("s",), goals=("g",))
     traced = {"count": 1, "paths": [["s", "b", "g"]]}
     assert not paths.check_path_count(p, traced).correct  # the made-up question asks for the shortest way
-    story = p.model_copy(update={"question": "How many roads does Ann cross?"})
+    story = p.model_copy(update={"question": "How many roads does the fox cross?"})
     assert paths.check_path_count(story, traced).correct
     assert not paths.check_path_count(story, {"count": 1}).correct
 
@@ -195,10 +195,16 @@ def test_other_kinds_have_none_of_their_own_and_pen_canvas_points_things_out() -
 def test_tolerances_are_per_task(seed: int) -> None:
     objects = (_square("a", 200, 300), _square("b", 600, 300))
     off = _canvas(_shaky((285, 300), (515, 300), 3, seed))  # 35 units off each edge
-    loose = surface.JoinTask(id="t", left=["a"], right=["b"], pairs=[("a", "b")], pad=45)
+    loose = surface.JoinTask(
+        id="t", left=["a"], right=["b"], pairs=[("a", "b")], tolerances=surface.Tolerances(join_pad=45)
+    )
     assert surface.accepts(_params(loose, *objects), off)
-    assert not surface.accepts(_params(loose.model_copy(update={"pad": 30.0}), *objects), off)
+    assert not surface.accepts(_params(loose.model_copy(update={"tolerances": None}), *objects), off)
     tick = _canvas(_shaky((262, 300), (282, 280), 2, seed))  # 22 units off the box
-    select = surface.SelectTask(id="t", targets=["a", "b"], correct=["a"], mark="tick", pad=40)
+    select = surface.SelectTask(
+        id="t", targets=["a", "b"], correct=["a"], mark="tick", tolerances=surface.Tolerances(select_pad=40)
+    )
     assert surface.accepts(_params(select, *objects), tick)
-    assert not surface.accepts(_params(select.model_copy(update={"pad": 5.0}), *objects), tick)
+    assert not surface.accepts(
+        _params(select.model_copy(update={"tolerances": surface.Tolerances(select_pad=5)}), *objects), tick
+    )

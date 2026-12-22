@@ -128,6 +128,8 @@ class PathCountParams(BaseModel):
             raise ValueError("crossings counts from the first start to the first goal, which must be joined.")
         if self.task == "all-routes" and len(all_routes(self, limit=_MAX_PATHS_SENT + 1)) > _MAX_PATHS_SENT:
             raise ValueError(f"all-routes can take at most {_MAX_PATHS_SENT} routes.")
+        if self.task == "all-routes" and len(all_routes(self, limit=_MAX_PATHS_SENT + 1)) > (self.grids or 10):
+            raise ValueError("all-routes needs a map for each route: set grids to at least the number of routes.")
         if self.trace and self.task not in ("all-routes", "sum-route") and not all_routes(self, limit=1):
             raise ValueError("trace needs a route from a start to a goal.")
         if self.task == "rank" and any(shortest_distance(self, g) is None for g in self.goals):
@@ -379,7 +381,7 @@ def check_path_count(p: PathCountParams, response: Mapping[str, Any]) -> Verdict
             counts = crossing_counts(p)
             route = _paths(response)
             # The count of the route the pupil traced is also fair (spec), for an authored question ("on the way
-            # Ann walks"). The made-up question says "the shortest way", so there a longer trace earns nothing.
+            # the fox walks"). The made-up question says "the shortest way", so there a longer trace earns nothing.
             if (
                 route
                 and _route_fault(p, route[0], p.goals[:1]) is None
@@ -538,7 +540,7 @@ def _random_params(rng: random.Random, task: Task | None) -> PathCountParams:
         nodes, edges = _grid(w, h, values)
         base = PathCountParams(
             task="all-routes", nodes=tuple(nodes), edges=tuple(edges), starts=("n0_0",), goals=(f"n{w}_{h}",),
-            monotone=True,
+            monotone=True, grids=_MAX_PATHS_SENT,
         )  # fmt: skip
         route = rng.choice(all_routes(base))
         total = sum(cast("int", n.value) for n in nodes if n.id in route)

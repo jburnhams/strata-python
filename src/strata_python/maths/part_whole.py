@@ -78,7 +78,7 @@ class Row(_Frozen):
     # None: an open column, "any a + b = c" (p123/q01). The learner writes the whole after the parts.
     whole: int | None = Field(ge=0, le=100)
     parts: tuple[int | None, ...] = Field(min_length=2, max_length=MAX_STRIP_CELLS)
-    # Names on the boxes ("Ann", "Ben"), which make the order of the parts meaningful.
+    # Names on the boxes ("Part A", "Part B"), which make the order of the parts meaningful.
     names: tuple[str, ...] = Field(default=(), max_length=MAX_STRIP_CELLS)
 
 
@@ -226,20 +226,22 @@ def _first_solutions(p: PartWholeParams) -> list[tuple[int, ...]] | None:
         return [pool[0] for pool in pools]
     # A bipartite matching of rows to answers (augmenting paths): trying orderings instead is factorial.
     owner: dict[tuple[int, ...], int] = {}
+    chosen: dict[int, tuple[int, ...]] = {}
 
     def assign(i: int, seen: set[tuple[int, ...]]) -> bool:
         for parts in pools[i]:
-            if parts in seen:
+            split = _split(rows[i], parts)
+            if split in seen:
                 continue
-            seen.add(parts)
-            if parts not in owner or assign(owner[parts], seen):
-                owner[parts] = i
+            seen.add(split)
+            if split not in owner or assign(owner[split], seen):
+                owner[split] = i
+                chosen[i] = parts
                 return True
         return False
 
     if not all(assign(i, set()) for i in range(len(rows))):
         return None
-    chosen = {i: parts for parts, i in owner.items()}
     return [chosen[i] for i in range(len(rows))]
 
 
@@ -362,6 +364,11 @@ def _check_bridge(p: PartWholeParams, rows: Sequence[object]) -> Verdict:
     return Verdict(False, 0.0, "not_to_ten")
 
 
+def _split(row: Row, values: Sequence[int]) -> tuple[int, ...]:
+    """What makes two answers the same split: the parts, without the total an open column also sends."""
+    return tuple(values[: len(row.parts)])
+
+
 def _row_statuses(p: PartWholeParams, rows: Sequence[object]) -> list[str | None]:
     """A fault name (or None) for each row of an answer, repeats included."""
     seen: set[tuple[int, ...]] = set()
@@ -370,9 +377,10 @@ def _row_statuses(p: PartWholeParams, rows: Sequence[object]) -> list[str | None
         fault = _row_fault(p, row, raw)
         values = parse_int_list(raw)
         if fault is None and values is not None:
-            if p.distinct and tuple(values) in seen:
+            split = _split(row, values)
+            if p.distinct and split in seen:
                 fault = "repeat"
-            seen.add(tuple(values))
+            seen.add(split)
         faults.append(fault)
     return faults
 

@@ -84,7 +84,7 @@ class Ruleset:
         moves = self.moves(table, player, drawn)
         if moves:
             return [
-                {"piece": m.piece, "from": m.source, "spaces": self.path(table, player, m), "short": False}
+                {"piece": m.piece, "from": m.source, "spaces": self.path(table, player, m, drawn), "short": False}
                 for m in moves
             ]
         out: list[dict[str, Any]] = []
@@ -95,7 +95,7 @@ class Ruleset:
                     out.append({"piece": piece, "from": at, "spaces": spaces, "short": True})
         return out
 
-    def path(self, table: Table, player: str, move: Move) -> list[str]:
+    def path(self, table: Table, player: str, move: Move, drawn: Sequence[int] = ()) -> list[str]:
         route = table.routes.get(player)
         if route and move.source in route and move.to in route:
             return list(route[route.index(move.source) + 1 : route.index(move.to) + 1])
@@ -196,12 +196,14 @@ class Hedgehog(Ruleset):
             return []
         return [Move(player, table.at[player], f"{player}:{there}")]
 
-    def path(self, table: Table, player: str, move: Move) -> list[str]:
+    def path(self, table: Table, player: str, move: Move, drawn: Sequence[int] = ()) -> list[str]:
         a, b = (int(x.rsplit(":", 1)[1]) for x in (move.source, move.to))
         way = 1 if b > a else -1
         return [f"{player}:{i}" for i in range(a + way, b + way, way)]
 
     def overshoot(self, table: Table, player: str, at: str, drawn: Sequence[int]) -> list[str] | None:
+        if not drawn[0]:
+            return None  # nothing was thrown, so there is nothing to count
         end = 0 if self.variant == "remove" else self.circles
         here = int(at.rsplit(":", 1)[1])
         way = 1 if end >= here else -1
@@ -285,6 +287,9 @@ class Turtles(Ruleset):
         if drawn[0] < 2 or there >= len(route):
             return []
         return [Move(player, table.at[player], route[there])]
+
+    def overshoot(self, table: Table, player: str, at: str, drawn: Sequence[int]) -> list[str] | None:
+        return None if drawn[0] < 2 else super().overshoot(table, player, at, drawn)  # a 1 is no steps
 
     def apply(self, table: Table, player: str, move: Move, drawn: Sequence[int]) -> list[Effect]:
         effects: list[Effect] = []
@@ -383,8 +388,18 @@ class GraphTrack(Ruleset):
     def value(self, table: Table, player: str, move: Move) -> float:
         return float(self.distance(table, player, move.source) - self.distance(table, player, move.to))
 
-    def path(self, table: Table, player: str, move: Move) -> list[str]:
-        """The shortest way along `next` from the move's source to where it lands."""
+    def throws(self, drawn: Sequence[int]) -> list[int]:
+        """The step counts this draw allows."""
+        return [drawn[0]]
+
+    def path(self, table: Table, player: str, move: Move, drawn: Sequence[int] = ()) -> list[str]:
+        """The way along `next` that takes exactly the steps thrown; the shortest way when no throw is given."""
+        for steps in self.throws(drawn) if drawn else ():
+            layer: dict[str, list[str]] = {move.source: []}
+            for _ in range(steps):
+                layer = {n: [*way, n] for s, way in layer.items() for n in table.spaces[s].next}
+            if move.to in layer:
+                return layer[move.to]
         ways: list[list[str]] = [[move.source]]
         seen = {move.source}
         while ways:
@@ -398,6 +413,8 @@ class GraphTrack(Ruleset):
         return [move.to]
 
     def overshoot(self, table: Table, player: str, at: str, drawn: Sequence[int]) -> list[str] | None:
+        if not any(self.throws(drawn)):
+            return None
         out: list[str] = []
         while table.spaces[at].next:
             at = table.spaces[at].next[0]
@@ -440,8 +457,11 @@ class Dog(GraphTrack):
         spaces["k1"] = Space("k1", 0.66, 0.5, ("d10",))
         return list(spaces.values()), "d0", "d19"
 
+    def throws(self, drawn: Sequence[int]) -> list[int]:
+        return [drawn[0] + (1 if self.variant == "plus_one" else 0)]
+
     def moves(self, table: Table, player: str, drawn: Sequence[int]) -> list[Move]:
-        steps = drawn[0] + (1 if self.variant == "plus_one" else 0)
+        steps = self.throws(drawn)[0]
         return [Move(player, table.at[player], to) for to in self.reach(table, table.at[player], steps)]
 
     def apply(self, table: Table, player: str, move: Move, drawn: Sequence[int]) -> list[Effect]:
@@ -476,8 +496,11 @@ class Difference(GraphTrack):
     def default_board(self) -> tuple[list[Space], str, str]:
         return _line([f"t{i}" for i in range(20)], 5, {}), "t0", "t19"
 
+    def throws(self, drawn: Sequence[int]) -> list[int]:
+        return [abs(drawn[0] - drawn[1])]
+
     def moves(self, table: Table, player: str, drawn: Sequence[int]) -> list[Move]:
-        steps = abs(drawn[0] - drawn[1])
+        steps = self.throws(drawn)[0]
         if not steps:
             return []
         return [Move(player, table.at[player], to) for to in self.reach(table, table.at[player], steps)]
@@ -501,9 +524,12 @@ class Mice(GraphTrack):
     def default_board(self) -> tuple[list[Space], str, str]:
         return _line([f"m{i}" for i in range(31)], 6, self.arrows), "m0", "m30"
 
+    def throws(self, drawn: Sequence[int]) -> list[int]:
+        return sorted(set(drawn))
+
     def moves(self, table: Table, player: str, drawn: Sequence[int]) -> list[Move]:
         found: list[Move] = []
-        for value in sorted(set(drawn)):
+        for value in self.throws(drawn):
             found += [Move(player, table.at[player], to) for to in self.reach(table, table.at[player], value)]
         return list(dict.fromkeys(found))
 
@@ -542,7 +568,7 @@ class Squares(Ruleset):
         x, y = space[1:].split("_")
         return int(x), int(y)
 
-    def path(self, table: Table, player: str, move: Move) -> list[str]:
+    def path(self, table: Table, player: str, move: Move, drawn: Sequence[int] = ()) -> list[str]:
         (x, y), (a, b) = self.position(move.source), self.position(move.to)
         steps = max(abs(a - x), abs(b - y))
         return [self.cell(x + (a - x) * i // steps, y + (b - y) * i // steps) for i in range(1, steps + 1)]

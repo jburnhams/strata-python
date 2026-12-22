@@ -195,6 +195,15 @@ def _side_totals(q: ComparisonCountParams) -> tuple[int, int]:
     return sum(q.value(i) for i in a), sum(q.value(i) for i in b)
 
 
+def _choices(q: ComparisonCountParams) -> list[int]:
+    """The sizes of the pictured groups that answer a "choose a set" question; empty when the learner builds one."""
+    ask = q.ask
+    if ask.op != "make" or len(ask.ids) < 2:
+        return []
+    right = _makeable(cast("str", ask.direction), cast("int", ask.target))
+    return [v for i in ask.ids if (v := q.value(cast("str", i))) in right]
+
+
 def example_comparison_count(q: ComparisonCountParams) -> dict[str, Any]:
     """The canonical correct response."""
     ask = q.ask
@@ -226,6 +235,8 @@ def example_comparison_count(q: ComparisonCountParams) -> dict[str, Any]:
                               for g in range(len(q.flat_ids()) - 1)]}  # fmt: skip
         case "make":
             values = _makeable(cast("str", ask.direction), cast("int", ask.target))
+            if pictured := _choices(q):
+                return {"n": pictured[0]}
             return {"n": values[-1] if ask.direction == "fewer" else values[0]}
         case "match":
             return {"pairs": [[c[i], c[i + 1]] for c in q.classes() for i in range(len(c) - 1)]}
@@ -303,7 +314,8 @@ def check_comparison_count(q: ComparisonCountParams, response: Mapping[str, obje
             n = as_int(response.get("n"), 0, 20)
             if n is None:
                 return BAD
-            if n in _makeable(cast("str", ask.direction), cast("int", ask.target)):
+            pictured = _choices(q)
+            if n in _makeable(cast("str", ask.direction), cast("int", ask.target)) and (not pictured or n in pictured):
                 return ok
             return Verdict(False, 0.0, "not_strict" if n == ask.target else "wrong_direction")
         case "match":
@@ -473,7 +485,7 @@ class ComparisonCountGenerator(PictureFamily[ComparisonCountParams]):
             "where": dict(ask.where) if ask.where else None,
             "target": ask.target,
             # "Choose a set": the answer is one of the pictured groups, not one built.
-            "choose": ask.op == "make" and len(ask.ids) > 1,
+            "choose": bool(_choices(q)),
         }
 
     def example(self, q: ComparisonCountParams) -> dict[str, Any]:

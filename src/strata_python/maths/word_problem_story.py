@@ -116,6 +116,8 @@ class StoryParams(_Frozen):
             raise ValueError("each sentence has 1 to 120 characters")
         if any(not 0 <= v <= MAX_VALUE for v in self.quantities.values()):
             raise ValueError("quantities are 0 to 30")
+        if any(s.sentence is not None and s.sentence >= len(self.text) for s in self.steps):
+            raise ValueError("a step's sentence is one of the story's")
         if self.kind == "split":
             self._check_split()
         elif self.kind == "equation_choice":
@@ -468,7 +470,7 @@ def act_out(p: StoryParams, response: object) -> dict[str, Any] | None:
         sentence = step.sentence if step.sentence is not None else min(i + 1, len(p.text) - 1)
         if p.kind == "missing":
             # The whole is told and one part: count on from the part until the whole is there.
-            whole, part = args[0], args[1]
+            whole, part = args[0], sum(args[1:])
             acts.append({"sentence": sentence, "start": part, "add": whole - part, "take": 0, "total": whole})
         else:
             add = sum(args[1:]) if step.op == "+" else 0
@@ -480,7 +482,9 @@ def act_out(p: StoryParams, response: object) -> dict[str, Any] | None:
             sign = data.get("op")
             number = data.get("answer", data.get("result"))
             other = _apply("-" if step.op == "+" else "+", args)
-            if (isinstance(sign, str) and ("+" if sign == "+" else MINUS) != step.sign) or number == other:
+            if (isinstance(sign, str) and ("+" if sign == "+" else MINUS) != step.sign) or (
+                number == other and other != values[step.id]
+            ):
                 replay = sentence
     return {"unit": p.unit, "acts": acts, "replay": replay}
 

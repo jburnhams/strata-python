@@ -28,11 +28,11 @@ def test_an_open_column_keeps_its_given_part() -> None:
 
 
 def test_named_boxes_are_sent_and_counted() -> None:
-    row = {"whole": 8, "parts": [None, None], "names": ["Ann", "Ben"]}
+    row = {"whole": 8, "parts": [None, None], "names": ["Part A", "Part B"]}
     p = pw.PartWholeParams.model_validate({"mode": "share", "rows": [row]})
-    assert pw._stimulus(p)["rows"][0]["names"] == ["Ann", "Ben"]  # pyright: ignore[reportPrivateUsage]
+    assert pw._stimulus(p)["rows"][0]["names"] == ["Part A", "Part B"]  # pyright: ignore[reportPrivateUsage]
     with pytest.raises(ValueError, match="one name"):
-        pw.PartWholeParams.model_validate({"mode": "share", "rows": [row | {"names": ["Ann"]}]})
+        pw.PartWholeParams.model_validate({"mode": "share", "rows": [row | {"names": ["Part A"]}]})
 
 
 # ---------------------------------------------------------------- coin-model

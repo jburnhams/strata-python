@@ -138,6 +138,9 @@ class RubricParams(_Model):
         drawn = [_constraint_kind(c) in _DRAWN for c in self.constraints]
         if self.input == "drawing" and self.mode == "constraint" and not all(drawn):
             raise ValueError("a drawing is marked by shape and mirror constraints only")
+        unscored = self.mode in ("open", "private", "completion") or (self.mode == "accept" and not self.accept)
+        if self.input == "drawing" and self.mode != "constraint" and not unscored:
+            raise ValueError("a drawing is read by constraints only, or left unscored")
         ids = [s.id for s in self.slots]
         if len(set(ids)) != len(ids):
             raise ValueError("slot ids must be unique")
@@ -399,6 +402,9 @@ def _check_constraint(c: Mapping[str, Any], slots: Mapping[str, Slot]) -> None:
     elif kind == "shape":
         if c["shape"] not in rubric_drawing.SHAPES:
             raise ValueError(f"shape is one of {', '.join(rubric_drawing.SHAPES)}")
+        least = c.get("min", 1)
+        if type(least) is not int or least < 1:
+            raise ValueError("a shape's min is a whole number, 1 or more")
     elif kind == "mirror":
         if c["mirror"] not in ("vertical", "horizontal"):
             raise ValueError("mirror is vertical or horizontal")
@@ -407,6 +413,12 @@ def _check_constraint(c: Mapping[str, Any], slots: Mapping[str, Slot]) -> None:
 
 
 Row = dict[str, object]
+
+
+class _Word(str):
+    """A word slot's value, compared as normalised, that keeps what was typed for first letters and word lists."""
+
+    said: str = ""
 
 
 def _value(slot: Slot, raw: object) -> object | None:
@@ -424,7 +436,9 @@ def _value(slot: Slot, raw: object) -> object | None:
     text = raw.strip()
     if slot.type == "op":
         return text if text in _ARITH else None
-    return " ".join(normalise(text)) or None
+    word = _Word(" ".join(normalise(text)))
+    word.said = text.lower().rstrip(".!?")
+    return word or None
 
 
 def _relation(terms: Sequence[object], row: Row) -> bool:
@@ -617,9 +631,9 @@ def _mark_constraints(
             letter = str(c["is"]).lower()
             results = [
                 all(
-                    isinstance(v := r.get(i), str)
-                    and v.startswith(letter)
-                    and (v in listed or bool(dictionary and dictionary(v)))
+                    isinstance(v := r.get(i), _Word)
+                    and v.said.startswith(letter)
+                    and (v.said in listed or bool(dictionary and dictionary(v.said)))
                     for i in c["initial"]
                 )
                 for r in rows
@@ -738,8 +752,15 @@ def example_rows(params: RubricParams) -> list[Row] | None:
     needed = max([_rows_needed(params), *(c["filled"]["min"] for c in params.constraints if "filled" in c)])
     extremes = [c["extremes"] for c in params.constraints if "extremes" in c]
     if extremes:
-        # The first rows found may tie for fewest or most, so look further and keep a set that does not.
-        pool = _solutions(params, 40)
+        # The first rows found may tie for fewest or most, so take every solution and try rows whose totals differ
+        # first: one for each distinct set of totals, then the rest.
+        firsts: dict[tuple[int, ...], Row] = {}
+        rest: list[Row] = []
+        for row in _solutions(params, _BUDGET):
+            key = tuple(sum(cast("int", row[i]) for i in ids) for ids in extremes)
+            if firsts.setdefault(key, row) is not row:
+                rest.append(row)
+        pool = [*firsts.values(), *rest]
         for n, combo in enumerate(itertools.combinations(pool, needed)):
             if n > _BUDGET // 100:
                 break
@@ -902,6 +923,14 @@ def _mark(
         return Mark("answered", "none") if done else Mark("incorrect", reason="not_done")
     if params.mode == "constraint":
         return _mark_constraints(params, response, families, dictionary)
+    if params.input == "drawing":
+        lines = rubric_drawing.lines_of(response)
+        if lines is None:
+            return Mark("incorrect", reason="invalid_value")
+        if not lines:
+            return Mark("incorrect", reason="blank", feedback="Draw your picture first.")
+        # Nothing here reads a picture for meaning, so only the unscored modes can take one (see `RubricParams`).
+        return Mark("answered")
     # Only where nothing is scored may filled slots stand as an answer; elsewhere they are checked like any other.
     unscored = params.mode in ("open", "private") or (params.mode == "accept" and not params.accept)
     if unscored and response.get("input") == "slots":

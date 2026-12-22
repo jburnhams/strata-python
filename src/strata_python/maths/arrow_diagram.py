@@ -281,7 +281,7 @@ class ArrowDiagramGenerator:
         del ctx, data, step
         p = cast("ArrowDiagramParams", params)
         if not p.numbers:
-            p = _random_params(p.ops, rng)
+            p = _random_params(p.ops, rng).model_copy(update={"machine": p.machine})
         prompt = format_text(wording.prompt, "Fill in the missing numbers and arrow labels.", {})
         say = format_text(wording.say, prompt, {})
         return BuiltRound(

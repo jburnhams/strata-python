@@ -69,15 +69,15 @@ def test_same_length_usually_has_somebody() -> None:
 
 def test_names_are_drawn_only_when_the_question_uses_them() -> None:
     gen = po.PositionOrdinalGenerator()
-    items = [{"id": "ann", "name": "Ann", "col": 0}, {"id": "ben", "name": "Ben", "col": 1}]
+    items = [{"id": "a", "name": "Item A", "col": 0}, {"id": "b", "name": "Item B", "col": 1}]
     nth = po.PositionOrdinalParams.model_validate(
         {"layout": "line", "items": items, "ask": {"op": "nth", "from": "left", "n": 1}}
     )
     who = po.PositionOrdinalParams.model_validate(
-        {"layout": "line", "items": items, "ask": {"op": "beside", "ref": "ann"}}
+        {"layout": "line", "items": items, "ask": {"op": "beside", "ref": "a"}}
     )
     assert [i["name"] for i in gen.stimulus(nth, random.Random(0))["items"]] == ["", ""]
-    assert [i["name"] for i in gen.stimulus(who, random.Random(0))["items"]] == ["Ann", "Ben"]
+    assert [i["name"] for i in gen.stimulus(who, random.Random(0))["items"]] == ["Item A", "Item B"]
     assert gen.stimulus(nth, random.Random(0))["ask"]["from"] == "left"
 
 

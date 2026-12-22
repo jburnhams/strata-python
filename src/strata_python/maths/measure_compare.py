@@ -139,8 +139,10 @@ class MeasureCompareParams(BaseModel):
                 raise ValueError("only an order of heights has a drawing")
             if self.draw_item not in sizes_by_id or self.taller_than not in sizes_by_id:
                 raise ValueError("draw_item and taller_than name items")
-            if sizes_by_id[self.draw_item] <= sizes_by_id[self.taller_than or ""]:
-                raise ValueError("the drawn item must be the taller one")
+            # The order is keyed on the authored sizes, so the drawn item has to be the tallest of all of them, not
+            # only taller than the one the prompt names.
+            if any(i.magnitude >= sizes_by_id[self.draw_item] for i in self.items if i.id != self.draw_item):
+                raise ValueError("the drawn item must be the tallest")
         if task == "order":
             if len(self.items) < 2:
                 raise ValueError("order needs 2 to 8 items")
@@ -268,7 +270,7 @@ def _order(q: MeasureCompareParams, response: Mapping[str, object]) -> Verdict:
         height = ink_height(response.get("drawing"))
         if height is None:
             return BAD
-        reference = next(i.magnitude for i in q.items if i.id == q.taller_than)
+        reference = max(i.magnitude for i in q.items if i.id != q.draw_item)
         if height <= reference:
             return Verdict(False, 0.0, "not_taller" if height else "not_drawn")
     ids = [i.id for i in q.items]
@@ -542,11 +544,12 @@ def _prompt(q: MeasureCompareParams) -> str:
         case "order":
             if q.direction == "rank_tallest_1":
                 text = "Number them: 1 for the biggest."
-            elif q.draw_item is not None:
-                text = "Finish the last one so it is the tallest. Then draw arrows from smallest to biggest."
             else:
                 way = "smallest to biggest" if q.direction == "shorter_to_longer" else "biggest to smallest"
                 text = f"Draw arrows from {way}."
+            if q.draw_item is not None:
+                then = text[0].lower() + text[1:]
+                text = f"Finish the last one so it is the tallest. Then {then}"
             return text if q.pick_position is None else f"{text} Then pick number {q.pick_position} from the right."
         case "measure":
             if q.total_only:
@@ -590,6 +593,7 @@ class MeasureCompareGenerator(PictureFamily[MeasureCompareParams]):
             # Shown order is part of the question ("third from the right"), so it is fixed here and keyed.
             items = list(q.items)
             rng.shuffle(items)
+            items.sort(key=lambda i: i.id == q.draw_item)  # the prompt calls the one to draw "the last one"
             q = q.model_copy(update={"items": tuple(items)})
         return q
 

@@ -334,7 +334,7 @@ def test_recount_names_each_space_after_a_refused_move() -> None:
     assert path["spaces"][-1] == game.legal()[0].to
     assert len(path["spaces"]) == cast("list[int]", game.drawn)[0] - 1
     game.act({"type": "move", "to": game.legal()[0].to, "input": "nose"})
-    assert [e["input"] for e in game.events if e["type"] == "move"][-1] in ("touch", "auto")
+    assert [e["input"] for e in game.events if e["type"] == "move" and e["input"] != "auto"][-1] == "touch"
 
 
 @pytest.mark.parametrize("rules", RULES)
@@ -357,9 +357,13 @@ def test_authored_board_flag() -> None:
 
 
 def test_a_game_cut_off_before_three_turns_is_unscored() -> None:
-    params = GameParams.model_validate({"rules": "turtles", "seed": 2, "turn_limit": 10, "players": FOUR})
+    last = tuple({**p, "control": "pupil" if p["id"] == "p4" else "computer"} for p in FOUR)
+    params = GameParams.model_validate(
+        {"rules": "turtles", "seed": 2, "turn_limit": 10, "players": last, "deck": {1: 5}}
+    )
     game = Game(params)
     while not game.over:
         game.act(game.choose())
-    verdict = check_game(params, game.response())
-    assert verdict.reason in (None, "unscored")
+    assert not game.winners
+    assert [e["player"] for e in game.events if e["type"] == "draw"].count("p4") == 2  # turns 4 and 8 of 10
+    assert check_game(params, game.response()).reason == "unscored"

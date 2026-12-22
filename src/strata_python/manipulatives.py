@@ -236,6 +236,9 @@ def _physical(spec: ManipulativesSpec, state: State) -> str | None:
             # Colouring swaps kinds one for one, so only the number of things and which kinds they are can be checked.
             if sum(have.values()) != sum(zone.preset.values()) or set(have) - {*zone.paint, *zone.preset}:
                 return "preset_removed"
+            # A kind that is not a paint can be coloured away, never made.
+            if any(have.get(k, 0) > v for k, v in zone.preset.items() if k not in zone.paint):
+                return "preset_removed"
         elif any(have.get(k, 0) < v for k, v in zone.preset.items()):
             return "preset_removed"
         if zone.capacity is not None and sum(have.values()) > zone.capacity:
@@ -589,6 +592,27 @@ def grade(spec: ManipulativesSpec, response: Mapping[str, Any]) -> Report:
 # ---------------------------------------------------------------- feedback
 
 
+_BOARD_MESSAGES = {
+    "preset_removed": "Leave the things that were there at the start.",
+    "over_capacity": "That is too many to fit.",
+    "over_supply": "You used more than there are.",
+    "invalid_value": "Something did not come through. Try again.",
+}
+
+
+def _zones_of(rule: Mapping[str, Any]) -> set[str]:
+    """The zones a rule is about: named outright, inside a relation's operands, or in any alternative of `any_of`."""
+    name, body = next(iter(rule.items()))
+    if name == "any_of":
+        return {z for sub in cast("list[Mapping[str, Any]]", body) for z in _zones_of(sub)}
+    if not isinstance(body, Mapping):
+        return set()
+    b = cast("Mapping[str, Any]", body)
+    refs = [b.get("zone"), b.get("a"), b.get("b"), *b.get("zones", [])]
+    refs = [cast("Mapping[str, Any]", r).get("zone") if isinstance(r, Mapping) else r for r in refs]
+    return {r for r in refs if isinstance(r, str)}
+
+
 def feedback(spec: ManipulativesSpec, response: Mapping[str, Any]) -> dict[str, list[str | None]]:
     """What a board says after a check, in the shape of its verdict.
 
@@ -597,12 +621,12 @@ def feedback(spec: ManipulativesSpec, response: Mapping[str, Any]) -> dict[str, 
     report = grade(spec, response)
     wrong: set[str] = set()
     for rule, result in zip(spec.rules, report.rules, strict=False):
-        body = next(iter(rule.values()))
-        if result.passed or not isinstance(body, Mapping):
-            continue
-        b = cast("Mapping[str, Any]", body)
-        wrong |= {z for z in [b.get("zone"), b.get("a"), *b.get("zones", [])] if isinstance(z, str)}
+        if not result.passed:
+            wrong |= _zones_of(rule)
     said = [f"You made {report.statement}."] if report.statement and not report.verdict.correct else []
+    # A broken board stops the check before any rule is read, so say why here or nothing is said at all.
+    if not report.rules and report.verdict.reason in _BOARD_MESSAGES:
+        said = [_BOARD_MESSAGES[report.verdict.reason]]
     return {
         "item_statuses": ["wrong" if z.id in wrong else None for z in spec.zones],
         "item_messages": [*said, *(r.message for r in report.rules if not r.passed and r.message)],
@@ -717,10 +741,15 @@ def solve(
     cells: list[_Cell] = []
     for zone in spec.zones:
         for item in spec.items:
-            low = zone.preset.get(item.kind, 0)
-            top = low if zone.locked else (zone.capacity if zone.capacity is not None else _MAX_N)
+            preset = zone.preset.get(item.kind, 0)
+            painted = bool(zone.paint) and not zone.locked
+            top = preset if zone.locked else (zone.capacity if zone.capacity is not None else _MAX_N)
+            if painted and item.kind not in zone.paint:
+                top = preset
             if isinstance(item.supply, int):
-                top = min(top, low + item.supply)
+                top = min(top, preset + item.supply)
+            # Paint can take a preset kind away; anywhere else the preset stays.
+            low = 0 if painted else preset
             cells.append((zone.id, item.kind, low, max(low, top)))
     # An exact count or total bounds every cell it covers, which makes brute force tractable.
     for rule in spec.rules:

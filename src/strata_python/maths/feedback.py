@@ -91,11 +91,18 @@ def _measure(q: measure.MeasureCompareParams, response: Mapping[str, object], at
     if q.task == "order" and q.direction != "rank_tallest_1":
         size = {i.id: i.magnitude for i in q.items}
         down = q.direction == "longer_to_shorter"
-        pairs = cast("list[list[str]]", response.get("pairs") or [])
-        items = [
-            len(p) == 2 and p[0] in size and p[1] in size and p[0] != p[1] and (size[p[0]] > size[p[1]]) == down
-            for p in pairs
-        ]
+        raw = response.get("pairs")
+
+        def arrow(pair: object) -> bool:
+            ends = cast("list[object]", pair) if isinstance(pair, list) else []
+            if len(ends) != 2:
+                return False
+            a, b = ends
+            if not isinstance(a, str) or not isinstance(b, str) or a not in size or b not in size or a == b:
+                return False
+            return (size[a] > size[b]) == down
+
+        items = [arrow(p) for p in cast("list[object]", raw)] if isinstance(raw, list) else []
     elif q.task == "measure" and not q.total_only:
         got = _map(response.get("lengths"))
         items = [

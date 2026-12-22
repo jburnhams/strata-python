@@ -315,8 +315,10 @@ def feedback(params: PatternContinueParams, response: Mapping[str, Any]) -> dict
 def _words(item: PatternItem | None, input_kind: InputKind) -> str:
     if item is None:
         return "empty"
-    if input_kind == "colour" or (item.colour and item.shape):
+    if input_kind == "colour":
         return item.colour or item.token
+    if item.colour and item.shape:
+        return f"{item.colour} {item.shape}"  # either may be what differs, so both are said
     return item.shape or item.token
 
 

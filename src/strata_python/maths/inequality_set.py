@@ -661,7 +661,7 @@ class InequalitySetGenerator:
         del ctx, data, step
         p = cast("InequalitySetParams", params)
         if not p.authored:
-            p = _random_params(p.mode, rng)
+            p = _random_params(p.mode, rng).model_copy(update={"scene": p.scene})
         mode = cast("Mode", p.mode)
         fmt = {"sum_to": p.sum_to if p.sum_to is not None else ""}
         default = _PROMPTS[mode]

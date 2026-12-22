@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-22 (MEP gap fixes: review, and the merge with `ink`'s removal)
+
+**Asked to merge main and address the review of the gap fixes.** Main deleted `strata_python.ink` and added `pen_canvas.Tolerances`.
+- `pen_canvas.py`: this branch's per-task `share`, `pad` and `outside` fields are gone; the same tuning is `tolerances` (`fill_share`, `select_pad`, `join_pad`, `route_outside`). Neither was released from here. `tests/unit/test_mep_gestures.py` follows.
+- `rubric_drawing.py`: ring finding moved here (it imported `ink`), scaled by the drawing's own extent; sampling and the mirror search are bounded.
+- `maths/{measure_compare,path_count,comparison_count,inequality_set,arrow_diagram,pattern_continue,feedback,word_problem_story,part_whole}.py`, `manipulatives.py`, `games/rules.py`, `rubric.py`: one fix per review point; see the changelog.
+- `tests/unit/test_mep_review_302.py` (**new**); older path, game, feedback and gap tests updated.
+
 ## 2026-12-22 (audit of five MEP component specs)
 
 **Asked to audit calendar-days, comparison-count, position-ordinal, inequality-set and equation-from-picture against their specs and fix every gap.** The boards are in strata-react; here are the data they need and the rules that were missing.
@@ -11,13 +19,15 @@ Why each change was made and which files it touched, newest day first. For what 
 - `maths/inequality_set.py`, `maths/equation_from_picture.py`: `item_feedback`; ovals and pots scenes; chain take-away; open pictures draw three different kinds.
 - `templates/{model,runtime,api}.py`: `ItemFeedback`, `ItemVerdict`, optional `item_statuses`/`item_messages` on a check (left out when a generator has none).
 - `tests/unit/test_mep_feedback_channel.py` (**new**).
+
 ## 2026-12-22 (MEP specs: feedback and gesture gaps)
 
 **Audited five MEP component specs against the build and closed the server side of the gaps.** The boards' gestures and motion are in strata-react.
 - `src/strata_python/maths/feedback.py` (**new**), `maths/__init__.py`: `maths_feedback`; values of an answer are never sent, only statuses.
 - `maths/measure_compare.py`: draw-taller item. `maths/path_count.py`: blank grids, wider height ratios, traced-route counts for authored questions only, because the generated prompt asks for the shortest way. `maths/number_line_marking.py`: line lengths.
-- `pen_canvas.py`: tolerances are task parameters. Tuning them needs recorded strokes, which this repo never holds.
+- `pen_canvas.py`: tolerances are task parameters (merged with main into `pen_canvas.Tolerances`, see the `ink` entry). Tuning them needs recorded strokes, which this repo never holds.
 - `tests/unit/test_mep_gestures.py` (**new**): tolerances with shaky strokes, and the above.
+
 ## 2026-12-22 (MEP specs audit: picture-scene, manipulatives, coin-model, part-whole, pattern-continue)
 
 **Asked to audit the first build against the specs and fix the gaps.** It had skipped clauses, among them tap-to-colour, feedback wording for two families, open columns, and the generate() rules.
@@ -27,6 +37,7 @@ Why each change was made and which files it touched, newest day first. For what 
 - `src/strata_python/maths/part_whole.py`: `Row.names`, open `whole`.
 - `src/strata_python/maths/coin_model.py`: `move`/`left` totals 8 to 20.
 - **new** `tests/unit/test_mep_gaps_c.py`.
+
 ## 2026-12-22 (MEP specs: clauses the first build skipped)
 
 **Audited game-engine, rubric-marker, word-problem-story, sequence-rule and rule-selection-extension clause by clause against the code and filled the gaps.** The animations and gestures are in strata-react; what the server must tell the board for them is here.
@@ -34,6 +45,17 @@ Why each change was made and which files it touched, newest day first. For what 
 - `src/strata_python/rubric.py`, `rubric_drawing.py` (**new**), `maths/rubric_marker.py`: drawings, ages, fewest and most, first letters, two more families, picture choices, the answer after a second try, the judge eval.
 - `src/strata_python/maths/word_problem_story.py`: `act_out`; sharing with a rule now has several answers (it had one, against the spec). `maths/arrow_diagram.py`: `machine`.
 - `tests/unit/test_mep_{rubric,story}_gaps.py` (**new**), `test_mep_game_engine.py`, `CHANGELOG.md`, `AGENTS.md`.
+
+## 2026-12-22 (`ink` removed)
+
+**`pen_canvas` takes tolerances, and what else `ink` had.** Asked for: "improve it to allow variable tolerances, and add any other features it lacks". The defaults mark as before.
+- `src/strata_python/pen_canvas.py`: `Tolerances` on the sheet and on each task (unset fields inherit, so a stored round reads back the same); direction and overlap for merging; `ring_join`; `overpaint`; `PlaceTask.also`; `TaskResult.score`. The noise and palm filters are sheet-only because they act before any task sees the strokes.
+- `tests/unit/test_mep_pen_canvas.py`: one test per new behaviour.
+- Not carried over: `ink`'s colour names for any hex value, as `PenCanvas` sends ink names.
+
+**Deleted `strata_python.ink`, a day after adding it.** `pen_canvas` arrived with the MEP work and reads the same strokes; its only app moved over. The owner chose to delete it in an ordinary release rather than deprecate it, although removals normally wait for a new first version number: nothing else found by code search imports it.
+- `src/strata_python/ink.py`, `tests/unit/test_ink.py`: deleted.
+- `AGENTS.md`, `maths/pen_canvas.py`: no longer name it.
 
 ## 2026-12-22 (audit: an unfixed Pillow advisory)
 
