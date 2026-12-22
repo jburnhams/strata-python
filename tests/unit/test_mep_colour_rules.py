@@ -194,3 +194,26 @@ def test_a_point_that_needs_two_colours() -> None:
     one = surface.solve(p)
     one["events"] = one["events"][:1]
     assert reason(p, one) == "wrong_ink"
+
+
+def test_a_range_needing_more_than_there_is_is_refused() -> None:
+    with pytest.raises(ValueError, match="count_range needs"):
+        colour({"countRange": {"red": {"min": 5, "max": 6}}}, 4)
+
+
+def test_a_target_outside_every_group_is_left_blank() -> None:
+    p = colour({"same": [["o0", "o1"]]}, 3)
+    assert surface.accepts(p, paint("red", "red"))
+    assert reason(p, paint("red", "red", "blue")) == "coloured_extra"
+    ignore = colour({"same": [["o0", "o1"]]}, 3, others="ignore")
+    assert surface.accepts(ignore, paint("red", "red", "blue"))
+
+
+def test_relations_across_many_regions_are_solved() -> None:
+    regions = [
+        {"id": f"r{i}", "polygon": [[i * 140, 300], [i * 140 + 120, 300], [i * 140 + 120, 600], [i * 140, 600]]}
+        for i in range(7)
+    ]
+    relate = [{"a": f"r{i}", "op": "<", "b": f"r{i + 1}"} for i in range(6)]
+    p = params({"id": "t", "type": "place", "region": "r0", "relate": relate}, 1, regions)
+    assert solved(p)

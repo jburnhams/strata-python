@@ -306,6 +306,10 @@ class ColourRule(_Model):
             return set(self.per_group.each or self.per_group.one_of or [])
         return set()
 
+    def covers(self, targets: Sequence[str]) -> set[str]:
+        """The targets the rule has a say about: all of them for a count or comparison with no `among`."""
+        return self.ids_used() or set(targets)
+
     def ids_used(self) -> set[str]:
         groups = self.same or (self.distinct.units if self.distinct else None)
         groups = groups or (self.per_group.groups if self.per_group else [])
@@ -474,6 +478,9 @@ class CanvasParams(_Model):
                         raise ValueError("a rule's ids must be targets")
                     if rule.counts is not None and sum(rule.counts.values()) > len(rule.among or task.targets):
                         raise ValueError("counts need more targets than there are")
+                    least = sum(r.min for r in (rule.count_range or {}).values())
+                    if least > len(rule.among or task.targets):
+                        raise ValueError("count_range needs more targets than there are")
                     if rule.total is not None and rule.total > len(rule.among or task.targets):
                         raise ValueError("total is more than the targets")
                     if not rule.inks() <= set(self.inks):
@@ -1071,6 +1078,11 @@ def _colour(params: CanvasParams, task: ColourTask, state: State) -> TaskResult:
         other = [i for i, c in colours.items() if c not in inks]
         if other and reason is None:
             reason, wrong = "wrong_ink", other
+    # A target no rule is about (outside every group and `among`) is one to leave blank.
+    if task.others == "blank" and not all(rule.ids is not None for rule in rules):
+        covered = set[str]().union(*(rule.covers(scored) for rule in rules))
+        extras = [*extras, *(i for i in colours if i not in covered)]
+        facts["extras"] = extras
     if extras and reason is None:
         reason, wrong = "coloured_extra", extras
     share = sum(v.share for v in verdicts) / len(verdicts)
@@ -1233,8 +1245,6 @@ def _place(params: CanvasParams, task: PlaceTask, state: State) -> TaskResult:
         if not (set(at.inks) <= inks if at.all else inks <= set(at.inks)):
             reason = reason or "wrong_ink"
             wrong.append(ident)
-    if reason == "empty" and task.allow_blank and task.count is None:
-        reason = None
     return _judged(task, reason, facts, list(dict.fromkeys(wrong)), min(share, 0.99))
 
 
@@ -1945,22 +1955,35 @@ def _placing(task: PlaceTask) -> dict[str, int]:
         counts = dict.fromkeys(ids, 0) | need
         counts[task.region] = low if task.count is not None else max(1, counts[task.region])
         return counts
-    ranges = [
-        range(low, high + 1) if i == task.region and task.count is not None else range(need.get(i, 0), 13)
-        for i in ids[:5]
-    ]
-    best: dict[str, int] = {}
-    for values in itertools.product(*ranges):
-        counts = dict(zip(ids, values, strict=False))
-        fits = all(
-            _compares(x, r.op, y) and (r.diff is None or abs(x - y) == r.diff)
-            for r in task.relate
-            for x, y in [tuple(e if isinstance(e, int) else counts.get(e, 0) for e in (r.a, r.b))]
-        )
-        better = not best or (sum(counts.values()) or 99) < (sum(best.values()) or 99)
-        if fits and (sum(values) or task.allow_blank) and better:
-            best = counts
-    return best
+    order = {i: k for k, i in enumerate(ids)}
+    # Each relation is checked as soon as the last of its regions has a number, which prunes the search.
+    due: list[list[Relation]] = [[] for _ in ids]
+    for r in task.relate:
+        due[max((order[e] for e in (r.a, r.b) if isinstance(e, str)), default=0)].append(r)
+    counts: dict[str, int] = {}
+    steps = 0
+
+    def place(k: int) -> bool:
+        nonlocal steps
+        if k == len(ids):
+            return bool(sum(counts.values())) or task.allow_blank
+        own = ids[k] == task.region and task.count is not None
+        for n in range(low, high + 1) if own else range(need.get(ids[k], 0), 13):
+            steps += 1
+            if steps > 200_000:  # an impossible set of relations must not search for ever
+                return False
+            counts[ids[k]] = n
+            if all(
+                _compares(x, r.op, y) and (r.diff is None or abs(x - y) == r.diff)
+                for r in due[k]
+                for x, y in [tuple(e if isinstance(e, int) else counts[e] for e in (r.a, r.b))]
+            ) and place(k + 1):
+                return True
+        counts.pop(ids[k], None)
+        return False
+
+    place(0)
+    return counts
 
 
 def solve(params: CanvasParams) -> dict[str, Any]:
