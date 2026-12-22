@@ -166,3 +166,21 @@ def test_delete_removes_the_file_after_the_tombstone(store: CaptureStore) -> Non
     assert store.delete("c1")
     assert not path.exists()
     assert store.path_of("c1") is None
+
+
+def test_an_ink_capture_may_be_a_pen_recording() -> None:
+    recording = {
+        "format": "strata.ink",
+        "version": 1,
+        "sheet": {"width": 100, "height": 60},
+        "device": {"dpr": 2, "unitsPerPx": 0.5},
+        "startedAt": 0,
+        "events": [],
+    }
+    check_data("ink", json.dumps(recording).encode())
+    with pytest.raises(ValueError, match=r"strata\.ink"):
+        check_data("ink", json.dumps({**recording, "version": 2}).encode())
+    stroke = {"seq": 1, "t": 0, "type": "stroke", "pointer": "pen", "tool": "draw", "ink": "black", "width": 2}
+    for bad in [{"format": "other"}, {"events": [{**stroke, "end": "up", "samples": []}]}]:
+        with pytest.raises(ValueError, match=r"strata\.ink"):
+            check_data("ink", json.dumps({**recording, **bad}).encode())
