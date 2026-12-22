@@ -73,8 +73,9 @@ def _random_guess(rng: random.Random) -> guess.GuessParams:
 
 
 def _guess_round(game: guess.GuessParams, wording: Wording, rng: random.Random) -> BuiltRound:
-    # The seed goes to the browser, so a secret drawn from it could be worked out there: draw it here instead and keep
-    # it in the key only.
+    # The game's seed goes to the browser, so the secret is drawn apart from it and kept in the key. This hides nothing
+    # from whoever holds the round's own seed (the templates API publishes it, as for every made-up round); an app
+    # where that matters keeps the round seed to itself or authors a `secret`.
     if game.secret is None:
         game = game.model_copy(update={"secret": rng.choice(game.candidates())})
     prompt = format_text(wording.prompt, _GUESS_PROMPTS[game.domain], {})

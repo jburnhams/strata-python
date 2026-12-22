@@ -387,7 +387,9 @@ class ManipulativesGenerator:
         if build is not None:
             if not _grade_build(build, _example_build(build)).correct:
                 issues.append("The example build is not accepted.")
-            if {"goal", "answer", "counts", "heights"} & set(built.stimulus) or "answer" in str(built.stimulus):
+            # By field name, not by text: an author may well call a box "answer".
+            boxes = cast("list[dict[str, Any]]", built.stimulus.get("boxes", []))
+            if {"goal", "answer", "counts", "heights"} & set(built.stimulus) or any("answer" in b for b in boxes):
                 issues.append("Stimulus must not leak the answer.")
             return issues
         spec = ManipulativesSpec.model_validate(key["spec"])

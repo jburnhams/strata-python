@@ -2,6 +2,17 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-22 (review of the games and clock work)
+
+**Review findings on the pull request fixed.**
+- `building.py`: rods are paired one-to-one with goal slots (close slots no longer collide); a log missing its oldest events is refused. `games/guess.py`: marks are capped so a game can always be finished.
+- `maths/calendar_days.py`: Monday-first whatever `calendar.setfirstweekday` says; a `year` that disagrees with the date is refused; a month view with no mark says its `month` (the board still has to read it).
+- `maths/path_count.py`: a `sum-route` route may not pass through a goal; repeated starts count once; the `exits` example no longer relies on a budgeted search.
+- `maths/manipulatives.py`: a box called "answer" is not a leak. `templates/verify.py`: device-date rounds cannot be published.
+- Calendar, number-line and path keys leave out defaults, so an older release can still mark them.
+- **new** `tests/unit/test_mep_review_312.py`; `test_mep_guess_routes_build.py`: the exits assertion checks the key, not the text.
+- Correction: drawing the guess secret apart from the game's seed does not hide it from someone who holds the round's seed.
+
 ## 2026-12-22 (games, routes, building)
 
 **Server marking for MEP `board-games`, `routes-and-mazes` and `stick-and-build`.**

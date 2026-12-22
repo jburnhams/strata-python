@@ -21,6 +21,9 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Changed
 
+- Templates: publishing now refuses a round that waits for the device's date (`calendar_days` `today="device"`), which a template check cannot mark.
+- `number_line_marking` `join-line`: `jumps`, once ignored, are now drawn as arcs and checked, so authored params with arcs that do not fit their lines are refused.
+- `replay_rods` and `replay_cubes` raise `ValueError` for a log that has lost its oldest events.
 - `path_count` `sum-route`: an empty `paths` is `no_route` (was `invalid_value`), and two or more different right routes now pass where only one path was taken.
 
 ## 1.0.24 (2026-12-22)

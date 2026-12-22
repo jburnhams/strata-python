@@ -90,13 +90,30 @@ def _segment(slot: Slot) -> Segment:
     return a, b
 
 
-def _shift(build: RodBuild, built: Sequence[str]) -> list[dict[str, str]]:
-    """Every way of matching the built slots onto the goal slots, as built slot to goal slot."""
+def _pairing(options: Mapping[str, Sequence[str]]) -> bool:
+    """Whether every built slot can have a goal slot of its own (augmenting paths): close slots can suit several."""
+    taken: dict[str, str] = {}
+
+    def place(slot: str, tried: set[str]) -> bool:
+        for goal in options[slot]:
+            if goal in tried:
+                continue
+            tried.add(goal)
+            if goal not in taken or place(taken[goal], tried):
+                taken[goal] = slot
+                return True
+        return False
+
+    return all(place(slot, set()) for slot in options)
+
+
+def _shifts(build: RodBuild, built: Sequence[str]) -> list[dict[str, list[str]]]:
+    """For each slide that could put the built slots on the goal, which goal slots each built one then lies on."""
     goal = [r.slot for r in build.goal]
     if len(built) != len(goal):
         return []
     if build.match == "exact":
-        return [{s: s for s in built}] if set(built) == set(goal) else []
+        return [{s: [s] for s in built}] if set(built) == set(goal) else []
     at = {s.id: _segment(s) for s in build.slots}
     near = 0.02 * min(abs(a[0] - b[0]) + abs(a[1] - b[1]) for a, b in at.values())
 
@@ -110,12 +127,12 @@ def _shift(build: RodBuild, built: Sequence[str]) -> list[dict[str, str]]:
         (x1, y1), (x2, y2) = at[s]
         return (x1 + x2) / 2, (y1 + y2) / 2
 
-    found: list[dict[str, str]] = []
+    found: list[dict[str, list[str]]] = []
     for target in goal:
         dx, dy = middle(target)[0] - middle(built[0])[0], middle(target)[1] - middle(built[0])[1]
-        pairs = {s: next((g for g in goal if same(at[s], at[g], dx, dy)), None) for s in built}
-        if None not in pairs.values() and len(set(pairs.values())) == len(goal):
-            found.append(cast("dict[str, str]", pairs))
+        options = {s: [g for g in goal if same(at[s], at[g], dx, dy)] for s in built}
+        if _pairing(options):
+            found.append(options)
     return found
 
 
@@ -153,8 +170,8 @@ def grade_rods(build: RodBuild, response: Mapping[str, Any]) -> Verdict:
     if not rods and all(v is None for v in said.values()):
         return Verdict(False, 0.0, "empty")
     want = {r.slot: r.colour for r in build.goal}
-    matches = _shift(build, sorted(rods))
-    shaped = any(all(rods[s] == want[g] for s, g in m.items()) for m in matches)
+    matches = _shifts(build, sorted(rods))
+    shaped = any(_pairing({s: [g for g in gs if rods[s] == want[g]] for s, gs in m.items()}) for m in matches)
     boxes = sum(said.get(c.id) == c.answer for c in build.counts)
     score = (shaped + boxes) / (1 + len(build.counts))
     if shaped and boxes == len(build.counts):
@@ -195,13 +212,22 @@ def example_rods(build: RodBuild) -> dict[str, Any]:
     }
 
 
+def _whole(events: Sequence[Mapping[str, Any]]) -> Sequence[Mapping[str, Any]]:
+    """A log that has lost its oldest events (more than the cap, or numbered from past 1) would rebuild the board
+    short of work already done, so it is refused rather than replayed."""
+    first = events[0].get("seq") if events else None
+    if len(events) > MAX_EVENTS or (type(first) is int and first > 1):
+        raise ValueError("the log is not complete, so the board cannot be rebuilt from it.")
+    return events
+
+
 def replay_rods(events: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """The sticks and boxes a complete log leaves. A `drop` puts `colour` at `target.stick` (dragged `from` another slot
     or the tray); `remove` takes `target.stick` away; `input`, `undo` and `reset` are as in manipulatives."""
     rods: dict[str, object] = {}
     inputs: dict[str, int] = {}
     history: list[tuple[dict[str, object], dict[str, int]]] = []
-    for event in events[-MAX_EVENTS:]:
+    for event in _whole(events):
         action = event.get("action")
         raw: object = event.get("target")
         target = cast("Mapping[str, Any]", raw if isinstance(raw, Mapping) else {})
@@ -418,7 +444,7 @@ def replay_cubes(grid: Grid, events: Sequence[Mapping[str, Any]]) -> list[list[i
     off; `undo` and `reset` are as in manipulatives."""
     heights = [[0] * grid.cols for _ in range(grid.rows)]
     history: list[list[list[int]]] = []
-    for event in events[-MAX_EVENTS:]:
+    for event in _whole(events):
         action = event.get("action")
         if action == "undo":
             if history:

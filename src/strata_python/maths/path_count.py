@@ -259,7 +259,7 @@ def all_routes(p: PathCountParams, limit: int = 1000) -> list[list[str]]:
                 path.pop()
                 seen.discard(nxt)
 
-    for start in p.starts:
+    for start in dict.fromkeys(p.starts):  # a start listed twice is still one set of routes
         walk([start], {start}, values[start])
     return found
 
@@ -280,6 +280,25 @@ def exits(p: PathCountParams) -> dict[str, list[str]]:
             todo += fresh
         out[start] = sorted(seen & ends)
     return out
+
+
+def _way_to(p: PathCountParams, start: str, goal: str) -> list[str]:
+    """One route from `start` to a goal it reaches. Breadth first, so unlike `all_routes` no dead end can use up a
+    search budget before the route is found."""
+    adj = _adjacency(p)
+    before: dict[str, str] = {}
+    todo = [start]
+    for here in todo:  # grows as it is walked
+        if here in p.goals and here != start:
+            continue
+        for n in sorted(adj[here]):
+            if n != start and n not in before:
+                before[n] = here
+                todo.append(n)
+    path = [goal]
+    while path[-1] != start:
+        path.append(before[path[-1]])
+    return path[::-1]
 
 
 def extreme_routes(p: PathCountParams) -> list[str]:
@@ -462,6 +481,9 @@ def _check_sum_routes(p: PathCountParams, response: Mapping[str, Any]) -> Verdic
     values = {n.id: n.value or 0 for n in p.nodes}
     for route in drawn:
         fault = _route_fault(p, route)
+        # A route ends at the first goal it meets, as `all_routes` has it.
+        if fault is None and set(route[1:-1]) & set(p.goals):
+            fault = "wrong_end"
         if fault is None and sum(values[n] for n in route) != p.target_sum:
             fault = "wrong_sum"
         if fault:
@@ -542,13 +564,7 @@ def _example_response(p: PathCountParams) -> dict[str, Any]:
             out = {"paths": all_routes(p, limit=p.min_routes)}
         case "exits":
             found = {s: g[0] for s, g in exits(p).items()}
-            ways = p.model_copy(update={"task": "reach"})
-            out = {
-                "exits": found,
-                "paths": [
-                    all_routes(ways.model_copy(update={"starts": (s,), "goals": (g,)}), 1)[0] for s, g in found.items()
-                ],
-            }
+            out = {"exits": found, "paths": [_way_to(p, s, g) for s, g in found.items()]}
         case "all-routes":
             routes = all_routes(p)
             out = {"paths": routes, "total": len(routes)}
@@ -779,7 +795,8 @@ class PathCountGenerator:
             say=format_text(wording.say, prompt.replace("{", "{{").replace("}", "}}"), {}),
             answer=str(example),
             stimulus=stimulus,
-            key={"params": p.model_dump(mode="json")},
+            # Defaults are left out so an older release, which forbids fields it does not know, can still mark the round.
+            key={"params": p.model_dump(mode="json", exclude_defaults=True)},
         )
 
     def check(self, key: Mapping[str, Any], response: Mapping[str, Any]) -> Verdict:

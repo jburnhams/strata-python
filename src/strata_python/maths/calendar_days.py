@@ -127,6 +127,9 @@ class CalendarDaysParams(BaseModel):
             raise ValueError("weekday_of needs a calendar to read.")
         if self.op == "weekday_count" and self.show not in ("none", "year"):
             raise ValueError("weekday_count shows the year.")
+        shown = {"weekday_of": self.date, "read_date": self.date, "today": self.day_today}.get(self.op)
+        if self.year is not None and shown is not None and self.year != shown.year:
+            raise ValueError(f"{self.op} shows the calendar of its date: leave year out, or make it {shown.year}.")
         if self.offset == 0:
             raise ValueError("offset must not be zero.")
         if self.op == "weekday_nth" and self.ask != "weekend" and cast("int", self.n) > 7:
@@ -227,7 +230,9 @@ def expected_answer(p: CalendarDaysParams) -> Any:
         case "weekday_of":
             return WEEKDAYS[cast("dt.date", p.date).weekday()]
         case "weekday_count":
-            weeks = calendar.monthcalendar(cast("int", p.year), cast("int", p.n))
+            # Not `calendar.monthcalendar`, whose first column follows a process-wide setting.
+            monday_first = calendar.Calendar(firstweekday=calendar.MONDAY)
+            weeks = monday_first.monthdayscalendar(cast("int", p.year), cast("int", p.n))
             column = WEEKDAYS.index(cast("str", p.weekday))
             return sum(1 for week in weeks if week[column])
         case "read_date" | "today":
@@ -612,6 +617,9 @@ def _calendar_json(p: CalendarDaysParams) -> dict[str, Any] | None:
     asked = p.date or p.day_today
     year = p.year or (marks[0].year if marks else asked.year if asked else 2018)
     out: dict[str, Any] = {"view": view, "year": year, "marks": [d.isoformat() for d in marks]}
+    # With no mark there is nothing else to say which month to draw; the question names it or it is today's.
+    if view == "month" and p.op in ("weekday_of", "today") and asked:
+        out["month"] = asked.month
     if p.op == "days_left":
         out["start"] = (p.date or cast("dt.date", p.day_today)).isoformat()
         out["weeks"] = 3
@@ -806,7 +814,8 @@ class CalendarDaysGenerator:
             say=format_text(wording.say, prompt.replace("{", "{{"), {}),
             answer=None if answer is None else str(answer),
             stimulus=_stimulus(p, prompt),
-            key={"params": p.model_dump(mode="json"), "answer": answer},
+            # Defaults are left out so an older release, which forbids fields it does not know, can still mark the round.
+            key={"params": p.model_dump(mode="json", exclude_defaults=True), "answer": answer},
         )
 
     def check(self, key: Mapping[str, Any], response: Mapping[str, Any]) -> Verdict:

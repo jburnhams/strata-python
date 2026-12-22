@@ -36,6 +36,9 @@ _NUMBER: tuple[Question, ...] = ("odd", "even", "lt", "gt", "eq", "digits")
 _SHAPE: tuple[Question, ...] = ("shape", "colour", "size", "is")
 _MAX_EVENTS = 1000
 _MAX_ILLEGAL = 100
+# Marks and refusals are the only actions that cost no turn. Capping both well under `_MAX_EVENTS` leaves room for every
+# turn and a quit, so no log can fill up and leave a game that cannot be finished.
+_MAX_MARKS = 500
 
 
 class LogicShape(BaseModel):
@@ -259,6 +262,8 @@ class GuessGame:
                 or len(set(marked)) != len(marked)
             ):
                 self._illegal(kind, t, input_)
+                return
+            if sum(e["type"] == "mark" for e in self.events) >= _MAX_MARKS:
                 return
             self.crossed = cast("list[Candidate]", marked)
             self._log("mark", list(self.crossed), t, input_)

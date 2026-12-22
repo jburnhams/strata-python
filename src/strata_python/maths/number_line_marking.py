@@ -874,7 +874,8 @@ class NumberLineMarkingGenerator:
             say=say,
             answer=None,
             stimulus=_stimulus(p, prompt),
-            key={"params": p.model_dump(mode="json", by_alias=True)},
+            # Defaults are left out so an older release, which forbids fields it does not know, can still mark the round.
+            key={"params": p.model_dump(mode="json", by_alias=True, exclude_defaults=True)},
         )
 
     def check(self, key: Mapping[str, Any], response: Mapping[str, Any]) -> Verdict:

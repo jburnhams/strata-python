@@ -250,7 +250,7 @@ def test_exits_of_a_woven_maze() -> None:
     assert check_path_count(p, {"exits": {"squirrel": "moon"}}).reason == "invalid_value"
     built = _verified(PathCountGenerator(), PathCountGeneratorParams(question=p))
     assert (built.stimulus["background"], built.stimulus["draw_roads"]) == ("art/maze-1", False)
-    assert 'exits": ' not in str(built.stimulus)
+    assert "exits" not in built.stimulus
     for seed in range(30):
         _verified(PathCountGenerator(), PathCountGeneratorParams(task="exits"), seed)
 
