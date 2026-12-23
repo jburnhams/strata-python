@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `clients.models.chat` and `chat_submit` take `reasoning_effort` (low, medium, high): how hard the model thinks on this call; left out, the model's own.
+
 ## 1.0.29 (2026-12-23)
 
 ### Added
