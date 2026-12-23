@@ -342,4 +342,4 @@ def test_expects_one_answer_because_the_turns_are_authored() -> None:
     params = SpokenAnswerParams(
         turns=(SpokenTurn(id="t1", say="Say it.", rubric=RubricParams(prompt="Say it.", mode="completion")),)
     )
-    assert generator.expected_cardinality(params, EmptyModel(), Step()) == 1
+    assert generator.expected_cardinality(params, EmptyModel(), Step(label="s", scaffolding="independent")) == 1
