@@ -490,24 +490,35 @@ class ComparisonCountGenerator(PictureFamily[ComparisonCountParams]):
         p = cast("ComparisonCountGeneratorParams", params)
         return p.spec or generate_comparison_count(rng, p.op, p.tie_probability)
 
+    def drawn(self, q: ComparisonCountParams, rng: random.Random) -> tuple[dict[str, Any], dict[str, Any]]:
+        if not q.objects:
+            return self.stimulus(q, rng), {}
+        picture, nodes = mixed_picture(q.objects, q.layout, rng, q.mark)
+        # `nodes` says which object each drawn thing is, for marking taps.
+        return self._mixed(q, picture), {"nodes": nodes}
+
+    def _mixed(self, q: ComparisonCountParams, picture: dict[str, Any]) -> dict[str, Any]:
+        # Neither groups nor counts: sorting the things is the learner's part.
+        ask = q.ask
+        chooses = ask.op in ("compare", "extreme")
+        return {
+            "kind": "comparison_count",
+            "op": ask.op,
+            "scene": [],
+            "prompt": q.prompt,
+            "dimension": "count",
+            "ids": [list(s) for s in q.sides()] if ask.op == "compare" else list(q.flat_ids()) if chooses else [],
+            "groups": [{"id": i.id, "label": i.label} for i in q.items] if chooses else [],
+            "difference": ask.difference,
+            "signs": [],
+            "mark": q.mark,
+            "picture": picture,
+        }
+
     def stimulus(self, q: ComparisonCountParams, rng: random.Random) -> dict[str, Any]:
         ask = q.ask
         if q.objects:
-            # Neither groups nor counts: sorting the things is the learner's part.
-            chooses = ask.op in ("compare", "extreme")
-            return {
-                "kind": "comparison_count",
-                "op": ask.op,
-                "scene": [],
-                "prompt": q.prompt,
-                "dimension": "count",
-                "ids": [list(s) for s in q.sides()] if ask.op == "compare" else list(q.flat_ids()) if chooses else [],
-                "groups": [{"id": i.id, "label": i.label} for i in q.items] if chooses else [],
-                "difference": ask.difference,
-                "signs": [],
-                "mark": q.mark,
-                "picture": mixed_picture(q.objects, q.layout, rng, q.mark),
-            }
+            return self.drawn(q, rng)[0]
         return {
             "kind": "comparison_count",
             "op": ask.op,

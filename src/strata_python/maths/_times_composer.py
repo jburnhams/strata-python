@@ -372,13 +372,26 @@ def _loose(total: int, line: Line) -> Fact | None:
     def starts(node: Node) -> bool:
         if isinstance(node, tuple) and node[0] == "+":
             return starts(cast("tuple[tuple[str, Node], ...]", node[1])[0][1])
+        if _is_division(node):
+            return starts(cast("Node", cast("tuple[object, ...]", node)[1]))
         return node == total
 
-    if line.remainder is not None or len(line.sides) != 2 or not any(starts(s) for s in line.sides):
+    if len(line.sides) != 2 or not any(starts(s) for s in line.sides):
         return None
     if canon(line.sides[0]) == canon(line.sides[1]):
         return None
-    form: Form = "check" if any("-" in canon(s) for s in line.sides) else "add"
+    said = [canon(s) for s in line.sides]
+    form: Form = (
+        "rem"
+        if line.remainder is not None
+        else "div"
+        if any(_is_division(s) for s in line.sides)
+        else "mul"
+        if any("×" in _signs_in(s) for s in line.sides)
+        else "check"
+        if any("-" in s for s in said)
+        else "add"
+    )
     return Fact(line.sides, frozenset(), form)
 
 
@@ -1015,6 +1028,30 @@ def _rule_lines(rule: Rule, need: int) -> list[list[str]]:
     return list(found.values())
 
 
+def _loose_pool(total: int, forms: Sequence[Form]) -> list[tuple[str | None, str | None, list[str]]]:
+    """Sentences about a loose set, each with the form and identity the checker gives it."""
+    small = range(1, min(total, 12))
+    divisors = [a for a in range(1, total + 1) if total % a == 0]
+    lines = [f"{total} − {a} = {total - a}" for a in small]
+    lines += [f"{a} + {total - a} = {total}" for a in small]
+    lines += [f"{total} ÷ {a} = {total // a}" for a in divisors]
+    lines += [f"{a} × {total // a} = {total}" for a in divisors]
+    # A divisor above the total leaves a quotient of nought, which the smallest sets need.
+    remainders = [*range(2, min(total, 20)), *range(total + 1, total + 9)]
+    lines += [f"{total} ÷ {a} = {total // a} r {total % a}" for a in remainders if total % a]
+    # A small or prime number has few products of two numbers: more factors and bracketed ones make up a quota.
+    lines += [" × ".join([str(total), *["1"] * n]) + f" = {total}" for n in range(1, 9)]
+    lines += [f"( {x} + {a - x} ) × {total // a} = {total}" for a in divisors for x in range(1, min(a, 9))]
+    pool: list[tuple[str | None, str | None, list[str]]] = []
+    for text in lines:
+        tokens = text.split()
+        line = parse_line(tokens)
+        fact = _loose(total, line) if line and _true(line) else None
+        if fact and (not forms or fact.form in forms):
+            pool.append((fact.form, fact.key, tokens))
+    return pool
+
+
 def example_times(p: TimesParams) -> dict[str, Any]:
     """A response meeting the requirement (when the question allows one)."""
     if p.task == "table":
@@ -1073,11 +1110,7 @@ def example_times(p: TimesParams) -> dict[str, Any]:
             pool: list[tuple[str | None, str | None, list[str]]] = []
             for picture in chosen:
                 if picture.kind == "loose":
-                    total = cast("int", picture.total)
-                    pool += [("check", f"l{a}", [str(total), "−", str(a), "=", str(total - a)])
-                             for a in range(1, min(total, 12))]  # fmt: skip
-                    pool += [("add", f"s{a}", [str(a), "+", str(total - a), "=", str(total)])
-                             for a in range(1, min(total, 12))]  # fmt: skip
+                    pool += _loose_pool(cast("int", picture.total), p.forms)
                 else:
                     pool += [(f.form, f.key, _fact_tokens(f)) for f in _facts(picture)
                              if not p.forms or f.form in p.forms]  # fmt: skip
@@ -1086,7 +1119,8 @@ def example_times(p: TimesParams) -> dict[str, Any]:
                 for form, key, tokens in sorted(
                     pool, key=lambda o: got.count(o[0]) >= (getattr(want, o[0]) if o[0] else 0)
                 ):
-                    if key is not None and key not in used and _short(want, got):
+                    fits = _fits(_template(p, slots[at]), tokens, p.gap_tiles)
+                    if key is not None and key not in used and fits and _short(want, got):
                         used.add(key)
                         got.append(form)
                         lines[at] = tokens

@@ -6,6 +6,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- Mixed scenes (`comparison_count` with `objects`): `maths_feedback` marks each tapped thing (`item_statuses`), names the things to count once the answer is right (`highlight`) and one of them from the second miss (`demo`). The built key now holds `nodes`; rounds built earlier get no feedback. An object may name an Etch picture (`art`), and `doing` can be drawn and asked about (node `props.art` and `props.doing`; the board's `art` resolver should prefer `art` over `kind`).
 - `strata.maths.ruler@1` (MEP `ruler`): estimate then measure lines, measure sides and write the perimeter sentence, draw a line of a length and tick its parts, ink a share of a line, place things a distance apart. Boards need stimulus kind `ruler`.
 - `strata.maths.draw_cut@1` (MEP `draw-and-cut`): draw figures on dots, cut convex shapes and discs, ink edges by class or by equal length. Stimulus kind `draw_cut`.
 - `strata.maths.arrange_pieces@1` (MEP `arrange-pieces`): join two pieces into different shapes, make a bigger copy of a shape, one-eared rabbits, tile a floor. Stimulus kind `arrange_pieces`. `matchstick_board(shown, moves=2)` states a puzzle that moves two sticks.
@@ -18,6 +19,14 @@ What each release adds or changes for an app that depends on strata-python, newe
 - `equation_from_picture` takes a `times` param (MEP `times-divide-composer`): sentences with × ÷, brackets and remainders about pictures, stories, sign gaps, own sentences, letter rules, tables of one's own columns and colour-then-write. Its stimulus has `mode: "times"`; the response is `{"lines": [...]}` (`columns` for a table, `events` when colouring). `equations.parse_line`, `canon` and `value_of` read such lines.
 - `pen_canvas` task `group` (MEP `ring-groups`): loops round groups of a size or mix, printed loops, and a coin stamped beside each loop.
 - `number_line_marking` long lines (MEP `number-line-drawing`, Year 2): `start`/`end` to 1000, at most 81 ticks, `lines[i].snap` positions for marks and joins, `jumps[i].given` printed arcs and `lines[i].ask: "landings"` (response `labels`).
+
+### Changed
+
+- A sentence-composer scene group may hold 60 things (was 40). Upgrade every process that marks rounds before publishing content that uses this, `art` or `doing`: an older release cannot rebuild it.
+
+### Fixed
+
+- `times` sentences about a loose set of things accept division, with or without a remainder, and `require` can ask for `mul`, `div` and `rem` there.
 
 ## 1.0.25 (2026-12-22)
 

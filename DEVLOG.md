@@ -2,6 +2,15 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-23 (gaps left in merged MEP work)
+
+**Close the mixed-scene, composer and loose-sentence gaps found against the MEP specs.**
+- `maths/_mixed_scene.py`: `art` and `doing`; `mixed_picture` now returns the picture and the object id behind each node; **new** `picked`, `DOINGS`.
+- `maths/_picture_family.py`: **new** `drawn` hook so a drawing can add to the key. `maths/comparison_count.py`, `maths/feedback.py`: mixed-scene feedback. `scene.py`: object props `art`, `doing`.
+- `maths/_equation_composer.py`: group count up to 60. `maths/_times_composer.py`: loose sets take division and remainders (spec `y2/lesson/l082/a03`); the other ten records listed under "Needed by particular records" were already accepted.
+- `tests/unit/test_mep_mixed_scene.py`; **new** `tests/unit/test_mep_composer_gaps.py`.
+- Review of PR 315: `doing` limited to 20 characters; hints respect `mark` and no longer ask for taps already made; the loose example (`_loose_pool`) takes each line's form and identity from the checker, keeps to `forms` and slot templates, and covers the smallest totals.
+
 ## 2026-12-23 (review of the new-spec marking)
 
 **Review findings on the pull request fixed.** Each has a test in **new** `tests/unit/test_mep_review_314.py`.

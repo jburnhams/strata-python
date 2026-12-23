@@ -14,16 +14,18 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from strata_python import scene
 
-__all__ = ["SceneObjectSpec", "group_items", "mixed_picture"]
+__all__ = ["DOINGS", "SceneObjectSpec", "group_items", "mixed_picture", "picked"]
 
 SHAPES = ("circle", "square", "triangle")
 SIZES: dict[str, float] = {"small": 70.0, "medium": 100.0, "large": 130.0}
 # What a `where` may select by: each is drawn, but `class`, which is a word for kinds.
-SEEN = ("kind", "size", "colour", "facing", "class")
+SEEN = ("kind", "size", "colour", "facing", "doing", "class")
+# What the drawn person can be seen doing. With `art` the app's own picture shows it, so any word will do.
+DOINGS = ("drinking", "eating", "playing", "reading", "running", "sitting", "sleeping", "waving")
 _TRIES = 200
 
 
@@ -36,6 +38,8 @@ class SceneObjectSpec(BaseModel):
     kind: str = Field(pattern=r"^[a-z0-9 -]+$", max_length=40)
     at: tuple[float, float] | None = None
     size: Literal["small", "medium", "large"] = "medium"
+    # An Etch picture name, drawn in place of the built drawing of `kind`, which stays the word the thing is counted by.
+    art: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9 _.-]*$", max_length=64)
     attributes: dict[str, str] = Field(default_factory=dict, max_length=6)
 
     def value(self, key: str) -> str | None:
@@ -50,6 +54,25 @@ class SceneObjectSpec(BaseModel):
         if attributes.get("facing", "right") not in ("left", "right"):
             raise ValueError("a thing faces left or right")
         return attributes
+
+    @model_validator(mode="after")
+    def _seen(self) -> SceneObjectSpec:
+        doing = self.attributes.get("doing")
+        # The drawn node holds 1 to 20 characters.
+        if doing is not None and not 1 <= len(doing) <= 20:
+            raise ValueError("doing is 1 to 20 characters")
+        if doing is not None and self.art is None and (self.kind != "person" or doing not in DOINGS):
+            raise ValueError(f"only a person can be drawn {doing!r}; name the picture with art for anything else")
+        return self
+
+
+def picked(objects: Sequence[SceneObjectSpec], by: str, where: Mapping[str, str], values: Sequence[str]) -> list[bool]:
+    """Whether each object is one `where` selects in one of the groups `values` (ids as `group_items` makes them)."""
+    return [_group_id(o.value(by) or "") in values and all(o.value(k) == v for k, v in where.items()) for o in objects]
+
+
+def _group_id(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-") or "group"
 
 
 def group_items(objects: Sequence[SceneObjectSpec], by: str, where: Mapping[str, str]) -> list[dict[str, Any]]:
@@ -67,7 +90,7 @@ def group_items(objects: Sequence[SceneObjectSpec], by: str, where: Mapping[str,
     # A value is free text ("Animal", "sea animal"); an id may only be small letters, digits and hyphens.
     if "" in groups:
         raise ValueError(f"an object has an empty {by}")
-    ids = {key: re.sub(r"[^a-z0-9]+", "-", key.lower()).strip("-") or "group" for key in groups}
+    ids = {key: _group_id(key) for key in groups}
     if len(set(ids.values())) < len(ids):
         raise ValueError(f"two values of {by} differ only in capitals or punctuation")
     return [{"id": ids[key], "label": key, "count": n} for key, n in groups.items()]
@@ -82,13 +105,15 @@ def _colour(thing: SceneObjectSpec) -> str | None:
 
 def _node(ident: str, thing: SceneObjectSpec, size: float, at: tuple[float, float] | None) -> dict[str, Any]:
     colour = _colour(thing)
-    shape = thing.kind in SHAPES
+    shape = thing.kind in SHAPES and thing.art is None
     props: dict[str, Any] = {"form": thing.kind} if shape else {"kind": thing.kind}
     if shape and thing.kind != "circle":
         points = [[0, 0], [1, 0], [1, 1], [0, 1]] if thing.kind == "square" else [[0.5, 0], [1, 1], [0, 1]]
         props = {"form": "polygon", "points": points}
     if colour:
         props["colour"] = colour
+    if not shape:
+        props |= {k: v for k, v in (("art", thing.art), ("doing", thing.attributes.get("doing"))) if v}
     out: dict[str, Any] = {"id": ident, "type": "shape" if shape else "object", "size": round(size, 1), "props": props}
     if thing.attributes.get("facing") == "left":
         out["flip"] = True
@@ -150,8 +175,10 @@ def _row(sizes: Sequence[float]) -> list[tuple[float, float, float]]:
 
 def mixed_picture(
     objects: Sequence[SceneObjectSpec], layout: Literal["free", "scatter", "row"], rng: random.Random, mark: bool = True
-) -> dict[str, Any]:
-    """The picture, as `strata_python.scene` draws it. Node ids say nothing about what a node is."""
+) -> tuple[dict[str, Any], list[str]]:
+    """The picture, as `strata_python.scene` draws it, and the object id behind each node. Node ids say nothing about
+    what a node is, so only the second, which is for the key, can mark a tap."""
+    order = list(range(len(objects)))
     area = sum(SIZES[o.size] ** 2 for o in objects)
     # Scattered things need room around them: a third of the view at most is covered.
     scale = min(1.0, math.sqrt(1000 * 700 / 3 / area))
@@ -168,7 +195,7 @@ def mixed_picture(
         nodes = [_node(f"o{i + 1}", o, size, o.at) for i, (o, size) in enumerate(zip(objects, sizes, strict=True))]
         laid = scene.build({"layout": "free", "nodes": nodes}, 0)
     else:
-        best: tuple[int, scene.Scene] | None = None
+        best: tuple[int, scene.Scene, list[int]] | None = None
         for _ in range(_TRIES):
             order = list(range(len(objects)))
             rng.shuffle(order)
@@ -176,20 +203,21 @@ def mixed_picture(
             made = scene.build({"layout": "scatter", "nodes": nodes}, rng.randrange(2**31))
             score = _clusters(made, [objects[j].kind for j in order])
             if not scene.layout_problems(made) and (best is None or score < best[0]):
-                best = (score, made)
+                best = (score, made, order)
             if best and best[0] == 0:
                 break
         if best is None:
             raise ValueError("the objects do not fit the picture")
         if best[0]:
             raise ValueError("a kind sits in one cluster, so the picture would sort it")
-        laid = best[1]
+        _, laid, order = best
     boxes = [scene.bbox(laid, n.id) for n in laid.nodes]
     if scene.layout_problems(laid) or any(
         scene.overlap_fraction(a, b) > 0 for a, b in itertools.combinations(boxes, 2)
     ):
         raise ValueError("objects overlap or leave the picture")
-    return {
+    picture = {
         **laid.to_dict(),
         "nodes": [{**n, "interactive": "tap" if mark else "none"} for n in laid.to_dict()["nodes"]],
     }
+    return picture, [objects[j].id for j in order]

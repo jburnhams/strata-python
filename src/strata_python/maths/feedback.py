@@ -14,6 +14,7 @@ from strata_python import pen_canvas as surface
 from strata_python.exercises import Verdict
 from strata_python.maths import arrange_pieces as arrange
 from strata_python.maths import chance_lists as chance
+from strata_python.maths import comparison_count as comparing
 from strata_python.maths import draw_cut as cutting
 from strata_python.maths import interactions as small
 from strata_python.maths import measure_compare as measure
@@ -24,6 +25,7 @@ from strata_python.maths import path_count as paths
 from strata_python.maths import product_puzzles as products
 from strata_python.maths import ruler as rulers
 from strata_python.maths import shape_attributes as shapes
+from strata_python.maths._mixed_scene import picked
 from strata_python.maths._parts import Part
 
 __all__ = ["maths_feedback"]
@@ -95,6 +97,37 @@ def _number_line(p: numbers.NumberLineMarkingParams, response: object, attempt: 
                 )
                 demo = {"line": line_index, "join": join}
     return _out(message, list(grade.items), demo=demo)
+
+
+def _mixed_scene(
+    q: comparing.ComparisonCountParams, nodes: list[str], response: Mapping[str, object], attempt: int
+) -> Feedback:
+    """Marks the things the learner tapped. The things to count are only named once the answer is right, and from the
+    second miss one of them."""
+    ids = [i for side in q.sides() for i in side] if q.ask.op == "compare" else list(q.flat_ids())
+    wanted = dict(zip((o.id for o in q.objects), picked(q.objects, q.by, q.ask.where or {}, ids), strict=True))
+    right = {f"o{n + 1}": wanted[ident] for n, ident in enumerate(nodes)}
+    given = response.get("marks")
+    raw = cast("list[object]", given) if isinstance(given, list) else []
+    marks = [m for m in raw if isinstance(m, str) and m in right]
+    # A list that does not line up with what was sent marks nothing.
+    aligned = q.mark and marks and len(marks) == len(raw) == len(set(marks))
+    statuses = [right[m] for m in marks] if aligned else None
+    counted = [node for node, ok in right.items() if ok]
+    if comparing.check_comparison_count(q, response).correct:
+        return _out(_RIGHT, statuses, highlight=counted)
+    one = next((node for node in counted if node not in marks), None)
+    if not q.mark:
+        message = "Look at the picture again and count carefully."
+    elif statuses is None:
+        message = "Touch each one as you count it."
+    elif not all(statuses):
+        message = "Look at each one you touched. Is it what was asked about?"
+    elif one:
+        message = "Look again. Have you touched each one you need?"
+    else:
+        message = "Count the ones you touched again, then check your answer."
+    return _out(message, statuses, demo={"node": one} if q.mark and attempt >= 2 and one else None)
 
 
 def _measure(q: measure.MeasureCompareParams, response: Mapping[str, object], attempt: int) -> Feedback:
@@ -324,6 +357,11 @@ def maths_feedback(kind: str, key: Mapping[str, Any], response: object, attempt:
         return None if found_parts is None else _drawing(kind, found_parts)
     if kind == "number_line_marking":
         return _number_line(numbers.NumberLineMarkingParams.model_validate(key["params"]), response, attempt)
+    if kind == "comparison_count":
+        counting = comparing.ComparisonCountParams.model_validate(key["question"])
+        if not counting.objects or "nodes" not in key:
+            return None
+        return _mixed_scene(counting, cast("list[str]", key["nodes"]), answer, attempt)
     if kind == "measure_compare":
         return _measure(measure.MeasureCompareParams.model_validate(key["question"]), answer, attempt)
     if kind == "shape_attributes":
