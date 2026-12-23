@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.0.26 (2026-12-23)
+
 ### Added
 
 - `strata.maths.spoken_answer@1` (MEP `spoken-answer`): up to 20 spoken turns marked by the rubric rules, with adult confirmation, private turns that are never transcribed, and `strata_models_hear(app)` to transcribe a take through strata-models and delete it. `mark_turns` gives each turn's status, `stored_turns` what may be kept, `maths_feedback` the hints. Boards need stimulus kind `spoken_answer`.
