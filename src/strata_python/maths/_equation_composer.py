@@ -785,7 +785,10 @@ def _picture(panel: Panel, rng: random.Random) -> dict[str, Any] | None:
                     nodes.append({"id": f"{ident}-x", "type": "line", "at": at, "props": ends})
             line += max(1, -(-group.count // 10))
     bottom = max((n["at"][1] for n in nodes), default=100) + 60
-    return scenes.Scene.model_validate({"viewBox": (1000, max(160, round(bottom))), "nodes": nodes}).to_dict()
+    # A full row moves past column 10 when one row is given more than ten items: widen rather than cut them off.
+    right = max((n["at"][0] for n in nodes), default=0) + 60
+    size = (max(1000, round(right)), max(160, round(bottom)))
+    return scenes.Scene.model_validate({"viewBox": size, "nodes": nodes}).to_dict()
 
 
 def _alt(panel: Panel) -> str:
