@@ -6,6 +6,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `strata_python.science`: rules and marks for a circuit bench (`Circuit`, `circuit_state`, `check_lamps`, `check_switch`, `check_prediction_of_lamps`), a food web (`check_arrows`, `effect`, `check_effect`), a branching key (`Specimen`, `check_key`, `place_in_key`) and a particle model (`check_particles`, `check_particle_change`).
 - Mixed scenes (`comparison_count` with `objects`): `maths_feedback` marks each tapped thing (`item_statuses`), names the things to count once the answer is right (`highlight`) and one of them from the second miss (`demo`). The built key now holds `nodes`; rounds built earlier get no feedback. An object may name an Etch picture (`art`), and `doing` can be drawn and asked about (node `props.art` and `props.doing`; the board's `art` resolver should prefer `art` over `kind`).
 - `strata.maths.ruler@1` (MEP `ruler`): estimate then measure lines, measure sides and write the perimeter sentence, draw a line of a length and tick its parts, ink a share of a line, place things a distance apart. Boards need stimulus kind `ruler`.
 - `strata.maths.draw_cut@1` (MEP `draw-and-cut`): draw figures on dots, cut convex shapes and discs, ink edges by class or by equal length. Stimulus kind `draw_cut`.

@@ -2,6 +2,11 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-23
+
+**Marking for four science boards.** Asked to build more specced components from learning-research; the CIMT MEP specs belong to another thread, so these come from `museum_evidence_desk` and `nature_museum_dispatch`. They are school models (no resistance or brightness; a food web effect counts routes, not populations).
+- **`src/strata_python/science.py` (new)**, **`tests/unit/test_science.py` (new)**, `CHANGELOG.md`, `AGENTS.md` (layout).
+
 ## 2026-12-23 (gaps left in merged MEP work)
 
 **Close the mixed-scene, composer and loose-sentence gaps found against the MEP specs.**
