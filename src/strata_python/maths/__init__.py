@@ -172,6 +172,7 @@ from strata_python.maths.shape_properties import (
     solid_property_count,
     validate_grid_rows,
 )
+from strata_python.maths.spoken_answer import SpokenAnswerGenerator
 from strata_python.maths.word_problem_story import WordProblemStoryGenerator
 from strata_python.templates.model import Generator, GeneratorRegistry
 
@@ -215,6 +216,7 @@ MATHS_GENERATORS: tuple[Generator, ...] = (
     RubricMarkerGenerator(),
     RuleRewriteGenerator(),
     SequenceRuleGenerator(),
+    SpokenAnswerGenerator(),
     ShapeAttributesGenerator(),
     GridWorkGenerator(),
     CombinationsGenerator(),
@@ -328,6 +330,7 @@ __all__ = [
     "ShapeAttributesGenerator",
     "ShapePropertiesGenerator",
     "ShapePropertiesParams",
+    "SpokenAnswerGenerator",
     "WordProblemStoryGenerator",
     "all_generators",
     "apply_branch_op",
