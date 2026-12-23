@@ -223,3 +223,10 @@ def test_generator_params_reach_the_question() -> None:
     q = GEN.question(params, random.Random(1))
     assert len(q.items) == 2
     assert len(q.ask.ids) == 1
+
+
+@pytest.mark.parametrize("op", ["extreme", "relative"])
+def test_a_fixed_length_dimension_gives_every_item_a_length(op: Op) -> None:
+    q = generate_comparison_count(random.Random(3), op, dimension="length")
+    assert q.ask.dimension == "length"
+    assert all(i.magnitude and i.magnitude.length for i in q.items)

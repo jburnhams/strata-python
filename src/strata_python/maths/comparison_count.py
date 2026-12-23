@@ -385,7 +385,7 @@ def generate_comparison_count(
 
     The keyword options make easier questions: `groups` kinds in the picture, at most `max_count` of each, a "count"
     about one kind only (`ask_one`), a "compare" that does not ask by how many (`difference`) and a fixed `dimension`
-    for "extreme" and "relative". Left alone they draw from `rng` as before, so seeded rounds do not change."""
+    for "extreme" and "relative" (the other ops ignore it). Left alone they draw from `rng` as before, so seeded rounds do not change."""
     op = op or rng.choice(("count", "total", "compare", "extreme", "relative", "possible", "signs", "make", "match"))
     number = rng.randint(2, 4) if groups is None else groups
     kinds = rng.sample(KINDS, number)
