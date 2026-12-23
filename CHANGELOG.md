@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata.maths.comparison_count@1` takes `groups`, `max_count`, `ask_one`, `difference` and `dimension` params for easier random questions ("How many boats are there?"). Defaults make the same seeded rounds as before.
+
 ## 1.0.27 (2026-12-23)
 
 ## 1.0.26 (2026-12-23)

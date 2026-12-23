@@ -371,18 +371,30 @@ def check_comparison_count(q: ComparisonCountParams, response: Mapping[str, obje
 
 
 def generate_comparison_count(
-    rng: random.Random, op: Op | None = None, tie_probability: float = 0.15
+    rng: random.Random,
+    op: Op | None = None,
+    tie_probability: float = 0.15,
+    *,
+    groups: int | None = None,
+    max_count: int = 10,
+    ask_one: bool = False,
+    difference: bool = True,
+    dimension: Dimension | None = None,
 ) -> ComparisonCountParams:
-    """Make up a question with a defined answer."""
+    """Make up a question with a defined answer.
+
+    The keyword options make easier questions: `groups` kinds in the picture, at most `max_count` of each, a "count"
+    about one kind only (`ask_one`), a "compare" that does not ask by how many (`difference`) and a fixed `dimension`
+    for "extreme" and "relative". Left alone they draw from `rng` as before, so seeded rounds do not change."""
     op = op or rng.choice(("count", "total", "compare", "extreme", "relative", "possible", "signs", "make", "match"))
-    number = rng.randint(2, 4)
+    number = rng.randint(2, 4) if groups is None else groups
     kinds = rng.sample(KINDS, number)
-    counts = [rng.randint(1, 10) for _ in kinds]
+    counts = [rng.randint(1, max_count) for _ in kinds]
     sizes = rng.sample(_LADDER, number)
     ask: dict[str, Any] = {"op": op}
-    dimension: Dimension = "count"
+    dimension_wanted, dimension = dimension, "count"
     if op in ("extreme", "relative"):
-        dimension = rng.choice(("count", "length", "height", "width"))
+        dimension = dimension_wanted or rng.choice(("count", "length", "height", "width"))
     ask["dimension"] = dimension
     if op == "compare":
         counts = counts[:2]
@@ -390,8 +402,12 @@ def generate_comparison_count(
         if rng.random() < tie_probability:
             counts[1] = counts[0]
         elif counts[1] == counts[0]:
-            counts[1] = counts[0] % 10 + 1
+            counts[1] = counts[0] % max_count + 1
         ask |= {"ids": [[kinds[0]], [kinds[1]]], "direction": rng.choice(("more", "fewer"))}
+        if not difference:
+            ask["difference"] = False
+    elif op == "count" and ask_one:
+        ask["ids"] = [rng.choice(kinds)]
     elif op == "extreme":
         ask["direction"] = rng.choice(("most", "least"))
     elif op == "relative":
@@ -437,6 +453,9 @@ def _words(q: ComparisonCountParams) -> str:
         named += " that are " + " and ".join(ask.where.values())
     match ask.op:
         case "count":
+            one = q.flat_ids()
+            if len(one) == 1 < len(q.items) and not ask.where and labels[one[0]] in KINDS:
+                return f"How many {labels[one[0]]}s are there?"
             return f"How many of these are there: {named}?"
         case "total":
             return (
@@ -477,6 +496,11 @@ class ComparisonCountGeneratorParams(BaseModel):
     op: Op | None = None
     spec: ComparisonCountParams | None = None
     tie_probability: float = Field(default=0.15, ge=0, le=1)
+    groups: int | None = Field(default=None, ge=2, le=4)
+    max_count: int = Field(default=10, ge=2, le=10)
+    ask_one: bool = False
+    difference: bool = True
+    dimension: Dimension | None = None
 
 
 class ComparisonCountGenerator(PictureFamily[ComparisonCountParams]):
@@ -488,7 +512,16 @@ class ComparisonCountGenerator(PictureFamily[ComparisonCountParams]):
 
     def question(self, params: BaseModel, rng: random.Random) -> ComparisonCountParams:
         p = cast("ComparisonCountGeneratorParams", params)
-        return p.spec or generate_comparison_count(rng, p.op, p.tie_probability)
+        return p.spec or generate_comparison_count(
+            rng,
+            p.op,
+            p.tie_probability,
+            groups=p.groups,
+            max_count=p.max_count,
+            ask_one=p.ask_one,
+            difference=p.difference,
+            dimension=p.dimension,
+        )
 
     def drawn(self, q: ComparisonCountParams, rng: random.Random) -> tuple[dict[str, Any], dict[str, Any]]:
         if not q.objects:
