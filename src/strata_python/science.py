@@ -8,6 +8,7 @@ picture cannot disagree with it. These are school models, not physics or ecology
 
 from __future__ import annotations
 
+import math
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal, cast
@@ -19,10 +20,12 @@ __all__ = [
     "Arrow",
     "Change",
     "Circuit",
+    "Daylight",
     "Effect",
     "Particles",
     "Specimen",
     "check_arrows",
+    "check_daylight",
     "check_effect",
     "check_key",
     "check_lamps",
@@ -31,7 +34,10 @@ __all__ = [
     "check_prediction_of_lamps",
     "check_switch",
     "circuit_state",
+    "day_length",
+    "declination",
     "effect",
+    "longer_day",
     "place_in_key",
 ]
 
@@ -311,3 +317,42 @@ def check_particle_change(predicted: Collection[str], before: State, after: Stat
         return Verdict(True, 1.0)
     score = max(0, len(got & want) - len(got - want)) / len(want)
     return Verdict(False, score, "extra" if got - want else "missed")
+
+
+# ---------------------------------------------------------------- Daylight on two hemispheres
+
+Daylight = Literal["north", "south", "same"]
+TILT = 23.4  # degrees, the Earth's axis against its orbit
+
+
+def declination(position: float, tilt: float = TILT) -> float:
+    """The latitude the Sun stands over, in degrees, with the Earth `position` degrees round its orbit from the March
+    equinox (90 is the June solstice). The orbit is taken as a circle."""
+    return math.degrees(math.asin(math.sin(math.radians(tilt)) * math.sin(math.radians(position))))
+
+
+def day_length(latitude: float, position: float, tilt: float = TILT) -> float:
+    """Hours of daylight, the Sun a point and no air (so an equinox is exactly 12)."""
+    x = -math.tan(math.radians(latitude)) * math.tan(math.radians(declination(position, tilt)))
+    return 24 / math.pi * math.acos(max(-1.0, min(1.0, x)))
+
+
+def longer_day(position: float, tilt: float = TILT) -> Daylight:
+    """Which hemisphere has the longer day there: compared at 45 degrees north and south, to the nearest minute."""
+    gap = day_length(45, position, tilt) - day_length(-45, position, tilt)
+    return "same" if abs(gap) < 1 / 60 else "north" if gap > 0 else "south"
+
+
+def check_daylight(predicted: Mapping[float, Daylight], tilt: float = TILT) -> Verdict:
+    """A prediction for each orbit position asked about. `swapped` when every tilted answer is the other hemisphere,
+    which is what thinking the axis turns, or the near half is summer, gives."""
+    if not predicted:
+        return Verdict(False, 0.0, "unfinished")
+    actual = {at: longer_day(at, tilt) for at in predicted}
+    right = sum(predicted[at] == actual[at] for at in predicted)
+    if right == len(predicted):
+        return Verdict(True, 1.0)
+    tilted = [at for at in predicted if actual[at] != "same"]
+    other = {"north": "south", "south": "north"}
+    swapped = bool(tilted) and all(predicted[at] == other.get(actual[at]) for at in tilted)
+    return Verdict(False, right / len(predicted), "swapped" if swapped else None)

@@ -8,6 +8,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- An app can mark the globe (`geography`: oceans and the seas round the UK from Natural Earth outlines, climate belts, a voyage), the sound mixer (`sound_desk`: match or remix speed and loudness) and two-hemisphere daylight predictions (`science.check_daylight`, `day_length`).
 - `strata.maths.comparison_count@1` takes `groups`, `max_count`, `ask_one`, `difference` and `dimension` params for easier random questions ("How many boats are there?"). Defaults make the same seeded rounds as before.
 
 ## 1.0.28 (2026-12-23)
