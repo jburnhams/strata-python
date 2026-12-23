@@ -2990,6 +2990,12 @@ def _numbering(task: LinesumTask) -> dict[str, int]:
     steps = 0
     size = {k: sum(keys[i] == k for i in empty) for k in free}  # how many empty nodes each key fills
     bank = None if task.values is None else Counter(task.values)
+    if bank is not None:
+        # An empty node whose symbol has a given number uses that number from the bank, so no free node may take it.
+        fixed = Counter(known[keys[i]] for i in empty if keys[i] in known)
+        if fixed - bank:
+            return {}
+        bank -= fixed
 
     def place(k: int) -> bool:
         nonlocal steps

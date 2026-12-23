@@ -2,6 +2,12 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-23 (late review findings on the composer)
+
+**Two findings that arrived after the merge.**
+- `equations.py`, `maths/_equation_composer.py`, **new** `tests/unit/test_composer_late.py`.
+- Two more from PRs 307 and later: `pen_canvas.py` (`_numbering` takes the known symbols' numbers out of the bank before searching) and `maths/_equation_composer.py` (`_picture` widens the viewBox to fit a long row); tests in `tests/unit/test_composer_late.py`.
+
 ## 2026-12-23 (spoken turns)
 
 **Build the MEP `spoken-answer` spec without a new speech model.**
