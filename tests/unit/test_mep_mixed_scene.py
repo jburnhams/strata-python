@@ -14,6 +14,7 @@ import pytest
 from pydantic import ValidationError
 
 from strata_python import scene
+from strata_python.maths import maths_feedback
 from strata_python.maths._mixed_scene import _one_cluster, group_items, mixed_picture
 from strata_python.maths.comparison_count import (
     ComparisonCountGenerator,
@@ -113,7 +114,7 @@ def test_a_row_keeps_its_order_and_places_may_be_stated() -> None:
     [
         {"prompt": None},
         {"ask": {"op": "signs"}},
-        {"ask": {"op": "count", "where": {"doing": "drinking"}}},
+        {"ask": {"op": "count", "where": {"mood": "happy"}}},
         {"ask": {"op": "count", "where": {"kind": "car"}}},
         {"by": "colour"},
     ],
@@ -144,6 +145,54 @@ def test_free_text_values_make_ids_and_a_free_layout_needs_places() -> None:
     assert [g["id"] for g in group_items(q.objects, "class", {})] == ["sea-animal", "plant"]
     with pytest.raises(ValueError, match="free layout"):
         mixed_picture(q.objects, "free", random.Random(0))
-    assert {n["interactive"] for n in mixed_picture(q.objects, "row", random.Random(0), mark=False)["nodes"]} == {
+    assert {n["interactive"] for n in mixed_picture(q.objects, "row", random.Random(0), mark=False)[0]["nodes"]} == {
         "none"
     }
+
+
+def test_a_named_picture_and_what_a_person_is_doing_are_drawn() -> None:
+    objects = [
+        thing("p1", "person", doing="drinking"),
+        thing("p2", "person", doing="reading"),
+        thing("d1", "dog") | {"art": "golden-retriever", "attributes": {"doing": "digging"}},
+    ]
+    q = question(objects, layout="row", ask={"op": "count", "where": {"doing": "drinking"}})
+    assert example_comparison_count(q) == {"n": 1}
+    nodes = ComparisonCountGenerator().stimulus(q, random.Random(0))["picture"]["nodes"]
+    assert [n["props"].get("doing") for n in nodes] == ["drinking", "reading", "digging"]
+    assert nodes[2]["props"]["art"] == "golden-retriever"
+    assert scene.Scene.model_validate({"viewBox": [1000, 700], "nodes": nodes})
+    for bad in (thing("p", "person", doing="flying"), thing("p", "duck", doing="reading")):
+        with pytest.raises(ValidationError):
+            question([bad, thing("x", "tree")])
+
+
+def test_a_miss_marks_the_taps_and_names_nothing_until_right() -> None:
+    q = question(ask={"op": "count", "where": {"kind": "flower", "colour": "red"}}, mark=True, layout="scatter")
+    built = ComparisonCountGenerator().drawn(q, random.Random(3))[1]["nodes"]
+    key = {"question": q.model_dump(mode="json"), "nodes": built}
+    red = [f"o{i + 1}" for i, ident in enumerate(built) if ident.startswith("r")]
+    other = next(f"o{i + 1}" for i, ident in enumerate(built) if ident.startswith("t"))
+    first = maths_feedback("comparison_count", key, {"n": 9, "marks": [red[0], other]}, 1)
+    assert first is not None
+    assert first["item_statuses"] == ["correct", "wrong"]
+    assert first["highlight"] == []
+    assert "demo" not in first
+    second = maths_feedback("comparison_count", key, {"n": 1, "marks": [red[0]]}, 2)
+    assert second is not None
+    assert second["demo"] == {"node": red[1]}
+    done = maths_feedback("comparison_count", key, {"n": 3}, 1)
+    assert done is not None
+    assert done["highlight"] == red
+    assert "item_statuses" not in done
+    junk = maths_feedback("comparison_count", key, {"n": 1, "marks": ["o99", {}]}, 1)
+    assert junk is not None
+    assert "item_statuses" not in junk
+    assert (
+        maths_feedback(
+            "comparison_count",
+            {"question": {"items": [{"id": "a", "label": "a", "count": 1}], "ask": {"op": "count"}}},
+            {},
+        )
+        is None
+    )

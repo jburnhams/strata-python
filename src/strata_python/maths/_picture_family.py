@@ -128,6 +128,10 @@ class PictureFamily(abc.ABC, Generic[Q]):
     def stimulus(self, q: Q, rng: random.Random) -> dict[str, Any]:
         """What the browser draws, with `prompt`; never the answer."""
 
+    def drawn(self, q: Q, rng: random.Random) -> tuple[dict[str, Any], dict[str, Any]]:
+        """The stimulus, and anything the drawing settled that the key must remember."""
+        return self.stimulus(q, rng), {}
+
     @abc.abstractmethod
     def example(self, q: Q) -> dict[str, Any]:
         """A correct response."""
@@ -153,7 +157,7 @@ class PictureFamily(abc.ABC, Generic[Q]):
     ) -> BuiltRound:
         del ctx, data, step
         q = self.question(params, rng)
-        stimulus = self.stimulus(q, rng)
+        stimulus, kept = self.drawn(q, rng)
         prompt = format_text(wording.prompt, literal(cast("str", stimulus["prompt"])), {})
         stimulus["prompt"] = prompt
         stimulus["instruction"] = prompt
@@ -162,7 +166,7 @@ class PictureFamily(abc.ABC, Generic[Q]):
             say=format_text(wording.say, literal(prompt), {}),
             answer=None,
             stimulus=stimulus,
-            key={"question": q.model_dump(mode="json", by_alias=True, exclude_defaults=self.lean_key)},
+            key={"question": q.model_dump(mode="json", by_alias=True, exclude_defaults=self.lean_key), **kept},
         )
 
     def check(self, key: Mapping[str, Any], response: Mapping[str, Any]) -> Verdict:

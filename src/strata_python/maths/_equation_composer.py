@@ -66,7 +66,7 @@ def _memo(fn: _F) -> _F:
 class ComposerGroup(_Frozen):
     id: str = Field(pattern=r"^[a-z0-9-]{1,20}$")
     kind: str = Field(min_length=1, max_length=20)
-    count: int = Field(ge=0, le=40)
+    count: int = Field(ge=0, le=MAX_ITEMS)
     colour: str | None = None
 
 

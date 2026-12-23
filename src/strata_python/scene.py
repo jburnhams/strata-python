@@ -133,6 +133,8 @@ class _ObjectProps(_Props):
     kind: str = Field(min_length=1, max_length=40)
     state: State | None = None
     colour: Colour | None = None
+    art: str | None = Field(default=None, min_length=1, max_length=64)  # an Etch picture the app draws instead
+    doing: str | None = Field(default=None, min_length=1, max_length=20)  # what a person is seen doing
 
 
 class _ShapeProps(_Props):

@@ -372,13 +372,26 @@ def _loose(total: int, line: Line) -> Fact | None:
     def starts(node: Node) -> bool:
         if isinstance(node, tuple) and node[0] == "+":
             return starts(cast("tuple[tuple[str, Node], ...]", node[1])[0][1])
+        if _is_division(node):
+            return starts(cast("Node", cast("tuple[object, ...]", node)[1]))
         return node == total
 
-    if line.remainder is not None or len(line.sides) != 2 or not any(starts(s) for s in line.sides):
+    if len(line.sides) != 2 or not any(starts(s) for s in line.sides):
         return None
     if canon(line.sides[0]) == canon(line.sides[1]):
         return None
-    form: Form = "check" if any("-" in canon(s) for s in line.sides) else "add"
+    said = [canon(s) for s in line.sides]
+    form: Form = (
+        "rem"
+        if line.remainder is not None
+        else "div"
+        if any(_is_division(s) for s in line.sides)
+        else "mul"
+        if any("×" in _signs_in(s) for s in line.sides)
+        else "check"
+        if any("-" in s for s in said)
+        else "add"
+    )
     return Fact(line.sides, frozenset(), form)
 
 
@@ -1078,6 +1091,12 @@ def example_times(p: TimesParams) -> dict[str, Any]:
                              for a in range(1, min(total, 12))]  # fmt: skip
                     pool += [("add", f"s{a}", [str(a), "+", str(total - a), "=", str(total)])
                              for a in range(1, min(total, 12))]  # fmt: skip
+                    pool += [("div", f"d{a}", [str(total), "÷", str(a), "=", str(total // a)])
+                             for a in range(1, total + 1) if total % a == 0]  # fmt: skip
+                    pool += [("mul", f"m{a}", [str(a), "×", str(total // a), "=", str(total)])
+                             for a in range(1, total + 1) if total % a == 0]  # fmt: skip
+                    pool += [("rem", f"r{a}", [str(total), "÷", str(a), "=", str(total // a), "r", str(total % a)])
+                             for a in range(2, total) if total % a]  # fmt: skip
                 else:
                     pool += [(f.form, f.key, _fact_tokens(f)) for f in _facts(picture)
                              if not p.forms or f.form in p.forms]  # fmt: skip
