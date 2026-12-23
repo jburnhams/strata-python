@@ -8,6 +8,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 - An app can mark the globe (`geography`: oceans and the seas round the UK from Natural Earth outlines, climate belts, a voyage), the sound mixer (`sound_desk`: match or remix speed and loudness) and two-hemisphere daylight predictions (`science.check_daylight`, `day_length`).
 
+## 1.0.28 (2026-12-23)
+
 ### Fixed
 
 - A chain mixing `≠` with other relations and its mirror count as one statement, and a composer never offers a single number above 1000.
