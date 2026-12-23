@@ -17,6 +17,11 @@ Why each change was made and which files it touched, newest day first. For what 
 - Review of PR 316: the turn, not the response, says how it may be answered; only checked turns make a part correct; a class is confirmed by an adult; spoken numbers that cannot be read whole are `unsure`; constraint turns are never chosen; the confidence and retry rules are `rubric.heard_clearly` and `may_ask_again`; **new** tests in `tests/unit/test_mep_spoken_answer.py`.
 - Not done: the 150 records are not authored into turns.
 
+## 2026-12-23
+
+**Marking for four science boards.** Asked to build more specced components from learning-research; the CIMT MEP specs belong to another thread, so these come from `museum_evidence_desk` and `nature_museum_dispatch`. They are school models (no resistance or brightness; a food web effect counts routes, not populations).
+- **`src/strata_python/science.py` (new)**, **`tests/unit/test_science.py` (new)**, `CHANGELOG.md`, `AGENTS.md` (layout).
+
 ## 2026-12-23 (gaps left in merged MEP work)
 
 **Close the mixed-scene, composer and loose-sentence gaps found against the MEP specs.**
