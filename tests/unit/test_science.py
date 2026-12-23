@@ -45,7 +45,7 @@ def test_short_bypass_and_extra() -> None:
     ],
 )
 def test_bad_bench(circuit: sc.Circuit) -> None:
-    with pytest.raises(ValueError, match="at most|one cell|terminal|switch"):
+    with pytest.raises(ValueError, match=r"at most|one cell|terminal|switch"):
         sc.circuit_state(circuit)
 
 

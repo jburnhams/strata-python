@@ -232,9 +232,9 @@ is an unfinished key."""
 def place_in_key(key: Node, specimen: Specimen) -> tuple[tuple[bool, ...], str | None]:
     """The answers a specimen takes down the key and the name it arrives at (`None` where the key is unfinished)."""
     path: list[bool] = []
-    node: object = key
+    node = cast("object", key)  # a declared `object` would be narrowed back to Node, and the branches below are not one
     while isinstance(node, Mapping):
-        here = node
+        here = cast("Mapping[str, object]", node)
         ask = here.get("ask")
         if ask is None:
             name = here.get("name")
