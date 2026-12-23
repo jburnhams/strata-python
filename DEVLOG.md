@@ -6,6 +6,12 @@ Why each change was made and which files it touched, newest day first. For what 
 
 **Marks for the globe, sound mixer and daylight boards.** The last learning-research science and geography games without components. New `geography.py` with `waters.json` (Natural Earth marine areas, public domain, thinned), new `sound_desk.py`, `science.py` daylight section, new `tests/unit/test_globe_sound_daylight.py`, AGENTS.md layout, CHANGELOG.
 
+## 2026-12-23 (late review findings on the composer)
+
+**Two findings that arrived after the merge.**
+- `equations.py`, `maths/_equation_composer.py`, **new** `tests/unit/test_composer_late.py`.
+- Two more from PRs 307 and later: `pen_canvas.py` (`_numbering` takes the known symbols' numbers out of the bank before searching) and `maths/_equation_composer.py` (`_picture` widens the viewBox to fit a long row); tests in `tests/unit/test_composer_late.py`.
+
 ## 2026-12-23 (spoken turns)
 
 **Build the MEP `spoken-answer` spec without a new speech model.**
