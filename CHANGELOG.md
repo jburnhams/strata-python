@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.0.30 (2026-12-23)
+
 ### Fixed
 
 - A `strata.maths.spoken_answer@1` template passes verification: its questions are authored, so it no longer has to give three different answers across seeds.
