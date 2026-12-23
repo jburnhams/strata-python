@@ -470,6 +470,8 @@ def _pool(p: ComposerParams, limit: int = 40) -> tuple[tuple[int, Statement, int
         seen: set[str] = set()
         found = {False: 0, True: 0}
         for s, choice in _candidates(p, panel):
+            if any(t > MAX_NUMBER for side in s.sides for t in side.terms):
+                continue  # a derived total the parser would refuse back
             tokens = _tokens(p, s)
             subtracts = any("-" in side.signs for side in s.sides)
             key = _key(p, s)

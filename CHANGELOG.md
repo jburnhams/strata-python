@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Fixed
+
+- A chain with `≠` and its mirror count as one statement, and a composer never offers a total above 1000.
+
 ## 1.0.26 (2026-12-23)
 
 ### Added
