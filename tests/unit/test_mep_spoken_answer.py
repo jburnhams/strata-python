@@ -14,13 +14,15 @@ from strata_python.maths.spoken_answer import (
     Heard,
     SpokenAnswerGenerator,
     SpokenAnswerParams,
+    SpokenTurn,
     check_spoken,
     mark_turns,
     spoken_stimulus,
     stored_turns,
     strata_models_hear,
 )
-from strata_python.templates.model import EmptyModel, Wording
+from strata_python.rubric import RubricParams
+from strata_python.templates.model import EmptyModel, Step, Wording
 
 
 def accept(tid: str, value: str, *synonyms: str, **extra: Any) -> dict[str, Any]:
@@ -333,3 +335,11 @@ def test_a_constraint_turn_cannot_be_chosen() -> None:
 def test_a_number_that_cannot_be_read_whole_is_unsure(text: str) -> None:
     p = params(plain("t", "constraint", slots=[{"id": "n"}], constraints=[{"relation": ["n", ">", 5]}]))
     assert statuses(p, said("t", text)) == ["unsure"]
+
+
+def test_expects_one_answer_because_the_turns_are_authored() -> None:
+    generator = SpokenAnswerGenerator()
+    params = SpokenAnswerParams(
+        turns=(SpokenTurn(id="t1", say="Say it.", rubric=RubricParams(prompt="Say it.", mode="completion")),)
+    )
+    assert generator.expected_cardinality(params, EmptyModel(), Step()) == 1

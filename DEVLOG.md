@@ -2,6 +2,12 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-23 Spoken turns verify (`claude/spoken-variety`)
+
+An app could not register `spoken_answer`: the verifier wants three distinct answers across seeds, and authored
+turns always give one. The generator now says so with `expected_cardinality`, the hook fold_lines and
+comparison_signs already use, rather than the verifier special-casing it.
+
 ## 2026-12-23
 
 **Marks for the globe, sound mixer and daylight boards.** The last learning-research science and geography games without components. New `geography.py` with `waters.json` (Natural Earth marine areas, public domain, thinned), new `sound_desk.py`, `science.py` daylight section, new `tests/unit/test_globe_sound_daylight.py`, AGENTS.md layout, CHANGELOG.
