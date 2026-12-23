@@ -5,6 +5,7 @@ JSON-serialisable `BuiltRound` payloads whose `stimulus` never leaks answer keys
 
 from __future__ import annotations
 
+from strata_python.maths.arrange_pieces import ArrangePiecesGenerator
 from strata_python.maths.arrow_diagram import ArrowDiagramGenerator
 from strata_python.maths.bar_model import BarModelGenerator, BarModelParams, check_bar_model
 from strata_python.maths.branching_arrows import (
@@ -14,6 +15,7 @@ from strata_python.maths.branching_arrows import (
     check_branching_arrows,
 )
 from strata_python.maths.calendar_days import CalendarDaysGenerator
+from strata_python.maths.chance_lists import ChanceListsGenerator
 from strata_python.maths.classification import (
     ClassificationGenerator,
     ClassificationParams,
@@ -37,6 +39,7 @@ from strata_python.maths.comparison_signs import (
     check_comparison_signs,
     expected_signs,
 )
+from strata_python.maths.draw_cut import DrawCutGenerator
 from strata_python.maths.equation_from_picture import EquationFromPictureGenerator
 from strata_python.maths.fact_family import (
     FactFamilyGenerator,
@@ -67,6 +70,13 @@ from strata_python.maths.game_engine import GameEngineGenerator
 from strata_python.maths.grid_work import GridWorkGenerator
 from strata_python.maths.growing_pattern import GrowingPatternGenerator
 from strata_python.maths.inequality_set import InequalitySetGenerator
+from strata_python.maths.interactions import (
+    BasketGenerator,
+    CrosswordGenerator,
+    HeardCountGenerator,
+    MarkCorrectGenerator,
+    RoundRouteGenerator,
+)
 from strata_python.maths.manipulatives import ManipulativesGenerator
 from strata_python.maths.measure_compare import MeasureCompareGenerator
 from strata_python.maths.measurement_conversion import (
@@ -119,6 +129,7 @@ from strata_python.maths.operation_chain import (
     check_operation_chain,
     run_chain,
 )
+from strata_python.maths.own_sort import OwnSortGenerator
 from strata_python.maths.part_whole import PartWholeGenerator
 from strata_python.maths.path_count import PathCountGenerator
 from strata_python.maths.pattern_continue import PatternContinueGenerator
@@ -138,6 +149,7 @@ from strata_python.maths.prime_list import (
     is_prime,
     primes_in_range,
 )
+from strata_python.maths.product_puzzles import ProductPuzzleGenerator
 from strata_python.maths.roman_numerals import (
     RomanNumeralsGenerator,
     RomanNumeralsParams,
@@ -147,6 +159,7 @@ from strata_python.maths.roman_numerals import (
 )
 from strata_python.maths.rubric_marker import RubricMarkerGenerator
 from strata_python.maths.rule_rewrite import RuleRewriteGenerator
+from strata_python.maths.ruler import RulerGenerator
 from strata_python.maths.sequence_rule import SequenceRuleGenerator
 from strata_python.maths.shape_attributes import ShapeAttributesGenerator
 from strata_python.maths.shape_properties import (
@@ -208,6 +221,17 @@ MATHS_GENERATORS: tuple[Generator, ...] = (
     GrowingPatternGenerator(),
     MirrorFoldGenerator(),
     WordProblemStoryGenerator(),
+    RulerGenerator(),
+    DrawCutGenerator(),
+    ArrangePiecesGenerator(),
+    ChanceListsGenerator(),
+    OwnSortGenerator(),
+    HeardCountGenerator(),
+    MarkCorrectGenerator(),
+    BasketGenerator(),
+    CrosswordGenerator(),
+    RoundRouteGenerator(),
+    ProductPuzzleGenerator(),
 )
 
 
@@ -228,12 +252,15 @@ __all__ = [
     "SOLID_SHAPES",
     "SYMMETRY_STEPS",
     "UNITS",
+    "ArrangePiecesGenerator",
     "ArrowDiagramGenerator",
     "BarModelGenerator",
     "BarModelParams",
+    "BasketGenerator",
     "BranchingArrowsGenerator",
     "BranchingArrowsParams",
     "CalendarDaysGenerator",
+    "ChanceListsGenerator",
     "ClassificationGenerator",
     "ClassificationParams",
     "CoinModelGenerator",
@@ -243,6 +270,8 @@ __all__ = [
     "ComparisonCountGenerator",
     "ComparisonSignsGenerator",
     "ComparisonSignsParams",
+    "CrosswordGenerator",
+    "DrawCutGenerator",
     "EquationFromPictureGenerator",
     "FactFamilyGenerator",
     "FactFamilyParams",
@@ -255,8 +284,10 @@ __all__ = [
     "GameEngineGenerator",
     "GridWorkGenerator",
     "GrowingPatternGenerator",
+    "HeardCountGenerator",
     "InequalitySetGenerator",
     "ManipulativesGenerator",
+    "MarkCorrectGenerator",
     "MeasureCompareGenerator",
     "MeasurementConversionGenerator",
     "MeasurementConversionParams",
@@ -276,6 +307,7 @@ __all__ = [
     "NumberSequenceParams",
     "OperationChainGenerator",
     "OperationChainParams",
+    "OwnSortGenerator",
     "PartWholeGenerator",
     "PathCountGenerator",
     "PatternContinueGenerator",
@@ -285,10 +317,13 @@ __all__ = [
     "PositionOrdinalGenerator",
     "PrimeListGenerator",
     "PrimeListParams",
+    "ProductPuzzleGenerator",
     "RomanNumeralsGenerator",
     "RomanNumeralsParams",
+    "RoundRouteGenerator",
     "RubricMarkerGenerator",
     "RuleRewriteGenerator",
+    "RulerGenerator",
     "SequenceRuleGenerator",
     "ShapeAttributesGenerator",
     "ShapePropertiesGenerator",

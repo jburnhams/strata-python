@@ -2,6 +2,15 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-23 (review of the new-spec marking)
+
+**Review findings on the pull request fixed.** Each has a test in **new** `tests/unit/test_mep_review_314.py`.
+- `pen_canvas.py` groups: coins go to the nearest loop across exchange tasks and must be beside it (and no placing or picking task shares the sheet); printed loops are checked for their ink mix and may not enclose other things; a mix of inks needs every group the sheet allows; loops are not read as colouring without a colouring task, nor because a frame surrounds them; the solver colours before it groups.
+- `maths/`: palm history survives an erase (`_marks.py`); symmetry axes, small grids and offered inks; times composer search budget, derived letters, brackets and gaps; product-puzzle domains, refusals and what the stimulus shows; number-line alternative orders; cut, edge, ruler, tile, chance and feedback slips.
+- `mirror_fold` keys leave out defaults, so an older release can still mark the older tasks.
+- CHANGELOG.md: entries that had landed under the 1.0.25 heading are back under Unreleased (a release was cut on main while the branch was open).
+- Not changed: a template authored with the new forms cannot be rebuilt by an older release; that is what adding a form means, and an app keeps a marker at least as new as its authoring.
+
 ## 2026-12-22 (review of the games and clock work)
 
 **Review findings on the pull request fixed.**
@@ -12,6 +21,28 @@ Why each change was made and which files it touched, newest day first. For what 
 - Calendar, number-line and path keys leave out defaults, so an older release can still mark them.
 - **new** `tests/unit/test_mep_review_312.py`; `test_mep_guess_routes_build.py`: the exits assertion checks the key, not the text.
 - Correction: drawing the guess secret apart from the game's seed does not hide it from someone who holds the round's seed.
+
+## 2026-12-22 (ruler, draw and cut, arrange pieces, symmetry)
+
+**Server marking for MEP `ruler`, `draw-and-cut`, `arrange-pieces` and `symmetry-design`.**
+- **new** `src/strata_python/maths/ruler.py`, `draw_cut.py`, `arrange_pieces.py`: three families; each refuses a question whose own example does not pass, and nothing searches for an arrangement (authors give a `witness` where one cannot be worked out).
+- **new** `maths/_symmetry.py`; `maths/mirror_fold.py`: the `axes`, `design`, `piece` and coloured `half` tasks. The old `half`, `dots` and `strip` paths are unchanged.
+- **new** `maths/_geometry.py`, `_marks.py` (the canvas log with extra events; palm and noise rules stay `pen_canvas.replay`'s), `_parts.py`.
+- `maths/manipulatives.py`: `matchstick_board` takes `moves` (the `moves` rule already allowed 2). `maths/__init__.py`, `maths/feedback.py`.
+- **new** `tests/unit/test_mep_geometry.py`; `test_maths_families.py`, `test_maths_wave2.py`: 48 generators.
+- Not here: snapping, rulers, turning handles and other board behaviour (strata-react); cutting non-convex shapes; authored items, rabbit art and copy-master sizes (app content).
+
+## 2026-12-22 (lists, loops, puzzles and sentences)
+
+**Server marking for MEP `chance-and-lists`, `ring-groups`, `sort-by-own-rule`, `other-interactions`, `product-puzzles`, `times-divide-composer` and the Year 2 addendum of `number-line-drawing`.**
+- **new** `maths/chance_lists.py`, `own_sort.py`, `interactions.py`, `product_puzzles.py`, `_times_composer.py`; `maths/__init__.py` registers the eight new generators; `maths/feedback.py`: their sentences.
+- `pen_canvas.py`: the `group` task. On a sheet that is also coloured, a stroke that stays by one thing is colouring and the rest are loops, so scribbles are not read as rings.
+- `equations.py`: `parse_line`, `canon`, `value_of`; the older `parse` and `parse_statement` are untouched. `maths/equation_from_picture.py`: the `times` param, beside `compose`.
+- Letter rules and tables live in the composer, not in `rule_rewrite`, because both are the same relation check.
+- `maths/number_line_marking.py`: long lines, `snap`, `given`, `ask="landings"`.
+- **new** tests `tests/unit/test_mep_ring_groups.py`, `test_mep_number_line_long.py`, `test_mep_lists.py`, `test_mep_product_puzzles.py`, `test_mep_times_composer.py`; `test_maths_families.py`: the generator count.
+- Choices the specs left open: a sort that leaves a third box empty needs `empty_box` on the rule; marble rows are `same`, `different`, `mixed`; a heard count has to send the sound times; a rule's `domain` gives the free variables' ranges and its `printed` forms are what does not count; product-puzzle `every` covers p080/q02.
+- Not here: board behaviour (strata-react), authored records and art.
 
 ## 2026-12-22 (games, routes, building)
 
@@ -135,6 +166,7 @@ Why each change was made and which files it touched, newest day first. For what 
 - `src/strata_python/rubric.py`, `rubric_drawing.py` (**new**), `maths/rubric_marker.py`: drawings, ages, fewest and most, first letters, two more families, picture choices, the answer after a second try, the judge eval.
 - `src/strata_python/maths/word_problem_story.py`: `act_out`; sharing with a rule now has several answers (it had one, against the spec). `maths/arrow_diagram.py`: `machine`.
 - `tests/unit/test_mep_{rubric,story}_gaps.py` (**new**), `test_mep_game_engine.py`, `CHANGELOG.md`, `AGENTS.md`.
+
 ## 2026-12-22 (tracing and colouring in)
 
 **Recordings and a colouring score.** Asked for: tracing and colouring-in exercises that score how closely a line follows a shape and how well colour stays inside, with every raw sample kept.

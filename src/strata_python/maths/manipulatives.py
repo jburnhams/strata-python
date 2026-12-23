@@ -81,8 +81,8 @@ PUZZLES: tuple[tuple[str, str], ...] = (
 )
 
 
-def matchstick_board(shown: str) -> ManipulativesSpec:
-    """A stick board for a written statement over I, V, X, +, -, = and '.' (an empty numeral position)."""
+def matchstick_board(shown: str, moves: int = 1) -> ManipulativesSpec:
+    """A stick board for a written statement over I, V, X, +, -, = and '.' (an empty numeral position), solved by moving exactly `moves` sticks."""
     slots: list[dict[str, Any]] = []
     preset: list[str] = []
     groups: list[dict[str, list[str]]] = []
@@ -98,7 +98,7 @@ def matchstick_board(shown: str) -> ManipulativesSpec:
     return ManipulativesSpec.model_validate(
         {
             "sticks": {"slots": slots, "preset": preset, "glyph_groups": groups},
-            "rules": [{"moves": {"eq": 1}}],
+            "rules": [{"moves": {"eq": moves}}],
         }
     )
 

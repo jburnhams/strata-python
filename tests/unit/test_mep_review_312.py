@@ -131,11 +131,13 @@ def test_keys_leave_out_what_older_releases_do_not_know() -> None:
         (CalendarDaysGenerator(), {"op": "weekday_nth"}, {"device_date", "weekday"}),
         (PathCountGenerator(), {"task": "extreme"}, {"min_routes", "draw_roads", "colours", "background"}),
         (NumberLineMarkingGenerator(), {"task": "mark"}, {"pairs", "distance", "step_lengths", "optional"}),
+        (NumberLineMarkingGenerator(), {"task": "jumps"}, {"pairs", "distance", "step_lengths", "optional"}),
     ]
     for gen, params, new in cases:
         built = _build(gen, gen.ParamsModel.model_validate(params))
         assert not new & set(built.key["params"])
-        assert all(not {"ask", "pictures"} & set(line) for line in built.key["params"].get("lines", []))
+        assert all(not {"ask", "pictures", "snap"} & set(line) for line in built.key["params"].get("lines", []))
+        assert all("given" not in jump for jump in built.key["params"].get("jumps", []))
         assert gen.verify_round(built, built.key) == []
 
 

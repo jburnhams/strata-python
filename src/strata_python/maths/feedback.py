@@ -11,10 +11,20 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from strata_python import pen_canvas as surface
+from strata_python.exercises import Verdict
+from strata_python.maths import arrange_pieces as arrange
+from strata_python.maths import chance_lists as chance
+from strata_python.maths import draw_cut as cutting
+from strata_python.maths import interactions as small
 from strata_python.maths import measure_compare as measure
+from strata_python.maths import mirror_fold as mirror
 from strata_python.maths import number_line_marking as numbers
+from strata_python.maths import own_sort
 from strata_python.maths import path_count as paths
+from strata_python.maths import product_puzzles as products
+from strata_python.maths import ruler as rulers
 from strata_python.maths import shape_attributes as shapes
+from strata_python.maths._parts import Part
 
 __all__ = ["maths_feedback"]
 
@@ -64,7 +74,7 @@ def _number_line(p: numbers.NumberLineMarkingParams, response: object, attempt: 
             demo = {"line": wrong, "marks": good["marks"][wrong][:1]}
         elif p.task == "label":
             line = p.lines[wrong]
-            hidden = min(line.ask) if line.ask else next((t for t in line.ticks if t not in line.labels), line.end)
+            hidden = min(line.asked) if line.asked else next((t for t in line.ticks if t not in line.labels), line.end)
             demo = {"line": wrong, "labels": {str(hidden): hidden}}
         elif p.task == "colour":
             row = cast("dict[str, str]", good["colours"][wrong])
@@ -79,7 +89,7 @@ def _number_line(p: numbers.NumberLineMarkingParams, response: object, attempt: 
                     (
                         i
                         for i, line in enumerate(p.lines)
-                        if join.get("line") == p.line_id(i) or join.get("value") in line.ticks
+                        if join.get("line") == p.line_id(i) or join.get("value") in line.positions
                     ),
                     0,
                 )
@@ -168,9 +178,150 @@ def _path(p: paths.PathCountParams, response: Mapping[str, object], attempt: int
     return _out(message, demo=demo)
 
 
+# What each reason is told: the specs' sentences. None of them says a length, a count or where anything goes.
+_DRAWING = {
+    "ruler": {
+        "wrong_length": "Check where the 0 on your ruler is.",
+        "wrong_difference": "Take your estimate from your measurement.",
+        "unequal": "Are your parts the same size?",
+        "wrong_parts": "Count the parts.",
+        "not_straight": "Draw your line along the edge of the ruler.",
+        "wrong_fraction": "How many equal parts is the line in? Colour that many.",
+        "wrong_ink": "Check which colour to use.",
+        "wrong_distance": "Measure how far apart they are.",
+        "same_as_other": "Find a different way to put them.",
+        "wrong_sentence": "Add all the sides.",
+    },
+    "draw_cut": {
+        "open": "Your shape is not closed yet.",
+        "crossing": "Lines must not cross.",
+        "wrong_sides": "Count the sides.",
+        "not_rectangle": "Check the corners and the sides.",
+        "wrong_size": "Count the squares along each side.",
+        "wrong_area": "Count the squares inside.",
+        "repeated": "You have drawn this one already.",
+        "moved_given": "Use the lines that are there.",
+        "incomplete": "Cut right across the shape.",
+        "not_straight": "Make each cut a straight line.",
+        "too_many_cuts": "Use fewer cuts.",
+        "wrong_parts": "Count the pieces.",
+        "unequal": "Are these pieces the same size?",
+        "wrong_shape": "Count the sides of each piece.",
+        "wrong_shade": "Check which piece to colour.",
+        "missing_edge": "Is there a side you have not coloured?",
+        "wrong_ink": "Is this side straight or curved?",
+        "same_ink_unequal": "Are sides of one colour the same length?",
+        "split_equal": "Which sides are the same length?",
+    },
+    "arrange_pieces": {
+        "not_joined": "These two do not touch along a whole side.",
+        "repeated": "You made that shape already.",
+        "gap": "There is still a space.",
+        "overlap": "The pieces must not lie on top of each other.",
+        "wrong_shape": "Is your big shape the same shape as the small one?",
+        "ear_missing": "This rabbit needs another ear.",
+        "wrong_sizes": "Count how many sizes of tile you used.",
+        "wrong_ink": "One colour for each size.",
+        "wrong_count": "Count your tiles of each colour.",
+    },
+    "mirror_fold": {
+        "false_axis": "Fold it along that line in your head: do the colours match?",
+        "missing_axis": "Is there another way to fold it?",
+        "repeated": "You made this one already.",
+        "not_symmetric": "Fold it in your head: do the colours match?",
+        "no_axis": "Draw the mirror line.",
+        "wrong_count": "Count again.",
+        "wrong_piece": "Choose a piece that looks the same.",
+        "not_mirrored": "Turn the piece over, as a mirror would.",
+        "wrong_colour": "Check the colours on the other side.",
+    },
+}
+
+
+def _drawing(kind: str, parts: list[Part] | None) -> Feedback:
+    if parts is None:
+        return _out("Try again.")
+    failed = [(name, reason) for name, reason in parts if reason is not None]
+    if not failed:
+        return _out(_RIGHT, [True] * len(parts))
+    reason = next((r for _, r in failed if r != "empty"), "empty")
+    message = _DRAWING[kind].get(reason, "Look at this one again.")
+    return _out(message, [r is None for _, r in parts], highlight=[name for name, _ in failed])
+
+
+_SMALL: dict[str, str] = {
+    "wrong_number": "Listen again.",
+    "wrong_mark": "Work out the left side again. Is that one true?",
+    "not_corrected": "Change the sign or the number to put it right.",
+    "still_false": "It is still not true.",
+    "wrong_sum": "These cost more or less than the box says.",
+    "overspend": "These cost more than the purse holds.",
+    "addition_mismatch": "Your addition doesn't match your pictures.",
+    "empty": "Have a go at every one.",
+    "incomplete": "Fill every square.",
+    "not_round": "Begin and end at the start.",
+    "no_path": "There is no path between two of those places.",
+    "missed_place": "You have not been to every place.",
+    "wrong_length": "Add up the paths you walked again.",
+    "too_long": "That walk is too long. Find a shorter one.",
+}
+
+
+def _interaction(kind: str, question: Mapping[str, object], response: Mapping[str, object]) -> Feedback:
+    """The small interactions name the fault and which part has it, never the number asked for."""
+    if kind == "heard_count":
+        heard = small.HeardCountGenerator().judge(small.HeardCountParams.model_validate(question), response)
+        return _out(_RIGHT if heard.correct else "Listen again.")
+    if kind == "number_crossword":
+        grid = small.CrosswordParams.model_validate(question)
+        failed = small.CrosswordGenerator().failed(grid, response)
+        if isinstance(failed, str):
+            return _out(_SMALL.get(failed, "Look again."))
+        if not failed:
+            return _out(_RIGHT)
+        first = failed[0]
+        return _out(
+            f"Look at the clue for {first.label} {first.dir}.", highlight=[f"{e.label} {e.dir}" for e in failed]
+        )
+    ids: list[str]
+    faults: list[str | None]
+    judged: Verdict
+    if kind == "mark_correct":
+        marked = small.MarkCorrectParams.model_validate(question)
+        ids, faults = [s.id for s in marked.statements], small.MarkCorrectGenerator().faults(marked, response)
+        judged = small.MarkCorrectGenerator().judge(marked, response)
+    elif kind == "basket_additions":
+        baskets = small.BasketParams.model_validate(question)
+        ids, faults = [b.id for b in baskets.boxes], small.BasketGenerator().faults(baskets, response)
+        judged = small.BasketGenerator().judge(baskets, response)
+    else:
+        route = small.RoundRouteParams.model_validate(question)
+        ids, faults = [p.id for p in route.parts], small.RoundRouteGenerator().faults(route, response)
+        judged = small.RoundRouteGenerator().judge(route, response)
+    wrong = next((f for f in faults if f), None)
+    if wrong is None:
+        # A response the judge refuses as a whole (an unknown part, say) has no faulty part to name.
+        return _out(_RIGHT if judged.correct else "Look again.")
+    return _out(
+        _SMALL.get(wrong, "Look again."),
+        [f is None for f in faults],
+        [i for i, f in zip(ids, faults, strict=True) if f],
+    )
+
+
 def maths_feedback(kind: str, key: Mapping[str, Any], response: object, attempt: int = 1) -> Feedback | None:
     """Feedback for a marked round of `kind` (`stimulus["kind"]`), or None for a kind that has none of its own."""
     answer = _map(response)
+    if kind == "ruler":
+        return _drawing(kind, rulers.ruler_parts(rulers.RulerParams.model_validate(key["question"]), answer))
+    if kind == "draw_cut":
+        return _drawing(kind, cutting.draw_cut_parts(cutting.DrawCutParams.model_validate(key["question"]), answer))
+    if kind == "arrange_pieces":
+        q = arrange.ArrangePiecesParams.model_validate(key["question"])
+        return _drawing(kind, arrange.arrange_pieces_parts(q, answer))
+    if kind == "mirror_fold":
+        found_parts = mirror.mirror_fold_parts(mirror.MirrorFoldParams.model_validate(key["question"]), answer)
+        return None if found_parts is None else _drawing(kind, found_parts)
     if kind == "number_line_marking":
         return _number_line(numbers.NumberLineMarkingParams.model_validate(key["params"]), response, attempt)
     if kind == "measure_compare":
@@ -179,6 +330,18 @@ def maths_feedback(kind: str, key: Mapping[str, Any], response: object, attempt:
         return _shapes(shapes.ShapeAttributesParams.model_validate(key["question"]), answer)
     if kind == "path_count":
         return _path(paths.PathCountParams.model_validate(key["params"]), answer, attempt)
+    if kind in ("heard_count", "mark_correct", "basket_additions", "number_crossword", "round_route"):
+        return _interaction(kind, _map(key["question"]), answer)
+    if kind == "chance_lists":
+        found_chance = chance.chance_lists_feedback(chance.ChanceListsParams.model_validate(key["question"]), answer)
+        return _out(_RIGHT) if found_chance is None else _out(found_chance[0], highlight=found_chance[1])
+    if kind == "product_puzzles":
+        puzzle = products.ProductPuzzleParams.model_validate(key["question"])
+        broken = products.product_puzzle_feedback(puzzle, answer)
+        return _out(_RIGHT) if broken is None else _out(broken[0], highlight=broken[1])
+    if kind == "own_sort":
+        message = own_sort.own_sort_feedback(own_sort.OwnSortParams.model_validate(key["question"]), answer)
+        return _out(message or _RIGHT)
     if kind == "pen_canvas":
         found = surface.feedback(surface.CanvasParams.model_validate(key["canvas"]), response)
         return _out(found["message"], highlight=found["highlight"])

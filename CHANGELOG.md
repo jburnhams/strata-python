@@ -4,6 +4,21 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata.maths.ruler@1` (MEP `ruler`): estimate then measure lines, measure sides and write the perimeter sentence, draw a line of a length and tick its parts, ink a share of a line, place things a distance apart. Boards need stimulus kind `ruler`.
+- `strata.maths.draw_cut@1` (MEP `draw-and-cut`): draw figures on dots, cut convex shapes and discs, ink edges by class or by equal length. Stimulus kind `draw_cut`.
+- `strata.maths.arrange_pieces@1` (MEP `arrange-pieces`): join two pieces into different shapes, make a bigger copy of a shape, one-eared rabbits, tile a floor. Stimulus kind `arrange_pieces`. `matchstick_board(shown, moves=2)` states a puzzle that moves two sticks.
+- `strata.maths.mirror_fold@1` (MEP `symmetry-design`): tasks `axes`, `design` and `piece`, and `half` with coloured regions (`items[].fills`) or two axes (`items[].second_axis`).
+- `maths_feedback` answers for `ruler`, `draw_cut`, `arrange_pieces` and the symmetry tasks of `mirror_fold`.
+- `strata.maths.chance_lists@1` (MEP `chance-and-lists`): tally printed data or seeded coin, die and marble throws (a mark count or a pen-canvas event log per cell), and list stair climbs, shape orders and two-dice results.
+- `strata.maths.own_sort@1` (MEP `sort-by-own-rule`): sort cards into two or three boxes by any authored rule, then by a different one.
+- `strata.maths.heard_count@1`, `mark_correct@1`, `basket_additions@1`, `number_crossword@1` and `round_route@1` (MEP `other-interactions`). `heard_count` sends `times_ms` for the player to sound; a board must never draw it.
+- `strata.maths.product_puzzles@1` (MEP `product-puzzles`): fill numbers so rules hold, place shape outlines on a number grid, or draw a route with a given product (or say there is none).
+- `equation_from_picture` takes a `times` param (MEP `times-divide-composer`): sentences with × ÷, brackets and remainders about pictures, stories, sign gaps, own sentences, letter rules, tables of one's own columns and colour-then-write. Its stimulus has `mode: "times"`; the response is `{"lines": [...]}` (`columns` for a table, `events` when colouring). `equations.parse_line`, `canon` and `value_of` read such lines.
+- `pen_canvas` task `group` (MEP `ring-groups`): loops round groups of a size or mix, printed loops, and a coin stamped beside each loop.
+- `number_line_marking` long lines (MEP `number-line-drawing`, Year 2): `start`/`end` to 1000, at most 81 ticks, `lines[i].snap` positions for marks and joins, `jumps[i].given` printed arcs and `lines[i].ask: "landings"` (response `labels`).
+
 ## 1.0.25 (2026-12-22)
 
 ### Added

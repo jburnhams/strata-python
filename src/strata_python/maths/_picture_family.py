@@ -8,7 +8,7 @@ from __future__ import annotations
 import abc
 import random
 from collections.abc import Mapping, Sequence
-from typing import Any, Generic, TypeVar, cast
+from typing import Any, ClassVar, Generic, TypeVar, cast
 
 from pydantic import BaseModel, ValidationError
 
@@ -90,6 +90,9 @@ class PictureFamily(abc.ABC, Generic[Q]):
     version = 1
     question_model: type[Q]
     params_model: type[BaseModel]
+    # A family that has gained fields since a release leaves defaults out of its key: an older release forbids fields
+    # it does not know, and can then still mark what it could before.
+    lean_key: ClassVar[bool] = False
 
     @property
     def ParamsModel(self) -> type[BaseModel]:
@@ -159,7 +162,7 @@ class PictureFamily(abc.ABC, Generic[Q]):
             say=format_text(wording.say, literal(prompt), {}),
             answer=None,
             stimulus=stimulus,
-            key={"question": q.model_dump(mode="json", by_alias=True)},
+            key={"question": q.model_dump(mode="json", by_alias=True, exclude_defaults=self.lean_key)},
         )
 
     def check(self, key: Mapping[str, Any], response: Mapping[str, Any]) -> Verdict:
