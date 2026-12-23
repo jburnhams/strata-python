@@ -2,13 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
-## 2026-12-23
+## 2026-12-23 (macOS CI runs apart)
 
 **macOS CI runs in its own workflow, so nothing waits for it**
 Asked: still see real macOS failures, without waiting for runners that are slow to start.
 
 - **new** `.github/workflows/macos.yml`: the macOS jobs, moved as they were.
-- The other workflows no longer have macOS in their matrices; docs that describe CI say so.
+- The other workflows no longer have macOS in their matrices.
 
 ## 2026-12-23 Spoken turns verify (`claude/spoken-variety`)
 
