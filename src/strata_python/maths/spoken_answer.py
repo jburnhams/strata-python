@@ -395,6 +395,11 @@ class SpokenAnswerGenerator:
         del params, data
         return frozenset()
 
+    def expected_cardinality(self, params: BaseModel, data: BaseModel, step: Step) -> int | None:
+        """One: the questions are authored, so every seed asks the same ones and verification must not want variety."""
+        del params, data, step
+        return 1
+
     def generate(
         self,
         ctx: VerificationContext,

@@ -2,6 +2,12 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-23 Spoken turns verify (`claude/spoken-variety`)
+
+An app could not register `spoken_answer`: the verifier wants three distinct answers across seeds, and authored
+turns always give one. The generator now says so with `expected_cardinality`, the hook fold_lines and
+comparison_signs already use, rather than the verifier special-casing it.
+
 ## 2026-12-23
 
 **`reasoning_effort` on the chat client**: strata-agent wants a different thinking effort on free and paid review models.

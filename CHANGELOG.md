@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Fixed
+
+- A `strata.maths.spoken_answer@1` template passes verification: its questions are authored, so it no longer has to give three different answers across seeds.
+
 ### Added
 
 - `clients.models.chat` and `chat_submit` take `reasoning_effort` (low, medium, high): how hard the model thinks on this call; left out, the model's own.
