@@ -14,15 +14,20 @@ from strata_python.maths.spoken_answer import (
     Heard,
     SpokenAnswerGenerator,
     SpokenAnswerParams,
-    SpokenTurn,
     check_spoken,
     mark_turns,
     spoken_stimulus,
     stored_turns,
     strata_models_hear,
 )
-from strata_python.rubric import RubricParams
-from strata_python.templates.model import EmptyModel, Step, Wording
+from strata_python.templates.model import (
+    EmptyModel,
+    GeneratorRegistry,
+    RoundTemplate,
+    VerificationContext,
+    Wording,
+)
+from strata_python.templates.verify import verify_template
 
 
 def accept(tid: str, value: str, *synonyms: str, **extra: Any) -> dict[str, Any]:
@@ -337,9 +342,39 @@ def test_a_number_that_cannot_be_read_whole_is_unsure(text: str) -> None:
     assert statuses(p, said("t", text)) == ["unsure"]
 
 
-def test_expects_one_answer_because_the_turns_are_authored() -> None:
-    generator = SpokenAnswerGenerator()
-    params = SpokenAnswerParams(
-        turns=(SpokenTurn(id="t1", say="Say it.", rubric=RubricParams(prompt="Say it.", mode="completion")),)
+def test_authored_turns_pass_the_variety_check() -> None:
+    registry = GeneratorRegistry()
+    registry.register(SpokenAnswerGenerator())
+    spec = RoundTemplate.model_validate(
+        {
+            "schema_version": 1,
+            "id": "spoken",
+            "role": "practice",
+            "title": "Spoken",
+            "description": "Say the answer.",
+            "icon": {"picture": "abacus"},
+            "area": "maths",
+            "curriculum": {"skills": [{"skill": "maths.number.add_sub.calculate", "role": "primary"}]},
+            "mechanics": {
+                "stimulus": {"stage": "spoken_answer", "prompt_modality": "spoken_and_text"},
+                "interaction": "encode_compose",
+                "scoring": "verifier_check",
+                "option_renderer": None,
+            },
+            "inputs": {"items": {"source": "procedural"}},
+            "generator": {
+                "ref": "strata.maths.spoken_answer",
+                "version": 1,
+                "params": {
+                    "turns": [{"id": "t1", "say": "Say it.", "rubric": {"prompt": "Say it.", "mode": "completion"}}]
+                },
+                "data": {},
+            },
+            "steps": [{"label": "one", "scaffolding": "independent"}],
+            "wording": {},
+        }
     )
-    assert generator.expected_cardinality(params, EmptyModel(), Step(label="s", scaffolding="independent")) == 1
+    report = verify_template(spec, registry, VerificationContext(), seeds=60)
+    # The bare context knows no skills or input sources, so only what the seed sweep found is of interest.
+    swept = [i for i in report.issues if i.stage in ("sweep", "distribution") and i.severity == "error"]
+    assert swept == [], swept
