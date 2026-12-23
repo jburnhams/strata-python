@@ -31,7 +31,16 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from strata_python.exercises import Verdict
 from strata_python.maths._common import format_text
 from strata_python.maths._picture_family import literal
-from strata_python.rubric import Judge, RubricParams, Status, example_rows, mark, normalise
+from strata_python.rubric import (
+    Judge,
+    RubricParams,
+    Status,
+    example_rows,
+    heard_clearly,
+    mark,
+    may_ask_again,
+    normalise,
+)
 from strata_python.templates.model import (
     BuiltRound,
     EmptyModel,
@@ -55,7 +64,19 @@ __all__ = [
     "strata_models_hear",
 ]
 
-_CONFIDENCE = 0.6
+# Above this, Whisper's own guess is that nobody spoke.
+_NO_SPEECH = 0.6
+_MAX_TEXT = 500
+_MAX_DIGITS = 9
+# Words that change the number beside them, or are one `normalise` does not turn into digits: picking the digits out
+# from among them would mark a number the child did not say.
+# Passed through `normalise` as a transcript is, which reads "minus" as the plural of "minu".
+_NUMBER_PARTS = frozenset(
+    normalise(
+        "thirty forty fifty sixty seventy eighty ninety hundred thousand million billion dozen "
+        "minus negative point half halve quarter"
+    )
+)
 _NOBODY = re.compile(r"\b(nobody|no[ -]?one|none|nothing)\b", re.IGNORECASE)
 _PROMPT = "Listen, then say your answer."
 
@@ -107,6 +128,8 @@ class SpokenAnswerParams(BaseModel):
                 raise ValueError("the picture belongs to the part, not to a turn's rubric.")
             if r.mode != "completion" and r.input not in ("speech", "choice", "completion"):
                 raise ValueError("a spoken turn takes speech, choice or completion input.")
+            if r.mode == "constraint" and r.input == "choice":
+                raise ValueError("a spoken constraint turn is said, not chosen.")
             if r.mode == "constraint" and (len(r.slots) != 1 or r.slots[0].type != "int"):
                 raise ValueError("a spoken constraint turn takes one whole-number slot.")
             if r.mode == "constraint" and any("family" in c for c in r.constraints):
@@ -161,9 +184,19 @@ def _responses(response: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
     return out
 
 
+def _one_number(text: str) -> int | None:
+    """The only whole number in a transcript, or None when there is no saying which number was meant."""
+    words = normalise(text)
+    if any(w in _NUMBER_PARTS or w.startswith("-") for w in words):
+        return None
+    numbers = [w for w in words if any(c.isdigit() for c in w)]
+    if len(numbers) != 1 or not numbers[0].isdigit() or len(numbers[0]) > _MAX_DIGITS:
+        return None
+    return int(numbers[0])
+
+
 def _unsure(p: SpokenAnswerParams, t: SpokenTurn, entry: Mapping[str, Any]) -> TurnMark:
-    attempt = entry.get("attempt")
-    if type(attempt) is not int or attempt < 2:
+    if may_ask_again(entry.get("attempt")):
         return TurnMark(t.id, "unsure", reason="say_again", feedback="Say it again.")
     if p.choices_fallback and t.rubric.mode == "accept" and t.rubric.choices:
         return TurnMark(t.id, "unsure", reason="offer_choices", feedback="Choose an answer.")
@@ -177,19 +210,26 @@ def _mark_turn(p: SpokenAnswerParams, t: SpokenTurn, entry: Mapping[str, Any] | 
     kind = entry.get("input")
     if kind == "completion":
         # A pupil may say they did a physical task; only an adult may stand in for a transcription.
-        who = ("adult", "pupil") if r.mode == "completion" else ("adult",)
+        # A class is confirmed by its adult: one pupil cannot answer for it.
+        who = ("adult", "pupil") if r.mode == "completion" and p.speaker != "class" else ("adult",)
         done = entry.get("done") is True and entry.get("by") in who
         return TurnMark(t.id, "answered" if done else "unscored")
     if r.mode == "completion":
         return TurnMark(t.id, "unscored")
+    # The turn says how it may be answered, not the client: any other shape would slip past the speech gate below.
+    fallback = r.input == "speech" and p.choices_fallback and r.mode == "accept" and bool(r.choices)
+    if t.closed:
+        if not (kind == r.input or (kind == "choice" and fallback)):
+            return TurnMark(t.id, "unscored")
+        if kind == "choice" and not (isinstance(entry.get("selected"), list) and entry["selected"]):
+            return TurnMark(t.id, "unscored")
     given = dict(entry)
     if kind == "speech":
         text = entry.get("text")
         text = text if isinstance(text, str) else ""
         confidence = entry.get("confidence")
         heard = bool(text.strip())
-        sure = isinstance(confidence, (int, float)) and confidence >= _CONFIDENCE
-        if t.closed and not (heard and sure):
+        if t.closed and not (heard and heard_clearly(confidence) and len(text) <= _MAX_TEXT):
             return _unsure(p, t, entry)
         if not heard:
             return TurnMark(t.id, "unscored")
@@ -198,13 +238,11 @@ def _mark_turn(p: SpokenAnswerParams, t: SpokenTurn, entry: Mapping[str, Any] | 
             text = _NOBODY.sub("zero", text)
         given["text"] = text
         if r.mode == "constraint":
-            numbers = [w for w in normalise(text) if w.isdigit()]
-            if len(numbers) != 1:
+            number = _one_number(text)
+            if number is None:
                 return _unsure(p, t, entry)
-            given = {"rows": [{r.slots[0].id: int(numbers[0])}], "attempt": entry.get("attempt")}
-    if kind == "choice" and r.input == "speech":
-        if not (p.choices_fallback and r.mode == "accept" and r.choices):
-            return TurnMark(t.id, "unscored")
+            given = {"rows": [{r.slots[0].id: number}], "attempt": entry.get("attempt")}
+    if kind == "choice" and fallback:
         r = r.model_copy(update={"input": "choice"})
     result = mark(r, given, judge=judge)
     if not t.closed and result.status not in ("answered", "unscored"):
@@ -240,7 +278,8 @@ def spoken_verdict(p: SpokenAnswerParams, marks: list[TurnMark]) -> Verdict:
     wrong = sum(m.status in ("incorrect", "partial") for m in closed)
     if wrong:
         return Verdict(False, right / (right + wrong), "partial" if right else "not_accepted")
-    if right and all(m.status in ("correct", "answered") for m in closed):
+    # `answered` on a closed turn is completion, not a check: an adult stood in, or no judge read the explanation.
+    if closed and right == len(closed):
         return Verdict(True, 1.0)
     # A closed turn nobody has judged yet leaves the part unfinished, however well the others went.
     pending = any(m.status in ("unsure", "unscored") for m in closed)
@@ -290,7 +329,7 @@ def strata_models_hear(
         if not probabilities:
             probabilities = [math.exp(s.avg_logprob) for s in found.segments if s.avg_logprob is not None]
         # Whisper writes words over silence; a segment it calls probably not speech counts for nothing.
-        quiet = bool(found.segments) and all((s.no_speech_prob or 0.0) > _CONFIDENCE for s in found.segments)
+        quiet = bool(found.segments) and all((s.no_speech_prob or 0.0) > _NO_SPEECH for s in found.segments)
         if quiet or not found.text or not probabilities:
             return Heard("", 0.0)
         return Heard(found.text, min(1.0, sum(probabilities) / len(probabilities)))

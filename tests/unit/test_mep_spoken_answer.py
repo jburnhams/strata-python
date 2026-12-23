@@ -266,3 +266,70 @@ def test_examples_exist_only_where_one_is_surely_right() -> None:
     found = maths_feedback("spoken_answer", key, {"turns": [said("e", "there are more plates")]})
     assert found is not None
     assert found["turns"] == []
+
+
+@pytest.mark.parametrize("kind", ["text", "number", None, "drawing"])
+def test_the_turn_not_the_response_says_how_it_is_answered(kind: str | None) -> None:
+    p = params(accept("t", "6"))
+    for text in ("", "seven"):
+        assert statuses(p, {"id": "t", "input": kind, "text": text, "confidence": 0.1}) == ["unscored"]
+
+
+def test_an_empty_choice_or_speech_on_a_choice_turn_is_not_wrong() -> None:
+    p = params(accept("t", "cat", input="choice", choices=["cat", "dog"]))
+    assert statuses(p, {"id": "t", "input": "choice", "selected": []}) == ["unscored"]
+    assert statuses(p, said("t", "dog", 0.1)) == ["unscored"]
+
+
+def test_only_checked_turns_make_a_part_correct() -> None:
+    reason = plain(
+        "e",
+        "explain",
+        rubric={
+            "criteria": [{"id": "c", "text": "says more"}],
+            "examples": {"pass": ["a", "b", "c"], "fail": ["d", "e", "f"]},
+        },
+    )
+    p = params(accept("a", "6"), reason)
+    for second in (said("e", "bananas"), adult("e")):
+        verdict = check_spoken(p, {"turns": [said("a", "6"), second]})
+        assert (verdict.correct, verdict.reason) == (False, "answered")
+    key = {"params": p.model_dump(mode="json", by_alias=True)}
+    found = maths_feedback("spoken_answer", key, {"turns": [said("a", "6"), said("e", "bananas")]})
+    assert found is not None
+    assert found["message"] == "Thank you."
+
+
+def test_feedback_does_not_praise_an_unfinished_part() -> None:
+    key = {"params": WORKED.model_dump(mode="json", by_alias=True)}
+    found = maths_feedback("spoken_answer", key, {"turns": [said("items", "six")]})
+    assert found is not None
+    assert found["message"] == "There is another question to answer."
+
+
+def test_a_class_is_confirmed_by_its_adult() -> None:
+    p = params(plain("c", "completion"), speaker="class")
+    assert statuses(p, {**adult("c"), "by": "pupil"}) == ["unscored"]
+    assert statuses(p, adult("c")) == ["answered"]
+
+
+def test_a_constraint_turn_cannot_be_chosen() -> None:
+    turn = plain(
+        "t",
+        "constraint",
+        input="choice",
+        choices=["6", "7"],
+        slots=[{"id": "n"}],
+        constraints=[{"relation": ["n", ">", 5]}],
+    )
+    with pytest.raises(ValueError, match="not chosen"):
+        params(turn)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["one hundred", "minus three", "-3", "thirty", "seven and a half", "a dozen", "7th", "9" * 5000, "9" * 400, ""],
+)
+def test_a_number_that_cannot_be_read_whole_is_unsure(text: str) -> None:
+    p = params(plain("t", "constraint", slots=[{"id": "n"}], constraints=[{"relation": ["n", ">", 5]}]))
+    assert statuses(p, said("t", text)) == ["unsure"]

@@ -43,7 +43,9 @@ __all__ = [
     "eval_rubric",
     "example_rows",
     "family_checkers",
+    "heard_clearly",
     "mark",
+    "may_ask_again",
     "normalise",
     "stimulus",
     "stored_record",
@@ -66,6 +68,16 @@ _MAX_SLOTS = 30
 _MAX_CONFIDENT_ATTEMPT = 2
 _CONFIDENCE = 0.6
 _BUDGET = 200_000
+
+
+def heard_clearly(confidence: object) -> bool:
+    """Whether a transcript is sure enough to be marked."""
+    return isinstance(confidence, (int, float)) and confidence >= _CONFIDENCE
+
+
+def may_ask_again(attempt: object) -> bool:
+    """Whether an unclear take is asked for again before something else is offered."""
+    return type(attempt) is not int or attempt < _MAX_CONFIDENT_ATTEMPT
 
 
 class _Model(BaseModel):
@@ -966,9 +978,8 @@ def _mark(
         return Mark("answered")
     if response.get("input") == "speech":
         confidence = response.get("confidence")
-        if not isinstance(confidence, (int, float)) or not confidence >= _CONFIDENCE:
-            attempt = response.get("attempt")
-            again = type(attempt) is not int or attempt < _MAX_CONFIDENT_ATTEMPT
+        if not heard_clearly(confidence):
+            again = may_ask_again(response.get("attempt"))
             return Mark(
                 "unsure",
                 reason="say_again" if again else "offer_choices",

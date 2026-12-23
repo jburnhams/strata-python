@@ -7,7 +7,8 @@ Why each change was made and which files it touched, newest day first. For what 
 **Build the MEP `spoken-answer` spec without a new speech model.**
 - **new** `maths/spoken_answer.py`: turns over `rubric.mark`, private and class rules, the `Verdict` from closed turns only, transcription through strata-models' `transcribe-fast` role. Private turns are stimulated as adult confirmation because a strata-models job keeps its result.
 - `maths/__init__.py`, `maths/feedback.py`: registered; per-turn feedback.
-- **new** `tests/unit/test_mep_spoken_answer.py`; generator counts in `tests/unit/test_maths_families.py`, `test_maths_wave2.py`; README and AGENTS.
+- **new** `tests/unit/test_mep_spoken_answer.py`; generator counts in `tests/unit/test_maths_families.py`, `test_maths_wave2.py`; README and AGENTS; `CHANGELOG.md`: the release note.
+- Review of PR 316: the turn, not the response, says how it may be answered; only checked turns make a part correct; a class is confirmed by an adult; spoken numbers that cannot be read whole are `unsure`; constraint turns are never chosen; the confidence and retry rules are `rubric.heard_clearly` and `may_ask_again`; **new** tests in `tests/unit/test_mep_spoken_answer.py`.
 - Not done: the 150 records are not authored into turns.
 
 ## 2026-12-23 (gaps left in merged MEP work)

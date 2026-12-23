@@ -345,11 +345,15 @@ def _interaction(kind: str, question: Mapping[str, object], response: Mapping[st
 
 def _spoken(p: spoken.SpokenAnswerParams, answer: Mapping[str, object]) -> Feedback:
     """Each turn's status and hint. An `explain` turn is left out: only the judge that marked it knows its status."""
-    marks = [
-        m for t, m in zip(p.turns, spoken.mark_turns(p, answer), strict=True) if t.rubric.mode != "explain" or m.reason
-    ]
+    every = spoken.mark_turns(p, answer)
+    marks = [m for t, m in zip(p.turns, every, strict=True) if t.rubric.mode != "explain" or m.reason]
     wrong = next((m for m in marks if m.status in ("incorrect", "partial", "unsure")), None)
-    message = wrong.feedback if wrong else _RIGHT if any(m.status == "correct" for m in marks) else "Thank you."
+    if wrong:
+        message = wrong.feedback
+    elif any(t.closed and m.status == "unscored" for t, m in zip(p.turns, every, strict=True)):
+        message = "There is another question to answer."
+    else:
+        message = _RIGHT if spoken.spoken_verdict(p, every).correct else "Thank you."
     out = _out(message)
     out["turns"] = [{"id": m.id, "status": m.status, "reason": m.reason, "feedback": m.feedback} for m in marks]
     return out
