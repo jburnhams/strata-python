@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-23
+
+**One-kind counting and easier random comparison questions**
+Asked: an easy "how many boats?" mode for Reception. Random "count" only totalled every group.
+- `src/strata_python/maths/comparison_count.py`: new generator params; defaults keep the rng sequence.
+- `tests/unit/test_mep_comparison_count.py`: covers them.
+
 ## 2026-12-23 (late review findings on the composer)
 
 **Two findings that arrived after the merge.**

@@ -201,3 +201,32 @@ def test_require_all_is_told_to_the_learner() -> None:
         stimulus = ComparisonCountGenerator().stimulus(q, random.Random(1))
         assert stimulus["prompt"].startswith(words)
         assert stimulus["require_all"] is every
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_easy_options_shape_the_random_question(seed: int) -> None:
+    q = generate_comparison_count(random.Random(seed), "count", groups=2, max_count=5, ask_one=True)
+    assert len(q.items) == 2
+    assert all(1 <= (i.count or 0) <= 5 for i in q.items)
+    (one,) = q.ask.ids
+    assert GEN.stimulus(q, random.Random(seed))["prompt"] == f"How many {one}s are there?"
+    assert example_comparison_count(q) == {"n": q.item(str(one)).count}
+    c = generate_comparison_count(random.Random(seed), "compare", max_count=5, difference=False)
+    assert set(example_comparison_count(c)) == {"side"}
+    assert all((i.count or 0) <= 5 for i in c.items)
+    e = generate_comparison_count(random.Random(seed), "extreme", dimension="count")
+    assert e.ask.dimension == "count"
+
+
+def test_generator_params_reach_the_question() -> None:
+    params = ComparisonCountGeneratorParams(op="count", groups=2, max_count=3, ask_one=True)
+    q = GEN.question(params, random.Random(1))
+    assert len(q.items) == 2
+    assert len(q.ask.ids) == 1
+
+
+@pytest.mark.parametrize("op", ["extreme", "relative"])
+def test_a_fixed_length_dimension_gives_every_item_a_length(op: Op) -> None:
+    q = generate_comparison_count(random.Random(3), op, dimension="length")
+    assert q.ask.dimension == "length"
+    assert all(i.magnitude and i.magnitude.length for i in q.items)
