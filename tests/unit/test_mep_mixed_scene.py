@@ -169,10 +169,12 @@ def test_a_named_picture_and_what_a_person_is_doing_are_drawn() -> None:
 
 def test_a_miss_marks_the_taps_and_names_nothing_until_right() -> None:
     q = question(ask={"op": "count", "where": {"kind": "flower", "colour": "red"}}, mark=True, layout="scatter")
-    built = ComparisonCountGenerator().drawn(q, random.Random(3))[1]["nodes"]
-    key = {"question": q.model_dump(mode="json"), "nodes": built}
-    red = [f"o{i + 1}" for i, ident in enumerate(built) if ident.startswith("r")]
-    other = next(f"o{i + 1}" for i, ident in enumerate(built) if ident.startswith("t"))
+    stimulus, kept = ComparisonCountGenerator().drawn(q, random.Random(3))
+    key = {"question": q.model_dump(mode="json"), **kept}
+    # Expected from what is drawn, not from the key that feedback itself reads.
+    drawn = stimulus["picture"]["nodes"]
+    red = [n["id"] for n in drawn if n["props"].get("kind") == "flower" and n["props"].get("colour") == "red"]
+    other = next(n["id"] for n in drawn if n["props"].get("kind") == "tree")
     first = maths_feedback("comparison_count", key, {"n": 9, "marks": [red[0], other]}, 1)
     assert first is not None
     assert first["item_statuses"] == ["correct", "wrong"]
@@ -196,3 +198,26 @@ def test_a_miss_marks_the_taps_and_names_nothing_until_right() -> None:
         )
         is None
     )
+
+
+@pytest.mark.parametrize("doing", ["", "digging up the garden bed"])
+def test_doing_must_fit_the_drawn_node_even_with_art(doing: str) -> None:
+    objects = [thing("d", "dog", doing=doing) | {"art": "dog-digging"}, thing("x", "tree")]
+    with pytest.raises(ValidationError, match="1 to 20"):
+        question(objects)
+
+
+@pytest.mark.parametrize("mark", [True, False])
+def test_the_hint_fits_what_the_learner_can_do(mark: bool) -> None:
+    q = question(ask={"op": "count", "where": {"kind": "duck"}}, mark=mark, layout="row")
+    stimulus, kept = ComparisonCountGenerator().drawn(q, random.Random(0))
+    key = {"question": q.model_dump(mode="json"), **kept}
+    ducks = [n["id"] for n in stimulus["picture"]["nodes"] if n["props"].get("kind") == "duck"]
+    silent = maths_feedback("comparison_count", key, {"n": 9}, 2)
+    tapped = maths_feedback("comparison_count", key, {"n": 9, "marks": ducks}, 2)
+    assert silent is not None
+    assert tapped is not None
+    assert ("Touch" in silent["message"]) is mark
+    assert "touched each one you need" not in tapped["message"]
+    assert ("demo" in silent) is mark
+    assert ("item_statuses" in tapped) is mark

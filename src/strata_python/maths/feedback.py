@@ -111,18 +111,23 @@ def _mixed_scene(
     raw = cast("list[object]", given) if isinstance(given, list) else []
     marks = [m for m in raw if isinstance(m, str) and m in right]
     # A list that does not line up with what was sent marks nothing.
-    statuses = [right[m] for m in marks] if marks and len(marks) == len(raw) == len(set(marks)) else None
+    aligned = q.mark and marks and len(marks) == len(raw) == len(set(marks))
+    statuses = [right[m] for m in marks] if aligned else None
     counted = [node for node, ok in right.items() if ok]
     if comparing.check_comparison_count(q, response).correct:
         return _out(_RIGHT, statuses, highlight=counted)
-    if statuses is None:
+    one = next((node for node in counted if node not in marks), None)
+    if not q.mark:
+        message = "Look at the picture again and count carefully."
+    elif statuses is None:
         message = "Touch each one as you count it."
     elif not all(statuses):
         message = "Look at each one you touched. Is it what was asked about?"
-    else:
+    elif one:
         message = "Look again. Have you touched each one you need?"
-    one = next((node for node in counted if node not in marks), None)
-    return _out(message, statuses, demo={"node": one} if attempt >= 2 and one else None)
+    else:
+        message = "Count the ones you touched again, then check your answer."
+    return _out(message, statuses, demo={"node": one} if q.mark and attempt >= 2 and one else None)
 
 
 def _measure(q: measure.MeasureCompareParams, response: Mapping[str, object], attempt: int) -> Feedback:

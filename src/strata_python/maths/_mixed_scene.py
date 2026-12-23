@@ -58,6 +58,9 @@ class SceneObjectSpec(BaseModel):
     @model_validator(mode="after")
     def _seen(self) -> SceneObjectSpec:
         doing = self.attributes.get("doing")
+        # The drawn node holds 1 to 20 characters.
+        if doing is not None and not 1 <= len(doing) <= 20:
+            raise ValueError("doing is 1 to 20 characters")
         if doing is not None and self.art is None and (self.kind != "person" or doing not in DOINGS):
             raise ValueError(f"only a person can be drawn {doing!r}; name the picture with art for anything else")
         return self

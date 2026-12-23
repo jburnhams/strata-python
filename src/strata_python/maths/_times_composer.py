@@ -1028,6 +1028,30 @@ def _rule_lines(rule: Rule, need: int) -> list[list[str]]:
     return list(found.values())
 
 
+def _loose_pool(total: int, forms: Sequence[Form]) -> list[tuple[str | None, str | None, list[str]]]:
+    """Sentences about a loose set, each with the form and identity the checker gives it."""
+    small = range(1, min(total, 12))
+    divisors = [a for a in range(1, total + 1) if total % a == 0]
+    lines = [f"{total} − {a} = {total - a}" for a in small]
+    lines += [f"{a} + {total - a} = {total}" for a in small]
+    lines += [f"{total} ÷ {a} = {total // a}" for a in divisors]
+    lines += [f"{a} × {total // a} = {total}" for a in divisors]
+    # A divisor above the total leaves a quotient of nought, which the smallest sets need.
+    remainders = [*range(2, min(total, 20)), *range(total + 1, total + 9)]
+    lines += [f"{total} ÷ {a} = {total // a} r {total % a}" for a in remainders if total % a]
+    # A small or prime number has few products of two numbers: more factors and bracketed ones make up a quota.
+    lines += [" × ".join([str(total), *["1"] * n]) + f" = {total}" for n in range(1, 9)]
+    lines += [f"( {x} + {a - x} ) × {total // a} = {total}" for a in divisors for x in range(1, min(a, 9))]
+    pool: list[tuple[str | None, str | None, list[str]]] = []
+    for text in lines:
+        tokens = text.split()
+        line = parse_line(tokens)
+        fact = _loose(total, line) if line and _true(line) else None
+        if fact and (not forms or fact.form in forms):
+            pool.append((fact.form, fact.key, tokens))
+    return pool
+
+
 def example_times(p: TimesParams) -> dict[str, Any]:
     """A response meeting the requirement (when the question allows one)."""
     if p.task == "table":
@@ -1086,17 +1110,7 @@ def example_times(p: TimesParams) -> dict[str, Any]:
             pool: list[tuple[str | None, str | None, list[str]]] = []
             for picture in chosen:
                 if picture.kind == "loose":
-                    total = cast("int", picture.total)
-                    pool += [("check", f"l{a}", [str(total), "−", str(a), "=", str(total - a)])
-                             for a in range(1, min(total, 12))]  # fmt: skip
-                    pool += [("add", f"s{a}", [str(a), "+", str(total - a), "=", str(total)])
-                             for a in range(1, min(total, 12))]  # fmt: skip
-                    pool += [("div", f"d{a}", [str(total), "÷", str(a), "=", str(total // a)])
-                             for a in range(1, total + 1) if total % a == 0]  # fmt: skip
-                    pool += [("mul", f"m{a}", [str(a), "×", str(total // a), "=", str(total)])
-                             for a in range(1, total + 1) if total % a == 0]  # fmt: skip
-                    pool += [("rem", f"r{a}", [str(total), "÷", str(a), "=", str(total // a), "r", str(total % a)])
-                             for a in range(2, total) if total % a]  # fmt: skip
+                    pool += _loose_pool(cast("int", picture.total), p.forms)
                 else:
                     pool += [(f.form, f.key, _fact_tokens(f)) for f in _facts(picture)
                              if not p.forms or f.form in p.forms]  # fmt: skip
@@ -1105,7 +1119,8 @@ def example_times(p: TimesParams) -> dict[str, Any]:
                 for form, key, tokens in sorted(
                     pool, key=lambda o: got.count(o[0]) >= (getattr(want, o[0]) if o[0] else 0)
                 ):
-                    if key is not None and key not in used and _short(want, got):
+                    fits = _fits(_template(p, slots[at]), tokens, p.gap_tiles)
+                    if key is not None and key not in used and fits and _short(want, got):
                         used.add(key)
                         got.append(form)
                         lines[at] = tokens

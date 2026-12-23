@@ -9,6 +9,7 @@ Why each change was made and which files it touched, newest day first. For what 
 - `maths/_picture_family.py`: **new** `drawn` hook so a drawing can add to the key. `maths/comparison_count.py`, `maths/feedback.py`: mixed-scene feedback. `scene.py`: object props `art`, `doing`.
 - `maths/_equation_composer.py`: group count up to 60. `maths/_times_composer.py`: loose sets take division and remainders (spec `y2/lesson/l082/a03`); the other ten records listed under "Needed by particular records" were already accepted.
 - `tests/unit/test_mep_mixed_scene.py`; **new** `tests/unit/test_mep_composer_gaps.py`.
+- Review of PR 315: `doing` limited to 20 characters; hints respect `mark` and no longer ask for taps already made; the loose example (`_loose_pool`) takes each line's form and identity from the checker, keeps to `forms` and slot templates, and covers the smallest totals.
 
 ## 2026-12-23 (review of the new-spec marking)
 

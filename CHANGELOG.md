@@ -22,7 +22,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Changed
 
-- A sentence-composer scene group may hold 60 things (was 40).
+- A sentence-composer scene group may hold 60 things (was 40). Upgrade every process that marks rounds before publishing content that uses this, `art` or `doing`: an older release cannot rebuild it.
 
 ### Fixed
 
