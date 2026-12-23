@@ -75,7 +75,7 @@ def test_effects() -> None:
     assert sc.effect(WEB, "fox", "more", "rabbit") == "fewer"
     assert sc.effect(WEB, "fox", "fewer", "grass") == "same"
     assert sc.effect(WEB, "fox", "fewer", "grass", steps=2) == "fewer"
-    # More grass feeds mice and, through rabbits, foxes; more owls mean fewer mice.
+    # a reaches c directly (more of c) and through b and d, who eats c (fewer of c).
     diamond = [("a", "b"), ("a", "c"), ("b", "d"), ("c", "d")]
     assert sc.effect(diamond, "a", "more", "c", steps=3) == "competing"
     assert sc.check_effect("more", "more").correct
