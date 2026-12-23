@@ -19,6 +19,7 @@ from strata_python.maths import interactions as small
 from strata_python.maths import product_puzzles as products
 from strata_python.maths.arrange_pieces import ArrangePiecesGenerator, ArrangePiecesParams, check_arrange_pieces
 from strata_python.maths.draw_cut import DrawCutGenerator, DrawCutParams, check_draw_cut
+from strata_python.maths.equation_from_picture import EquationFromPictureGenerator
 from strata_python.maths.feedback import maths_feedback
 from strata_python.maths.mirror_fold import (
     MirrorFoldGenerator,
@@ -356,3 +357,30 @@ def test_new_key_defaults_are_left_out() -> None:
         assert not {"designs", "cells", "regions", "draw_axis"} & set(built.key["question"])
         assert all(not {"fills", "second_axis"} & set(i) for i in built.key["question"].get("items", []))
         assert gen.verify_round(built, built.key) == []
+
+
+def test_given_loop_coins_of_two_tasks_have_their_own_ids() -> None:
+    p = _sheet(
+        _things(8),
+        [
+            _group([0, 1, 2, 3], "a", size=2, exchange="2p", given=[{"ids": ["o0", "o1"]}]),
+            _group([4, 5, 6, 7], "b", size=2, exchange="2p", given=[{"ids": ["o6", "o7"]}]),
+        ],
+    )
+    assert all(t.reason is None for t in pc.interpret(p, pc.solve(p)).tasks)
+
+
+def test_a_sheet_with_coins_has_no_picking_task() -> None:
+    pick = {"id": "s", "type": "select", "targets": ["o2"]}
+    with pytest.raises(ValidationError, match="coins"):
+        _sheet(_things(3), [_group([0, 1], size=2, exchange="2p"), pick])
+
+
+def test_nothing_is_no_trap_where_nothing_is_asked() -> None:
+    gen = EquationFromPictureGenerator()
+    spec = {"structures": [{"kind": "equal", "groups": 2, "each": 5}], "require": {}}
+    built = gen.generate(
+        VerificationContext(), gen.ParamsModel.model_validate({"times": spec}), EmptyModel(), Wording(),
+        Step(label="s", scaffolding="independent"), random.Random(1),
+    )  # fmt: skip
+    assert gen.sample_responses(built, built.key).traps == ()
