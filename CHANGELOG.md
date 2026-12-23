@@ -6,7 +6,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Fixed
 
-- A chain with `≠` and its mirror count as one statement, and a composer never offers a total above 1000.
+- A chain mixing `≠` with other relations and its mirror count as one statement, and a composer never offers a single number above 1000.
 
 ## 1.0.26 (2026-12-23)
 

@@ -169,7 +169,7 @@ class Statement:
 
         down = any(r in (">", "≥") for r in relations)
         up = any(r in ("<", "≤") for r in relations)
-        if (up and down) or ("≠" in relations and (up or down)):
+        if (up and down) or ("≠" in relations and len(set(relations)) > 1):
             # "1<3>2" and "2<3>1", or "1<2≠3" and "3≠2>1", are each other read backwards.
             back = [_MIRROR.get(r, _FLIP.get(r, r)) for r in reversed(relations)]
             return min(joined(parts, relations), joined(parts[::-1], back))
