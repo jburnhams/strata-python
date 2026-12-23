@@ -515,13 +515,15 @@ def chat(
     tools: Sequence[Mapping[str, Any]] | None = None,
     tool_choice: str | Mapping[str, Any] | None = None,
     max_tokens: int | None = None,
+    reasoning_effort: str | None = None,
     priority: Priority = "high",
     run_id: int | None = None,
     timeout: float = 300.0,
     base_url: str | None = None,
 ) -> Json:
     """Synchronous multi-turn chat (`POST /v1/chat/completions`, `ChatAnswer.from_json`): supports vision content
-    blocks, tool definitions and `tool_choice`. Use `chat_submit` + `poll` (or `wait`) for normal/low priority work
+    blocks, tool definitions and `tool_choice`. `reasoning_effort` (low, medium, high) is how hard the model thinks; left
+    out it is the model's own. Use `chat_submit` + `poll` (or `wait`) for normal/low priority work
     that can ride Claude's batch API."""
     hdrs: dict[str, str] = {"X-Strata-App": app, "X-Strata-Priority": priority}
     if run_id is not None:
@@ -529,6 +531,8 @@ def chat(
     body = _chat_payload(
         messages, model=model, system=system, tools=tools, tool_choice=tool_choice, max_tokens=max_tokens
     )
+    if reasoning_effort:
+        body["reasoning_effort"] = reasoning_effort
     return _call("POST", "/v1/chat/completions", body, timeout=timeout, headers=hdrs, base_url=base_url)
 
 
@@ -541,6 +545,7 @@ def chat_submit(
     tools: Sequence[Mapping[str, Any]] | None = None,
     tool_choice: str | Mapping[str, Any] | None = None,
     max_tokens: int | None = None,
+    reasoning_effort: str | None = None,
     priority: Priority = "normal",
     batch: bool | None = None,
     base_url: str | None = None,
@@ -550,6 +555,10 @@ def chat_submit(
     item = _chat_payload(
         messages, model=model, system=system, tools=tools, tool_choice=tool_choice, max_tokens=max_tokens
     )
+    if reasoning_effort:
+        item["effort"] = (
+            reasoning_effort  # a job's params name it `effort`; only the OpenAI shape says reasoning_effort
+        )
     (job_id,) = submit_many("chat", [item], app, priority=priority, model=model, batch=batch, base_url=base_url)
     return job_id
 

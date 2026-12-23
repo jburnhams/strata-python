@@ -4,6 +4,10 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-23
 
+**`reasoning_effort` on the chat client**: strata-agent wants a different thinking effort on free and paid review models.
+- `clients/models.py`: `chat` sends it as `reasoning_effort`, `chat_submit` as the job's `effort`.
+- `tests/unit/test_clients_models.py`: both.
+
 **Marks for the globe, sound mixer and daylight boards.** The last learning-research science and geography games without components. New `geography.py` with `waters.json` (Natural Earth marine areas, public domain, thinned), new `sound_desk.py`, `science.py` daylight section, new `tests/unit/test_globe_sound_daylight.py`, AGENTS.md layout, CHANGELOG.
 
 **One-kind counting and easier random comparison questions**

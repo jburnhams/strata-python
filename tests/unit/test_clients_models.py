@@ -335,6 +335,7 @@ def test_chat_sync_headers_tool_calls_and_image_blocks(service):
         tools=[{"type": "function", "function": {"name": "crop", "parameters": {"type": "object"}}}],
         tool_choice="auto",
         max_tokens=512,
+        reasoning_effort="low",
         run_id=42,
         base_url=sm.url(),
     )
@@ -342,6 +343,7 @@ def test_chat_sync_headers_tool_calls_and_image_blocks(service):
     assert (job["role"], job["app"], job["priority"], job["run_id"]) == ("chat", "strata-agent", "high", "42")
     assert job["params"]["messages"][0] == {"role": "system", "content": "You are concise."}
     assert job["params"]["max_tokens"] == 512
+    assert job["params"]["reasoning_effort"] == "low"
     ans = sm.ChatAnswer.from_json(raw)
     assert (ans.text, ans.stop_reason, ans.model) == ("Calling tool", "tool_calls", "claude-sonnet-5-5-api")
     assert len(ans.tool_calls) == 1
@@ -366,10 +368,12 @@ def test_chat_submit_and_nonblocking_poll(service):
         model="claude-haiku-5-5-api",
         priority="low",
         batch=True,
+        reasoning_effort="medium",
     )
     assert service.jobs[-1]["role"] == "chat"
     assert service.jobs[-1]["priority"] == "low"
     assert service.jobs[-1]["batch"] is True
+    assert service.jobs[-1]["params"]["effort"] == "medium"
     assert sm.poll(job_id) is None  # first poll sees running (running_polls=1)
     res = sm.poll(job_id)
     assert res is not None
