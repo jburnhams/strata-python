@@ -25,6 +25,7 @@ from strata_python.maths import path_count as paths
 from strata_python.maths import product_puzzles as products
 from strata_python.maths import ruler as rulers
 from strata_python.maths import shape_attributes as shapes
+from strata_python.maths import spoken_answer as spoken
 from strata_python.maths._mixed_scene import picked
 from strata_python.maths._parts import Part
 
@@ -342,9 +343,23 @@ def _interaction(kind: str, question: Mapping[str, object], response: Mapping[st
     )
 
 
+def _spoken(p: spoken.SpokenAnswerParams, answer: Mapping[str, object]) -> Feedback:
+    """Each turn's status and hint. An `explain` turn is left out: only the judge that marked it knows its status."""
+    marks = [
+        m for t, m in zip(p.turns, spoken.mark_turns(p, answer), strict=True) if t.rubric.mode != "explain" or m.reason
+    ]
+    wrong = next((m for m in marks if m.status in ("incorrect", "partial", "unsure")), None)
+    message = wrong.feedback if wrong else _RIGHT if any(m.status == "correct" for m in marks) else "Thank you."
+    out = _out(message)
+    out["turns"] = [{"id": m.id, "status": m.status, "reason": m.reason, "feedback": m.feedback} for m in marks]
+    return out
+
+
 def maths_feedback(kind: str, key: Mapping[str, Any], response: object, attempt: int = 1) -> Feedback | None:
     """Feedback for a marked round of `kind` (`stimulus["kind"]`), or None for a kind that has none of its own."""
     answer = _map(response)
+    if kind == "spoken_answer":
+        return _spoken(spoken.SpokenAnswerParams.model_validate(key["params"]), answer)
     if kind == "ruler":
         return _drawing(kind, rulers.ruler_parts(rulers.RulerParams.model_validate(key["question"]), answer))
     if kind == "draw_cut":

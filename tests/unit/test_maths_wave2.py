@@ -135,7 +135,7 @@ def _registry() -> GeneratorRegistry:
 
 def test_all_generators_helper_matches_constant() -> None:
     assert all_generators() is MATHS_GENERATORS
-    assert len(all_generators()) == 56
+    assert len(all_generators()) == 57
 
 
 WAVE2_TEMPLATES: tuple[RoundTemplate, ...] = (
