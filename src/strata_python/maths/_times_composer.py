@@ -453,14 +453,23 @@ def _tuples_of(dumped: str) -> tuple[dict[str, int], ...]:
     rule = Rule.model_validate_json(dumped)
     free = [v for v in rule.vars if v in rule.domain]
     ranges = [range(rule.domain[v][0], rule.domain[v][1] + 1) for v in free]
-    derived = {a: _side(b, rule.vars) for a, b in rule.equations if a in rule.vars and a not in rule.domain}
+    derived = [(a, _side(b, rule.vars)) for a, b in rule.equations if a in rule.vars and a not in rule.domain]
     out: list[dict[str, int]] = []
     for chosen in itertools.product(*ranges):
         values = dict(zip(free, chosen, strict=True))
-        for name, node in derived.items():
-            made = value_of(cast("Node", node), values)
-            if made is not None:
-                values[name] = made
+        # One derived letter may need another, so go round until nothing new comes out (a cycle never does).
+        pending = list(derived)
+        while pending:
+            left: list[tuple[str, Node | None]] = []
+            for name, node in pending:
+                made = value_of(cast("Node", node), values)
+                if made is None:
+                    left.append((name, node))
+                else:
+                    values[name] = made
+            if len(left) == len(pending):
+                break
+            pending = left
         if len(values) == len(rule.vars) and _all_fit(rule, values):
             out.append(values)
     return tuple(out)
@@ -635,7 +644,7 @@ def _number_sets(o: Open) -> Iterator[tuple[int, ...]]:
     if o.numbers:
         yield from dict.fromkeys(itertools.permutations(o.numbers))
     elif o.pools:
-        for chosen in itertools.product(*o.pools):
+        for chosen in itertools.product(*(tuple(dict.fromkeys(pool)) for pool in o.pools)):
             yield from itertools.permutations(chosen)
     elif o.choose is not None:
         yield from itertools.permutations(o.from_, o.choose)
@@ -644,8 +653,9 @@ def _number_sets(o: Open) -> Iterator[tuple[int, ...]]:
             yield from itertools.product(range(1, 13), repeat=count)
 
 
-def _open_lines(o: Open, numbers: tuple[int, ...]) -> Iterator[tuple[Line, list[str]]]:
-    """Candidate lines using these numbers in this order: a sum and its value, or two sides sharing them out."""
+def _open_lines(o: Open, numbers: tuple[int, ...]) -> Iterator[tuple[Line, list[str]] | None]:
+    """Candidate lines using these numbers in this order: a sum and its value, or two sides sharing them out.
+    None for one tried and thrown away, so the caller's budget is charged for it too."""
     if o.pair_equal:
         for cut in range(2, len(numbers) - 1):
             right = list(_expressions(numbers[cut:], o.ops))
@@ -657,6 +667,8 @@ def _open_lines(o: Open, numbers: tuple[int, ...]) -> Iterator[tuple[Line, list[
         value = value_of(node)
         if value is not None and value <= 1000:
             yield Line((node, value)), [*tokens, "=", str(value)]
+        else:
+            yield None
 
 
 def _open_example(o: Open, need: int) -> list[list[str]]:
@@ -665,11 +677,12 @@ def _open_example(o: Open, need: int) -> list[list[str]]:
     # A pair of sums needs four numbers to share between them.
     sets = _number_sets(o.model_copy(update={"count": o.count or 4}) if o.pair_equal else o)
     for numbers in sets:
-        for line, tokens in _open_lines(o, numbers):
+        for made in _open_lines(o, numbers):
             budget -= 1
-            key = _open_key(o, line)
-            if key is not None:
-                found.setdefault(key, tokens)
+            if made is not None:
+                key = _open_key(o, made[0])
+                if key is not None:
+                    found.setdefault(key, made[1])
             if len(found) >= need or budget <= 0:
                 return list(found.values())[:need]
     return list(found.values())
@@ -939,7 +952,9 @@ def _written(node: Node, inside: str = "") -> list[str]:
         a = cast("tuple[Node, ...]", node[1])
         tokens = _written(a[0], "×")
         for child in a[1:]:
-            tokens += ["×", *_written(child, "×")]
+            inner = _written(child, "×")
+            # "4×6÷3" reads left to right, so a division as a later factor keeps its brackets.  # noqa: RUF003
+            tokens += ["×", "(", *inner, ")"] if isinstance(child, tuple) and child[0] == "÷" else ["×", *inner]
         return tokens
     left, right = cast("Node", node[1]), cast("Node", cast("tuple[object, ...]", node)[2])
     bracket = isinstance(right, tuple)
@@ -959,7 +974,7 @@ def _fill_template(p: TimesParams, template: Sequence[str], seen: set[str], resu
         if want == "?":
             choices.append([(t,) for t in p.gap_tiles])
         elif want == "_":
-            choices.append([(), *((t,) for t in p.gap_tiles)])
+            choices.append([(), *((t,) for t in p.gap_tiles), *itertools.product(p.gap_tiles, repeat=2)])
         else:
             choices.append([(want,)])
     for chosen in itertools.islice(itertools.product(*choices), _BUDGET):

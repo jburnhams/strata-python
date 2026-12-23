@@ -270,13 +270,14 @@ def _tally(q: ChanceListsParams, response: Mapping[str, object]) -> Faults | Non
     answers = as_map(response.get("questions", {}), 6)
     if answers is None or set(answers) - {x.id for x in q.questions}:
         return None
-    filled = [r for r, n in counts.items() if n]
     for question in q.questions:
         if question.ask in ("most", "least"):
             best = (max if question.ask == "most" else min)(counts.values())
             right = {r for r, n in counts.items() if n == best}
         else:
-            right = {filled[-1] if question.ask == "highest" else filled[0]}
+            # By the values, not the order the rows are printed in.
+            end = max(q.data) if question.ask == "highest" else min(q.data)
+            right = {_rows_of(q, end)[0]}
         out.asked += 1
         if answers.get(question.id) in [*right]:
             out.right += 1
@@ -371,11 +372,13 @@ def _entry(q: ChanceListsParams, raw: object) -> tuple[str | None, Hashable] | N
 
 
 def _lists(q: ChanceListsParams, response: Mapping[str, object]) -> Faults | None:
-    entries = as_list(response.get("ways", []), 60)
+    possible = _all_ways(q)
+    # Room for every way there is, and some wrong ones beside them.
+    entries = as_list(response.get("ways", []), len(possible) + 30)
     if entries is None:
         return None
     printed = {_key(q, g) for g in q.given}
-    wanted = [w for w in _all_ways(q) if w not in printed]
+    wanted = [w for w in possible if w not in printed]
     seen = set(printed)
     out = Faults(asked=len(wanted))
     for number, raw in enumerate(entries):
@@ -414,7 +417,9 @@ def check_chance_lists(q: ChanceListsParams, response: Mapping[str, object]) -> 
 def chance_lists_feedback(q: ChanceListsParams, response: Mapping[str, object]) -> tuple[str, list[str]] | None:
     """The sentence for the first fault and the rows, questions, columns or entry numbers to highlight."""
     found = _faults(q, response)
-    if found is None or not found.reasons:
+    if found is None:
+        return "Look again.", []  # an unreadable response is never praised
+    if not found.reasons:
         return None
     return _MESSAGES.get(found.reasons[0], "Look again."), found.where
 
@@ -435,14 +440,13 @@ def example_chance_lists(q: ChanceListsParams) -> dict[str, Any]:
             "totals": {r.id: counts[r.id] for r in q.rows},
         }
     counts = Counter(_rows_of(q, v)[0] for v in q.data)
-    filled = [r.id for r in q.rows if counts[r.id]]
     answers: dict[str, str] = {}
     for question in q.questions:
         if question.ask in ("most", "least"):
             best = (max if question.ask == "most" else min)(counts[r.id] for r in q.rows)
             answers[question.id] = next(r.id for r in q.rows if counts[r.id] == best)
         else:
-            answers[question.id] = filled[-1] if question.ask == "highest" else filled[0]
+            answers[question.id] = _rows_of(q, max(q.data) if question.ask == "highest" else min(q.data))[0]
     return {"tally": {r.id: {"marks": counts[r.id], "total": counts[r.id]} for r in q.rows}, "questions": answers}
 
 

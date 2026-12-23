@@ -448,8 +448,10 @@ def _tile(q: ArrangePiecesParams, response: Mapping[str, object]) -> list[Part] 
         reason = "gap"
     elif len(sizes) != q.tile_sizes:
         reason = "wrong_sizes"
-    elif any(len(inks) != 1 for inks in sizes.values()) or len({ink for inks in sizes.values() for ink in inks}) != len(
-        sizes
+    elif (
+        any(len(inks) != 1 for inks in sizes.values())
+        or len({ink for inks in sizes.values() for ink in inks}) != len(sizes)
+        or not {t.ink for t in tiles} <= set(q.boxes.values())
     ):
         reason = "wrong_ink"
     parts: list[Part] = [("floor", reason)]

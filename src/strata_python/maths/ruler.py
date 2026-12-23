@@ -488,7 +488,8 @@ class RulerGenerator(PictureFamily[RulerParams]):
             out["part_box"] = "part" in {k for k, _ in ruler_parts(q, example_ruler(q)) or []}
         if q.ink:
             out["ink"] = q.ink
-        out["inks"] = ["black", "red", "blue", "green"] if q.task == "ink_part" else ["black"]
+        inks = ["black", "red", "blue", "green"] if q.task == "ink_part" else ["black"]
+        out["inks"] = list(dict.fromkeys([*inks, *([q.ink] if q.ink else [])]))  # the ink asked for is offered
         if q.task == "place":
             p = cast("Place", q.place)
             out |= {

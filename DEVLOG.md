@@ -2,6 +2,15 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-23 (review of the new-spec marking)
+
+**Review findings on the pull request fixed.** Each has a test in **new** `tests/unit/test_mep_review_314.py`.
+- `pen_canvas.py` groups: coins go to the nearest loop across exchange tasks and must be beside it (and no placing or picking task shares the sheet); printed loops are checked for their ink mix and may not enclose other things; a mix of inks needs every group the sheet allows; loops are not read as colouring without a colouring task, nor because a frame surrounds them; the solver colours before it groups.
+- `maths/`: palm history survives an erase (`_marks.py`); symmetry axes, small grids and offered inks; times composer search budget, derived letters, brackets and gaps; product-puzzle domains, refusals and what the stimulus shows; number-line alternative orders; cut, edge, ruler, tile, chance and feedback slips.
+- `mirror_fold` keys leave out defaults, so an older release can still mark the older tasks.
+- CHANGELOG.md: entries that had landed under the 1.0.25 heading are back under Unreleased (a release was cut on main while the branch was open).
+- Not changed: a template authored with the new forms cannot be rebuilt by an older release; that is what adding a form means, and an app keeps a marker at least as new as its authoring.
+
 ## 2026-12-22 (review of the games and clock work)
 
 **Review findings on the pull request fixed.**

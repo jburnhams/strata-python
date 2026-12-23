@@ -76,7 +76,7 @@ class Rule(_Frozen):
 class Solutions(_Frozen):
     need: int = Field(ge=1, le=10)
     distinct: bool = True
-    all: tuple[int, ...] | None = Field(default=None, max_length=30)
+    all: tuple[int, ...] | None = Field(default=None, min_length=1, max_length=30)
 
 
 class Shape(_Frozen):
@@ -124,6 +124,7 @@ class ProductPuzzleParams(_Frozen):
         for node in self.nodes:
             if any(d not in ids or nodes[d].digits for d in node.digits):
                 raise ValueError("digits name digit cells")
+        self._check_symbols()
         keys = _variables(self)
         if not keys:
             raise ValueError("there is nothing to fill")
@@ -136,6 +137,14 @@ class ProductPuzzleParams(_Frozen):
                 raise ValueError("the rules do not have those solutions")
         elif solve_fill(self) is None:
             raise ValueError("there is no solution (or too many boxes to search)")
+
+    def _check_symbols(self) -> dict[str, int]:
+        values: dict[str, int] = {}
+        for node in self.nodes:
+            given, symbol = node.given, node.symbol
+            if given is not None and symbol is not None and values.setdefault(symbol, given) != given:
+                raise ValueError("one symbol has one value")
+        return values
 
     def _check_shapes(self) -> None:
         if not self.grid or not self.shapes or self.target is None:
@@ -161,11 +170,7 @@ class ProductPuzzleParams(_Frozen):
             raise ValueError("route needs edges, starts, goals and a target")
         if any(i not in ids for i in (*self.starts, *self.goals, *(v for e in self.edges for v in e))):
             raise ValueError("unknown node in the graph")
-        values: dict[str, int] = {}
-        for node in self.nodes:
-            given, symbol = node.given, node.symbol
-            if given is not None and symbol is not None and values.setdefault(symbol, given) != given:
-                raise ValueError("one symbol has one value")
+        values = self._check_symbols()
         if any(n.given is None and (n.symbol is None or n.symbol not in values) for n in self.nodes):
             raise ValueError("every node needs a number, or a symbol that has one")
         if solve_route(self)[1] is False:
@@ -252,8 +257,13 @@ def _fill_fault(p: ProductPuzzleParams, filled: Mapping[Key, int]) -> str | None
 
 
 def _domain(p: ProductPuzzleParams, key: Key) -> list[int]:
-    """The values the solver tries: up to the largest number printed."""
+    """The values the solver tries: a box's own list, else up to the largest number printed or allowed."""
+    mine = [n for n in p.nodes if _key(n) == key]
+    listed = [v for n in mine if n.allowed is not None for v in n.allowed]
+    if any(n.allowed is not None for n in mine):
+        return [v for v in sorted(set(listed)) if 0 <= v <= 10_000 and _allowed(p, key, v)]
     printed = [n.given for n in p.nodes if n.given is not None]
+    printed += [v for n in mine for v in (n.min, n.max) if v is not None]
     for rule in p.rules:
         printed += [t for t in (*rule.terms, rule.value) if isinstance(t, int)]
     top = min(1000, max([100, *printed]))
@@ -665,12 +675,18 @@ class ProductPuzzleGenerator(PictureFamily[ProductPuzzleParams]):
             "task": q.task,
             "prompt": q.instruction or _PROMPTS[q.task].format(target=q.target),
         }
-        keep = {"id", "symbol", "given", "digits", "x", "y"}
+        keep = {"id", "symbol", "given", "digits", "min", "max", "allowed", "x", "y"}  # restrictions are printed
         nodes = [n.model_dump(mode="json", include=keep, exclude_none=True, exclude_defaults=True) for n in q.nodes]
         if q.task == "fill":
             out |= {"nodes": nodes, "rules": [r.model_dump(mode="json") for r in q.rules]}
-            if q.solutions:
+            if (s := q.solutions) is not None:
+                need = len(set(s.all)) if s.all is not None else s.need
                 out["several"] = True
+                # How many are wanted, never which.
+                out["solutions"] = {"need": need, "distinct": s.distinct, "all": s.all is not None}
+                if not q.instruction:
+                    many = "all the ways" if s.all is not None else f"{need} ways"
+                    out["prompt"] += f" Find {many}."
         elif q.task == "shapes":
             out |= {
                 "grid": [list(r) for r in q.grid],

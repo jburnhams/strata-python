@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from strata_python import pen_canvas as surface
+from strata_python.exercises import Verdict
 from strata_python.maths import arrange_pieces as arrange
 from strata_python.maths import chance_lists as chance
 from strata_python.maths import draw_cut as cutting
@@ -284,18 +285,23 @@ def _interaction(kind: str, question: Mapping[str, object], response: Mapping[st
         )
     ids: list[str]
     faults: list[str | None]
+    judged: Verdict
     if kind == "mark_correct":
         marked = small.MarkCorrectParams.model_validate(question)
         ids, faults = [s.id for s in marked.statements], small.MarkCorrectGenerator().faults(marked, response)
+        judged = small.MarkCorrectGenerator().judge(marked, response)
     elif kind == "basket_additions":
         baskets = small.BasketParams.model_validate(question)
         ids, faults = [b.id for b in baskets.boxes], small.BasketGenerator().faults(baskets, response)
+        judged = small.BasketGenerator().judge(baskets, response)
     else:
         route = small.RoundRouteParams.model_validate(question)
         ids, faults = [p.id for p in route.parts], small.RoundRouteGenerator().faults(route, response)
+        judged = small.RoundRouteGenerator().judge(route, response)
     wrong = next((f for f in faults if f), None)
     if wrong is None:
-        return _out(_RIGHT)
+        # A response the judge refuses as a whole (an unknown part, say) has no faulty part to name.
+        return _out(_RIGHT if judged.correct else "Look again.")
     return _out(
         _SMALL.get(wrong, "Look again."),
         [f is None for f in faults],

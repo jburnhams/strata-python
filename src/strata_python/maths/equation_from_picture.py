@@ -652,7 +652,8 @@ class EquationFromPictureGenerator:
             return SampleResponses(
                 valid=(example_times(question),),
                 invalid=({"lines": "2+3=5", "columns": "x"}, {"lines": [[1]], "columns": [1]}),
-                traps=(TrapResponse(response=empty, misconception=reason),),
+                # A question that asks for nothing accepts an empty sheet, so it is no trap there.
+                traps=() if check_times(question, empty).correct else (TrapResponse(empty, reason),),
             )
         if "compose" in key:
             sheet = ComposerParams.model_validate(key["compose"])

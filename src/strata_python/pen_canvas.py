@@ -805,12 +805,19 @@ def _check_group(params: CanvasParams, task: GroupTask) -> None:
         return  # reported as unknown ids
     if task.exchange is not None and (params.stamp is None or params.stamp.kind != task.exchange):
         raise ValueError("exchange needs the stamp tool with that kind")
+    # A coin stamped for one task would also count as a thing placed or picked for another.
+    if task.exchange is not None and any(isinstance(t, PlaceTask | SelectTask) for t in params.tasks):
+        raise ValueError("a sheet with coins has no placing or picking task")
     seen: set[str] = set()
     for loop in task.given:
         ids = set(loop.ids)
         if len(ids) != len(loop.ids) or ids & seen or not ids <= set(task.targets):
             raise ValueError("given loops hold different targets")
         seen |= ids
+        objects = {o.id: o for o in params.scene.objects}
+        outline = _given_loop(objects, loop.ids)
+        if any(_inside(_centre(objects[i].shape), outline) for i in set(task.targets) - ids):
+            raise ValueError("a printed loop goes round its own group and nothing else")
         if task.size is not None:
             if len(ids) != task.size or (task.per_kind and len({kinds[i] for i in ids}) != 1):
                 raise ValueError("a given loop holds exactly one group")
@@ -1456,7 +1463,9 @@ def _split_colouring(params: CanvasParams, state: State) -> tuple[list[Stroke], 
     part of a loop. With no colouring task every stroke may be a loop."""
     if not any(isinstance(t, ColourTask) for t in params.tasks):
         return state.strokes, state.strokes
-    boxes = [_box(o.shape) for o in params.scene.objects]
+    coloured = {i for t in params.tasks if isinstance(t, ColourTask) for i in t.targets}
+    # A frame or guide round the whole picture would otherwise make every loop look like colouring.
+    boxes = [_box(o.shape) for o in params.scene.objects if o.kind not in DECOR or o.id in coloured]
     within: list[Stroke] = []
     beyond: list[Stroke] = []
     for stroke in state.strokes:
@@ -1466,17 +1475,21 @@ def _split_colouring(params: CanvasParams, state: State) -> tuple[list[Stroke], 
     return within, beyond
 
 
-def _group(params: CanvasParams, task: GroupTask, state: State) -> TaskResult:
+_COIN_REACH = 100.0  # a coin further than this from a loop is not beside it
+
+
+def _loops(
+    params: CanvasParams, task: GroupTask, state: State
+) -> tuple[list[frozenset[str]], list[list[Point]], list[Stroke]]:
+    """What each loop holds (the printed ones first), their outlines, and the strokes that close no loop."""
     objects = {o.id: o for o in params.scene.objects}
     limits = _limits(params.tolerances, task.tolerances)
     if not any(t is not None and t.ring_join is not None for t in (params.tolerances, task.tolerances)):
         limits = replace(limits, ring_join=40)
-    strokes = _split_colouring(params, state)[1]
-    strokes = _join_rings(strokes, limits)
+    strokes = _join_rings(_split_colouring(params, state)[1], limits)
     centres = {i: _centre(objects[i].shape) for i in task.targets}
-    printed = [frozenset(g.ids) for g in task.given]
+    loops: list[frozenset[str]] = [frozenset(g.ids) for g in task.given]
     outlines = [_given_loop(objects, g.ids) for g in task.given]
-    loops: list[frozenset[str]] = list(printed)
     opened: list[Stroke] = []
     for stroke in strokes:
         if not _is_ring(stroke, limits):
@@ -1487,12 +1500,23 @@ def _group(params: CanvasParams, task: GroupTask, state: State) -> TaskResult:
         if held and held not in loops:
             loops.append(held)
             outlines.append(list(stroke.points))
+    return loops, outlines, opened
+
+
+def _group(params: CanvasParams, task: GroupTask, state: State) -> TaskResult:
+    objects = {o.id: o for o in params.scene.objects}
+    limits = _limits(params.tolerances, task.tolerances)
+    if not any(t is not None and t.ring_join is not None for t in (params.tolerances, task.tolerances)):
+        limits = replace(limits, ring_join=40)
+    printed = [frozenset(g.ids) for g in task.given]
+    loops, outlines, opened = _loops(params, task, state)
     mine = loops[len(printed) :]
     facts: dict[str, Any] = {"loops": len(loops)}
     if task.mix is not None and set(task.mix) <= set(INKS):
         colour = next((t for t in params.tasks if isinstance(t, ColourTask)), None)
         inked = _limits(params.tolerances) if colour is None else _brushed(params, colour)
-        within = _split_colouring(params, state)[0]
+        # With no colouring task there is nothing to tell a scribble from a loop, so only fills give a colour.
+        within = [] if colour is None else _split_colouring(params, state)[0]
         cover = _covered_cells(within, inked)
         classes = {i: _ink_on(objects[i], state, cover, inked) or objects[i].fill or "" for i in task.targets}
     else:
@@ -1503,14 +1527,21 @@ def _group(params: CanvasParams, task: GroupTask, state: State) -> TaskResult:
             return dict(Counter(classes[i] for i in held)) == task.mix
         return len(held) == task.size and (not task.per_kind or len({classes[i] for i in held}) == 1)
 
-    most = _most_loops(task, Counter(classes[i] for i in task.targets))
+    if task.mix is not None and set(task.mix) <= set(INKS):
+        # Every loop the sheet allows once coloured, not only as many as happen to have been coloured for.
+        fixed = Counter(objects[i].fill or "" for i in task.targets)
+        most = min(
+            len(task.targets) // sum(task.mix.values()), *((fixed[k] + fixed[""]) // n for k, n in task.mix.items())
+        )
+    else:
+        most = _most_loops(task, Counter(classes[i] for i in task.targets))
     coins = [s.at for s in state.stamps if s.kind == task.exchange] if task.exchange else []
     if not mine and not opened and not coins:
         return _judged(task, "empty", facts, task.targets)
     wanted = max(most, 1)
     good = sum(fits(held) for held in mine)
     score = min(0.99, max(0.0, good / max(wanted - len(printed), 1)))
-    for held in mine:
+    for held in loops:  # printed ones too: a mix of inks is only known once they are coloured
         if not fits(held):
             return _judged(task, "wrong_group", facts, sorted(held), score)
     tally = Counter(i for held in loops for i in held)
@@ -1525,28 +1556,42 @@ def _group(params: CanvasParams, task: GroupTask, state: State) -> TaskResult:
         return _judged(task, "more_groups", facts, sorted(set(task.targets) - set(tally)), score)
     if task.exchange:
         need = [k for k in range(len(loops)) if not (k < len(printed) and task.given[k].coin)]
-        if not _coins_match(coins, outlines, need):
+        others = [
+            outline
+            for other in params.tasks
+            if isinstance(other, GroupTask) and other.id != task.id and other.exchange == task.exchange
+            for outline in _loops(params, other, state)[1]
+            if outline not in outlines
+        ]
+        if not _coins_match(coins, outlines, need, others):
             return _judged(task, "wrong_coins", facts, sorted({i for k in need for i in loops[k]}), score)
     return _judged(task, None, facts)
 
 
-def _coins_match(coins: Sequence[Point], outlines: Sequence[Sequence[Point]], need: Sequence[int]) -> bool:
-    """One coin for each loop that needs one, each nearer its own loop than any other."""
-    if len(coins) != len(need):
-        return False
+def _coins_match(
+    coins: Sequence[Point], outlines: Sequence[Sequence[Point]], need: Sequence[int], others: Sequence[Sequence[Point]]
+) -> bool:
+    """One coin for each loop that needs one, each nearer its own loop than any other. A coin nearer a loop of
+    another exchange task (`others`) is that task's."""
 
-    def away(at: Point, poly: Sequence[Point]) -> float:
-        if _inside(at, poly):
-            return 0.0
-        return min(_segment(at, a, b) for a, b in zip(poly, [*poly[1:], poly[0]], strict=True))
+    def away(at: Point, poly: Sequence[Point]) -> tuple[float, float]:
+        """How far outside the loop, then how far from its middle to settle a coin inside two."""
+        edge = 0.0
+        if not _inside(at, poly):
+            edge = min(_segment(at, a, b) for a, b in zip(poly, [*poly[1:], poly[0]], strict=True))
+        return edge, math.dist(at, _centre(poly))
 
-    owners: set[int] = set()
+    owners: list[int] = []
     for at in coins:
         ranked = sorted((away(at, poly), k) for k, poly in enumerate(outlines))
-        if len(ranked) > 1 and ranked[0][0] == ranked[1][0]:
+        if others and ranked and min(away(at, poly) for poly in others) < ranked[0][0]:
+            continue
+        if not ranked or ranked[0][0][0] > _COIN_REACH:
             return False
-        owners.add(ranked[0][1])
-    return owners == set(need)
+        if len(ranked) > 1 and ranked[0][0][0] == ranked[1][0][0]:
+            return False
+        owners.append(ranked[0][1])
+    return sorted(owners) == sorted(need)
 
 
 def _colour(params: CanvasParams, task: ColourTask, state: State) -> TaskResult:
@@ -3024,7 +3069,8 @@ def solve(params: CanvasParams) -> dict[str, Any]:
 
     objects = {o.id: o for o in params.scene.objects}
     pen = params.inks[0]
-    for task in params.tasks:
+    # Groups last: a mix of inks is grouped by what the colouring tasks have coloured.
+    for task in sorted(params.tasks, key=lambda t: isinstance(t, GroupTask)):
         if isinstance(task, ColourTask):
             if not task.rules():
                 add("fill", object=task.targets[0], ink=pen)
@@ -3107,10 +3153,21 @@ def solve(params: CanvasParams) -> dict[str, Any]:
             text = " ".join(task.accept[:1] * task.repeat_min)
             add("read", task=task.id, text=text, strokes=[events[-1]["seq"]])
         elif isinstance(task, GroupTask):
-            colours: dict[str, str] = {}
+            colours = {o.id: o.fill for o in params.scene.objects if o.fill}
             for event in events:
                 if event["type"] == "fill":
                     colours[event["object"]] = event["ink"]
+            free = not any(isinstance(t, ColourTask) and t.rules() for t in params.tasks)
+            if task.mix is not None and set(task.mix) <= set(INKS) and free:
+                # The colours are the pupil's to choose: give each group to be the mix, printed loops first.
+                pattern = [ink for ink, n in task.mix.items() for _ in range(n)]
+                queue = [i for loop in task.given for i in loop.ids]
+                queue += [i for i in task.targets if i not in queue]
+                for n, ident in enumerate(queue[: len(queue) // len(pattern) * len(pattern)]):
+                    ink = pattern[n % len(pattern)]
+                    if colours.get(ident) != ink and (ident in colours or not objects[ident].fill):
+                        add("fill", object=ident, ink=ink)
+                        colours[ident] = ink
             for i, group in enumerate(_grouping(params, task, colours)):
                 at = [_centre(objects[n].shape) for n in group]
                 line(_lasso(at), pen)
@@ -3121,7 +3178,13 @@ def solve(params: CanvasParams) -> dict[str, Any]:
                 for k, loop in enumerate(task.given):
                     if not loop.coin:
                         x, y = _centre(objects[loop.ids[0]].shape)
-                        add("stamp", id=f"g{k}", kind=params.stamp.kind, at=[round(x, 1), round(y, 1)], ink=pen)
+                        add(
+                            "stamp",
+                            id=f"g{k}-{len(events)}",
+                            kind=params.stamp.kind,
+                            at=[round(x, 1), round(y, 1)],
+                            ink=pen,
+                        )
         elif isinstance(task, ShapesTask):
             x0, y0, x1, y1 = _box(next(r.polygon for r in params.scene.regions if r.id == task.region))
             wanted_shapes = [n.shape for n in task.need for _ in range(n.count.min)]

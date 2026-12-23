@@ -94,7 +94,21 @@ def read_log(response: Mapping[str, object]) -> Log:
                     del live[target]
         else:
             live[seq] = event
-    ink = [{**e, "seq": s} for s, e in live.items() if e["type"] == "stroke"]
+    # The whole pen history goes to `replay`, not only what is left on the sheet: a touch made while the pen was down
+    # is a palm even when that pen stroke was later erased or undone.
+    ink: list[dict[str, object]] = []
+    for seq, event in found:
+        kind = event["type"]
+        if kind in ("stroke", "clear"):
+            ink.append({**event, "seq": seq})
+        elif kind == "undo":
+            target = event.get("target")
+            if type(target) is int and target >= 0:
+                ink.append({"seq": seq, "type": "undo", "target": target})
+        elif kind == "erase":
+            targets = cast("list[object]", event.get("targets"))
+            kept = [t for t in targets if type(t) is int and t >= 0]
+            ink.append({"seq": seq, "type": "erase", "targets": kept})
     strokes = pen_canvas.replay(_SHEET, {"kind": "canvas", "version": 1, "events": ink}).strokes
     return Log(strokes, [e for e in live.values() if e["type"] != "stroke"], inputs)
 

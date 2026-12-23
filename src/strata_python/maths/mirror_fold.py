@@ -395,7 +395,11 @@ def _prompt(q: MirrorFoldParams) -> str:
         return "Draw every mirror line." + (" Write how many." if q.count_box else "")
     if q.task == "design":
         how = f"Colour {q.cells} squares" if q.cells else "Colour it"
-        return how + " to make a symmetrical design." + (" Draw its mirror line." if q.draw_axis else "")
+        line = " Draw its mirror line." if q.draw_axis else ""
+        if q.designs.need > 1:
+            how = f"Make {q.designs.need} different symmetrical designs."
+            return how + (f" Colour {q.cells} squares in each." if q.cells else "") + line.replace("its", "each")
+        return how + " to make a symmetrical design." + line
     if q.task == "piece":
         return "Put down the mirror image of the piece."
     if q.task == "half" and _symmetrical(q):
@@ -419,6 +423,7 @@ class MirrorFoldGenerator(PictureFamily[MirrorFoldParams]):
     ref = "strata.maths.mirror_fold"
     question_model = MirrorFoldParams
     params_model = MirrorFoldGeneratorParams
+    lean_key = True
 
     def question(self, params: BaseModel, rng: random.Random) -> MirrorFoldParams:
         p = cast("MirrorFoldGeneratorParams", params)
@@ -438,6 +443,7 @@ class MirrorFoldGenerator(PictureFamily[MirrorFoldParams]):
             grid = cast("symmetry.Grid", q.grid)
             out |= {
                 "boxes": [f"g{n + 1}" for n in range(grid.boxes)],
+                "need": q.designs.need,
                 "inks": list(q.inks),
                 "draw_axis": q.draw_axis,
                 "example": [e.model_dump(mode="json", exclude_none=True) for e in q.example],

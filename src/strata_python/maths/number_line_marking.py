@@ -113,6 +113,8 @@ class LineSpec(BaseModel):
                 raise ValueError("ask must name different ticks, none of them printed in labels.")
             if self.spare:
                 raise ValueError("a line has ask or spare, not both.")
+        if len(set(self.targets)) > _MAX_ITEMS:
+            raise ValueError(f"a line asks for at most {_MAX_ITEMS} marks.")
         positions = self.positions
         for name, values, where in (
             ("labels", self.labels, ticks),
@@ -317,7 +319,9 @@ class NumberLineMarkingParams(BaseModel):
                 if jump is None:
                     raise ValueError(f"{self.task} needs a jump for every line.")
                 for sizes in (jump.sizes, *jump.alternatives):
-                    jump_chain(line, jump, sizes)
+                    chain = jump_chain(line, jump, sizes)
+                    if chain[: jump.given] != jump_chain(line, jump)[: jump.given]:
+                        raise ValueError("every order starts with the printed arcs.")
         return self
 
 
@@ -719,6 +723,7 @@ def _jumps(p: NumberLineMarkingParams, response: Mapping[str, object]) -> LineGr
     reason: str | None = None
     jumps = _jump_list(p)
     landings: list[int] = []
+    taken: list[list[tuple[int, int]]] = []  # the accepted chain of each line, whose landings are labelled
     for line, jump, row in zip(p.lines, jumps, rows, strict=True):
         hops = _seq(row)
         if hops is None:
@@ -730,15 +735,20 @@ def _jumps(p: NumberLineMarkingParams, response: Mapping[str, object]) -> LineGr
                 return _invalid()
             drawn.append((pair[0], pair[1]))
         want = _to_draw(line, jump)
+        accepted = want
         landings.append(want[-1][1])
         if jump.given or line.ask == "landings":
             # The rest of the chain, in order; stopping early is its own fault.
             orders = (jump.sizes, *jump.alternatives) if jump.sizes else (None,)
-            ok = any(drawn == _to_draw(line, jump, sizes) for sizes in orders)
+            chains = [_to_draw(line, jump, sizes) for sizes in orders]
+            ok = drawn in chains
+            if ok:
+                accepted = drawn
             if not ok:
-                short = bool(drawn) and drawn == want[: len(drawn)]
+                short = bool(drawn) and any(drawn == c[: len(drawn)] for c in chains)
                 reason = reason or ("short" if short else "wrong_jumps" if drawn else "missing_jumps")
             items.append(ok)
+            taken.append(accepted)
             continue
         if jump.sizes:
             # A chain of unequal jumps is read in order: each hop starts where the one before landed.
@@ -746,6 +756,7 @@ def _jumps(p: NumberLineMarkingParams, response: Mapping[str, object]) -> LineGr
             if not ok:
                 reason = reason or ("wrong_jumps" if drawn else "missing_jumps")
             items.append(ok)
+            taken.append(accepted)
             continue
         got = set(drawn)
         ok = got == set(want) and len(hops) == len(want)
@@ -762,11 +773,12 @@ def _jumps(p: NumberLineMarkingParams, response: Mapping[str, object]) -> LineGr
             else:
                 reason = "extra_jump"
         items.append(ok)
+        taken.append(accepted)
     if any(line.ask == "landings" for line in p.lines):
         labels = _seq(response.get("labels"), len(p.lines))
         if labels is None:
             return _invalid()
-        for i, (line, jump, raw) in enumerate(zip(p.lines, jumps, labels, strict=True)):
+        for i, (line, chain, raw) in enumerate(zip(p.lines, taken, labels, strict=True)):
             if not isinstance(raw, Mapping) or len(cast("Mapping[object, object]", raw)) > _MAX_ITEMS:
                 return _invalid()
             got_labels = cast("Mapping[object, object]", raw)
@@ -774,7 +786,7 @@ def _jumps(p: NumberLineMarkingParams, response: Mapping[str, object]) -> LineGr
                 if got_labels:
                     return _invalid()
                 continue
-            ends = [str(b) for _, b in _to_draw(line, jump)]
+            ends = [str(b) for _, b in chain]
             if not all(isinstance(k, str) and (v is None or is_strict_int(v)) for k, v in got_labels.items()):
                 return _invalid()
             # A box under an arc that should not be there is judged with the arcs, not here.

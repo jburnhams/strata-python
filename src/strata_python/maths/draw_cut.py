@@ -413,6 +413,8 @@ def _cut_pieces(q: DrawCutParams, item: Item, cuts: Sequence[tuple[Point, Point]
     for a, b in cuts:
         # An end close to a corner is that corner.
         ends = [next((v for v in vertices if math.dist(v, p) <= reach), p) for p in (a, b)]
+        if math.dist(*ends) < 5:  # both ends snapped to one corner: nothing is cut
+            return "incomplete"
         lines.append((ends[0], ends[1]))
     for n, (a, b) in enumerate(lines):
         for end in (a, b):
@@ -558,6 +560,13 @@ def _to_path(p: Point, path: Sequence[Point]) -> float:
     return min(segment_distance(p, a, b) for a, b in itertools.pairwise(path))
 
 
+def _rule_inks(q: DrawCutParams) -> tuple[str, ...]:
+    """The colours an edge rule asks for, which the board has to offer."""
+    if not isinstance(q.rule, EdgeRule):
+        return ()
+    return (q.rule.by_class.straight, q.rule.by_class.curved)
+
+
 def _edge_inks(q: DrawCutParams, log: marks.Log) -> dict[str, str | None]:
     """The ink each edge is gone over with: it covers 70% of the edge."""
     reach = q.tolerance.snap
@@ -568,14 +577,13 @@ def _edge_inks(q: DrawCutParams, log: marks.Log) -> dict[str, str | None]:
         budget -= len(dense)
         if not dense:
             break
-        votes: dict[str, int] = {}
+        # One stroke may go over several edges, so each point counts for the edge it is on (both, at a corner).
         for p in dense:
-            distance, name = min((_to_path(p, e.path), e.id) for e in q.edges)
-            if distance <= reach:
-                votes[name] = votes.get(name, 0) + 1
-        if votes:
-            name = max(votes, key=lambda k: votes[k])
-            drawn.setdefault(name, {}).setdefault(stroke.ink, []).extend(dense)
+            away = [(_to_path(p, e.path), e.id) for e in q.edges]
+            nearest = min(distance for distance, _ in away)
+            for distance, name in away:
+                if distance <= reach and distance <= nearest + 2:
+                    drawn.setdefault(name, {}).setdefault(stroke.ink, []).append(p)
     out: dict[str, str | None] = {}
     for e in q.edges:
         samples = pen_canvas.resample(e.path, 10)
@@ -888,7 +896,7 @@ class DrawCutGenerator(PictureFamily[DrawCutParams]):
             "kind": "draw_cut",
             "task": q.task,
             "prompt": _prompt(q),
-            "inks": list(q.inks),
+            "inks": list(dict.fromkeys([*q.inks, *_rule_inks(q)])),
             "snap": q.tolerance.snap,
         }
         if q.grid:

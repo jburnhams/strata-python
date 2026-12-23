@@ -204,7 +204,7 @@ def test_round_route() -> None:
     judge = small.RoundRouteGenerator().judge
     walk = {"route": list("SRLGEMS"), "length": 96}
     assert judge(q, {"a": walk, "b": walk}).correct
-    assert judge(q, {"a": walk, "b": {"route": list("SRLGEMES"), "length": 1}}).reason == "not_round" or True
+    assert judge(q, {"a": walk, "b": {"route": list("SRLGEM"), "length": 79}}).reason == "not_round"
     assert judge(q, {"a": walk, "b": {**walk, "length": 95}}).reason == "wrong_length"
     assert judge(q, {"a": walk, "b": {"route": list("SRS"), "length": 38}}).reason == "missed_place"
     assert judge(q, {"a": walk, "b": {"route": list("SGS"), "length": 1}}).reason == "no_path"

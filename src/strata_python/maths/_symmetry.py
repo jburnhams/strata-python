@@ -374,7 +374,13 @@ def _painted(q: Any, log: marks.Log) -> dict[str, dict[Any, str]] | None:
 
 def _design(q: Any, log: marks.Log) -> list[Part] | None:
     painted = _painted(q, log)
-    lines = _lines(log, [(f"g{n + 1}", None) for n in range(q.grid.boxes)])
+    # Where the board puts several boxes is its own business, so only a lone box can claim a pen stroke as its
+    # mirror line; with more, the board says which box in an `axis` event.
+    sheet: list[Point] | None = None
+    if q.grid.boxes == 1:
+        side = 50 + q.grid.cell * q.grid.cols, 50 + q.grid.cell * q.grid.rows
+        sheet = [p for r in q.regions for p in r.polygon] or [(50, 50), side]
+    lines = _lines(log, [(f"g{n + 1}", sheet) for n in range(q.grid.boxes)])
     if painted is None or lines is None:
         return None
     layout = _layout(q.regions) if q.regions else []
@@ -592,7 +598,7 @@ def _symmetrical_cells(q: Any, rng: random.Random) -> Cells:
     """A design mirrored across a middle column of the grid, with the right number of cells."""
     cols, rows = q.grid.cols, q.grid.rows
     count = q.cells or min(8, cols * rows // 2)
-    width = rng.randint(2, cols)
+    width = rng.randint(1, cols)
     pairs = [[(c, r), (width - 1 - c, r)] for c in range(width // 2) for r in range(rows)]
     singles = [[(width // 2, r)] for r in range(rows)] if width % 2 else []
     orbits = pairs + singles
@@ -600,7 +606,8 @@ def _symmetrical_cells(q: Any, rng: random.Random) -> Cells:
     out: Cells = {}
     for orbit in orbits:
         if len(out) + len(orbit) <= count:
-            out |= dict.fromkeys(orbit, cast("str", q.inks[0]))
+            ink: str = rng.choice(q.inks)  # one ink to an orbit, so it stays symmetrical
+            out |= dict.fromkeys(orbit, ink)
     return out if len(out) == count else {}
 
 
@@ -748,6 +755,8 @@ def validate(q: Any) -> None:
         for item in q.items:
             if item.axis is None or math.dist(*item.axis) < 1 or (not item.given and not item.fills):
                 raise ValueError(f"{item.id} needs an axis and something to mirror")
+            if item.second_axis is not None and math.dist(*item.second_axis) < 1:
+                raise ValueError(f"the second axis of {item.id} is two points apart")
             points = [p for path in item.given for p in path] + [p for f in item.fills for p in f.polygon]
             images = [p for path in item.given for i in _images(item, path) for p in i]
             images += [p for f in item.fills for i in _images(item, f.polygon) for p in i]
