@@ -103,7 +103,7 @@ class AliasRow(MappedAsDataclass, kw_only=True):
 
 
 class AssetRow(MappedAsDataclass, kw_only=True):
-    """One asset of a concept. `sha256` is of its content, which never changes; `source_ref` is where it came from in its
+    """One asset of a concept; the app adds its content, which never changes. `source_ref` is where it came from in its
     collection; `decided` is when a person last changed its status."""
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
@@ -112,7 +112,6 @@ class AssetRow(MappedAsDataclass, kw_only=True):
     tags: Mapped[str] = mapped_column(String(400), default="", server_default="")
     preferred: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     source_ref: Mapped[str] = mapped_column(String(200), default="", server_default="")
-    sha256: Mapped[str] = mapped_column(String(64), index=True)
     created: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), default_factory=_now)
     decided: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 
@@ -186,8 +185,9 @@ class AssetLibrary(Generic[C, A, R, D]):
         concept = db.scalar(select(c).where(found).order_by(place, c.id).limit(1))
         if concept is None:
             return None
-        if key in (concept.heading.lower(), concept.name.lower(), concept.plural.lower()):
+        if key in (concept.heading.lower(), concept.name.lower()):
             return concept, ""
+        # Not the plural: "paw prints", merged into paw print, still means the picture of a pair.
         return concept, db.scalar(select(a.tags).where(a.concept_id == concept.id, called).limit(1)) or ""
 
     def best(
@@ -305,14 +305,15 @@ class AssetLibrary(Generic[C, A, R, D]):
         except KeyError:
             raise KeyError(f"There is no {self.noun} {asset_id}.") from None
 
-    def record(self, db: Session, asset: R, status: Status, note: str = "", actor: str = "operator") -> D:
-        """Change an asset's status and write the decision with it, in the caller's transaction."""
+    def record(self, db: Session, asset: R, status: Status, note: str = "", actor: str = "operator", **more: Any) -> D:
+        """Change an asset's status and write the decision with it, in the caller's transaction. `more` are the app's own
+        columns of a decision (Etch's quick reason)."""
         note, actor = note.strip(), actor.strip()
         if "\x00" in note or len(note) > NOTE_LIMIT:
             raise ValueError(f"Keep a note to {NOTE_LIMIT} characters of text.")
         if not actor or len(actor) > ACTOR_LIMIT:
             raise ValueError(f"Say who decided, in 1 to {ACTOR_LIMIT} characters.")
-        row = self.decision(asset_id=asset.id, status=status, note=note, actor=actor)
+        row = self.decision(asset_id=asset.id, status=status, note=note, actor=actor, **more)
         asset.status, asset.decided = status, row.created
         if status != "approved":
             asset.preferred = False
@@ -347,12 +348,12 @@ class AssetLibrary(Generic[C, A, R, D]):
             self.record(db, old, "superseded", f"Superseded by {self.noun} {asset.id}.", actor)
         return olds
 
-    def reject(self, db: Session, asset_id: int, note: str = "", actor: str = "operator") -> R:
+    def reject(self, db: Session, asset_id: int, note: str = "", actor: str = "operator", **more: Any) -> R:
         """Turn down a waiting asset. An approved one is reopened first, so taking it out of use is its own decision."""
         asset, _ = self.locked(db, asset_id)
         if asset.status != "candidate":
             raise ValueError(f"Only a waiting {self.noun} can be rejected; this one is {asset.status}.")
-        self.record(db, asset, "rejected", note, actor)
+        self.record(db, asset, "rejected", note, actor, **more)
         db.commit()
         return asset
 

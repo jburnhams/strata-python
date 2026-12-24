@@ -41,6 +41,7 @@ class Picture(AssetRow, Base):
 class Decision(DecisionRow, Base):
     __tablename__ = "decisions"
     asset_id: Mapped[int] = mapped_column(ForeignKey("pictures.id", ondelete="CASCADE"), index=True)
+    reason: Mapped[str] = mapped_column(String(20), default="")  # an app's own column
 
 
 TOLD: list[tuple[int, int, str]] = []
@@ -79,7 +80,7 @@ def concept(db: Session, name: str, *names: str, keywords: str = "", **more: str
 
 
 def picture(db: Session, concept_id: int, tags: str = "", *, look: str = "own", status: str = "approved") -> int:
-    p = Picture(concept_id=concept_id, tags=tags, look=look, status=status, sha256="0" * 64)
+    p = Picture(concept_id=concept_id, tags=tags, look=look, status=status)
     db.add(p)
     db.commit()
     return p.id
@@ -181,6 +182,13 @@ def test_a_search_wants_every_word_to_start_a_word(db: Session):
     assert len(ids(db, "")) == 2
 
 
+def test_another_name_that_is_also_the_plural_keeps_its_tags(db: Session):
+    paw = concept(db, "paw print", plural="paw prints")
+    db.add(Alias(concept_id=paw, text="paw prints", source="merged", tags="pair"))
+    one, pair = picture(db, paw), picture(db, paw, "pair")
+    assert (LIB.find(db, "paw print").id, LIB.find(db, "paw prints").id) == (one, pair)
+
+
 def test_pages_follow_the_last_one_held_and_counts_leave_out_nothing_named(db: Session):
     cat = concept(db, "cat", category="animals")
     held = [picture(db, cat, look=look) for look in ("a", "b", "c")]
@@ -231,7 +239,8 @@ def test_only_a_waiting_one_is_rejected_and_reopening_makes_it_wait(db: Session)
     db.rollback()
     assert not LIB.reopen(db, p).preferred
     LIB.reopen(db, p)
-    row = LIB.reject(db, p, "tail is detached", "reviewer")
+    row = LIB.reject(db, p, "tail is detached", "reviewer", reason="broken")
+    assert db.scalars(select(Decision.reason).order_by(Decision.id)).all()[-1] == "broken"
     assert row.decided is not None
     with pytest.raises(ValueError, match="this one is rejected"):
         LIB.approve(db, p)
