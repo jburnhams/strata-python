@@ -305,6 +305,8 @@ _BAD: list[dict[str, Any]] = [
     {**_BOX, "links": [{"relation": "any_order", "groups": [["a"]]}]},
     {**_BOX, "links": [{"relation": "times", "boxes": ["a", "b"], "factor": "two"}]},
     {**_BOX, "links": [{"relation": "equal", "boxes": ["zz"]}]},
+    {**_BOX, "links": [{"relation": "any_of", "boxes": ["a", "b"], "sets": [["1", "2"], ["oops", "2"]]}]},
+    {**_BOX, "links": [{"relation": "any_of", "boxes": ["a", "2"], "sets": [["1", "2"]]}]},
     {**_BOX, "arrow_rule": {"relation": "times", "boxes": ["a", "b"]}},
     {**_BOX, "boxes": [{"id": "a"}, {"id": "a"}]},
     {**_BOX, "answers": ints(a=1)},
@@ -332,6 +334,53 @@ _BAD: list[dict[str, Any]] = [
 def test_more_bad_screens_are_refused(spec: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         DiagramEntryParams.model_validate({"prompt": "p", **spec})
+
+
+def test_hostile_and_unusual_answers() -> None:
+    q = scene(ints(a=1))
+    deep: Any = "1"
+    for _ in range(100_000):
+        deep = [deep]
+    assert not right(q, {"a": deep})
+    assert not right(q, {"a": "1.5"})
+    assert right(q, {"a": "1.0"})
+    marked = screen("scene", marks=[{"id": "m", "min": 0, "max": 20, "step": 1, "value": 10}])
+    assert not right(marked, marks={"m": 10**400})
+    literal = scene(ints(a=1), links=[{"relation": "distinct", "boxes": ["a", "2"]}])
+    assert right(literal)
+
+
+def test_tree_links_and_written_forms() -> None:
+    tree = [{"node": "n", "value": 6}, {"node": "a", "parent": "n"}, {"node": "b", "parent": "n"}]
+    q = screen("tree", tree=tree, answers=ints(a=2, b=3), links=[{"relation": "less", "boxes": ["a", "b"]}])
+    assert right(q)
+    assert not right(q, {"a": "3", "b": "2"})
+    written = screen(
+        "tree",
+        tree=tree,
+        answers=ints(a="2.0", b=3),
+        primes=True,
+        split=True,
+    )
+    assert right(written)
+    with pytest.raises(ValidationError):
+        screen("tree", tree=tree, answers=ints(a=0, b=1), primes=True, split=True)
+
+
+def test_arrow_rule_counts_every_true_arrow() -> None:
+    boxes = ["a", "b", "c"]
+    answers = {k: {**v, "free": True} for k, v in ints(a=1, b=2, c=8).items()}
+    q = scene(
+        answers,
+        links=[{"relation": "sum", "boxes": boxes, "total": "11"}],
+        arrow_rule={"relation": "multiple", "boxes": boxes},
+    )
+    assert right(q)
+    assert not right(q, arrows=[["a", "b"], ["a", "c"]])
+    assert right(q, {"a": "2", "b": "4", "c": "5"}, arrows=[["a", "b"]])
+    parts = diagram_entry_parts(q, {"values": {}})
+    assert parts is not None
+    assert ("arrow:missing0", "incomplete") in parts
 
 
 def test_relations_and_printed_boxes() -> None:

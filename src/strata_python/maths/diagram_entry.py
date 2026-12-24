@@ -136,6 +136,8 @@ class Answer(_Frozen):
                 raise Bad("wrong_form")
             if self.type in ("int", "decimal") and number.style != "decimal":
                 raise Bad("wrong_form")
+            if self.type == "int" and number.value.denominator != 1:
+                raise Bad("wrong_value")
             if self.type == "fraction" and number.style == "decimal" and number.value.denominator != 1:
                 raise Bad("wrong_form")
             return number.value
@@ -192,15 +194,16 @@ def _member(raw: object) -> object:
         return _word(raw)
 
 
-def _blank(raw: object) -> bool:
+def _blank(raw: object, depth: int = 0) -> bool:
+    """Nothing typed. No answer nests past a list of boxes, and a deeper one is something typed (and unreadable)."""
     if raw is None:
         return True
     if isinstance(raw, str):
         return not raw.strip()
-    if isinstance(raw, Mapping):
-        return all(_blank(v) for v in cast("Mapping[str, object]", raw).values())
-    if isinstance(raw, list):
-        return all(_blank(v) for v in cast("list[object]", raw))
+    if depth < 3 and isinstance(raw, Mapping):
+        return all(_blank(v, depth + 1) for v in cast("Mapping[str, object]", raw).values())
+    if depth < 3 and isinstance(raw, list):
+        return all(_blank(v, depth + 1) for v in cast("list[object]", raw))
     return False
 
 
@@ -438,6 +441,8 @@ class DiagramEntryParams(_Frozen):
                 self.choices and _word(answer.value) in {_word(c) for c in self.choices}
             ):
                 raise ValueError(f"{ident}: a choice is one of choices")
+        for link in self.links:
+            self._check_sets(link)
         if self.tree:
             self._check_tree()
         # The stated answers must themselves pass.
@@ -446,6 +451,20 @@ class DiagramEntryParams(_Frozen):
         if wrong or not parts:
             raise ValueError("the stated answers do not pass: " + ", ".join(wrong or ["nothing is marked"]))
         return self
+
+    def _check_sets(self, link: Link) -> None:
+        """`any_of` and `any_order` compare what was typed with stated values, so each must read as its box does."""
+        if link.relation not in ("any_of", "any_order"):
+            return
+        ids = link.boxes if link.relation == "any_of" else link.ids
+        if any(i not in self.answers or self.answers[i].type in ("set", "dash") for i in ids):
+            raise ValueError(f"{link.relation} is over boxes with one stated value each")
+        for row in link.sets:
+            for ident, text in zip(link.boxes, row, strict=True):
+                try:
+                    self.answers[ident].read(text)
+                except Bad:
+                    raise ValueError(f"{ident}: {text!r} is not a {self.answers[ident].type}") from None
 
     def _check_tree(self) -> None:
         seen: set[str] = set()
@@ -473,7 +492,7 @@ def _number_of(term: str, values: Mapping[str, Value]) -> Fraction | None:
 def _holds(link: Link, values: Mapping[str, Value], answers: Mapping[str, Answer]) -> bool:
     kind = link.relation
     if kind == "distinct":
-        found = [values[i] for i in link.boxes if i in values]
+        found = [v for t in link.boxes if (v := values.get(t, _number_of(t, values))) is not None]
         allowed = {_literal(v) for v in link.values}
         return len(found) == len(link.boxes) == len(set(found)) and (not allowed or set(found) <= allowed)
     if kind == "compare":
@@ -608,17 +627,17 @@ def _arrow_parts(q: DiagramEntryParams, raw: object, values: Mapping[str, Value]
     printed = {(e.frm, e.to) for e in q.edges if e.arrow}
     drawn -= printed
     if rule is None:
-        want = set(q.draw_arrows)
-        out: list[Part] = [(f"arrow:{a}>{b}", None if (a, b) in drawn else "incomplete") for a, b in q.draw_arrows]
-        return out + [(f"arrow:{a}>{b}", "extra") for a, b in sorted(drawn - want)]
-    stated = _values(q, example_boxes(q))
-    # As many arrows as the book's numbers call for, each of them true of the pupil's own numbers.
-    total = len(_follows(rule, printed, stated))
-    follows = _follows(rule, printed, values)
-    true = sorted(drawn & follows)[:total]
-    out = [(f"arrow:{a}>{b}", None) for a, b in true]
-    out += [(f"arrow:missing{n}", "incomplete") for n in range(total - len(true))]
-    return out + [(f"arrow:{a}>{b}", "extra") for a, b in sorted(drawn - follows)]
+        want, true = set(q.draw_arrows), drawn & set(q.draw_arrows)
+        missing = len(want - drawn)
+    else:
+        want = _follows(rule, printed, values)
+        true = drawn & want
+        # An unfilled box leaves arrows nobody can name yet.
+        missing = len(want - drawn) or int(any(i not in values for i in rule.boxes))
+    # A missing arrow is not named: its ends are the answer, and feedback passes these ids on.
+    out: list[Part] = [(f"arrow:{a}>{b}", None) for a, b in sorted(true)]
+    out += [(f"arrow:missing{n}", "incomplete") for n in range(missing)]
+    return out + [(f"arrow:{a}>{b}", "extra") for a, b in sorted(drawn - want)]
 
 
 def _values(q: DiagramEntryParams, typed: Mapping[str, object]) -> dict[str, Value]:
@@ -666,6 +685,13 @@ def _judge(q: DiagramEntryParams, response: Mapping[str, object]) -> list[Part] 
                 reasons[ident] = "wrong_value"
         elif ident not in q.node_ids:
             reasons[ident] = answer.judge(typed.get(ident))[0]
+    tree: list[Part] = []
+    if q.tree:
+        found = _tree_parts(q, typed, splits)
+        if found is None:
+            return None
+        tree = found
+        reasons |= dict(found)
     values = _values(q, typed)
     values |= {i: Fraction(0) for i in skipped if q.answers[i].type == "digit"}
     for link in q.links:
@@ -673,19 +699,16 @@ def _judge(q: DiagramEntryParams, response: Mapping[str, object]) -> list[Part] 
             for ident in link.ids:
                 if ident in reasons and reasons[ident] is None:
                     reasons[ident] = "wrong_value"
-    parts: list[Part] = []
-    if q.tree:
-        tree = _tree_parts(q, typed, splits)
-        if tree is None:
-            return None
-        parts += tree
-    parts += [(i, reasons[i]) for i in blanks if i in reasons]
+    parts: list[Part] = [(i, reasons[i]) for i, _ in tree]
+    parts += [(i, reasons[i]) for i in blanks if i in reasons and i not in q.node_ids]
     for mark in q.marks:
         raw = marked.get(mark.id)
         if raw is None:
             parts.append((mark.id, "empty"))
         elif isinstance(raw, bool) or not isinstance(raw, (int, float)):
             parts.append((mark.id, "not_a_value"))
+        elif not mark.min - mark.step <= raw <= mark.max + mark.step:  # before arithmetic: an int may be huge
+            parts.append((mark.id, "wrong_value"))
         else:
             parts.append((mark.id, None if abs(raw - mark.value) <= mark.step / 2 + 1e-9 else "wrong_value"))
     arrows = _arrow_parts(q, response.get("arrows"), values)
@@ -736,19 +759,25 @@ def example_diagram_entry(q: DiagramEntryParams) -> dict[str, Any]:
 
 def _splits(q: DiagramEntryParams, typed: Mapping[str, Any]) -> dict[str, list[str]]:
     parents = {n.parent for n in q.tree}
-    queue = [
-        (n.node, str(n.value) if n.value is not None else str(typed.get(n.node, "")))
-        for n in q.tree
-        if n.node not in parents
-    ]
-    out: dict[str, list[str]] = {}
-    for ident, text in queue:
-        if not text.isdigit() or _is_prime(int(text)):
+    queue: list[tuple[str, int]] = []
+    for node in q.tree:
+        if node.node in parents:
             continue
-        n = int(text)
+        value = Fraction(node.value) if node.value is not None else None
+        if value is None:
+            try:
+                value = _number(typed.get(node.node)).value
+            except Bad:
+                continue
+        if value.denominator == 1 and 1 < value <= 10**9:
+            queue.append((node.node, int(value)))
+    out: dict[str, list[str]] = {}
+    for ident, n in queue:  # grows as each composite is split
+        if _is_prime(n):
+            continue
         low = next(d for d in range(2, n) if n % d == 0)
         out[ident] = [str(low), str(n // low)]
-        queue += [(f"{ident}.0", out[ident][0]), (f"{ident}.1", out[ident][1])]
+        queue += [(f"{ident}.0", low), (f"{ident}.1", n // low)]
     return out
 
 
