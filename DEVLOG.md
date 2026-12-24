@@ -18,6 +18,10 @@ Why each change was made and which files it touched, newest day first. For what 
 - `src/strata_python/maths/interactions.py`, `own_sort.py`, `spoken_answer.py`: bounds on the draw.
 - `tests/unit/test_mep_variety.py` (**new**), `CHANGELOG.md`.
 
+## 2026-12-24: one CI job per PR
+
+- A PR waits for one Linux job in `ci.yml`, with parallel steps, because jobs queued for a runner far longer than they ran.
+
 ## 2026-12-24 (rubric marker rules)
 
 **`rubric_marker`: the deterministic needs still missing** (`claude/rubric-rules`). Asked: build what the MEP rubric-marker spec still lists that needs no judge, leaving what `value_entry` takes.
