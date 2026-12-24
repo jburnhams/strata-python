@@ -92,6 +92,7 @@ Asked: a scene should be able to add an animal Etch already has.
 - Old behaviour unchanged: the finer shape reading is used only when a five or six sided or general four sided shape is asked for; pen over a printed line counts only with `penLines`.
 - Left: recognising a named drawing (needs a model judge), closed shapes read from printed plus drawn lines, crossed-out marks, typed follow-up boxes, choosing among one's own numbers, the longest of one's own lines.
 - **new** `tests/unit/test_pen_canvas_needs.py`. Tolerances are first guesses, to be tuned on recorded strokes.
+- After review: None counts on `axis`, `sign`, `relative` and `relate` places; `copy` dots match ink column by column; the 120-character label limit is tested.
 
 **`value_entry`: typed answers marked by what they are worth** (`claude/value-entry`). Asked: build the MEP value-entry component spec; `rubric_marker` matches phrases anywhere in the words, so wrong answers passed.
 
