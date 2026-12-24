@@ -7,6 +7,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 ## 1.1.1 (2026-12-24)
 
 ### Added
+- `strata.maths.draw_cut@1` takes `figure`, `parts` and `sides` to bound the figures it draws for itself.
+
 
 - `clients.taxonomy.missing`: the items of a strata-taxonomy list (such as `key-concepts`, what a picture or model library should cover) that an app has nothing for. It compares meanings, and names only where one side has no meaning.
 - `strata_python.geo` (standard library): `distance_m`, `path_length_m`, `bounds`, `simplify` (a path with fewer points, for drawing) and `cluster` (positions grouped into places).
