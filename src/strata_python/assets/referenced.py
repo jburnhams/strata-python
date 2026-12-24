@@ -84,6 +84,12 @@ class Vocabulary:
         self._held: _Index | None = None
         self._asked = 0.0
 
+    def use(self, client: TaxonomyClient) -> None:
+        """Ask this client instead, forgetting what the last one said."""
+        with self._lock:
+            self.client, self._held = client, None
+        self.stale()
+
     def stale(self) -> None:
         """Ask again on the next read: after writing, or in a test."""
         self._asked = float("-inf")

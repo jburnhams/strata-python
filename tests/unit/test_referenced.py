@@ -14,6 +14,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, MappedAsDataclass, Session, 
 from strata_python.assets.referenced import ReferencedLibrary, RefRow, Vocabulary
 from strata_python.assets.store import AssetRow, DecisionRow
 from strata_python.clients.taxonomy import Concept, ConceptBook, ConceptName, Ensured, TaxonomyClient, Unavailable
+from strata_python.clients.taxonomy_memory import MemoryTaxonomy
 from strata_python.db import NAMING_CONVENTION
 
 
@@ -153,3 +154,22 @@ def test_the_copy_in_memory_answers_while_the_service_is_down():
 def test_the_client_reads_a_concept():
     d = json.loads(json.dumps(asdict(CAT)))
     assert Concept.from_json(d) == CAT
+
+
+def test_the_memory_service_makes_adds_and_merges_over_http():
+    memory = MemoryTaxonomy(CAT)
+    with memory.serve() as url:
+        client = TaxonomyClient(url)
+        words = Vocabulary(client, every=0)
+        made = words.ensure("Flag of Wales", names=[ConceptName("welsh flag")], category="flag", kind="illustration")
+        assert (made.name, made.category, [n.text for n in made.names]) == ("flag of wales", "flag", ["welsh flag"])
+        assert client.ensure_concept("moggy").concept.id == CAT.id
+        assert client.ensure_concept("moggy", strict=True).created
+        client.add_concept_name(made.id, ConceptName("draig"))
+        other = client.ensure_concept("ddraig").concept
+        merged = client.merge_concepts(made.id, other.id, ["red"])
+        assert merged.merged == {other.id: "red"}
+        assert words.named("ddraig") == (words.get(made.id), "red")
+    memory.down = True
+    with pytest.raises(Unavailable):
+        memory.concepts()

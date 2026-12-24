@@ -7,6 +7,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 ### Added
 
 - `strata_python.assets.referenced`: the asset library with its words held in strata-taxonomy. An app's concepts table is `RefRow` (`id`, `ref`), `Vocabulary` reads the concepts over the client and keeps them in memory, and `ReferencedLibrary` answers as `AssetLibrary` does. `AssetLibrary` gains `name_of`, `variants_of` and `same`.
+- `strata_python.clients.taxonomy_memory.MemoryTaxonomy`: those concepts in memory, for tests.
 - `strata_python.clients.taxonomy`: `concepts`, `concepts_version`, `ensure_concept`, `add_concept_name`, `merge_concepts`. Needs a strata-taxonomy with `/api/v1/concepts`.
 
 ## 1.1.0 (2026-12-24)
