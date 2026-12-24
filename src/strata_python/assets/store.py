@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Callable, Sequence
-from typing import Any, Generic, Literal, TypeVar
+from typing import Any, Literal, TypeVar
 
 from sqlalchemy import (
     Boolean,
@@ -150,7 +150,7 @@ D = TypeVar("D", bound=DecisionRow)
 T = TypeVar("T")
 
 
-class AssetLibrary(Generic[C, A, R, D]):
+class AssetLibrary[C: ConceptRow, A: AliasRow, R: AssetRow, D: DecisionRow]:
     """The library over an app's four tables. Functions take the caller's `Session`; those that decide something commit.
     `noun` is what a message calls an asset. `slot` are the asset columns within which only one asset of a concept is
     approved. `on_decision` runs in the decision's own transaction, for an app that tells somebody about it."""

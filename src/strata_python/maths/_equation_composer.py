@@ -58,9 +58,9 @@ class _Frozen(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
 
 
-def _memo(fn: _F) -> _F:
+def _memo[F: Callable[..., object]](fn: F) -> F:
     """`lru_cache` over frozen models. They hash by value, but type checkers cannot see it, hence the cast."""
-    return cast("_F", functools.lru_cache(maxsize=64)(fn))
+    return cast("F", functools.lru_cache(maxsize=64)(fn))
 
 
 class ComposerGroup(_Frozen):

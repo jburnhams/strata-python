@@ -192,7 +192,7 @@ def decode(tp: Any, value: Any, path: str) -> Any:
     raise TypeError(f"unsupported type {tp!r}")  # pragma: no cover  (a model bug, not bad input)
 
 
-def decode_dataclass(cls: type[_T], value: Any, path: str) -> _T:
+def decode_dataclass[T](cls: type[T], value: Any, path: str) -> T:
     if not isinstance(value, Mapping):
         raise fail(path, "expected an object")
     data = cast("Mapping[str, Any]", value)
@@ -289,9 +289,9 @@ def pack_schema(pack_type: Any, title: str, version: int) -> dict[str, Any]:
     return schema
 
 
-def pack_from_data(
-    pack_type: type[_T], data: Mapping[str, Any], *, items: str, noun: str, version: int, check: Callable[[Any], object]
-) -> _T:
+def pack_from_data[T](
+    pack_type: type[T], data: Mapping[str, Any], *, items: str, noun: str, version: int, check: Callable[[Any], object]
+) -> T:
     """Build and check a pack from plain data (what JSON or TOML gave). `items` names the pack's tuple of texts, `noun`
     is what one is called in messages, `check` raises `ReadAloudError` for a text that has problems; the first problem
     found is the one raised, naming where."""
@@ -304,7 +304,7 @@ def pack_from_data(
         raise ReadAloudError(f"pack: {noun} id {dupes(ids)[0]!r} is used more than once")
     for t in texts:
         check(t)
-    return cast("_T", pack)
+    return cast("T", pack)
 
 
 def dump_pack_checked(pack: Any, path: str | Path, *, reload: Callable[[Mapping[str, Any]], Any]) -> None:
@@ -350,7 +350,7 @@ class Item:
 BLANK = "beep"  # what a gap says for the missing word: a short sound that is not a word of any text
 
 
-def shuffled(items: Sequence[_T], seed: int) -> list[_T]:
+def shuffled[T](items: Sequence[T], seed: int) -> list[T]:
     """`items` in a seeded order that is not the given one (when there is more than one thing to shuffle)."""
     out = list(items)
     rng = random.Random(seed)  # noqa: S311 - a seeded shuffle of cards, not a secret

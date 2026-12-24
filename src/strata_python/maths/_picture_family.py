@@ -8,7 +8,7 @@ from __future__ import annotations
 import abc
 import random
 from collections.abc import Mapping, Sequence
-from typing import Any, ClassVar, Generic, TypeVar, cast
+from typing import Any, ClassVar, TypeVar, cast
 
 from pydantic import BaseModel, ValidationError
 
@@ -83,7 +83,7 @@ def string_pairs(value: object, first: Sequence[str], second: Sequence[str]) -> 
     return out
 
 
-class PictureFamily(abc.ABC, Generic[Q]):
+class PictureFamily[Q: BaseModel](abc.ABC):
     """A generator over a question model `Q`; subclasses write the question, its drawing, answer and judge."""
 
     ref: str
