@@ -50,7 +50,7 @@ _LABEL = re.compile(r"^\w[\w ',.!?-]{0,39}$")
 _FONT = re.compile(r"^[A-Za-z][A-Za-z0-9 -]{0,39}$")
 MAX_TEXT_SIZE = 200.0
 _REF = re.compile(r"^#?[A-Za-z0-9][A-Za-z0-9 ':._-]{0,119}$")
-_URL_ID = re.compile(r"url\(\s*([\"']?)#([^)\"'\s]+)\1\s*\)")
+_URL_ID = re.compile(r"url\(\s*([\"']?)#([^)\"'\s]+)\1\s*\)", re.IGNORECASE)
 _ANCHORS = ("start", "middle", "end")
 _PATH_D = re.compile(r"^[MmZzLlHhVvCcSsQqTtAa0-9eE.,\s+\-]{1,20000}$")
 
@@ -371,7 +371,7 @@ def _render_picture(shape: Shape, source: str) -> str:
         if not all(re.fullmatch(r"\d+(\.\d+)?", v) for v in size):
             raise ValueError("A placed picture needs a viewBox, or a width and height in pixels.")
         view = f"0 0 {size[0]} {size[1]}"
-    prefix = f"{shape.id}_"
+    prefix = f"{shape.id}."  # no shape id holds a ".", so two placements can never make the same id
     for element in root.iter():
         if _local(element.tag) == "style":
             raise ValueError("A placed picture may not carry a <style> element: its rules would restyle the drawing.")
@@ -452,11 +452,11 @@ class Drawing(ApiModel):
             raise ValueError("Every shape in a drawing needs its own id.")
         for shape in self.shapes:
             validate_shape(shape)
-        placed = [self._source(s) for s in self.shapes if s.kind == "picture"]
-        if sum(len(source.encode()) for source in placed) > MAX_PICTURES_BYTES:
+        placed = {s.id: self._source(s) for s in self.shapes if s.kind == "picture"}
+        if sum(len(source.encode()) for source in placed.values()) > MAX_PICTURES_BYTES:
             raise ValueError("The placed pictures are too large together; place fewer.")
         body = "".join(
-            _render_picture(s, self._source(s)) if s.kind == "picture" else _render_shape(s) for s in self.shapes
+            _render_picture(s, placed[s.id]) if s.kind == "picture" else _render_shape(s) for s in self.shapes
         )
         return (
             f'<svg xmlns="http://www.w3.org/2000/svg" width="{self.width}" height="{self.height}" '

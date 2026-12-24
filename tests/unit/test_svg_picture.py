@@ -10,7 +10,7 @@ from strata_python.svg.render import render_svg_to_png
 FOX = (
     '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 10 10" fill="#ff0000">'
     '<defs><linearGradient id="a"><stop stop-color="#00ff00"/></linearGradient><path id="p" d="M0 0h10v10H0z"/></defs>'
-    '<use xlink:href="#p"/><rect width="5" height="5" fill="url(#a)"/></svg>'
+    '<use xlink:href="#p"/><rect width="5" height="5" fill="URL(#a)"/></svg>'
 )
 
 
@@ -25,8 +25,8 @@ def test_two_copies_keep_their_own_ids_and_draw():
     svg = drawing.to_svg()
     ids = [e.get("id") for e in ET.fromstring(svg).iter() if e.get("id")]  # noqa: S314 - our own output
     assert len(ids) == len(set(ids))
-    assert "url(#one_a)" in svg
-    assert "#two_p" in svg
+    assert "url(#one.a)" in svg
+    assert "#two.p" in svg
     assert 'fill="#ff0000"' in svg
     assert render_svg_to_png(svg).startswith(b"\x89PNG")
 
