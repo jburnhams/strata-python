@@ -8,6 +8,12 @@ Why each change was made and which files it touched, newest day first. For what 
 
 - `src/strata_python/clients/taxonomy.py`: `missing`, here so the picture and model libraries cannot disagree about what counts as having something. `tests/unit/test_taxonomy_client.py`, `README.md`, `CHANGELOG.md`.
 
+## 2026-12-24
+
+**Geography helpers for browsing location history.** Asked for shared code under a places app.
+
+- **New** `src/strata_python/geo.py`, `tests/unit/test_geo.py`; lines in `AGENTS.md`, `README.md`, `CHANGELOG.md`.
+
 ## 2026-12-24 (Python 3.13)
 
 **The minimum Python is 3.13.** Asked: raise it, now that CI runs one version.
