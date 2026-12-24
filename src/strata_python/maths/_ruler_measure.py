@@ -221,8 +221,8 @@ def _exprs(box: Box) -> tuple[str, ...]:
     return (box.expr or box.id, *box.any_of)
 
 
-def check_boxes(boxes: Sequence[Box], measures: Sequence[Measure]) -> None:
-    known = {m.id for m in measures}
+def check_boxes(boxes: Sequence[Box], measures: Sequence[Measure], units_per_cm: float) -> None:
+    true = {m.id: m.value(units_per_cm) for m in measures}
     for box in boxes:
         own = next((m for m in measures if m.id == (box.expr or box.id)), None)
         if own and box.unit and box.unit != ("mm" if own.unit == "mm" else "cm"):
@@ -232,9 +232,9 @@ def check_boxes(boxes: Sequence[Box], measures: Sequence[Measure]) -> None:
         for expr in _exprs(box):
             try:
                 used = names_in(expr)
-                if len(used) > 8 or set(used) - known:
+                if len(used) > 8 or set(used) - set(true):
                     raise ValueError(f"box {box.id} uses an unknown measure")
-                evaluate(expr, dict.fromkeys(used, 1.5))
+                evaluate(expr, true)
             except (SyntaxError, ZeroDivisionError, RecursionError) as error:
                 raise ValueError(f"box {box.id} has no usable expression") from error
 
@@ -301,6 +301,8 @@ def _fits(
         for own in (False, True) if box.follow else (False,):
             choices: list[tuple[float, ...]] = []
             used = names_in(expr)
+            # An expression can turn inside the tolerance, so sample across it; an odd count keeps ends and middle.
+            steps = max(3, int(4000 ** (1 / max(1, len(used)))) - 1 | 1)
             for name in used:
                 m = measures[name]
                 true = m.value(units_per_cm)
@@ -308,7 +310,7 @@ def _fits(
                     choices.append((pupil.get(name, true) if own else true,))
                 else:  # nothing the pupil wrote for it: any reading within tolerance will do
                     allowed = box.tolerance if bare and box.tolerance is not None else m.allowed(units_per_cm)
-                    choices.append((true - allowed, true + allowed))
+                    choices.append(tuple(true + allowed * (2 * n / (steps - 1) - 1) for n in range(steps)))
             try:
                 found = [evaluate(expr, dict(zip(used, v, strict=True))) for v in itertools.product(*choices)]
             except ZeroDivisionError:
@@ -377,10 +379,21 @@ def measure_example(
         if box.estimate:
             events.append({"type": "estimate", "line": box.id, "value": sum(box.band) / 2 if box.band else 1})
         elif box.accept:
-            inputs[box.id] = box.accept[0]
+            offered = [c for c in box.choices if c.casefold() in {a.casefold() for a in box.accept}]
+            if box.choices and not offered:
+                raise ValueError(f"box {box.id} offers no right choice")
+            inputs[box.id] = offered[0] if offered else box.accept[0]
         else:
-            said = written(evaluate(box.expr or box.id, values), box_unit(box, measures))
-            inputs[box.id] = next((c for c in box.choices if c == said), said)
+            unit = box_unit(box, measures)
+            true = evaluate(box.expr or box.id, values)
+            if not box.choices:
+                inputs[box.id] = written(true, unit)
+                continue
+            read = [(c, quantity(c, unit)[0]) for c in box.choices]
+            near = [(abs(v - true), c) for c, v in read if v is not None]
+            if not near:
+                raise ValueError(f"box {box.id} offers no right choice")
+            inputs[box.id] = min(near)[1]
     return events, inputs
 
 
@@ -523,7 +536,8 @@ def _fill_reason(
     got = {ink: over([s for s in colour if s.ink == ink]) for ink in wants}
     if not any(got.values()):
         return "empty"
-    bad = any(abs(got[ink] - want / 10) > tolerance_cm + 0.02 for ink, want in wants.items())
+    twice = sum(got.values()) - over([s for s in colour if s.ink in wants])
+    bad = twice > tolerance_cm or any(abs(got[ink] - want / 10) > tolerance_cm + 0.02 for ink, want in wants.items())
     return "wrong_fraction" if bad else None
 
 
@@ -597,8 +611,10 @@ def draw_parts(
             parts.append((f"len.{line.id}", why))
     if distinct:
         own = [drawn[x.id] for x in lines if x.id in drawn]
-        same = len({round(v, 1) for v in said}) < len(said) or (
-            not said and any(abs(a - b) <= 1 for a, b in itertools.combinations(own, 2))
+        # Written lengths say finer differences were meant, so drawn ones then need only not coincide.
+        close = 0.5 if said else 1.0
+        same = len({round(v, 1) for v in said}) < len(said) or any(
+            abs(a - b) <= close for a, b in itertools.combinations(own, 2)
         )
         parts.append(("distinct", "same_as_other" if same else ("empty" if len(own) < len(lines) else None)))
     return parts
@@ -616,7 +632,7 @@ def draw_example(lines: Sequence[DrawLine], units_per_cm: float) -> tuple[list[d
             if targets:
                 mm = targets[0]
             else:  # a range, or a parallel pair of any length
-                low = line.over_mm or 20.0
+                low = line.over_mm or min(20.0, (line.under_mm or 40.0) / 2)
                 high = line.under_mm or low + 40
                 mm = low + (high - low) * (n + 1) / (len(lines) + 1)
                 mm = round(mm, 1)

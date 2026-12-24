@@ -100,7 +100,7 @@ class RulerParams(_Frozen):
                 raise ValueError("ids are used once")
         if self.prompt is None:
             raise ValueError("an authored question says what to do")
-        measuring.check_boxes(self.boxes, self.measures)
+        measuring.check_boxes(self.boxes, self.measures, self.units_per_cm)
         if self.task == "measure" and not self.boxes:
             raise ValueError("measure needs boxes")
         for n, line in enumerate(self.draw):

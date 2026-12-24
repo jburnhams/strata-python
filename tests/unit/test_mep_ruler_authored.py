@@ -265,3 +265,25 @@ def test_made_questions(task: str) -> None:
         assert GEN.judge(q, GEN.example(q)).correct
         assert not GEN.judge(q, {"events": "x"}).correct
         assert not GEN.judge(q, {}).correct
+
+
+def test_expressions_choices_and_ranges_the_review_found() -> None:
+    three = [{"id": i, "points": across(mm, y)} for i, mm, y in (("a", 100, 100), ("b", 30, 200), ("c", 20, 300))]
+    ruler(task="measure", measures=three, boxes=[{"id": "r", "expr": "a/(b-c)"}])
+    turning = ruler(task="measure", measures=[three[2]], boxes=[{"id": "r", "expr": "(c-19.5)*(c-19.5)"}])
+    assert typed(turning, r=0) == typed(turning, r=0.25) == "ok"
+    with pytest.raises(ValidationError):
+        ruler(task="measure", measures=[three[2]], boxes=[{"id": "r", "expr": "c", "choices": ["13 mm", "14 mm"]}])
+    with pytest.raises(ValidationError):
+        ruler(task="measure", boxes=[{"id": "r", "accept": ["square"], "choices": ["circle"]}])
+    ruler(task="draw", draw=[{"id": "a", "under_mm": 10}])
+
+
+def test_colour_over_colour_and_equal_lines() -> None:
+    fills = [{"ink": "red", "n": 1, "d": 2}, {"ink": "blue", "rest": True}]
+    q = ruler(task="draw", draw=[{"id": "s", "printed": {"a": [100, 300], "b": [600, 300]}, "fills": fills}])
+    half = [(100, 300), (350, 300)]
+    assert typed(q, [stroke_event(half, "red"), stroke_event(half, "blue")]) == "wrong_fraction"
+    ranged = {"over_mm": 40, "under_mm": 80}
+    two = ruler(task="draw", distinct=True, draw=[{"id": "a", "written": "mm", **ranged}, {"id": "b", **ranged}])
+    assert typed(two, [segment(50, 100), segment(50, 500)], **{"len.a": 50}) == "same_as_other"
