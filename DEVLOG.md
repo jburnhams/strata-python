@@ -10,6 +10,13 @@ Asked: a scene should be able to add an animal Etch already has.
 - `svg/drawing.py`: the `picture` shape and `Drawing.pictures`, rendered as a nested `<svg>`.
 - **new** `tests/unit/test_svg_picture.py`. `AGENTS.md`: the layout line.
 
+## 2026-12-24 (dependency age)
+
+**Third-party releases wait 48 hours before we take them** (branch `claude/project-thread-h713dv`)
+Asked: drop the ask-first rule for version updates, and hold third-party releases for 48 hours, enforced in code.
+
+- `.github/dependabot.yml`, `AGENTS.md`, `pyproject.toml`, `uv.lock`: uv `exclude-newer`, npm `min-release-age` and Dependabot `cooldown` where the repo uses them, and the written rule updated to match.
+
 ## 2026-12-23 (macOS CI runs apart)
 
 **macOS CI runs in its own workflow, so nothing waits for it**
