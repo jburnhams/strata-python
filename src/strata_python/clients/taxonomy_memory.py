@@ -83,7 +83,13 @@ class MemoryTaxonomy(TaxonomyClient):
     def merge_concepts(self, concept_id: int, other: int, tags: Sequence[str] = ()) -> Concept:
         concept, gone = self.held[concept_id], self.held.pop(other)
         meant = " ".join(sorted(tags))
-        names = (*concept.names, ConceptName(gone.name, meant, "merged"), *gone.names)
+        moved = [
+            replace(
+                n, source="merged-word" if n.source in ("keyword", "merged-word") else "merged", tags=n.tags or meant
+            )
+            for n in gone.names
+        ]
+        names = (*concept.names, ConceptName(gone.name, meant, "merged"), *moved)
         return self.put(replace(concept, names=names, merged={**concept.merged, **gone.merged, other: meant}))
 
     @contextlib.contextmanager
