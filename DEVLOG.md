@@ -8,6 +8,17 @@ Why each change was made and which files it touched, newest day first. For what 
 - `src/strata_python/maths/interactions.py`, `own_sort.py`, `spoken_answer.py`: bounds on the draw.
 - `tests/unit/test_mep_variety.py` (**new**), `CHANGELOG.md`.
 
+## 2026-12-24 (rubric marker rules)
+
+**`rubric_marker`: the deterministic needs still missing** (`claude/rubric-rules`). Asked: build what the MEP rubric-marker spec still lists that needs no judge, leaving what `value_entry` takes.
+
+- `rubric.py`: new constraint kinds, `×`/`÷`, `sign` slots and slot `choices`, `open_rows`, `solution`, `exact` mode. `_constraint_kind` now checks each kind's own modifier keys.
+- `maths/rubric_marker.py`: examples for exact answers and authored solutions; leak check covers `forms` and `solution`.
+- **new** `tests/unit/test_mep_rubric_rules.py`.
+- Corrections to the spec's proposals: typed sets, values and sums by value are `value_entry`, so no `list` or `value` mode here; `not` replaces a separate `not_multiple`; the `then` follow-up is an `open_rows` `members` set, which never says how many answers there are.
+- Review fixes, each with a test: `difference` modifiers checked at load; `encodes` reads letters without case; `not` needs every slot its rule reads; `example_rows` solves `one_rule` before `extremes` and picks rows that differ for `varied`; `rounded` to a stated place may give 0; wrongly typed `roman` and `not` are refused.
+- Not built: judged answers (rules and reasons in words, choice with reason, own stories and statements), drawings, table and shape figures, filled-square cell picking (y2/revision/p030/q02), estimate rules (estimate-entry).
+
 ## 2026-12-24 (detail round wrong answers)
 
 **Detail rounds offered true sentences as wrong answers.** Found judging authoring rejections.
