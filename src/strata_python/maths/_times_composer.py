@@ -1397,8 +1397,10 @@ def times_stimulus(p: TimesParams) -> dict[str, Any]:
         tiles += [*cast("Rule", p.rule).vars, "rem"]
     elif p.task in ("picture", "story"):
         tiles.append("r")
-    if p.task == "story" and any(sign in _entry_text(e) for e in p.entries for sign in _COMPARE):
-        tiles += ["<", ">"]
+    if p.task == "story":
+        used = [sign for sign in _COMPARE if any(sign in _entry_text(e) for e in p.entries)]
+        if used:
+            tiles += list(dict.fromkeys(["<", ">", *used]))
     if p.task == "open" and p.open is not None and p.open.relation != "=":
         tiles += ["<", ">"]
     out: dict[str, Any] = {

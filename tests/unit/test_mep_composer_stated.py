@@ -153,6 +153,7 @@ def test_bare_expression_and_comparisons_in_a_story() -> None:
     assert say(q, "93 < 101") == "not_in_picture"
     assert say(q, "< 101") == "invalid_value"
     assert "<" in times_stimulus(q)["tiles"]
+    assert "≤" in times_stimulus(times(task="story", accept=["5≤6"]))["tiles"]
 
 
 def test_signs_with_a_relation_and_a_typed_result() -> None:
