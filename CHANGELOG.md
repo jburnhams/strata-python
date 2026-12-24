@@ -8,6 +8,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 - `lessons.detail_item` no longer offers the lesson's other claims as wrong answers, since the lesson said them too; a lesson with no contrasts now raises `CannotBuild` for a detail round.
 
+### Added
+
+- `strata.maths.ruler@1` takes authored questions (give `prompt`): task `measure` (a `figure`, hidden `measures`, answer `boxes` with units, sums over measures for scales, perimeters and areas, estimates, printed choices), task `draw` with `draw` lines (lengths, ranges, multiples, parallel pairs, ticks, colours, a written length) and task `mark` (points a distance apart, by direction or along a path). `perimeter` shapes take `boxes` to ask for some sides only. Boards need the new stimulus fields.
+
 ## 1.0.33 (2026-12-24)
 
 ## 1.0.32 (2026-12-24)
