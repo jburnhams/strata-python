@@ -67,6 +67,16 @@ Asked: drop the ask-first rule for version updates, and hold third-party release
 
 - `.github/dependabot.yml`, `AGENTS.md`, `pyproject.toml`, `uv.lock`: uv `exclude-newer`, npm `min-release-age` and Dependabot `cooldown` where the repo uses them, and the written rule updated to match.
 
+## 2026-12-24 (strata-agent client)
+
+**A client for strata-agent** (branch `claude/project-thread-iesqfr`)
+Asked: strata-taxonomy starts strata-agent jobs that check terms against its MCP tools; "strata-python should have a
+client, if not add one". strata-etch had its own transport for the drawing routes, and nothing covered plain runs.
+
+- **new** `src/strata_python/clients/agent.py`: `AgentClient` over `/api/runs`, on `ServiceClient` like the others. `wait` polls, since strata-agent has no `?wait=`.
+- **new** `tests/unit/test_agent_client.py`: against a stand-in service on loopback.
+- `README.md`, `AGENTS.md`: the new client. Etch's drawing routes are not covered: they are Etch's own contract.
+
 ## 2026-12-23 (macOS CI runs apart)
 
 **macOS CI runs in its own workflow, so nothing waits for it**
