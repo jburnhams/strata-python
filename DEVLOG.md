@@ -2,6 +2,12 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-24
+
+**Geography helpers for browsing location history.** Asked for shared code under a places app.
+
+- **New** `src/strata_python/geo.py`, `tests/unit/test_geo.py`; lines in `AGENTS.md`, `README.md`, `CHANGELOG.md`.
+
 ## 2026-12-24 (detail round wrong answers)
 
 **Detail rounds offered true sentences as wrong answers.** Found judging authoring rejections.
