@@ -7,6 +7,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 ### Added
 
 - `strata.maths.ruler@1` takes authored questions (give `prompt`): task `measure` (a `figure`, hidden `measures`, answer `boxes` with units, sums over measures for scales, perimeters and areas, estimates, printed choices), task `draw` with `draw` lines (lengths, ranges, multiples, parallel pairs, ticks, colours, a written length) and task `mark` (points a distance apart, by direction or along a path). `perimeter` shapes take `boxes` to ask for some sides only. Boards need the new stimulus fields.
+- `strata.maths.equation_from_picture@1` `stated` param: sheets whose right lines are listed as tiles (card sentences, comparisons of amounts and letters, routes read in order), each line with its own or a shared list, printed tiles before and after, mirrored comparisons, a true or untrue line of the pupil's own and the correction of a printed one. Stimulus mode `stated` needs a board.
+- The `times` param takes `ordered`, `bare`, `methods`, accepted entries with `brackets` required or barred, comparisons `<` `>` `≤` `≥`, a printed `stem` and a typed-number `#` in slots, chains of a picture's facts, open `relation`, `positional` and `optional`, rules with capitals, shapes, `x`, repeated letters and constants, numbers to 100000, up to 20 lines and 64 numbers to choose from.
 
 ## 1.0.33 (2026-12-24)
 
@@ -15,8 +17,6 @@ What each release adds or changes for an app that depends on strata-python, newe
 ### Added
 
 - `svg.drawing` has a `picture` shape: `{ref, x, y, w, h}` places a whole SVG (from `Drawing.pictures[ref]`, which the app fills, so a model only names the ref) into a box, checked by `svg.guard` and with its ids kept apart.
-- `strata.maths.equation_from_picture@1` `stated` param: sheets whose right lines are listed as tiles (card sentences, comparisons of amounts and letters, routes read in order), each line with its own or a shared list, printed tiles before and after, mirrored comparisons, a true or untrue line of the pupil's own and the correction of a printed one. Stimulus mode `stated` needs a board.
-- The `times` param takes `ordered`, `bare`, `methods`, accepted entries with `brackets` required or barred, comparisons `<` `>` `≤` `≥`, a printed `stem` and a typed-number `#` in slots, chains of a picture's facts, open `relation`, `positional` and `optional`, rules with capitals, shapes, `x`, repeated letters and constants, numbers to 100000, up to 20 lines and 64 numbers to choose from.
 - `strata.maths.value_entry@1`: typed answer fields marked whole and exactly (numbers, fractions, quantities with units, sets of unshown size, chains, units, words, Roman numerals, rules, expressions, "no number"), with relations between fields and open lists. Its stimulus kind `value_entry` needs a board; `maths_feedback` covers it. An authored screen passes template verification; typed quantities are held to the item's form.
 
 ## 1.0.31 (2026-12-24)
