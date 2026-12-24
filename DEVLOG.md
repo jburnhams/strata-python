@@ -12,6 +12,14 @@ Asked: a scene should be able to add an animal Etch already has.
 
 ## 2026-12-24
 
+**`ruler`: measure, draw several lines, mark points** (`claude/ruler-authored`). Asked: build the ruler spec's needs still missing after 1.0.30.
+
+- **new** `maths/_ruler_measure.py`: figure, measure, box, drawn-line and mark models with their judging; a small expression language so converted values follow the pupil's own accepted reading. The straightness, joining and coverage rules moved here from `maths/ruler.py`.
+- `maths/ruler.py`: tasks `measure` and `mark`, `draw` lines, authored `prompt`, `perimeter` side subsets; keys leave defaults out. `maths/feedback.py`: the new reasons.
+- **new** `tests/unit/test_mep_ruler_authored.py`.
+- One `measure` task covers the spec's groups A to E (printed lines, shape sides, scales, curves, bent routes) instead of widening `perimeter`: every box is a sum over hidden lengths.
+- Not built: loci, the draggable fraction strip, the still ruler question (`value_entry` can ask it), drawing a rectangle plan or cover copy, choosing a route on a map, end-to-end marking of sides on a line.
+
 **`value_entry`: typed answers marked by what they are worth** (`claude/value-entry`). Asked: build the MEP value-entry component spec; `rubric_marker` matches phrases anywhere in the words, so wrong answers passed.
 
 - **new** `maths/value_entry.py`: params, judging, relations, open lists, stimulus, generator; **new** `maths/_value_parse.py`: whole-field reading with `Fraction`.
