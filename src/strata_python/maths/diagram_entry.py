@@ -54,7 +54,8 @@ MAX_SCENE_BOXES = 30
 MAX_MEMBERS = 40
 _NUMERIC = ("int", "decimal", "fraction", "digit")
 _SIGNS = ("+", "-", "×", "÷", "<", ">", "=")  # noqa: RUF001
-_ID = r"^[A-Za-z0-9_-]{1,24}$"
+# Never starting as a number does: a link term that does is a printed number.
+_ID = r"^[A-Za-z_][A-Za-z0-9_-]{0,23}$"
 
 Value = Fraction | str | tuple[object, ...]
 
@@ -275,7 +276,7 @@ class Edge(_Frozen):
 class Node(_Frozen):
     """A factor-tree node. With no `value` it is a box."""
 
-    node: str = Field(pattern=r"^[A-Za-z0-9_-]{1,24}$")
+    node: str = Field(pattern=_ID)
     parent: str | None = None
     value: int | None = Field(default=None, ge=2, le=10**9)
 
@@ -359,7 +360,8 @@ class Link(_Frozen):
             raise ValueError("times takes a factor")
         if kind == "any_of" and (not self.sets or any(len(s) != n for s in self.sets)):
             raise ValueError("any_of takes value sets as long as boxes")
-        for text in (self.factor, *self.values, *(t for t in (self.total,) if t and _is_literal(t))):
+        literals = (t for t in (*self.boxes, self.total) if t and _is_literal(t))
+        for text in (self.factor, *self.values, *literals):
             if text is not None:
                 _literal(text)
         return self
