@@ -36,10 +36,15 @@ from typing import Annotated, Any, Literal, cast
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 __all__ = [
+    "AnyInk",
+    "BridgeTask",
     "CanvasParams",
     "CanvasResult",
+    "ClustersTask",
     "ColourTask",
+    "ContainersTask",
     "CopyCell",
+    "CopyTask",
     "CopyrowTask",
     "Distinct",
     "GroupGiven",
@@ -56,6 +61,8 @@ __all__ = [
     "LinesumTask",
     "PerGroup",
     "PlaceTask",
+    "PointsTask",
+    "PortionTask",
     "Relation",
     "Relative",
     "RouteTask",
@@ -65,12 +72,16 @@ __all__ = [
     "SelectTask",
     "ShadeTask",
     "ShapeNeed",
+    "ShapeNet",
+    "ShapeRelation",
     "ShapesTask",
+    "SignCheck",
     "State",
     "Stroke",
     "TaskResult",
     "Tolerances",
     "TraceTask",
+    "UnitCounts",
     "WriteTask",
     "accepts",
     "digit_paths",
@@ -84,7 +95,10 @@ __all__ = [
 ]
 
 SIZE = (1000, 700)
-INKS = ("red", "blue", "green", "yellow", "brown", "black", "pink", "violet")
+INKS = (
+    "red", "blue", "green", "yellow", "brown", "black", "pink", "violet",
+    "orange", "white", "stripes", "spots", "triangles",  # white is a colour of its own; the last three are patterns
+)  # fmt: skip
 TOOLS = ("pen", "fill", "stamp", "eraser")
 
 MAX_EVENTS = 2000
@@ -200,14 +214,17 @@ class SceneObject(_Model):
     line: bool = False
     group: str | None = None
     fill: str | None = None
-    label: str | None = Field(default=None, max_length=40)  # printed on the object: a sum, a letter, a word
+    label: str | None = Field(default=None, max_length=120)  # printed on the object: a sum, a letter, a word
     label_from: Ident | None = Field(default=None, alias="labelFrom")  # shows what the pupil typed in that box
     art: str | None = Field(default=None, max_length=64)  # a picture id the player draws inside the shape
+    hidden: bool = False  # no outline is drawn (a word in a passage, a side of a solid); it can still be picked
+    priority: int = Field(default=0, ge=0, le=9)  # where hit areas overlap the higher wins: vertex, edge, face
 
 
 class SceneRegion(_Model):
     id: Ident
     polygon: list[XY] = Field(min_length=3, max_length=200)
+    hidden: bool = False  # the player draws no outline: showing it would give the place away
 
 
 class Scene(_Model):
@@ -225,7 +242,10 @@ class Scene(_Model):
         return self
 
 
-Ink = Literal["red", "blue", "green", "yellow", "brown", "black", "pink", "violet"]
+Ink = Literal[
+    "red", "blue", "green", "yellow", "brown", "black", "pink", "violet",
+    "orange", "white", "stripes", "spots", "triangles",
+]  # fmt: skip
 
 
 class InkRange(_Model):
@@ -249,6 +269,9 @@ class Distinct(_Model):
     inks: list[Ink] = Field(min_length=1, max_length=8)
     unordered: bool = False  # red then white is the same as white then red
     need: int | None = Field(default=None, ge=1, le=50)
+    rotations: bool = False  # a turned copy (a windmill) is the same colouring
+    # The colourings allowed, each one ink or None (blank) per position; units may then be partly coloured.
+    sets: list[list[Ink | None]] | None = Field(default=None, min_length=1, max_length=50)
 
     @model_validator(mode="after")
     def _enough(self) -> Distinct:
@@ -256,6 +279,10 @@ class Distinct(_Model):
             raise ValueError("every unit of distinct has the same number of objects")
         n, k = len(self.inks), len(self.units[0])
         ways = math.comb(n + k - 1, k) if self.unordered else n**k
+        if self.sets is not None:
+            if any(len(x) != k for x in self.sets):
+                raise ValueError("each of distinct's sets has one entry for each position")
+            ways = len(self.sets)
         if (self.need or len(self.units)) > min(ways, len(self.units)):
             raise ValueError("there are not enough different ways, or units, to colour")
         return self
@@ -280,6 +307,28 @@ class PerGroup(_Model):
         return self
 
 
+class UnitCounts(_Model):
+    """Each unit (a grid) has one of the listed numbers of parts coloured, the numbers used once each, in any order."""
+
+    units: list[Group] = Field(min_length=1, max_length=20)
+    counts: list[Annotated[int, Field(ge=0, le=200)]] = Field(min_length=1, max_length=20)
+
+    @model_validator(mode="after")
+    def _match(self) -> UnitCounts:
+        if len(self.units) != len(self.counts):
+            raise ValueError("unit_counts has one number for each unit")
+        if any(n > len(u) for n, u in zip(sorted(self.counts), sorted(self.units, key=len), strict=True)):
+            raise ValueError("counts need more targets than there are")
+        return self
+
+
+class AnyInk(_Model):
+    """This many coloured, all in one ink of the pupil's choice other than those in `not`."""
+
+    count: int = Field(ge=1, le=200)
+    not_: list[Ink] = Field(default_factory=list[Ink], alias="not", max_length=13)
+
+
 class ColourRule(_Model):
     ids: dict[str, Ink] | None = None
     counts: dict[Ink, int] | None = None
@@ -291,13 +340,17 @@ class ColourRule(_Model):
     distinct: Distinct | None = None
     per_group: PerGroup | None = Field(default=None, alias="perGroup")
     among: list[Ident] | None = Field(default=None, min_length=1, max_length=200)  # which targets are counted
+    parity: dict[Ink, Literal["even", "odd"]] | None = Field(default=None, min_length=1, max_length=8)
+    unit_counts: UnitCounts | None = Field(default=None, alias="unitCounts")
+    any_ink: AnyInk | None = Field(default=None, alias="anyInk")
 
     @model_validator(mode="after")
     def _one(self) -> ColourRule:
         kinds = (self.ids, self.counts, self.compare, self.count_range, self.same, self.distinct, self.per_group)
-        if sum(x is not None for x in kinds) != 1:
+        if sum(x is not None for x in (*kinds, self.parity, self.unit_counts, self.any_ink)) != 1:
             raise ValueError(
-                "a colour rule has exactly one of ids, counts, compare, count_range, same, distinct or per_group"
+                "a colour rule has exactly one of ids, counts, compare, count_range, same, distinct, per_group, "
+                "parity, unit_counts or any_ink"
             )
         if self.total is not None and self.compare is None:
             raise ValueError("total goes with compare")
@@ -323,6 +376,8 @@ class ColourRule(_Model):
             return set(self.distinct.inks)
         if self.per_group is not None:
             return set(self.per_group.each or self.per_group.one_of or [])
+        if self.parity is not None:
+            return set(self.parity)
         return set()
 
     def covers(self, targets: Sequence[str]) -> set[str]:
@@ -331,6 +386,7 @@ class ColourRule(_Model):
 
     def ids_used(self) -> set[str]:
         groups = self.same or (self.distinct.units if self.distinct else None)
+        groups = groups or (self.unit_counts.units if self.unit_counts else None)
         groups = groups or (self.per_group.groups if self.per_group else [])
         return {*(self.ids or {}), *(self.among or []), *(i for g in groups for i in g)}
 
@@ -343,6 +399,7 @@ class ColourTask(_Task):
     others: Literal["blank", "ignore"] = "blank"
     optional: list[Ident] = Field(default_factory=list[Ident], max_length=200)  # coloured or blank, either is right
     allow_blank: bool = Field(default=False, alias="allowBlank")  # nothing coloured can be the answer
+    pen_lines: bool = Field(default=False, alias="penLines")  # going over a printed line in pen colours it
 
     def rules(self) -> list[ColourRule]:
         return [] if self.rule == "any" else [self.rule] if isinstance(self.rule, ColourRule) else self.rule
@@ -380,11 +437,18 @@ class Relative(_Model):
     is_: Literal["more", "fewer"] = Field(alias="is")
 
 
+class SignCheck(_Model):
+    """A sign box beside a drawing: `total` against `weight` times the number drawn (6 kg against 5 kg balls)."""
+
+    total: int = Field(ge=0, le=1000)
+    weight: int = Field(default=1, ge=1, le=1000)
+
+
 class PlaceTask(_Task):
     id: Ident
     type: Literal["place"] = "place"
     region: Ident
-    count: Annotated[int, Field(ge=1, le=30)] | CountRange | None = None
+    count: Annotated[int, Field(ge=0, le=30)] | CountRange | None = None
     ink: Ink | None = None
     mark: Literal["mark", "stroke"] = "mark"
     also: list[Annotated[int, Field(ge=0, le=30)]] = Field(default_factory=list[int], max_length=10)  # also right
@@ -392,9 +456,14 @@ class PlaceTask(_Task):
     ink_at: dict[Ident, InkAt] = Field(default_factory=dict[str, "InkAt"], alias="inkAt", max_length=20)
     allow_blank: bool = Field(default=False, alias="allowBlank")
     relative: Relative | None = None  # strictly more or fewer than a number, in place of `count`
+    offer_none: bool = Field(default=False, alias="offerNone")  # a None button: nothing as a deliberate answer
+    axis: Literal["flat", "upright"] | None = None  # which way each mark lies (sticks)
+    sign: SignCheck | None = None
 
     @model_validator(mode="after")
     def _one(self) -> PlaceTask:
+        if self.count == 0 and not self.offer_none:
+            raise ValueError("a count of 0 needs offer_none")
         if self.relative is not None and self.count is not None:
             raise ValueError("a place task has one of count or relative")
         if self.relative and self.relative.is_ == "fewer" and self.relative.than < (1 if self.allow_blank else 2):
@@ -409,6 +478,12 @@ class SelectTask(_Task):
     correct: list[Ident] | None = None
     count: Annotated[int, Field(ge=0, le=30)] | InkRange | None = None  # any this many, in place of `correct`
     mark: Literal["ring", "tick", "cross", "underline", "any"] = "any"
+    marks: dict[Ident, Literal["tick", "cross"]] | None = None  # which each needs, told apart by shape
+    inks: dict[Ident, Ink] = Field(default_factory=dict[str, Ink], max_length=200)  # the colour to mark it with
+    any_of: list[Group] | None = Field(default=None, alias="anyOf", min_length=1, max_length=20)  # any one set
+    optional: list[Ident] = Field(default_factory=list[Ident], max_length=200)  # picked or not, either is right
+    subset_of: Group | None = Field(default=None, alias="subsetOf")  # any `min` or more of these and nothing else
+    min: int = Field(default=1, ge=1, le=50)
 
 
 class JoinPair(_Model):
@@ -465,6 +540,15 @@ class JoinTask(_Task):
     relations: JoinRelations | None = None
     combos: JoinCombos | None = None
     open: bool = False  # any line between two different sets counts; never wrong
+    required: list[tuple[Ident, Ident]] | None = None  # left and right: all of these, and only `optional` besides
+    optional: list[tuple[Ident, Ident]] = Field(default_factory=list[tuple[str, str]], max_length=200)
+    values: dict[Ident, int] | None = None  # with `total`: any pair of cards adding up to it
+    total: int | None = Field(default=None, ge=0, le=10000)
+    cover: Literal["left", "both"] = "left"  # who must end up with a line
+    per_target: dict[Ident, Annotated[int, Field(ge=0, le=50)]] | Literal["equal"] | None = Field(
+        default=None, alias="perTarget"
+    )
+    printed: dict[Ident, Annotated[int, Field(ge=0, le=50)]] = Field(default_factory=dict[str, int])  # lines there
 
     @property
     def plain(self) -> bool:
@@ -493,9 +577,13 @@ class JoinTask(_Task):
             self.relations is not None,
             self.combos is not None,
             self.open,
+            self.required is not None,
+            self.total is not None,
         )
         if sum(modes) != 1:
-            raise ValueError("a join needs exactly one of pairs, by, groups, order, relations, combos or open")
+            raise ValueError(
+                "a join needs exactly one of pairs, by, groups, order, relations, combos, open, required or total"
+            )
         if self.pairs is not None and not self.pairs:
             raise ValueError("pairs must not be empty")
         if self.plain or self.right:
@@ -503,13 +591,23 @@ class JoinTask(_Task):
                 raise ValueError("a join has left and right, or else sets")
             if set(self.left) & set(self.right):
                 raise ValueError("an object cannot be on both sides of a join")
-            if not (self.pairs is not None or self.by is not None) or self.directed:
-                raise ValueError("left and right go with pairs or by, and no arrows")
+            if all(x is None for x in (self.pairs, self.by, self.required, self.total)) or self.directed:
+                raise ValueError("left and right go with pairs, by, required or total, and no arrows")
+            named = [*(self.required or []), *self.optional]
+            if any(a not in self.left or b not in self.right for a, b in named):
+                raise ValueError("required and optional pairs must name a left and a right id")
+            if self.total is not None and (self.values is None or not set(self.cards()) <= set(self.values)):
+                raise ValueError("total needs the value of every card")
+            if isinstance(self.per_target, dict) and not set(self.per_target) <= set(self.cards()):
+                raise ValueError("per_target names cards of the join")
             if any(a not in self.left or b not in self.right or ink for a, b, ink in self.wanted()):
                 raise ValueError("pairs must name a left and a right id")
         else:
             if self.by is not None or self.one_to_one:
                 raise ValueError("by and oneToOne go with left and right")
+            extra = (self.required, self.total, self.per_target, self.optional or None, self.printed or None)
+            if any(x is not None for x in extra) or self.cover != "left":
+                raise ValueError("required, optional, total, cover, per_target and printed go with left and right")
             if self.open and (self.sets is None or len(self.sets) < 2):
                 raise ValueError("an open join needs at least two sets")
             if any(len(g) < 2 for g in self.groups or []):
@@ -528,7 +626,7 @@ class JoinTask(_Task):
 class LineNode(_Model):
     id: Ident  # a scene object
     symbol: str | None = Field(default=None, max_length=16)  # equal symbols stand for equal numbers
-    given: int | None = Field(default=None, ge=0, le=999)
+    given: int | None = Field(default=None, ge=0, le=15000)
 
 
 class LinesumTask(_Task):
@@ -538,9 +636,10 @@ class LinesumTask(_Task):
     type: Literal["linesum"] = "linesum"
     nodes: list[LineNode] = Field(min_length=2, max_length=20)
     lines: list[Group] = Field(min_length=1, max_length=20)
-    total: int = Field(ge=0, le=999)
-    min: int = Field(default=1, ge=0, le=999)
+    total: int = Field(ge=0, le=15000)
+    min: int = Field(default=1, ge=0, le=15000)
     values: list[int] | None = None  # the numbers to use, each as often as it is listed
+    repeat: dict[int, Annotated[int, Field(ge=1, le=20)]] | None = None  # the numbers allowed and how often each
     same_symbol: bool = Field(default=True, alias="sameSymbol")
     print_total: bool = Field(default=True, alias="printTotal")  # the book says the total
 
@@ -551,6 +650,8 @@ class LinesumTask(_Task):
             raise ValueError("lines join the nodes, each named once")
         if self.values is not None and len(self.values) != sum(n.given is None for n in self.nodes):
             raise ValueError("values has one number for each empty node")
+        if self.repeat is not None and self.values is not None:
+            raise ValueError("a line sum has values or repeat, not both")
         return self
 
 
@@ -565,6 +666,26 @@ class TraceTask(_Task):
     copies: int = Field(default=0, ge=0, le=20)
     ordered: bool = False
     check_copies: bool = True
+    each_path: bool = Field(default=False, alias="eachPath")  # coverage is asked of every path, not of them all
+    optional: list[Annotated[list[XY], Field(min_length=2, max_length=500)]] = Field(
+        default_factory=list[list[XY]], max_length=20
+    )  # a doubtful line: drawn or left out, either is right
+    ink: Ink | None = None
+    path_inks: list[Ink | None] | None = Field(default=None, alias="pathInks")  # one for each path
+    any_of: list[Annotated[list[list[XY]], Field(min_length=1, max_length=20)]] | None = Field(
+        default=None, alias="anyOf", min_length=1, max_length=20
+    )  # whole sets of paths, any one of which is right (the two ways to finish an E)
+
+    @model_validator(mode="after")
+    def _sets(self) -> TraceTask:
+        if self.any_of is not None:
+            if self.paths or self.copies or self.path_inks is not None:
+                raise ValueError("any_of stands alone, without paths, copies or path_inks")
+            if any(len(p) < 2 or len(p) > 500 for paths in self.any_of for p in paths):
+                raise ValueError("a path has 2 to 500 points")
+        if self.path_inks is not None and len(self.path_inks) != len(self.paths):
+            raise ValueError("path_inks has one entry for each path")
+        return self
 
 
 class ShadeTask(_Task):
@@ -625,9 +746,38 @@ class WriteTask(_Task):
         return "numbers" if kept.isdigit() else "letters" if kept.isascii() and kept.isalpha() else None
 
 
+ShapeName = Literal["square", "rectangle", "triangle", "circle", "pentagon", "hexagon", "quadrilateral"]
+Span = tuple[Annotated[float, Field(ge=0, le=1000)], Annotated[float, Field(ge=0, le=1000)]]
+
+
 class ShapeNeed(_Model):
-    shape: Literal["square", "rectangle", "triangle", "circle"]
+    shape: ShapeName
     count: CountRange
+    ink: Ink | None = None
+    fill: Literal["filled", "outline"] | None = None
+    fill_ink: Ink | None = Field(default=None, alias="fillInk")
+    width: Span | None = None  # [least, most] in scene units
+    height: Span | None = None
+
+    @property
+    def detailed(self) -> bool:
+        return any(x is not None for x in (self.ink, self.fill, self.fill_ink, self.width, self.height))
+
+
+class ShapeRelation(_Model):
+    """One need's shapes against another's, by their places in `need`."""
+
+    a: int = Field(ge=0, le=5)
+    is_: Literal["inside", "above"] = Field(alias="is")
+    b: int = Field(ge=0, le=5)
+
+
+class ShapeNet(_Model):
+    """Counters drawn so that the number of `plus` shapes less the number of `minus` shapes is `value`."""
+
+    plus: ShapeName = "circle"
+    minus: ShapeName = "square"
+    value: int = Field(ge=-30, le=30)
 
 
 class ShapesTask(_Task):
@@ -636,7 +786,110 @@ class ShapesTask(_Task):
     id: Ident
     type: Literal["shapes"] = "shapes"
     region: Ident
-    need: list[ShapeNeed] = Field(min_length=1, max_length=6)
+    need: list[ShapeNeed] = Field(default_factory=list[ShapeNeed], max_length=6)
+    net: ShapeNet | None = None
+    order: list[Ink | ShapeName] | None = Field(default=None, min_length=2, max_length=8)  # left to right, repeating
+    relations: list[ShapeRelation] = Field(default_factory=list[ShapeRelation], max_length=12)
+
+    @model_validator(mode="after")
+    def _check(self) -> ShapesTask:
+        if bool(self.need) == (self.net is not None):
+            raise ValueError("a shapes task has need or net")
+        if any(r.a >= len(self.need) or r.b >= len(self.need) or r.a == r.b for r in self.relations):
+            raise ValueError("relations join two different needs")
+        if self.order and len({x in INKS for x in self.order}) != 1:
+            raise ValueError("an order is all inks or all shapes")
+        return self
+
+
+class PointsTask(_Task):
+    """Marks at unprinted places and nowhere else: lattice dots, a square in each right angle, or, with `cards`,
+    a line from each card to its height on a scale. Every mark on the sheet counts."""
+
+    id: Ident
+    type: Literal["points"] = "points"
+    points: list[XY] = Field(min_length=1, max_length=50)
+    tolerance: float = Field(default=25.0, gt=0, le=100)
+    mark: Literal["dot", "corner"] = "dot"
+    cards: list[Ident] | None = None  # one for each point: the line starts there and ends at the point
+
+    @model_validator(mode="after")
+    def _match(self) -> PointsTask:
+        if self.cards is not None and len(self.cards) != len(self.points):
+            raise ValueError("cards has one for each point")
+        return self
+
+
+class ContainersTask(_Task):
+    """A rule over what is drawn or stamped in several places at once; any layout that meets it passes."""
+
+    id: Ident
+    type: Literal["containers"] = "containers"
+    regions: list[Ident] = Field(min_length=2, max_length=20)
+    sum: int | None = Field(default=None, ge=1, le=200)
+    parity: Literal["even", "odd"] | None = None  # of each place's number
+    different: bool = False  # no two places hold the same number
+    allowed: list[Annotated[int, Field(ge=0, le=30)]] | None = Field(default=None, min_length=1, max_length=20)
+    filled: Annotated[int, Field(ge=1, le=20)] | None = None  # this many places are not empty
+
+    @model_validator(mode="after")
+    def _some(self) -> ContainersTask:
+        if len(set(self.regions)) != len(self.regions):
+            raise ValueError("regions must not repeat")
+        if self.filled is not None and self.filled > len(self.regions):
+            raise ValueError("filled is more than the regions")
+        if self.sum is None and not (self.parity or self.different or self.allowed or self.filled):
+            raise ValueError("a containers task needs a rule")
+        return self
+
+
+class ClustersTask(_Task):
+    """Groups of own pictures in one undivided box (3 + 2), told apart by the gap between them."""
+
+    id: Ident
+    type: Literal["clusters"] = "clusters"
+    region: Ident
+    sizes: list[Annotated[int, Field(ge=1, le=20)]] = Field(min_length=2, max_length=4)
+
+
+class CopyTask(_Task):
+    """Copy printed shapes, or columns of dots, into blank space without tracing them."""
+
+    id: Ident
+    type: Literal["copy"] = "copy"
+    model: list[Ident] = Field(min_length=1, max_length=100)
+    area: Ident
+    ink: Literal["match", "any"] = "any"  # match: each stroke in the fill colour of the part it copies
+    dots: bool = False  # the model is columns of dots: the number in each column is what counts
+    scale: Annotated[float, Field(gt=0, le=4)] | None = None  # the size asked for; None: any size
+    tolerance: float = Field(default=0.08, gt=0, le=0.25)  # as a share of the copy's longer side
+
+
+class PortionTask(_Task):
+    """Colour part of an unmarked strip or line: any stretch of the right length."""
+
+    id: Ident
+    type: Literal["portion"] = "portion"
+    target: Ident
+    fraction: float | None = Field(default=None, gt=0, le=1)
+    length: float | None = Field(default=None, gt=0, le=1000)  # scene units, in place of `fraction`
+    tolerance: float = Field(default=25.0, gt=0, le=100)  # scene units either way
+    ink: Ink | None = None
+
+    @model_validator(mode="after")
+    def _one(self) -> PortionTask:
+        if (self.fraction is None) == (self.length is None):
+            raise ValueError("a portion has one of fraction or length")
+        return self
+
+
+class BridgeTask(_Task):
+    """One straight line from one printed line to another, at right angles to them: anywhere along them."""
+
+    id: Ident
+    type: Literal["bridge"] = "bridge"
+    lines: tuple[Ident, Ident]
+    angle: float = Field(default=10.0, gt=0, le=30)  # degrees off square
 
 
 class GroupGiven(_Model):
@@ -682,7 +935,13 @@ Task = Annotated[
     | CopyrowTask
     | WriteTask
     | ShapesTask
-    | GroupTask,
+    | GroupTask
+    | PointsTask
+    | ContainersTask
+    | ClustersTask
+    | CopyTask
+    | PortionTask
+    | BridgeTask,
     Field(discriminator="type"),
 ]
 
@@ -694,7 +953,7 @@ class Stamp(_Model):
 class CanvasParams(_Model):
     scene: Scene
     tools: list[Literal["pen", "fill", "stamp", "eraser"]] = Field(min_length=1, max_length=4)
-    inks: list[Ink] = Field(min_length=1, max_length=8)
+    inks: list[Ink] = Field(min_length=1, max_length=13)
     tasks: list[Task] = Field(min_length=1, max_length=8)
     stamp: Stamp | None = None
     instruction: str = Field(default="", max_length=500)
@@ -751,6 +1010,7 @@ class CanvasParams(_Model):
                     raise ValueError("only closed shapes can be coloured in")
             elif isinstance(task, SelectTask):
                 used = [*task.targets]
+                _check_select(task, self.inks)
                 if task.correct is not None and not (task.correct and set(task.correct) <= set(task.targets)):
                     raise ValueError("correct must be a non-empty subset of targets")
                 if task.count is not None:
@@ -777,9 +1037,24 @@ class CanvasParams(_Model):
                     raise ValueError(f"unknown regions {missing}")
                 if missing := [c.token for c in task.cells if c.token not in _DIGITS]:
                     raise ValueError(f"no template for {missing}")
-            elif isinstance(task, WriteTask | ShapesTask):
+            elif isinstance(task, WriteTask | ShapesTask | ClustersTask):
                 if task.region not in regions:
                     raise ValueError(f"unknown region {task.region!r}")
+            elif isinstance(task, ContainersTask):
+                if missing := [i for i in task.regions if i not in regions]:
+                    raise ValueError(f"unknown regions {missing}")
+            elif isinstance(task, CopyTask):
+                if task.area not in regions:
+                    raise ValueError(f"unknown region {task.area!r}")
+                used = [*task.model]
+            elif isinstance(task, PortionTask):
+                used = [task.target]
+            elif isinstance(task, BridgeTask):
+                used = [*task.lines]
+                if any(o.id in used and (not o.line or len(o.shape) < 2) for o in self.scene.objects):
+                    raise ValueError("a bridge joins two printed lines")
+            elif isinstance(task, PointsTask):
+                used = list(task.cards or [])
             elif isinstance(task, TraceTask):
                 for k in range(1, task.copies + 1):
                     if f"{task.id}-copy{k}" not in regions:
@@ -793,6 +1068,22 @@ class CanvasParams(_Model):
             if unknown:
                 raise ValueError(f"unknown object ids {unknown}")
         return self
+
+
+def _check_select(task: SelectTask, offered: Sequence[str]) -> None:
+    rules = (task.correct, task.count, task.marks, task.any_of, task.subset_of)
+    if sum(x is not None for x in rules) > 1:
+        raise ValueError("a select has one of correct, count, marks, any_of or subset_of")
+    named = {*(task.marks or {}), *task.inks, *task.optional, *(task.subset_of or [])}
+    named.update(i for group in task.any_of or [] for i in group)
+    if not named <= set(task.targets):
+        raise ValueError("a select's ids must be targets")
+    if task.marks is not None and not task.marks:
+        raise ValueError("marks must not be empty")
+    if not set(task.inks.values()) <= set(offered):
+        raise ValueError("the rule uses an ink that is not offered")
+    if task.subset_of is not None and task.min > len(task.subset_of):
+        raise ValueError("min is more than subset_of holds")
 
 
 def _ink_of_kind(params: CanvasParams, ident: str) -> str:
@@ -872,8 +1163,14 @@ def _shown(task: Task) -> dict[str, Any]:
         out["region"] = task.region
         if reads := task.reads():
             out["reads"] = reads
-    elif isinstance(task, ShapesTask):
+    elif isinstance(task, ShapesTask | ClustersTask):
         out["region"] = task.region
+    elif isinstance(task, PlaceTask):
+        # Offered on every sheet of such a round, so neither says what is right.
+        if task.offer_none:
+            out["none"] = True
+        if task.sign:
+            out["sign"] = True
     elif isinstance(task, GroupTask):
         out["targets"] = list(task.targets)
     elif isinstance(task, LinesumTask):
@@ -898,10 +1195,15 @@ def stimulus(params: CanvasParams) -> dict[str, Any]:
                 **({"label": o.label} if o.label else {}),
                 **({"labelFrom": o.label_from} if o.label_from else {}),
                 **({"art": o.art} if o.art else {}),
+                **({"hidden": True} if o.hidden else {}),
+                **({"priority": o.priority} if o.priority else {}),
             }
             for o in params.scene.objects
         ],
-        "regions": [{"id": r.id, "polygon": [list(p) for p in r.polygon]} for r in params.scene.regions],
+        "regions": [
+            {"id": r.id, "polygon": [list(p) for p in r.polygon], **({"hidden": True} if r.hidden else {})}
+            for r in params.scene.regions
+        ],
     }
     out: dict[str, Any] = {
         "kind": "pen_canvas",
@@ -981,6 +1283,8 @@ class State:
     values: dict[str, int] = field(default_factory=dict[str, int])
     combos: list[tuple[str, ...]] = field(default_factory=list[tuple[str, ...]])
     reads: dict[str, tuple[str, frozenset[int]]] = field(default_factory=dict[str, "tuple[str, frozenset[int]]"])
+    nones: set[str] = field(default_factory=set[str])  # tasks the None button answers
+    signs: dict[str, str] = field(default_factory=dict[str, str])
 
 
 def _number(value: object, low: float, high: float) -> float:
@@ -1108,6 +1412,17 @@ def replay(params: CanvasParams, response: object) -> State:
                 raise InkError("too_large")
             data = (task_id, text, frozenset(_whole(x) for x in of))
             size += len(text) + 8 * len(of)
+        elif kind == "none":
+            data = _word(event.get("task"))
+            if data not in {t.id for t in params.tasks if isinstance(t, PlaceTask) and t.offer_none}:
+                raise InkError("invalid_value")
+        elif kind == "sign":
+            task_id, value = _word(event.get("task")), event.get("value")
+            if task_id not in {t.id for t in params.tasks if isinstance(t, PlaceTask) and t.sign}:
+                raise InkError("invalid_value")
+            if value not in ("<", ">", "="):
+                raise InkError("invalid_value")
+            data = (task_id, value)
         elif kind == "fill":
             target = _word(event.get("object"))
             ink = _word(event.get("ink"))
@@ -1178,6 +1493,11 @@ def replay(params: CanvasParams, response: object) -> State:
                 state.values[node] = value
         elif kind == "combo":
             state.combos.append(cast("tuple[str, ...]", data))
+        elif kind == "none":
+            state.nones.add(cast("str", data))
+        elif kind == "sign":
+            task_id, value = cast("tuple[str, str]", data)
+            state.signs[task_id] = value
         elif kind == "read":
             task_id, text, of = cast("tuple[str, str, frozenset[int]]", data)
             state.reads[task_id] = (text, of)
@@ -1268,14 +1588,14 @@ def _share_in(stroke: Stroke, poly: Sequence[Point]) -> float:
 
 def _near(obj_ids: Iterable[str], p: Point, objects: Mapping[str, SceneObject], pad: float) -> str | None:
     """The object within `pad` of `p`, nearest edge first then nearest centre."""
-    best: tuple[float, float, str] | None = None
+    best: tuple[int, float, float, str] | None = None
     for ident in obj_ids:
         obj = objects[ident]
         d = _distance(p, obj)
         if d <= pad:
-            cand = (d, math.dist(p, _centre(obj.shape)), ident)
+            cand = (-obj.priority, d, math.dist(p, _centre(obj.shape)), ident)
             best = min(best, cand) if best else cand
-    return best[2] if best else None
+    return best[3] if best else None
 
 
 class _Cloud:
@@ -1594,13 +1914,29 @@ def _coins_match(
     return sorted(owners) == sorted(need)
 
 
+def _line_ink(obj: SceneObject, strokes: Sequence[Stroke], limits: _Limits) -> str | None:
+    """The pen colour a printed line has been gone over in: one that runs along most of it."""
+    reach = max(limits.brush_radius, 14.0)
+    along = resample(obj.shape, 5)
+    best: tuple[float, str] | None = None
+    for ink in {s.ink for s in strokes}:
+        cloud = _Cloud((p for s in strokes if s.ink == ink for p in resample(s.points, 3)), reach)
+        share = sum(cloud.near(p) for p in along) / len(along)
+        if share >= 0.7:
+            best = max(best, (share, ink)) if best else (share, ink)
+    return best[1] if best else None
+
+
 def _colour(params: CanvasParams, task: ColourTask, state: State) -> TaskResult:
     objects = {o.id: o for o in params.scene.objects}
     limits = _brushed(params, task)
     cover = _covered_cells(state.strokes, limits)
 
     def ink_of(ident: str) -> str | None:
-        return _ink_on(objects[ident], state, cover, limits)
+        obj = objects[ident]
+        if task.pen_lines and obj.line and ident not in state.fills:
+            return _line_ink(obj, state.strokes, limits)
+        return _ink_on(obj, state, cover, limits)
 
     scored = [i for i in task.targets if i not in task.optional]
     colours = {i: ink for i in scored if (ink := ink_of(i))}
@@ -1670,6 +2006,30 @@ def _rule(rule: ColourRule, colours: Mapping[str, str], targets: Sequence[str]) 
     have: dict[str, int] = {}
     for ink in here.values():
         have[ink] = have.get(ink, 0) + 1
+    if rule.parity is not None:
+        odd = [ink for ink, p in rule.parity.items() if not have.get(ink) or (have[ink] % 2 == 0) != (p == "even")]
+        if not odd:
+            return _Verdict(None, 1.0)
+        share = 1 - len(odd) / len(rule.parity)
+        return _Verdict("wrong_count", share, [i for i, c in here.items() if c in odd], odd[0])
+    if rule.any_ink is not None:
+        a = rule.any_ink
+        barred = [i for i, c in here.items() if c in a.not_]
+        share = min(len(here), a.count) / max(len(here), a.count)
+        if barred or len(set(here.values())) > 1:
+            return _Verdict("wrong_ink", share, barred or list(here))
+        return _Verdict(None if len(here) == a.count else "wrong_count", share, [] if len(here) == a.count else [*here])
+    if rule.unit_counts is not None:
+        left = list(rule.unit_counts.counts)
+        off_units: list[str] = []
+        for unit in rule.unit_counts.units:
+            n = sum(i in colours for i in unit)
+            if n in left:
+                left.remove(n)
+            else:
+                off_units += unit
+        share = 1 - len(left) / len(rule.unit_counts.counts)
+        return _Verdict("wrong_count" if left else None, share, off_units)
     if rule.counts is not None:
         off = [ink for ink, n in rule.counts.items() if have.get(ink, 0) != n]
         total = sum(rule.counts.values())
@@ -1712,10 +2072,16 @@ def _rule(rule: ColourRule, colours: Mapping[str, str], targets: Sequence[str]) 
             inks = tuple(colours.get(i, "") for i in unit)
             if not any(inks):
                 continue
-            if not all(inks) or not set(inks) <= set(d.inks):
+            if d.sets is not None:
+                if inks not in {tuple(x or "" for x in pattern) for pattern in d.sets}:
+                    partial += unit
+                    continue
+            elif not all(inks) or not set(inks) <= set(d.inks):
                 partial += unit
                 continue
             key = tuple(sorted(inks)) if d.unordered else inks
+            if d.rotations:
+                key = min(key[i:] + key[:i] for i in range(len(key)))
             if key in seen:
                 repeated += [*seen[key], *unit]
             seen[key] = unit
@@ -1757,15 +2123,19 @@ def _place(params: CanvasParams, task: PlaceTask, state: State) -> TaskResult:
     marks, stamps = _in_region(params, task, state, task.region)
     n = len(marks) + len(stamps)
     facts: dict[str, Any] = {"count": n, "strokes": len(marks), "stamps": len(stamps)}
-    if task.count is None and task.relative is None and not task.relate and not task.ink_at:
-        return _free(task, n > 0, facts)
+    nothing = task.id in state.nones
+    if task.offer_none:
+        facts["none"] = nothing
+    ruled = task.count is not None or task.relative or task.relate or task.ink_at or task.sign or task.axis
+    if not ruled:
+        return _free(task, n > 0 or nothing, facts)
     reason: str | None = None
     wrong: list[str] = []
     share = 1.0
     if task.count is not None:
         low, high = (task.count, task.count) if isinstance(task.count, int) else (task.count.min, task.count.max)
         counted = n in task.also  # an accepted count is still held to the ink
-        if n == 0 and not counted:
+        if n == 0 and not counted and not nothing:
             reason = "empty"
         elif not counted and n < low:
             reason = "too_few"
@@ -1780,11 +2150,27 @@ def _place(params: CanvasParams, task: PlaceTask, state: State) -> TaskResult:
     ):
         reason = "wrong_ink"
         facts["ink"] = task.ink
+    if reason is None and task.axis:
+        want = 0 if task.axis == "flat" else 90
+        for mark in marks:
+            turn = _axis([p for s in mark for p in resample(s.points, 5)])
+            if min(abs(turn - want), 180 - abs(turn - want)) > 30:
+                reason = "wrong_way"
+        if n == 0 and task.count is None and not nothing:
+            reason = "empty"
+    if reason is None and task.sign:
+        written = state.signs.get(task.id)
+        facts["sign"] = written
+        x, y = task.sign.total, task.sign.weight * n
+        if (n == 0 and not nothing) or written is None:
+            reason = "empty" if n == 0 and not nothing else "no_sign"
+        elif not _compares(x, written, y):
+            reason = "wrong_sign"
     if reason:
         wrong = [task.region]
 
     if relative := task.relative:
-        if n == 0 and not (task.allow_blank and relative.is_ == "fewer" and relative.than > 0):
+        if n == 0 and not nothing and not (task.allow_blank and relative.is_ == "fewer" and relative.than > 0):
             reason = "empty"
         elif relative.is_ == "more" and n <= relative.than:
             reason = "too_few"
@@ -1799,7 +2185,7 @@ def _place(params: CanvasParams, task: PlaceTask, state: State) -> TaskResult:
     counts = {i: len(m) + len(t) for i, (m, t) in found.items()}
     if task.relate or task.ink_at:
         facts["regions"] = counts
-        if not any(counts.values()) and n == 0 and not task.allow_blank:
+        if not any(counts.values()) and n == 0 and not nothing and not task.allow_blank:
             return _judged(task, "empty", facts, sorted(used))
     for r in task.relate:
         x, y = (e if isinstance(e, int) else counts[e] for e in (r.a, r.b))
@@ -1863,9 +2249,93 @@ def _below(p: Point, obj: SceneObject, limits: _Limits) -> bool:
     return x0 - pad <= p[0] <= x1 + pad and y1 - 5 <= p[1] <= y1 + limits.underline_below
 
 
+def _crossing(a: Point, b: Point, c: Point, d: Point) -> bool:
+    """Segments ab and cd cross away from their ends."""
+    rx, ry, sx, sy = b[0] - a[0], b[1] - a[1], d[0] - c[0], d[1] - c[1]
+    det = rx * sy - ry * sx
+    if not det:
+        return False
+    t = ((c[0] - a[0]) * sy - (c[1] - a[1]) * sx) / det
+    u = ((c[0] - a[0]) * ry - (c[1] - a[1]) * rx) / det
+    return 0.1 <= t <= 0.9 and 0.1 <= u <= 0.9
+
+
+def _corners(line: Sequence[Point], close: float) -> list[Point]:
+    """The polyline's corners, once wobbles smaller than `close` are smoothed away."""
+    if len(line) < 3:
+        return list(line)
+    at = max(range(1, len(line) - 1), key=lambda i: _segment(line[i], line[0], line[-1]))
+    if _segment(line[at], line[0], line[-1]) <= close:
+        return [line[0], line[-1]]
+    return _corners(line[: at + 1], close)[:-1] + _corners(line[at:], close)
+
+
+def _tick_or_cross(mark: Sequence[Stroke]) -> Literal["tick", "cross"] | None:
+    """Which of the two a mark is, or None when it is neither clearly enough to say."""
+    x0, y0, x1, y1 = _box([p for s in mark for p in s.points])
+    size = max(x1 - x0, y1 - y0)
+    if not size:
+        return None
+    lines = [_corners(resample(s.points, 4), 0.15 * size) for s in sorted(mark, key=lambda s: s.seq)]
+    if len(lines) == 2 and all(len(line) == 2 for line in lines):
+        (a, b), (c, d) = lines
+        turn = abs(math.atan2(b[1] - a[1], b[0] - a[0]) - math.atan2(d[1] - c[1], d[0] - c[0])) % math.pi
+        if _crossing(a, b, c, d) and min(turn, math.pi - turn) > math.radians(35):
+            return "cross"
+        # A tick in two strokes: they meet at their lower ends.
+        low = [max(line, key=lambda p: p[1]) for line in lines]
+        if math.dist(low[0], low[1]) <= 0.25 * size:
+            lines = [[min(lines[0], key=lambda p: p[1]), low[0], min(lines[1], key=lambda p: p[1])]]
+    if len(lines) != 1:
+        return None
+    line = lines[0]
+    if len(line) == 4 and _crossing(line[0], line[1], line[2], line[3]):
+        return "cross"
+    if len(line) != 3:
+        return None
+    left, low, right = (line[0], line[1], line[2]) if line[0][0] <= line[2][0] else (line[2], line[1], line[0])
+    if not (left[0] < low[0] < right[0] and low[1] > left[1] and low[1] > right[1]):
+        return None
+    return "tick" if math.dist(low, right) >= 1.2 * math.dist(low, left) and right[1] < left[1] else None
+
+
+def _marked(params: CanvasParams, task: SelectTask, state: State) -> TaskResult:
+    """Ticks and crosses: each target needs its own, and the rest stay blank."""
+    objects = {o.id: o for o in params.scene.objects}
+    limits = _limits(params.tolerances, task.tolerances)
+    on: dict[str, list[Stroke]] = {}
+    for mark in _marks(state.strokes, limits):
+        if sum(s.length for s in mark) < limits.noise_length:
+            continue
+        centre = _centre([p for s in mark for p in s.points])
+        if hit := _near(task.targets, centre, objects, limits.select_pad):
+            on.setdefault(hit, []).extend(mark)
+    read = {i: _tick_or_cross(strokes) for i, strokes in on.items()}
+    facts: dict[str, Any] = {"marks": dict(read)}
+    want = cast("dict[str, str]", task.marks)
+    if not on:
+        return _judged(task, "empty", facts, task.targets)
+    if unclear := sorted(i for i, shape in read.items() if shape is None):
+        # Never wrong on a shape that cannot be read: ask for it again.
+        return TaskResult(task.id, task.type, None, "empty", "unclear", facts, unclear)
+    wrong = sorted(i for i in read if read[i] != want.get(i))
+    if not wrong:
+        wrong = sorted(i for i in on if i in task.inks and any(s.ink != task.inks[i] for s in on[i]))
+        reason = "wrong_ink" if wrong else None
+    else:
+        reason = "wrong_choice"
+    if reason is None and (wrong := sorted(set(want) - set(read))):
+        reason = "missing"
+    right = sum(read.get(i) == shape for i, shape in want.items())
+    return _judged(task, reason, facts, wrong, min(right / max(len(want), len(read)), 0.99))
+
+
 def _select(params: CanvasParams, task: SelectTask, state: State) -> TaskResult:
+    if task.marks is not None:
+        return _marked(params, task, state)
     objects = {o.id: o for o in params.scene.objects}
     selected: set[str] = set()
+    used_inks: dict[str, set[str]] = {}
     ambiguous = 0
     limits = _limits(params.tolerances, task.tolerances)
     strokes = _join_rings(state.strokes, limits) if task.mark in ("ring", "any") else state.strokes
@@ -1875,6 +2345,7 @@ def _select(params: CanvasParams, task: SelectTask, state: State) -> TaskResult:
             enclosed = {i for s in rings for i in task.targets if _inside(_centre(objects[i].shape), list(s.points))}
             if len(enclosed) == 1:
                 selected |= enclosed
+                used_inks.setdefault(next(iter(enclosed)), set()).update(s.ink for s in mark)
                 continue
             if len(enclosed) > 1:
                 ambiguous += 1
@@ -1893,10 +2364,32 @@ def _select(params: CanvasParams, task: SelectTask, state: State) -> TaskResult:
                 hit = next((i for i in task.targets if _below(centroid, objects[i], limits)), None)
         if hit:
             selected.add(hit)
+            used_inks.setdefault(hit, set()).update(s.ink for s in mark)
     if task.mark == "any":
+        for i in task.targets:
+            if i in state.fills:
+                used_inks.setdefault(i, set()).add(state.fills[i])
         selected |= {i for i in task.targets if i in state.fills}
         selected |= {i for s in state.stamps if (i := _near(task.targets, s.at, objects, limits.select_pad))}
     facts: dict[str, Any] = {"selected": sorted(selected), "ambiguous": ambiguous}
+    miscoloured = sorted(i for i, ink in task.inks.items() if i in selected and used_inks.get(i, set()) - {ink})
+    if miscoloured:
+        return _judged(task, "wrong_ink", facts, miscoloured)
+    selected -= set(task.optional)
+    if task.any_of is not None or task.subset_of is not None:
+        if not selected:
+            return _judged(task, "ambiguous" if ambiguous else "empty", facts, task.targets)
+        if task.subset_of is not None:
+            extra = selected - set(task.subset_of)
+            reason = "extra" if extra else "missing" if len(selected) < task.min else None
+            return _judged(task, reason, facts, sorted(extra), min(len(selected - extra) / task.min, 0.99))
+        sets = [set(g) - set(task.optional) for g in task.any_of or []]
+        if selected in sets:
+            return _judged(task, None, facts)
+        near = max(sets, key=lambda g: _overlap(selected, g))
+        extra = selected - near
+        reason = "wrong_choice" if extra and near - selected else "extra" if extra else "missing"
+        return _judged(task, reason, facts, sorted(extra), min(_overlap(selected, near), 0.99))
     if task.count is not None:
         low, high = (task.count, task.count) if isinstance(task.count, int) else (task.count.min, task.count.max)
         n = len(selected)
@@ -1945,6 +2438,11 @@ def _join(params: CanvasParams, task: JoinTask, state: State) -> TaskResult:
             made.append((a, b))
         if task.pairs is not None:
             fits = (a, b) in wanted
+        elif task.required is not None:
+            fits = (a, b) in task.required or (a, b) in task.optional
+        elif task.total is not None:
+            values = cast("dict[str, int]", task.values)
+            fits = values[a] + values[b] == task.total
         else:
             value = getattr(objects[a], cast("str", task.by))
             fits = value is not None and value == getattr(objects[b], cast("str", task.by))
@@ -1961,13 +2459,15 @@ def _join(params: CanvasParams, task: JoinTask, state: State) -> TaskResult:
     elif task.one_to_one and reused:
         reason, bad = "reused", reused
     else:
-        joined = {a for a, _ in made}
-        need = min(len(task.left), len(task.right))
-        complete = len(made) >= need if task.one_to_one else set(task.left) <= joined
-        if not complete:
-            reason, bad = "missing", [i for i in task.left if i not in joined]
+        reason, bad = _complete(task, made)
     if task.pairs is not None:
         share = _overlap(set(made), set(wanted))
+    elif task.required is not None:
+        share = _overlap(set(made) - set(task.optional), set(task.required))
+    elif task.total is not None:
+        values = cast("dict[str, int]", task.values)
+        good = sum(values[a] + values[b] == task.total for a, b in made)
+        share = good / max(len(made), min(len(task.left), len(task.right)), 1)
     else:
         by = cast("str", task.by)
         good = sum(
@@ -1975,6 +2475,35 @@ def _join(params: CanvasParams, task: JoinTask, state: State) -> TaskResult:
         )
         share = good / max(len(made), min(len(task.left), len(task.right)), 1)
     return _judged(task, reason, facts, sorted(set(bad)), min(share, 0.99))
+
+
+def _complete(task: JoinTask, made: Sequence[tuple[str, str]]) -> tuple[str | None, list[str]]:
+    """Whether the lines of a two-sided join, none of them wrong, are all there."""
+    joined = {i for pair in made for i in pair}
+    if task.required is not None:
+        short = [i for pair in task.required if pair not in made for i in pair]
+        if short:
+            return "missing", short
+    if isinstance(task.per_target, dict):
+        have = Counter(i for pair in made for i in pair)
+        have.update(task.printed)
+        if over := [i for i, n in task.per_target.items() if have[i] > n]:
+            return "too_many", over
+        if under := [i for i, n in task.per_target.items() if have[i] < n]:
+            return "missing", under
+    elif task.required is None:
+        need = min(len(task.left), len(task.right))
+        complete = len(made) >= need if task.one_to_one else set(task.left) <= joined
+        if not complete:
+            return "missing", [i for i in task.left if i not in joined]
+    if task.per_target == "equal":
+        have = Counter(b for _, b in made)
+        totals = {i: have[i] + task.printed.get(i, 0) for i in task.right}
+        if len(set(totals.values())) > 1:
+            return "unequal", list(task.right)
+    if task.cover == "both" and (left_out := [i for i in [*task.left, *task.right] if i not in joined]):
+        return "missing", left_out
+    return None, []
 
 
 def _combos(task: JoinTask, state: State) -> TaskResult:
@@ -2140,6 +2669,8 @@ def _linesum(task: LinesumTask, state: State) -> TaskResult:
         wrong = list(dict.fromkeys(i for line, ok in zip(task.lines, sums, strict=True) if not ok for i in line))
     elif task.values is not None and sorted(typed) != sorted(task.values):
         reason, wrong = "wrong_values", [n.id for n in task.nodes if n.given is None]
+    elif task.repeat is not None and any(n > task.repeat.get(v, 0) for v, n in Counter(typed).items()):
+        reason, wrong = "too_often", [n.id for n in task.nodes if n.given is None]
     return _judged(task, reason, facts, wrong, min(share, 0.99))
 
 
@@ -2198,6 +2729,11 @@ def _shape_distance(drawn: Sequence[Stroke], paths: Sequence[Sequence[Point]]) -
 
 
 def _trace(params: CanvasParams, task: TraceTask, state: State) -> TaskResult:
+    if task.any_of is not None:
+        results = [
+            _trace(params, task.model_copy(update={"paths": paths, "any_of": None}), state) for paths in task.any_of
+        ]
+        return max(results, key=lambda r: (r.passed, r.score))
     regions = {r.id: r.polygon for r in params.scene.regions}
     cells = [regions[f"{task.id}-copy{k}"] for k in range(1, task.copies + 1)]
     free_cells = [
@@ -2210,12 +2746,12 @@ def _trace(params: CanvasParams, task: TraceTask, state: State) -> TaskResult:
         return _free(task, done, {"strokes": len(real)})
 
     others = [t for t in params.tasks if isinstance(t, TraceTask) and t.id != task.id and t.paths]
-    everything = [p for path in task.paths for p in path]
+    everything = [p for path in [*task.paths, *task.optional] for p in path]
     x0, y0, x1, y1 = _box(everything)
     area = [(x0 - 100, y0 - 100), (x1 + 100, y0 - 100), (x1 + 100, y1 + 100), (x0 - 100, y1 + 100)]
 
     def off(stroke: Stroke, t: TraceTask) -> float:
-        cloud = [p for path in t.paths for p in resample(path, 15)]
+        cloud = [p for path in [*t.paths, *t.optional] for p in resample(path, 15)]
         pts = resample(stroke.points, 15)
         return sum(min(math.dist(p, q) for q in cloud) for p in pts) / len(pts)
 
@@ -2235,14 +2771,19 @@ def _trace(params: CanvasParams, task: TraceTask, state: State) -> TaskResult:
         ink = _Cloud((p for s in drawn for p in resample(s.points, 3)), tol)
         reference = [p for path in task.paths for p in resample(path, 5)]
         coverage = sum(ink.near(p) for p in reference) / len(reference)
-        guide = _Cloud((p for path in task.paths for p in resample(path, 3)), tol)
+        allowed = [*task.paths, *task.optional]
+        guide = _Cloud((p for path in allowed for p in resample(path, 3)), tol)
         points = [p for s in drawn for p in resample(s.points, 5)]
         precision = sum(guide.near(p) for p in points) / len(points)
         # How closely: the mean distance of the ink from the line, which tells a wobble inside the tolerance apart.
-        fine = [p for path in task.paths for p in resample(path, 3)]
+        fine = [p for path in allowed for p in resample(path, 3)]
         step = max(len(points) // 400, 1)
         offset = sum(min(math.dist(p, q) for q in fine) for p in points[::step]) / len(points[::step])
         facts |= {"coverage": round(coverage, 3), "precision": round(precision, 3), "offset": round(offset, 1)}
+        if task.each_path or task.path_inks:
+            shares = [sum(ink.near(p) for p in r) / len(r) for r in (resample(path, 5) for path in task.paths)]
+            coverage = min(shares)
+            facts["coverage"] = round(coverage, 3)
         if coverage < task.coverage:
             reason = "incomplete"
         elif precision < limits.precision:
@@ -2265,6 +2806,15 @@ def _trace(params: CanvasParams, task: TraceTask, state: State) -> TaskResult:
                     reason = "wrong_direction"
                 if reason:
                     break
+    if reason is None and (task.ink or task.path_inks):
+        wanted = task.path_inks or [task.ink] * len(task.paths)
+        for path, colour in zip(task.paths, wanted, strict=True):
+            if colour is None:
+                continue
+            along = resample(path, 5)
+            own = _Cloud((p for s in drawn if s.ink == colour for p in resample(s.points, 3)), task.tolerance)
+            if sum(own.near(p) for p in along) / len(along) < task.coverage:
+                reason, facts["ink"] = "wrong_ink", colour
     if task.copies:
         distances: list[float | None] = []
         for cell in cells:
@@ -2468,8 +3018,9 @@ def _write(params: CanvasParams, task: WriteTask, state: State) -> TaskResult:
     return TaskResult(task.id, task.type, None, "done", None, facts, score=1.0)
 
 
-def _shape_of(stroke: Stroke) -> Literal["square", "rectangle", "triangle", "circle"] | None:
-    """What a closed outline is, from the corners left when it is simplified, or how round it is."""
+def _shape_of(stroke: Stroke, fine: bool = False) -> str | None:
+    """What a closed outline is, from the corners left when it is simplified, or how round it is. `fine` smooths
+    less, to tell five and six sides from a circle: asked only where such a shape is wanted."""
     x0, y0, x1, y1 = _box(stroke.points)
     loop = list(stroke.points)
     if math.dist(loop[0], loop[-1]) >= 0.25 * _length(loop):
@@ -2479,7 +3030,7 @@ def _shape_of(stroke: Stroke) -> Literal["square", "rectangle", "triangle", "cir
     mean = sum(radii) / len(radii)
     round_ = math.sqrt(sum((r - mean) ** 2 for r in radii) / len(radii)) / (mean or 1)
     far = max(range(len(loop)), key=lambda i: math.dist(loop[0], loop[i]))
-    close = 0.09 * max(x1 - x0, y1 - y0)
+    close = (0.05 if fine else 0.09) * max(x1 - x0, y1 - y0)
 
     def simplify(line: list[Point]) -> list[Point]:
         if len(line) < 3:
@@ -2502,9 +3053,14 @@ def _shape_of(stroke: Stroke) -> Literal["square", "rectangle", "triangle", "cir
     if len(corners) == 3:
         return "triangle"
     if len(corners) == 4:
+        square = [abs(turn(i) - math.pi / 2) < 0.35 for i in range(4)]
+        if fine and not all(square):
+            return "quadrilateral"
         sides = [math.dist(corners[i], corners[(i + 1) % 4]) for i in range(4)]
         a, b = sides[0] + sides[2], sides[1] + sides[3]
         return "square" if min(a, b) / (max(a, b) or 1) >= 0.8 else "rectangle"
+    if fine and len(corners) in (5, 6):
+        return "pentagon" if len(corners) == 5 else "hexagon"
     return "circle" if len(corners) > 4 and round_ < 0.15 else None
 
 
@@ -2515,7 +3071,12 @@ def _shapes(params: CanvasParams, task: ShapesTask, state: State) -> TaskResult:
     there = [s for s in state.strokes if _share_in(s, region) > 0.5]
     if not there:
         return _judged(task, "empty", {}, [task.region])
-    found = Counter(filter(None, (_shape_of(s) for s in _join_rings(there, limits))))
+    wanted = {n.shape for n in task.need} | ({task.net.plus, task.net.minus} if task.net else set[str]())
+    fine = bool(wanted & {"pentagon", "hexagon", "quadrilateral"})
+    rings = _join_rings(there, limits)
+    found = Counter(filter(None, (_shape_of(s, fine) for s in rings)))
+    if task.net or task.order or task.relations or any(n.detailed or n.shape == "quadrilateral" for n in task.need):
+        return _detailed_shapes(params, task, [(k, s) for s in rings if (k := _shape_of(s, fine))], there)
     facts: dict[str, Any] = {"shapes": dict(found)}
     left = Counter(found)
     reason: str | None = None
@@ -2535,6 +3096,340 @@ def _shapes(params: CanvasParams, task: ShapesTask, state: State) -> TaskResult:
             left[need.shape] -= used
     met = sum(min(found[n.shape], n.count.min) for n in task.need) / (sum(n.count.min for n in task.need) or 1)
     return _judged(task, reason, facts, [task.region] if reason else [], min(met, 0.99))
+
+
+def _is_a(found: str, wanted: str) -> bool:
+    if wanted == "rectangle":
+        return found in ("rectangle", "square")
+    if wanted == "quadrilateral":
+        return found in ("rectangle", "square", "quadrilateral")
+    return found == wanted
+
+
+def _filled(shape: Stroke, strokes: Sequence[Stroke], limits: _Limits) -> tuple[float, str | None]:
+    """How much of a drawn outline is scribbled over by other strokes inside it, and mostly in which ink."""
+    inner = [s for s in strokes if s.seq != shape.seq and _share_in(s, shape.points) > 0.8]
+    cells = _polygon_cells(shape.points)
+    if not inner or not cells:
+        return 0.0, None
+    cover = _covered_cells(inner, limits)
+    painted = set[tuple[int, int]]().union(*cover.values())
+    ink = max(cover, key=lambda k: len(cover[k]))
+    return sum(c in painted for c in cells) / len(cells), ink
+
+
+def _fits(need: ShapeNeed, kind: str, stroke: Stroke, strokes: Sequence[Stroke], limits: _Limits) -> bool:
+    if not _is_a(kind, need.shape) or (need.ink and stroke.ink != need.ink):
+        return False
+    x0, y0, x1, y1 = _box(stroke.points)
+    for span, size in ((need.width, x1 - x0), (need.height, y1 - y0)):
+        if span and not span[0] <= size <= span[1]:
+            return False
+    if need.fill or need.fill_ink:
+        share, ink = _filled(stroke, strokes, limits)
+        if need.fill == "outline":
+            return share < 0.2
+        if share < 0.5 or (need.fill_ink and ink != need.fill_ink):
+            return False
+    return True
+
+
+def _detailed_shapes(
+    params: CanvasParams, task: ShapesTask, found: list[tuple[str, Stroke]], there: list[Stroke]
+) -> TaskResult:
+    limits = _limits(params.tolerances, task.tolerances)
+    facts: dict[str, Any] = {"shapes": dict(Counter(k for k, _ in found))}
+    if task.net:
+        value = sum(_is_a(k, task.net.plus) for k, _ in found) - sum(_is_a(k, task.net.minus) for k, _ in found)
+        facts["net"] = value
+        reason = "shape_missing" if not found else None if value == task.net.value else "wrong_count"
+        return _judged(task, reason, facts, [task.region] if reason else [])
+    given: list[list[Stroke]] = [[] for _ in task.need]
+    # The most particular needs choose first, so a plain one does not take a shape another must have.
+    order = sorted(range(len(task.need)), key=lambda i: (not task.need[i].detailed, task.need[i].shape == "rectangle"))
+    left = list(found)
+    for i in order:
+        need = task.need[i]
+        for item in list(left):
+            if len(given[i]) < need.count.max and _fits(need, item[0], item[1], there, limits):
+                given[i].append(item[1])
+                left.remove(item)
+    reason: str | None = None
+    if any(len(g) < n.count.min for g, n in zip(given, task.need, strict=True)):
+        reason = "shape_missing"
+    elif any(_is_a(kind, n.shape) for kind, _ in left for n in task.need):
+        reason = "too_many"
+    if reason is None and task.order:
+        row = sorted(found, key=lambda x: _centre(x[1].points)[0])
+        seen = [s.ink if task.order[0] in INKS else k for k, s in row]
+        cycle = len(task.order)
+        if not any(all(x == task.order[(i + at) % cycle] for i, x in enumerate(seen)) for at in range(cycle)):
+            reason = "wrong_order"
+    if reason is None:
+        for r in task.relations:
+            for a in given[r.a]:
+                centre = _centre(a.points)
+                if r.is_ == "inside":
+                    ok = any(_inside(centre, b.points) for b in given[r.b])
+                else:
+                    ok = any(centre[1] < _box(b.points)[1] + 10 for b in given[r.b])
+                if not ok:
+                    reason = "wrong_place"
+    met = sum(min(len(g), n.count.min) for g, n in zip(given, task.need, strict=True))
+    share = met / (sum(n.count.min for n in task.need) or 1)
+    return _judged(task, reason, facts, [task.region] if reason else [], min(share, 0.99))
+
+
+def _points(params: CanvasParams, task: PointsTask, state: State) -> TaskResult:
+    objects = {o.id: o for o in params.scene.objects}
+    limits = _limits(params.tolerances, task.tolerances)
+    tol = task.tolerance
+    got: set[int] = set()
+    extra = 0
+    if task.cards is not None:
+        for stroke in state.strokes:
+            if stroke.length < limits.noise_length:
+                continue
+            ends = (stroke.points[0], stroke.points[-1])
+            for k, (card, point) in enumerate(zip(task.cards, task.points, strict=True)):
+                if any(
+                    _distance(a, objects[card]) <= limits.join_pad and math.dist(b, point) <= tol
+                    for a, b in (ends, ends[::-1])
+                ):
+                    got.add(k)
+                    break
+            else:
+                extra += 1
+        marked = bool(got or extra)
+    else:
+        centres: list[tuple[Point, float]] = [(s.at, 0.0) for s in state.stamps]
+        for mark in _marks(state.strokes, limits):
+            x0, y0, x1, y1 = _box([p for s in mark for p in s.points])
+            centres.append((((x0 + x1) / 2, (y0 + y1) / 2), max(x1 - x0, y1 - y0)))
+        largest = 2 * tol if task.mark == "dot" else 3 * tol
+        pairs = sorted(
+            (math.dist(at, point), i, k)
+            for i, (at, size) in enumerate(centres)
+            if size <= largest
+            for k, point in enumerate(task.points)
+            if math.dist(at, point) <= tol
+        )
+        used: set[int] = set()
+        for _, i, k in pairs:
+            if i not in used and k not in got:
+                used.add(i)
+                got.add(k)
+        extra = len(centres) - len(used)
+        marked = bool(centres)
+    facts: dict[str, Any] = {"found": len(got), "extra": extra}
+    if not marked:
+        return _judged(task, "empty", facts)
+    reason = "extra" if extra else "missing" if len(got) < len(task.points) else None
+    return _judged(task, reason, facts, [task.id] if reason else [], min(len(got) / (len(task.points) + extra), 0.99))
+
+
+def _containers(params: CanvasParams, task: ContainersTask, state: State) -> TaskResult:
+    counts: list[int] = []
+    for ident in task.regions:
+        region = next(r for r in params.scene.regions if r.id == ident).polygon
+        strokes = [s for s in state.strokes if _share_in(s, region) > 0.5]
+        marks = _marks(strokes, _limits(params.tolerances, task.tolerances))
+        counts.append(len(marks) + sum(_inside(s.at, region) for s in state.stamps))
+    facts: dict[str, Any] = {"regions": dict(zip(task.regions, counts, strict=True))}
+    if not any(counts):
+        return _judged(task, "empty", facts, task.regions)
+    wrong: list[str] = []
+    reason: str | None = None
+    if task.parity:
+        wrong = [i for i, n in zip(task.regions, counts, strict=True) if (n % 2 == 0) != (task.parity == "even")]
+        reason = "wrong_count" if wrong else None
+    if task.allowed is not None and reason is None:
+        wrong = [i for i, n in zip(task.regions, counts, strict=True) if n not in task.allowed]
+        reason = "wrong_count" if wrong else None
+    if task.different and reason is None:
+        wrong = [i for i, n in zip(task.regions, counts, strict=True) if counts.count(n) > 1]
+        reason = "not_distinct" if wrong else None
+    if task.filled is not None and reason is None and (full := sum(map(bool, counts))) != task.filled:
+        wrong = [i for i, n in zip(task.regions, counts, strict=True) if n]
+        reason = "too_few" if full < task.filled else "too_many"
+    if task.sum is not None and reason is None and sum(counts) != task.sum:
+        wrong, reason = list(task.regions), "too_few" if sum(counts) < task.sum else "too_many"
+    return _judged(task, reason, facts, wrong)
+
+
+def _clusters(params: CanvasParams, task: ClustersTask, state: State) -> TaskResult:
+    region = next(r for r in params.scene.regions if r.id == task.region).polygon
+    strokes = [s for s in state.strokes if _share_in(s, region) > 0.5]
+    marks = _marks(strokes, _limits(params.tolerances, task.tolerances))
+    dense = [[p for s in m for p in resample(s.points, 8)][:300] for m in marks]
+    facts: dict[str, Any] = {"count": len(marks)}
+    if not marks:
+        return _judged(task, "empty", facts, [task.region])
+    total = sum(task.sizes)
+    if len(marks) != total:
+        reason = "too_few" if len(marks) < total else "too_many"
+        return _judged(task, reason, facts, [task.region], min(len(marks), total) / max(len(marks), total) * 0.9)
+    # Single linkage: join the nearest marks first, and stop when as many heaps are left as are asked for.
+    gaps = sorted(
+        (min(math.dist(p, q) for p in dense[i] for q in dense[j]), i, j)
+        for i, j in itertools.combinations(range(min(len(dense), 80)), 2)
+    )
+    heap = list(range(len(dense)))
+    heaps, widest, between = len(dense), 0.0, math.inf
+    for gap, i, j in gaps:
+        if heap[i] == heap[j]:
+            continue
+        if heaps == len(task.sizes):
+            between = gap
+            break
+        old, new = heap[j], heap[i]
+        heap = [new if h == old else h for h in heap]
+        heaps, widest = heaps - 1, gap
+    sizes = sorted(Counter(heap).values())
+    facts["heaps"] = sizes
+    if between < 1.5 * widest:
+        # Spread out too evenly to say where one group ends: not wrong.
+        return TaskResult(task.id, task.type, None, "done", None, facts, score=1.0)
+    reason = None if sizes == sorted(task.sizes) else "wrong_group"
+    return _judged(task, reason, facts, [task.region] if reason else [])
+
+
+def _columns(centres: Sequence[Point], width: float) -> list[list[int]]:
+    """The dots standing in each column, left to right, as places in `centres`."""
+    out: list[list[int]] = []
+    last = -math.inf
+    for i in sorted(range(len(centres)), key=lambda k: centres[k]):
+        x = centres[i][0]
+        if x - last > width:
+            out.append([])
+        out[-1].append(i)
+        last = x
+    return out
+
+
+def _copy(params: CanvasParams, task: CopyTask, state: State) -> TaskResult:
+    objects = {o.id: o for o in params.scene.objects}
+    limits = _limits(params.tolerances, task.tolerances)
+    area = next(r for r in params.scene.regions if r.id == task.area).polygon
+    areas = [
+        next(r for r in params.scene.regions if r.id == t.area).polygon for t in params.tasks if isinstance(t, CopyTask)
+    ]
+    mine = [s for s in state.strokes if _share_in(s, area) > 0.5]
+    # Marks outside every copy area (on the model, say) are strays; a sheet with other tasks has its own to judge.
+    alone = all(isinstance(t, CopyTask) for t in params.tasks)
+    stray = [s for s in state.strokes if alone and not any(_share_in(s, a) > 0.5 for a in areas)]
+    facts: dict[str, Any] = {"strokes": len(mine), "stray": len(stray)}
+    if not mine:
+        return _judged(task, "empty", facts, [task.area])
+    model = [objects[i] for i in task.model]
+    if stray:
+        return _judged(task, "extra", facts, [task.area])
+    if task.dots:
+        marks = _marks(mine, limits)
+        drawn = [_centre([p for s in m for p in s.points]) for m in marks]
+        printed = [_centre(o.shape) for o in model]
+        xs = sorted({round(x) for x, _ in printed})
+        apart = min((b - a for a, b in itertools.pairwise(xs) if b - a > 5), default=60)
+        want = _columns(printed, apart / 2)
+        # The copy may be bigger or smaller: its own spread says how far apart its columns are.
+        x0, _, x1, _ = _box(drawn)
+        px0, _, px1, _ = _box(printed)
+        wide = (x1 - x0) / ((px1 - px0) or 1) if len(want) > 1 else 1.0
+        columns = _columns(drawn, max(apart * wide / 2, 15))
+        got = [len(column) for column in columns]
+        facts |= {"columns": got}
+        if got != [len(column) for column in want]:
+            return _judged(task, "wrong_count", facts, [task.area])
+        if task.ink == "match":
+            # Column by column: each may be printed in its own colour. A part with no ink colour takes any.
+            for theirs, mine_ in zip(want, columns, strict=True):
+                fills = Counter(model[i].fill for i in theirs)
+                used = Counter(marks[i][0].ink for i in mine_)
+                if all(f in INKS for f in fills) and used != fills:
+                    return _judged(task, "wrong_ink", facts, [task.area])
+        return _judged(task, None, facts)
+    paths = [list(o.shape) if o.line else [*o.shape, o.shape[0]] for o in model]
+    mx0, my0, mx1, my1 = _box([p for line in paths for p in line])
+    dx0, dy0, dx1, dy1 = _box([p for s in mine for p in s.points])
+    size = max(mx1 - mx0, my1 - my0) or 1.0
+    factor = task.scale or max(dx1 - dx0, dy1 - dy0) / size or 1.0
+    shift = ((dx0 + dx1) / 2 - (mx0 + mx1) / 2 * factor, (dy0 + dy1) / 2 - (my0 + my1) / 2 * factor)
+    moved = [[(x * factor + shift[0], y * factor + shift[1]) for x, y in line] for line in paths]
+    tol = max(task.tolerance * size * factor, 6.0)
+    ink = _Cloud((p for s in mine for p in resample(s.points, 3)), tol)
+    guide = _Cloud((p for line in moved for p in resample(line, 3)), tol)
+    reference = [p for line in moved for p in resample(line, 5)]
+    points = [p for s in mine for p in resample(s.points, 5)]
+    coverage = sum(ink.near(p) for p in reference) / len(reference)
+    precision = sum(guide.near(p) for p in points) / len(points)
+    facts |= {"coverage": round(coverage, 3), "precision": round(precision, 3)}
+    share = min(coverage, precision)
+    if share < 0.7:
+        return _judged(task, "copy_shape", facts, [task.area], min(share, 0.99))
+    if task.ink == "match":
+        for obj, line in zip(model, moved, strict=True):
+            near = _Cloud(resample(line, 3), tol)
+            used = Counter(s.ink for s in mine for p in resample(s.points, 5) if near.near(p))
+            if obj.fill in INKS and used and used.most_common(1)[0][0] != obj.fill:
+                return _judged(task, "wrong_ink", facts, [obj.id])
+    if share < 0.85:
+        # Neither clearly a copy nor clearly not.
+        return TaskResult(task.id, task.type, None, "done", None, facts, score=1.0)
+    return _judged(task, None, facts)
+
+
+def _portion(params: CanvasParams, task: PortionTask, state: State) -> TaskResult:
+    obj = next(o for o in params.scene.objects if o.id == task.target)
+    x0, y0, x1, y1 = _box(obj.shape)
+    across = x1 - x0 >= y1 - y0
+    long = (x1 - x0) if across else (y1 - y0)
+    pad = 15.0
+    near = [p for s in state.strokes for p in resample(s.points, 3) if _distance(p, obj) <= pad]
+    total = sum(len(resample(s.points, 3)) for s in state.strokes)
+    facts: dict[str, Any] = {}
+    if not near:
+        return _judged(task, "empty", facts, [task.target])
+    bins = {int(((p[0] - x0) if across else (p[1] - y0)) // 5) for p in near}
+    inked = min(len(bins) * 5.0, long)
+    wanted = task.length if task.length is not None else cast("float", task.fraction) * long
+    facts["length"] = inked
+    reason: str | None = None
+    if len(near) < 0.8 * total:
+        reason = "outside"
+    elif task.ink and any(s.ink != task.ink for s in state.strokes):
+        reason, facts["ink"] = "wrong_ink", task.ink
+    elif abs(inked - wanted) > task.tolerance:
+        reason = "too_few" if inked < wanted else "too_many"
+    return _judged(
+        task, reason, facts, [task.target] if reason else [], min(min(inked, wanted) / max(inked, wanted), 0.99)
+    )
+
+
+def _bridge(params: CanvasParams, task: BridgeTask, state: State) -> TaskResult:
+    objects = {o.id: o for o in params.scene.objects}
+    limits = _limits(params.tolerances, task.tolerances)
+    one, two = (objects[i] for i in task.lines)
+    strokes = [s for s in state.strokes if s.length >= limits.noise_length]
+    if not strokes:
+        return _judged(task, "empty", {}, list(task.lines))
+    if len(strokes) > 1:
+        return _judged(task, "extra", {}, list(task.lines))
+    stroke = strokes[0]
+    a, b = stroke.points[0], stroke.points[-1]
+    joins = any(
+        _distance(p, one) <= limits.join_pad / 2 and _distance(q, two) <= limits.join_pad / 2
+        for p, q in ((a, b), (b, a))
+    )
+    facts: dict[str, Any] = {}
+    if not joins:
+        reason = "not_connected"
+    else:
+        run = math.atan2(one.shape[-1][1] - one.shape[0][1], one.shape[-1][0] - one.shape[0][0])
+        off = abs(math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]) - run)) % 180
+        facts["angle"] = round(off, 1)
+        straight = math.dist(a, b) >= 0.9 * stroke.length
+        reason = None if straight and abs(off - 90) <= task.angle else "not_square"
+    return _judged(task, reason, facts, list(task.lines) if reason else [])
 
 
 @dataclass
@@ -2575,6 +3470,18 @@ def interpret(params: CanvasParams, response: object) -> CanvasResult:
             results.append(_shapes(params, task, state))
         elif isinstance(task, GroupTask):
             results.append(_group(params, task, state))
+        elif isinstance(task, PointsTask):
+            results.append(_points(params, task, state))
+        elif isinstance(task, ContainersTask):
+            results.append(_containers(params, task, state))
+        elif isinstance(task, ClustersTask):
+            results.append(_clusters(params, task, state))
+        elif isinstance(task, CopyTask):
+            results.append(_copy(params, task, state))
+        elif isinstance(task, PortionTask):
+            results.append(_portion(params, task, state))
+        elif isinstance(task, BridgeTask):
+            results.append(_bridge(params, task, state))
         else:
             results.append(_route(params, task, state))
     return CanvasResult(results)
@@ -2622,6 +3529,15 @@ _SENTENCES: dict[str, str] = {
     "open_loop": "Close this loop.",
     "more_groups": "You can make another group.",
     "wrong_coins": "Draw one coin for each group.",
+    "unclear": "Draw your tick or cross again, a bit bigger.",
+    "wrong_way": "Look which way each one should lie.",
+    "no_sign": "Now write the sign.",
+    "wrong_sign": "Look again at your sign.",
+    "unequal": "Give each the same number.",
+    "too_often": "You have used a number too many times.",
+    "wrong_order": "Look at the pattern along the row.",
+    "wrong_place": "Look where each shape goes.",
+    "not_square": "Draw a straight line, square to both lines.",
 }
 
 
@@ -2673,6 +3589,11 @@ _DIGITS: dict[str, list[list[tuple[float, float]]]] = {
     "plus": [[(50, 0), (50, 100)], [(0, 50), (100, 50)]],
     "minus": [[(0, 50), (100, 50)]],
     "equals": [[(0, 30), (100, 30)], [(0, 70), (100, 70)]],
+    "percent": [
+        [(90, 0), (10, 100)],
+        [(20, 5), (8, 18), (20, 32), (32, 18), (20, 5)],
+        [(80, 68), (68, 82), (80, 95), (92, 82), (80, 68)],
+    ],
     "less": [[(90, 5), (10, 50), (90, 95)]],
     "greater": [[(10, 5), (90, 50), (10, 95)]],
     "circle": [[(50 + 50 * math.sin(a * math.pi / 12), 50 - 50 * math.cos(a * math.pi / 12)) for a in range(25)]],
@@ -2864,6 +3785,16 @@ def _colouring(params: CanvasParams, rule: ColourRule, targets: Sequence[str]) -
     among = list(rule.among or targets)
     if rule.ids is not None:
         return dict(rule.ids)
+    if rule.parity is not None:
+        queue = iter(among)
+        return {next(queue): ink for ink, p in rule.parity.items() for _ in range(2 if p == "even" else 1)}
+    if rule.any_ink is not None:
+        ink = next(i for i in params.inks if i not in rule.any_ink.not_)
+        return dict.fromkeys(among[: rule.any_ink.count], ink)
+    if rule.unit_counts is not None:
+        ink = params.inks[0]
+        units = sorted(rule.unit_counts.units, key=len)
+        return {i: ink for u, n in zip(units, sorted(rule.unit_counts.counts), strict=True) for i in u[:n]}
     if rule.counts is not None or rule.count_range is not None:
         counts: dict[str, int] = {str(k): v for k, v in (rule.counts or {}).items()}
         counts |= {str(k): r.min for k, r in (rule.count_range or {}).items()}
@@ -2882,6 +3813,22 @@ def _colouring(params: CanvasParams, rule: ColourRule, targets: Sequence[str]) -
         return {i: inks[k % len(inks) if rule.differ else 0] for k, g in enumerate(rule.same) for i in g}
     if rule.distinct is not None:
         d = rule.distinct
+        if d.sets is not None:
+            units = d.units[: d.need or len(d.units)]
+            seen: set[tuple[str, ...]] = set()
+            picked: dict[str, str] = {}
+            queue_ways = iter(d.sets)
+            for unit in units:
+                for way in queue_ways:
+                    inks = tuple(x or "" for x in way)
+                    key = tuple(sorted(inks)) if d.unordered else inks
+                    if d.rotations:
+                        key = min(key[i:] + key[:i] for i in range(len(key)))
+                    if any(inks) and key not in seen:
+                        seen.add(key)
+                        picked |= {i: ink for i, ink in zip(unit, inks, strict=True) if ink}
+                        break
+            return picked
         choose = itertools.combinations_with_replacement if d.unordered else None
         size = len(d.units[0])
         ways = choose(d.inks, size) if choose else itertools.product(d.inks, repeat=size)
@@ -2901,6 +3848,8 @@ def _colouring(params: CanvasParams, rule: ColourRule, targets: Sequence[str]) -
 def _placing(task: PlaceTask) -> dict[str, int]:
     """How many marks to put in each region so that the count and every relation hold."""
     low, high = 1, 1
+    if task.count == 0:
+        return {task.region: 0}
     if task.relative is not None:
         wanted = task.relative.than + (1 if task.relative.is_ == "more" else -1)
         return {task.region: max(wanted, 0)}
@@ -2990,6 +3939,9 @@ def _numbering(task: LinesumTask) -> dict[str, int]:
     steps = 0
     size = {k: sum(keys[i] == k for i in empty) for k in free}  # how many empty nodes each key fills
     bank = None if task.values is None else Counter(task.values)
+    if task.repeat is not None:
+        choices = sorted(task.repeat)
+        bank = Counter(task.repeat)
     if bank is not None:
         # An empty node whose symbol has a given number uses that number from the bank, so no free node may take it.
         fixed = Counter(known[keys[i]] for i in empty if keys[i] in known)
@@ -3004,6 +3956,8 @@ def _numbering(task: LinesumTask) -> dict[str, int]:
             if sum(have) > task.total or (len(have) == len(line) and sum(have) != task.total):
                 return False
         if k == len(free):
+            if task.repeat is not None:
+                return not Counter(known[keys[i]] for i in empty) - Counter(task.repeat)
             return task.values is None or sorted(known[keys[i]] for i in empty) == sorted(task.values)
         for value in choices:
             steps += 1
@@ -3058,6 +4012,86 @@ def _lasso(at: Sequence[Point]) -> list[Point]:
     return out
 
 
+def _solved_shape(shape: str, cx: float, cy: float, rx: float, ry: float) -> list[Point]:
+    """A clean drawing of a shape, `rx` and `ry` half its width and height."""
+    sides = {"circle": 36, "pentagon": 5, "hexagon": 6, "triangle": 3}.get(shape)
+    if sides:
+        turn = 2 * math.pi / sides
+        ring = [(cx + rx * math.sin(k * turn), cy - ry * math.cos(k * turn)) for k in range(sides)]
+    elif shape == "quadrilateral":
+        ring = [(cx - rx, cy - ry), (cx + rx / 3, cy - ry), (cx + rx, cy + ry), (cx - rx, cy + ry / 2)]
+    else:
+        ring = [(cx - rx, cy - ry), (cx + rx, cy - ry), (cx + rx, cy + ry), (cx - rx, cy + ry)]
+    return resample([*ring, ring[0]], 5)
+
+
+def _sharing(task: ContainersTask) -> list[int]:
+    """A number for each place that meets a containers rule, smallest first; all blank when a long search finds none."""
+    k = len(task.regions)
+    choices = sorted(set(task.allowed)) if task.allowed is not None else range(0, 13)
+    if task.parity:
+        choices = [n for n in choices if (n % 2 == 0) == (task.parity == "even")]
+    found: list[int] = []
+    steps = 0
+
+    def place(so_far: list[int]) -> bool:
+        nonlocal steps
+        steps += 1
+        if steps > 100_000:
+            return False
+        if len(so_far) == k:
+            if task.filled is not None and sum(map(bool, so_far)) != task.filled:
+                return False
+            if (task.sum is not None and sum(so_far) != task.sum) or not any(so_far):
+                return False
+            found.extend(so_far)
+            return True
+        return any(
+            place([*so_far, n])
+            for n in choices
+            if not (task.different and n in so_far) and (task.sum is None or sum(so_far) + n <= task.sum)
+        )
+
+    place([])
+    return found or [0] * k
+
+
+def _two_sided(task: JoinTask) -> list[tuple[str, str]]:
+    """Lines that satisfy a two-sided join with required pairs, numbers per card or a sum."""
+    if task.required is not None:
+        return list(task.required)
+    values = task.values or {}
+    good = [
+        (a, b)
+        for a in task.left
+        for b in task.right
+        if (task.total is None or values[a] + values[b] == task.total)
+        and (task.pairs is None or (a, b, None) in task.wanted())
+    ]
+    if task.per_target == "equal":
+        totals = {b: task.printed.get(b, 0) for b in task.right}
+        shared: list[tuple[str, str]] = []
+        for a in task.left:
+            b = min((b for x, b in good if x == a), key=totals.__getitem__, default=task.right[0])
+            totals[b] += 1
+            shared.append((a, b))
+        return shared
+    need = (
+        {i: n - task.printed.get(i, 0) for i, n in task.per_target.items()} if isinstance(task.per_target, dict) else {}
+    )
+    out: list[tuple[str, str]] = []
+    have: Counter[str] = Counter()
+    for a, b in good:
+        if need:
+            if have[a] < need.get(a, len(good)) and have[b] < need.get(b, len(good)):
+                out.append((a, b))
+                have.update((a, b))
+        elif (not have[a] or (task.cover == "both" and not have[b])) and not (task.one_to_one and (have[a] or have[b])):
+            out.append((a, b))
+            have.update((a, b))
+    return out
+
+
 def solve(params: CanvasParams) -> dict[str, Any]:
     """A response that passes every task, for checking generated rounds and for tests."""
     events: list[dict[str, Any]] = []
@@ -3087,24 +4121,45 @@ def solve(params: CanvasParams) -> dict[str, Any]:
             for ident, ink in wanted.items():
                 add("fill", object=ident, ink=ink)
         elif isinstance(task, PlaceTask):
-            for ident, n in _placing(task).items():
+            placed = _placing(task)
+            if task.count == 0:
+                add("none", task=task.id)
+            if task.sign:
+                x, y = task.sign.total, task.sign.weight * placed.get(task.region, 0)
+                add("sign", task=task.id, value="<" if x < y else ">" if x > y else "=")
+            for ident, n in placed.items():
                 region = next(r for r in params.scene.regions if r.id == ident).polygon
                 x0, y0, x1, y1 = _box(region)
                 at_inks = task.ink_at.get(ident)
                 for i in range(n):
                     at = (x0 + (x1 - x0) * (i % 6 + 1) / 7, y0 + (y1 - y0) * (i // 6 + 1) / 7)
                     ink = at_inks.inks[i % len(at_inks.inks)] if at_inks else task.ink or pen
+                    end = (at[0], at[1] + 20) if task.axis == "upright" else (at[0] + 20, at[1])
                     if params.stamp:
                         xy = [round(at[0], 1), round(at[1], 1)]
                         add("stamp", id=f"s{len(events)}", kind=params.stamp.kind, at=xy, ink=ink)
                     else:
-                        line([at, (at[0] + 20, at[1])], ink)
+                        line([at, end], ink)
+        elif isinstance(task, SelectTask) and task.marks is not None:
+            for ident, shape in task.marks.items():
+                x, y = _centre(objects[ident].shape)
+                ink = task.inks.get(ident, pen)
+                if shape == "tick":
+                    line(resample([(x - 14, y - 4), (x - 4, y + 10), (x + 18, y - 18)], 3), ink)
+                else:
+                    line([(x - 12, y - 12), (x + 12, y + 12)], ink)
+                    line([(x + 12, y - 12), (x - 12, y + 12)], ink)
         elif isinstance(task, SelectTask):
-            chosen = task.correct or task.targets[:1]
-            if task.count is not None:
-                chosen = task.targets[: task.count if isinstance(task.count, int) else task.count.min]
+            if task.any_of is not None:
+                chosen = task.any_of[0]
+            elif task.subset_of is not None:
+                chosen = task.subset_of[: task.min]
+            else:
+                chosen = task.correct or task.targets[:1]
+                if task.count is not None:
+                    chosen = task.targets[: task.count if isinstance(task.count, int) else task.count.min]
             for ident in chosen:
-                line(mark_path(objects[ident].shape, task.mark), pen)
+                line(mark_path(objects[ident].shape, task.mark), task.inks.get(ident, pen))
         elif isinstance(task, JoinTask) and task.combos:
             for chosen in itertools.islice(itertools.product(*task.combos.slots), task.combos.distinct):
                 add("combo", ids=list(chosen))
@@ -3114,6 +4169,11 @@ def solve(params: CanvasParams) -> dict[str, Any]:
         elif isinstance(task, LinesumTask):
             for node, value in _numbering(task).items():
                 add("value", node=node, value=value)
+        elif isinstance(task, JoinTask) and (
+            task.required or task.total is not None or task.per_target or task.cover == "both"
+        ):
+            for a, b in _two_sided(task):
+                line([_centre(objects[a].shape), _centre(objects[b].shape)], pen)
         elif isinstance(task, JoinTask):
             used: set[str] = set()
             for a in task.left:
@@ -3129,8 +4189,10 @@ def solve(params: CanvasParams) -> dict[str, Any]:
                         used |= {a, b}
                         break
         elif isinstance(task, TraceTask):
-            for path in task.paths or [[(100.0, 100.0), (200.0, 200.0)]]:
-                line(resample(path, 20), pen)
+            paths = task.any_of[0] if task.any_of else task.paths
+            inks = task.path_inks or [task.ink] * len(paths)
+            for path, ink in zip(paths or [[(100.0, 100.0), (200.0, 200.0)]], inks or [None], strict=True):
+                line(resample(path, 20), ink or pen)
             regions = {r.id: r.polygon for r in params.scene.regions}
             for k in range(1, task.copies + 1):
                 x0, y0, x1, y1 = _box(regions[f"{task.id}-copy{k}"])
@@ -3191,31 +4253,102 @@ def solve(params: CanvasParams) -> dict[str, Any]:
                             at=[round(x, 1), round(y, 1)],
                             ink=pen,
                         )
+        elif isinstance(task, PointsTask):
+            for k, (x, y) in enumerate(task.points):
+                if task.cards:
+                    line(resample([_centre(objects[task.cards[k]].shape), (x, y)], 10), pen)
+                else:
+                    line([(x - 2, y), (x + 2, y)], pen)
+        elif isinstance(task, ContainersTask):
+            for ident, n in zip(task.regions, _sharing(task), strict=True):
+                x0, y0, x1, y1 = _box(next(r.polygon for r in params.scene.regions if r.id == ident))
+                for i in range(n):
+                    at = (x0 + (x1 - x0) * (i % 6 + 1) / 7, y0 + (y1 - y0) * (i // 6 + 1) / 7)
+                    if params.stamp:
+                        xy = [round(at[0], 1), round(at[1], 1)]
+                        add("stamp", id=f"s{len(events)}", kind=params.stamp.kind, at=xy, ink=pen)
+                    else:
+                        line([at, (at[0], at[1] + 12)], pen)
+        elif isinstance(task, ClustersTask):
+            x0, y0, x1, y1 = _box(next(r.polygon for r in params.scene.regions if r.id == task.region))
+            x = x0 + 15
+            for size in task.sizes:
+                for _ in range(size):
+                    line([(x, (y0 + y1) / 2), (x, (y0 + y1) / 2 + 20)], pen)
+                    x += 22
+                x += 70
+        elif isinstance(task, CopyTask):
+            x0, y0, x1, y1 = _box(next(r.polygon for r in params.scene.regions if r.id == task.area))
+            model = [objects[i] for i in task.model]
+            paths = [list(o.shape) if o.line or task.dots else [*o.shape, o.shape[0]] for o in model]
+            mx0, my0, mx1, my1 = _box([p for path in paths for p in path])
+            factor = task.scale or min(1.0, 0.8 * (x1 - x0) / ((mx1 - mx0) or 1), 0.8 * (y1 - y0) / ((my1 - my0) or 1))
+            sx, sy = (x0 + x1) / 2 - (mx0 + mx1) / 2 * factor, (y0 + y1) / 2 - (my0 + my1) / 2 * factor
+            for obj, path in zip(model, paths, strict=True):
+                ink = cast("str", obj.fill) if task.ink == "match" and obj.fill in INKS else pen
+                if task.dots:
+                    cx, cy = _centre(obj.shape)
+                    path = [(cx - 2 / factor, cy), (cx + 2 / factor, cy)]
+                line(resample([(x * factor + sx, y * factor + sy) for x, y in path], 8), ink)
+        elif isinstance(task, PortionTask):
+            x0, y0, x1, y1 = _box(objects[task.target].shape)
+            across = x1 - x0 >= y1 - y0
+            long = (x1 - x0) if across else (y1 - y0)
+            want = task.length if task.length is not None else cast("float", task.fraction) * long
+            ends = [(x0, (y0 + y1) / 2), (x0 + want, (y0 + y1) / 2)]
+            if not across:
+                ends = [((x0 + x1) / 2, y0), ((x0 + x1) / 2, y0 + want)]
+            line(resample(ends, 5), task.ink or pen)
+        elif isinstance(task, BridgeTask):
+            (a, b), other = objects[task.lines[0]].shape[:2], objects[task.lines[1]]
+            mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+            run = math.dist(a, b) or 1.0
+            normal = (-(b[1] - a[1]) / run, (b[0] - a[0]) / run)
+            c = other.shape[0]
+            reach = (c[0] - mid[0]) * normal[0] + (c[1] - mid[1]) * normal[1]
+            line(resample([mid, (mid[0] + normal[0] * reach, mid[1] + normal[1] * reach)], 10), pen)
+        elif isinstance(task, ShapesTask) and task.net:
+            x0, y0, x1, y1 = _box(next(r.polygon for r in params.scene.regions if r.id == task.region))
+            kind = task.net.plus if task.net.value >= 0 else task.net.minus
+            count = abs(task.net.value) or 0
+            drawn = [kind] * count or [task.net.plus, task.net.minus]
+            for i, shape in enumerate(drawn):
+                r = min((x1 - x0) / len(drawn), y1 - y0) * 0.35
+                line(_solved_shape(shape, x0 + (x1 - x0) * (i + 0.5) / len(drawn), (y0 + y1) / 2, r, r), pen)
         elif isinstance(task, ShapesTask):
             x0, y0, x1, y1 = _box(next(r.polygon for r in params.scene.regions if r.id == task.region))
-            wanted_shapes = [n.shape for n in task.need for _ in range(n.count.min)]
+            wanted_shapes: list[ShapeNeed] = [n for n in task.need for _ in range(n.count.min)]
+            if task.order:
+                pool = list(wanted_shapes)
+                wanted_shapes = list[ShapeNeed]()
+                for k in itertools.count():
+                    key = task.order[k % len(task.order)]
+                    found = next((n for n in pool if (n.ink if key in INKS else n.shape) == key), None)
+                    if found is None:
+                        break
+                    wanted_shapes.append(found)
+                    pool.remove(found)
+                wanted_shapes += pool
             wide = (x1 - x0) / (len(wanted_shapes) or 1)
-            for i, shape in enumerate(wanted_shapes):
-                r = 0.35 * min(wide, y1 - y0)
+            places: dict[int, tuple[float, float, float]] = {}
+            for i, need in enumerate(wanted_shapes):
+                half = 0.35 * min(wide, y1 - y0)
+                rx = sum(need.width) / 4 if need.width else half
+                ry = sum(need.height) / 4 if need.height else (rx / 2 if need.shape == "rectangle" else rx)
                 cx, cy = x0 + wide * (i + 0.5), (y0 + y1) / 2
-                if shape == "circle":
-                    ring = [
-                        (cx + r * math.cos(a * math.pi / 18), cy + r * math.sin(a * math.pi / 18)) for a in range(37)
-                    ]
-                else:
-                    wide_r, high_r = (r, r / 2) if shape == "rectangle" else (r, r)
-                    corners = (
-                        [(cx, cy - r), (cx + r, cy + r), (cx - r, cy + r)]
-                        if shape == "triangle"
-                        else [
-                            (cx - wide_r, cy - high_r),
-                            (cx + wide_r, cy - high_r),
-                            (cx + wide_r, cy + high_r),
-                            (cx - wide_r, cy + high_r),
-                        ]
-                    )
-                    ring = [*corners, corners[0]]
-                line(resample(ring, 8), pen)
+                index = next(k for k, n in enumerate(task.need) if n is need)
+                for relation in task.relations:
+                    if relation.a == index and relation.b in places:
+                        bx, by, br = places[relation.b]
+                        rx = sum(need.width) / 4 if need.width else br / 3
+                        ry = sum(need.height) / 4 if need.height else rx
+                        cx, cy = (bx, by) if relation.is_ == "inside" else (bx, by - br - ry - 5)
+                places[index] = (cx, cy, min(rx, ry))
+                line(_solved_shape(need.shape, cx, cy, rx, ry), need.ink or pen)
+                if need.fill == "filled" or (need.fill_ink and need.fill != "outline"):
+                    for row in range(int(ry // 6) * 2 + 1):
+                        y = cy - ry * 0.85 + row * ry * 1.7 / max(int(ry // 6) * 2, 1)
+                        line([(cx - rx * 0.85, y), (cx + rx * 0.85, y)], need.fill_ink or pen)
         elif isinstance(task, ShadeTask):
             radius = _brushed(params, task).brush_radius
             for ident in task.targets:
