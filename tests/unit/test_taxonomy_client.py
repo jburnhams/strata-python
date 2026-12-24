@@ -1,0 +1,126 @@
+"""strata_python.clients.taxonomy against a real FastAPI stand-in on loopback (`live_app`), whose answers are the
+shapes strata-taxonomy's own tests hold it to."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from fastapi import FastAPI, HTTPException
+
+from strata_python.clients import taxonomy
+
+PIG = {
+    "id": "oewn-3-n",
+    "part_of_speech": "noun",
+    "words": ["pig", "hog"],
+    "definition": "a farm animal",
+    "topic": "animal",
+    "kind_of": ["oewn-2-n"],
+    "wikidata": "Q787",
+}
+ANIMAL = {**PIG, "id": "oewn-2-n", "words": ["animal"], "definition": "it moves", "kind_of": [], "wikidata": None}
+GREED = {**PIG, "id": "oewn-5-v", "part_of_speech": "verb", "definition": "to eat greedily", "wikidata": None}
+PICTURE = {
+    "id": "12",
+    "name": "pig",
+    "heading": "pig",
+    "by": "name",
+    "relation": "exact",
+    "variant_of": None,
+    "variant": "body",
+}
+
+
+def _found(name: str) -> dict[str, Any]:
+    answer: dict[str, Any] = {"name": name, "pictures": [], "words": [], "meanings": []}
+    if name == "pig":
+        answer["pictures"] = [PICTURE]
+        answer["words"] = [{"list": "picture-words", "id": "pig", "label": "pig", "fields": {"category": "animal"}}]
+        answer["meanings"] = [{**GREED, "use": "also"}, {**PIG, "use": "main"}]
+    if name == "hog & co":  # two meanings, and nobody has settled which is usual
+        answer["meanings"] = [{**PIG, "use": None}, {**GREED, "use": None}]
+    if name == "beast":
+        answer["meanings"] = [{**ANIMAL, "use": None}]
+    return answer
+
+
+@pytest.fixture
+def base(live_app, monkeypatch):
+    app = FastAPI()
+    summary = {"name": "pictures", "domain": "pictures", "path": "domains/pictures/concepts.csv", "version": "abc"}
+    names = [{"kind": "keyword", "text": "farm"}, {"kind": "plural", "text": "pigs"}]
+    item = {"id": "12", "label": "pig", "status": None, "names": names, "fields": {"subject_group": "animal"}}
+
+    @app.get("/api/health")
+    def health():
+        return {"ok": True}
+
+    @app.get("/api/v1/lists")
+    def lists():
+        return [{**summary, "items": 1}]
+
+    @app.get("/api/v1/lists/{name}")
+    def one(name: str):
+        if name != "pictures":
+            raise HTTPException(404, f"There is no list called {name}.")
+        items = [{**item, "meaning": "oewn-3-n", "relation": "exact", "also": ["oewn-5-v"]}]
+        return {**summary, "items": items, "meanings": {"oewn-3-n": PIG, "oewn-5-v": GREED}, "newer_field": 1}
+
+    @app.get("/api/v1/find")
+    def find(name: str):
+        return _found(name)
+
+    @app.get("/api/v1/meanings/{key}")
+    def meaning(key: str):
+        held = {"held_by_words": [{"id": "pig", "label": "pig"}], "held_by_pictures": [{"id": "12", "label": "pig"}]}
+        return {**PIG, "id": key, "above": [ANIMAL], "kinds": [], **held, "held_by_places": []}
+
+    with live_app(app) as url:
+        monkeypatch.setenv("STRATA_TAXONOMY_URL", url)
+        yield url
+
+
+def test_a_whole_list_with_what_its_items_mean(base: str):
+    assert taxonomy.available()
+    assert [(x.name, x.items, x.version) for x in taxonomy.lists()] == [("pictures", 1, "abc")]
+    pictures = taxonomy.word_list("pictures", app="myapp")
+    (pig,) = pictures.items
+    assert (pictures.version, pictures.raw["newer_field"]) == ("abc", 1)
+    assert (pig.label, pig.fields["subject_group"], pig.status, pig.relation) == ("pig", "animal", None, "exact")
+    assert (pig.named("plural"), pig.named("keyword"), pig.also) == (("pigs",), ("farm",), ("oewn-5-v",))
+    assert pig.meaning is not None
+    assert pictures.meanings[pig.meaning].words == ("pig", "hog")
+    with pytest.raises(taxonomy.Rejected, match="no list called words") as refused:
+        taxonomy.word_list("words")
+    assert refused.value.status == 404
+
+
+def test_one_word_and_which_of_its_meanings_is_usual(base: str):
+    pig = taxonomy.find("pig")
+    assert pig.picture is not None
+    assert (pig.picture.name, pig.picture.by, pig.picture.variant) == ("pig", "name", "body")
+    assert [(w.list, w.label, w.fields["category"]) for w in pig.words] == [("picture-words", "pig", "animal")]
+    assert pig.meaning is not None
+    assert (pig.meaning.id, pig.meaning.wikidata) == ("oewn-3-n", "Q787")  # the main one, wherever it is listed
+    unsettled = taxonomy.find("hog & co")
+    assert (unsettled.name, len(unsettled.meanings), unsettled.meaning) == ("hog & co", 2, None)
+    only = taxonomy.find("beast").meaning
+    assert only is not None
+    assert only.definition == "it moves"
+    nothing = taxonomy.find("zzz")
+    assert (nothing.picture, nothing.meaning, nothing.words) == (None, None, ())
+
+
+def test_a_meaning_in_its_place(base: str):
+    pig = taxonomy.meaning("oewn-3-n")
+    assert (pig.meaning.definition, [m.id for m in pig.above], pig.kinds) == ("a farm animal", ["oewn-2-n"], ())
+    assert (pig.words, pig.pictures, pig.places) == ((("pig", "pig"),), (("12", "pig"),), ())
+    assert taxonomy.TaxonomyClient().url() == base
+
+
+def test_a_service_that_is_down_says_so(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("STRATA_TAXONOMY_URL", "http://127.0.0.1:1")
+    assert not taxonomy.available()
+    with pytest.raises(taxonomy.Unavailable, match="is not reachable"):
+        taxonomy.TaxonomyClient(retries=0).lists()

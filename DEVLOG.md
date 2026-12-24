@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-24 (a client for strata-taxonomy)
+
+**One client for the word lists, so no app writes its own** (`claude/project-thread-iesqfr`). Asked: get the word lists in, so the picture library, the model library and the teaching app can switch to them.
+
+- **new** `src/strata_python/clients/taxonomy.py`, `tests/unit/test_taxonomy_client.py`. `Found.meaning` is None when a word has several meanings and none is settled as the usual one, because a guess would join two different things.
+- `README.md`, `AGENTS.md`, `CHANGELOG.md`: the new module.
+
 ## 2026-12-24 (rubric marker rules)
 
 **`rubric_marker`: the deterministic needs still missing** (`claude/rubric-rules`). Asked: build what the MEP rubric-marker spec still lists that needs no judge, leaving what `value_entry` takes.
