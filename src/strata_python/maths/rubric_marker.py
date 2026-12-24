@@ -88,7 +88,7 @@ class RubricMarkerParams(BaseModel):
             r is not None
             and r.mode == "constraint"
             and not any("family" in c for c in r.constraints)
-            and not any(s.type == "word" for s in r.slots)
+            and (not any(s.type == "word" for s in r.slots) or any("members" in c for c in r.constraints))
             and r.input != "drawing"
         )
         if searchable and r is not None and example_rows(r) is None:
@@ -184,17 +184,17 @@ class RubricMarkerGenerator:
         p = RubricParams.model_validate(key["params"])
         valid: list[dict[str, Any]] = []
         traps: list[TrapResponse] = []
-        if (
-            p.mode == "constraint"
-            and p.input != "drawing"
-            and not any("family" in c or s.type == "word" for c in p.constraints for s in p.slots)
-        ):
+        unsearchable = any("family" in c for c in p.constraints) or any(s.type == "word" for s in p.slots)
+        known = bool(p.solution) or any("members" in c for c in p.constraints)
+        if p.mode == "constraint" and p.input != "drawing" and (known or not unsearchable):
             rows = example_rows(p)
             if rows is not None:
                 valid.append({"input": "slots", "rows": rows})
                 blank: dict[str, Any] = {"input": "slots", "rows": []}
                 reason = self.check(key, blank).reason
                 traps.append(TrapResponse(response=blank, misconception=cast("str", reason)))
+        elif p.mode == "exact":
+            valid.append({"input": p.input, "text": p.forms[0], "confidence": 1.0})
         elif p.mode == "accept" and p.accept:
             needed = 1 if p.need == "any" else len(p.accept) if p.need == "all" else p.need.min
             values = [a.value for a in p.accept[:needed]]
@@ -216,7 +216,7 @@ class RubricMarkerGenerator:
     def verify_round(self, built: BuiltRound, key: Mapping[str, Any]) -> list[str]:
         issues: list[str] = []
         p = RubricParams.model_validate(key["params"])
-        hidden = {"accept", "constraints", "rubric", "reject"} & set(built.stimulus)
+        hidden = {"accept", "constraints", "rubric", "reject", "forms", "solution"} & set(built.stimulus)
         if hidden:
             issues.append(f"Stimulus leaks {sorted(hidden)}.")
         for sample in self.sample_responses(built, key).valid:
