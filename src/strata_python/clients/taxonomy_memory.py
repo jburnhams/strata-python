@@ -11,7 +11,7 @@ from __future__ import annotations
 import contextlib
 import json
 import threading
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Sequence
 from dataclasses import asdict, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -60,7 +60,8 @@ class MemoryTaxonomy(TaxonomyClient):
         self.concepts_version()
         name = " ".join(name.split()).lower()
         found = self._find(name, strict)
-        concept, tags = found or (Concept(max(self.held, default=0) + 1, name), "")
+        used = [i for c in self.held.values() for i in (c.id, *c.merged)]  # an id is never used again
+        concept, tags = found or (Concept(max(used, default=0) + 1, name), "")
         blank = {k: v for k, v in fields.items() if k in (*_FILLED, "kind") and v and not getattr(concept, k)}
         if fields.get("kind") and not found:
             blank["kind"] = fields["kind"]
@@ -83,7 +84,7 @@ class MemoryTaxonomy(TaxonomyClient):
         return self.put(replace(concept, names=names, merged={**concept.merged, **gone.merged, other: meant}))
 
     @contextlib.contextmanager
-    def serve(self) -> Iterator[str]:
+    def serve(self) -> Generator[str]:
         """The concept routes over HTTP on a free loopback port; yields the base URL."""
         memory = self
 
