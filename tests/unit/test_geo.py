@@ -47,5 +47,5 @@ def test_cluster_weights_and_edges():
     (nothing,) = geo.cluster([(51.0, 0.0), (51.0005, 0.0)], 150, [0, 0])
     assert (nothing.at, nothing.weight) == ((51.0, 0.0), 0)
     for points, radius, weights in (([(0, 0)], float("nan"), None), ([(0, 0)], 1, [1, 2]), ([(0, 0)], 1, [-1])):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="must"):
             geo.cluster(points, radius, weights)
