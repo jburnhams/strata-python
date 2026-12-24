@@ -8,6 +8,12 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 - `strata_python.geo` (standard library): `distance_m`, `path_length_m`, `bounds`, `simplify` (a path with fewer points, for drawing) and `cluster` (positions grouped into places).
 
+## 1.0.35 (2026-12-24)
+
+### Added
+
+- `strata.maths.rubric_marker@1`: number-property rules (`remainder`, `multiple`, `divides`, `square`, `rounded`, `not`), `exclude` for printed answers, `×` and `÷` in relations, `sign` slots, sets of rows whose number is not shown (`members`, `open_rows`), `varied`, `one_rule`, `encodes`, `roman`, ages either way round with who is older (`either`, `older` and `names` beside `difference`), an authored `solution`, and `mode: "exact"` for whole-answer phrases and signs. `prompt` takes up to 600 characters. A board must draw the new stimulus keys `add_rows`, slot `choices`, `sign` slots and `keys`.
+
 ## 1.0.34 (2026-12-24)
 
 ### Fixed
@@ -17,6 +23,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 ### Added
 
 - `strata.maths.diagram_entry@1`: typed answers placed in the gaps of a drawn table, picture or factor tree, each marked in its place, with links that judge boxes together (magic squares, relation pictures, pairs making a total), levels on a scale and arrows the pupil draws. Its stimulus kind `diagram_entry` needs a strata-react board.
+- `strata_python.clients.agent`: ask strata-agent for a run (`submit`, with `mcp_servers` so the run can call your app's own MCP tools), `wait` for it, and read its answer (`Run.summary`, `json_answer`, `transcript`). `mcp_servers` needs a strata-agent whose `POST /api/runs` takes it.
 - `strata.maths.ruler@1` takes authored questions (give `prompt`): task `measure` (a `figure`, hidden `measures`, answer `boxes` with units, sums over measures for scales, perimeters and areas, estimates, printed choices), task `draw` with `draw` lines (lengths, ranges, multiples, parallel pairs, ticks, colours, a written length) and task `mark` (points a distance apart, by direction or along a path). `perimeter` shapes take `boxes` to ask for some sides only. Boards need the new stimulus fields.
 - `strata.maths.equation_from_picture@1` `stated` param: sheets whose right lines are listed as tiles (card sentences, comparisons of amounts and letters, routes read in order), each line with its own or a shared list, printed tiles before and after, mirrored comparisons, a true or untrue line of the pupil's own and the correction of a printed one. Stimulus mode `stated` needs a board.
 - The `times` param takes `ordered`, `bare`, `methods`, accepted entries with `brackets` required or barred, comparisons `<` `>` `≤` `≥`, a printed `stem` and a typed-number `#` in slots, chains of a picture's facts, open `relation`, `positional` and `optional`, rules with capitals, shapes, `x`, repeated letters and constants, numbers to 100000, up to 20 lines and 64 numbers to choose from.

@@ -7,6 +7,16 @@ Why each change was made and which files it touched, newest day first. For what 
 **Geography helpers for browsing location history.** Asked for shared code under a places app.
 
 - **New** `src/strata_python/geo.py`, `tests/unit/test_geo.py`; lines in `AGENTS.md`, `README.md`, `CHANGELOG.md`.
+## 2026-12-24 (rubric marker rules)
+
+**`rubric_marker`: the deterministic needs still missing** (`claude/rubric-rules`). Asked: build what the MEP rubric-marker spec still lists that needs no judge, leaving what `value_entry` takes.
+
+- `rubric.py`: new constraint kinds, `×`/`÷`, `sign` slots and slot `choices`, `open_rows`, `solution`, `exact` mode. `_constraint_kind` now checks each kind's own modifier keys.
+- `maths/rubric_marker.py`: examples for exact answers and authored solutions; leak check covers `forms` and `solution`.
+- **new** `tests/unit/test_mep_rubric_rules.py`.
+- Corrections to the spec's proposals: typed sets, values and sums by value are `value_entry`, so no `list` or `value` mode here; `not` replaces a separate `not_multiple`; the `then` follow-up is an `open_rows` `members` set, which never says how many answers there are.
+- Review fixes, each with a test: `difference` modifiers checked at load; `encodes` reads letters without case; `not` needs every slot its rule reads; `example_rows` solves `one_rule` before `extremes` and picks rows that differ for `varied`; `rounded` to a stated place may give 0; wrongly typed `roman` and `not` are refused.
+- Not built: judged answers (rules and reasons in words, choice with reason, own stories and statements), drawings, table and shape figures, filled-square cell picking (y2/revision/p030/q02), estimate rules (estimate-entry).
 
 ## 2026-12-24 (detail round wrong answers)
 
@@ -61,6 +71,16 @@ Asked: a scene should be able to add an animal Etch already has.
 Asked: drop the ask-first rule for version updates, and hold third-party releases for 48 hours, enforced in code.
 
 - `.github/dependabot.yml`, `AGENTS.md`, `pyproject.toml`, `uv.lock`: uv `exclude-newer`, npm `min-release-age` and Dependabot `cooldown` where the repo uses them, and the written rule updated to match.
+
+## 2026-12-24 (strata-agent client)
+
+**A client for strata-agent** (branch `claude/project-thread-iesqfr`)
+Asked: strata-taxonomy starts strata-agent jobs that check terms against its MCP tools; "strata-python should have a
+client, if not add one". strata-etch had its own transport for the drawing routes, and nothing covered plain runs.
+
+- **new** `src/strata_python/clients/agent.py`: `AgentClient` over `/api/runs`, on `ServiceClient` like the others. `wait` polls, since strata-agent has no `?wait=`.
+- **new** `tests/unit/test_agent_client.py`: against a stand-in service on loopback.
+- `README.md`, `AGENTS.md`: the new client. Etch's drawing routes are not covered: they are Etch's own contract.
 
 ## 2026-12-23 (macOS CI runs apart)
 
