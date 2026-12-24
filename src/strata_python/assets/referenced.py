@@ -95,7 +95,13 @@ class Vocabulary:
         self._asked = float("-inf")
 
     def _index(self) -> _Index:
-        with self._lock:
+        held = self._held
+        if held is not None and self._clock() - self._asked < self.every:
+            return held
+        # One thread asks. While there is a copy to answer from, the others do not wait on the service for it.
+        if not self._lock.acquire(blocking=held is None) and held is not None:
+            return held
+        try:
             held, now = self._held, self._clock()
             if held is not None and now - self._asked < self.every:
                 return held
@@ -108,6 +114,8 @@ class Vocabulary:
                     raise
             self._asked = now
             return held
+        finally:
+            self._lock.release()
 
     def get(self, ref: int) -> Concept:
         """The concept an id means now, following merges. KeyError when strata-taxonomy has none."""
@@ -165,7 +173,7 @@ class Vocabulary:
             blank = any(v and not getattr(concept, k) for k, v in fields.items())
             if not blank and all(clean_name(n.text) in have for n in names):
                 return hit
-        made = self.ensure(hit[0].name if hit else name, names=names, **fields)  # pyright: ignore[reportArgumentType]
+        made = self.ensure(hit[0].name if hit else name, names=names, **fields)  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
         return made, hit[1] if hit else ""
 
 

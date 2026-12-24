@@ -9,6 +9,9 @@ Standard library only.
     found.picture, found.meaning                       # the surest picture ("ewe", chosen for it) and its usual meaning
     taxonomy.meaning("oewn-02141851-n").above          # what a bat is a kind of
 
+    wanted = taxonomy.word_list("key-concepts")        # what a library should be able to show
+    taxonomy.missing(wanted.items, meanings=mine, names=my_names)   # the ones this app has nothing for
+
 A list is meant to be loaded and kept, not read on every request: compare `lists()`'s versions with the one kept, and
 load again when it moved. An app then goes on working while strata-taxonomy is down.
 
@@ -24,7 +27,7 @@ from __future__ import annotations
 
 import time
 import urllib.parse
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any, cast
 
@@ -55,6 +58,7 @@ __all__ = [
     "find",
     "lists",
     "meaning",
+    "missing",
     "word_list",
 ]
 
@@ -178,6 +182,24 @@ class WordList:
             meanings={k: Meaning.from_json(m) for k, m in meanings.items()},
             raw=d,
         )
+
+
+def missing(
+    items: Iterable[ListItem], *, meanings: Collection[str], names: Mapping[str, str | None]
+) -> tuple[ListItem, ...]:
+    """The items an app has nothing for, in the list's order. `meanings` are the ids of what it can show; `names` are
+    the names it answers to, in lower case, each with its meaning, or None where the app does not know it.
+
+    Meaning decides wherever both sides know it, so a palm tree is not the palm of a hand. A name counts only when one
+    side has no meaning to compare."""
+
+    def held(i: ListItem) -> bool:
+        if i.meaning and i.meaning in meanings:
+            return True
+        called = (n.lower() for n in (i.label, *i.named("alias"), *i.named("plural")))
+        return any(n in names and not (i.meaning and names[n]) for n in called)
+
+    return tuple(i for i in items if not held(i))
 
 
 @dataclass(frozen=True)

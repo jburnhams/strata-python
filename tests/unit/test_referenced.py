@@ -135,6 +135,27 @@ def test_a_new_thing_is_made_there_and_kept_here_by_reference(db: Session):
         library.vocabulary.get(1234)
 
 
+def test_what_is_filed_under_a_merged_id_is_held_and_preferred_with_the_rest(db: Session):
+    library = _library(Service(CAT))
+    old = _add(db, 2, "kitten")
+    assert library.hold(db, "cat").id == old.concept_id  # not a second row for the same thing
+    new = _add(db, 1, "kitten")
+    old.preferred = True
+    db.flush()
+    library.prefer(db, new.id)
+    assert (old.preferred, new.preferred) == (False, True)
+
+
+def test_one_thread_reads_again_while_the_others_use_the_copy():
+    service, now = Service(CAT), [0.0]
+    words = Vocabulary(service, every=10, clock=lambda: now[0])
+    words.all()
+    now[0], service.number = 11, 2
+    with words._lock:  # pyright: ignore[reportPrivateUsage]  # another thread is asking
+        assert words.named("cat") is not None
+    assert service.reads == 1
+
+
 def test_only_what_is_missing_is_told():
     service = Service(CAT)
     words = Vocabulary(service)

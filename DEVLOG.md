@@ -2,6 +2,18 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-24 (what a library is missing)
+
+**One way to compare a wanted list with what an app has** (`claude/project-thread-iesqfr`). Asked: strata-taxonomy should offer a list of key concepts for pictures, which each app reads to check it has them.
+
+- `src/strata_python/clients/taxonomy.py`: `missing`, here so the picture and model libraries cannot disagree about what counts as having something. `tests/unit/test_taxonomy_client.py`, `README.md`, `CHANGELOG.md`.
+
+## 2026-12-24
+
+**Geography helpers for browsing location history.** Asked for shared code under a places app.
+
+- **New** `src/strata_python/geo.py`, `tests/unit/test_geo.py`; lines in `AGENTS.md`, `README.md`, `CHANGELOG.md`.
+
 ## 2026-12-24 (Python 3.13)
 
 **The minimum Python is 3.13.** Asked: raise it, now that CI runs one version.
