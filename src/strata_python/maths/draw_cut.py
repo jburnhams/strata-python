@@ -855,6 +855,14 @@ class DrawCutGeneratorParams(_Frozen):
     parts: int | None = Field(default=None, ge=2, le=4)  # cut: into how many equal pieces
     sides: int | None = Field(default=None, ge=3, le=8)  # shape: how many sides to draw
 
+    @model_validator(mode="after")
+    def _bounds_fit_the_task(self) -> DrawCutGeneratorParams:
+        # A bound for another task would be silently ignored, and the ladder it was meant to make would not be there.
+        wanted = {name for name in ("figure", "parts") if getattr(self, name) is not None}
+        if (wanted and self.task != "cut") or (self.sides is not None and self.task != "shape"):
+            raise ValueError("figure and parts need task 'cut'; sides needs task 'shape'")
+        return self
+
 
 def _made(rng: random.Random, p: DrawCutGeneratorParams) -> DrawCutParams:
     task = p.task or rng.choice(("shape", "cut", "edges"))
