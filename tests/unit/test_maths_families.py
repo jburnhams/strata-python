@@ -116,7 +116,7 @@ def _registry() -> GeneratorRegistry:
 
 def test_registry_registers_all_maths_generators() -> None:
     reg = _registry()
-    assert len(MATHS_GENERATORS) == 58
+    assert len(MATHS_GENERATORS) == 59
     assert [g.ref for g in reg.list()] == [
         "strata.maths.arrange_pieces",
         "strata.maths.arrow_diagram",
@@ -131,6 +131,7 @@ def test_registry_registers_all_maths_generators() -> None:
         "strata.maths.combinations",
         "strata.maths.comparison_count",
         "strata.maths.comparison_signs",
+        "strata.maths.diagram_entry",
         "strata.maths.draw_cut",
         "strata.maths.equation_from_picture",
         "strata.maths.fact_family",
@@ -353,6 +354,14 @@ def test_common_helpers_edge_cases() -> None:
             "strata.maths.value_entry",
             (
                 Step(label="supported", scaffolding="supported", params={"kind": "number"}),
+                Step(label="independent", scaffolding="independent", params={}),
+            ),
+        ),
+        _template(
+            "diagram_entry",
+            "strata.maths.diagram_entry",
+            (
+                Step(label="supported", scaffolding="supported", params={"layout": "table"}),
                 Step(label="independent", scaffolding="independent", params={}),
             ),
         ),

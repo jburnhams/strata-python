@@ -6,6 +6,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `strata.maths.diagram_entry@1`: typed answers placed in the gaps of a drawn table, picture or factor tree, each marked in its place, with links that judge boxes together (magic squares, relation pictures, pairs making a total), levels on a scale and arrows the pupil draws. Its stimulus kind `diagram_entry` needs a strata-react board.
 - `strata.maths.ruler@1` takes authored questions (give `prompt`): task `measure` (a `figure`, hidden `measures`, answer `boxes` with units, sums over measures for scales, perimeters and areas, estimates, printed choices), task `draw` with `draw` lines (lengths, ranges, multiples, parallel pairs, ticks, colours, a written length) and task `mark` (points a distance apart, by direction or along a path). `perimeter` shapes take `boxes` to ask for some sides only. Boards need the new stimulus fields.
 
 ## 1.0.33 (2026-12-24)
