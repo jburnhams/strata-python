@@ -24,8 +24,8 @@ from __future__ import annotations
 
 import time
 import urllib.parse
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass, field
 from typing import Any, cast
 
 from strata_python.client import Json, Rejected, ServiceClient, Unavailable, env_url
@@ -36,6 +36,10 @@ ENV_URL = env_url("STRATA_TAXONOMY_URL", DEFAULT_URL)
 __all__ = [
     "DEFAULT_URL",
     "ENV_URL",
+    "Concept",
+    "ConceptBook",
+    "ConceptName",
+    "Ensured",
     "Found",
     "FoundPicture",
     "ListItem",
@@ -275,6 +279,66 @@ class MeaningDetail:
         )
 
 
+@dataclass(frozen=True)
+class ConceptName:
+    """Another word for a concept. `tags` are the assets it means; a `keyword` or `merged-word` source is a search word."""
+
+    text: str
+    tags: str = ""
+    source: str = "added"
+
+
+@dataclass(frozen=True)
+class Concept:
+    """A thing apps have assets of. An app keeps `id` beside its asset and reads the rest from here. `merged` are older
+    ids that are now this one, each with the tags of the assets it meant."""
+
+    id: int
+    name: str
+    heading: str = ""
+    plural: str = ""
+    kind: str = "illustration"
+    category: str = ""
+    subject_group: str = ""
+    meaning: str = ""
+    description: str = ""
+    variants: str = ""
+    names: tuple[ConceptName, ...] = ()
+    merged: Mapping[int, str] = field(default_factory=dict[int, str])
+
+    @classmethod
+    def from_json(cls, d: Json) -> Concept:
+        texts = ("heading", "plural", "category", "subject_group", "meaning", "description", "variants")
+        return cls(
+            id=int(d["id"]),
+            name=str(d["name"]),
+            kind=str(d.get("kind") or "illustration"),
+            names=tuple(
+                ConceptName(str(n["text"]), str(n.get("tags") or ""), str(n.get("source") or "added"))
+                for n in _rows(d, "names")
+            ),
+            merged={int(k): str(v) for k, v in cast("Json", d.get("merged") or {}).items()},
+            **{k: str(d.get(k) or "") for k in texts},
+        )
+
+
+@dataclass(frozen=True)
+class ConceptBook:
+    """Every concept, and the version to compare with `concepts_version()` before reading it again."""
+
+    version: int
+    concepts: tuple[Concept, ...]
+
+
+@dataclass(frozen=True)
+class Ensured:
+    """`tags` are what the name asked for stands for."""
+
+    concept: Concept
+    tags: str
+    created: bool
+
+
 class TaxonomyClient:
     """Typed client around `ServiceClient` for strata-taxonomy's `/api/v1`."""
 
@@ -304,6 +368,30 @@ class TaxonomyClient:
     def word_list(self, name: str) -> WordList:
         """A whole list: `pictures`, `picture-words`, `spelling-words`, `priority-words` (`lists()` says which exist)."""
         return WordList.from_json(cast("Json", self._http.get(f"/api/v1/lists/{urllib.parse.quote(name, safe='')}")))
+
+    def concepts(self) -> ConceptBook:
+        d = cast("Json", self._http.get("/api/v1/concepts"))
+        return ConceptBook(int(d["version"]), tuple(Concept.from_json(c) for c in _rows(d, "concepts")))
+
+    def concepts_version(self) -> int:
+        return int(cast("Json", self._http.get("/api/v1/concepts/version"))["version"])
+
+    def ensure_concept(
+        self, name: str, *, names: Sequence[ConceptName] = (), strict: bool = False, **fields: str
+    ) -> Ensured:
+        """The concept of this name, made if there is none. `fields` (`heading`, `plural`, `kind`, `category`,
+        `meaning`, `description`, `variants`, `subject_group`) fill blanks and never overwrite. `strict` matches an
+        existing concept by its own name or heading only."""
+        body: Json = {"name": name, "names": [asdict(n) for n in names], "strict": strict, **fields}
+        d = cast("Json", self._http.post("/api/v1/concepts", body))
+        return Ensured(Concept.from_json(cast("Json", d["concept"])), str(d.get("tags") or ""), bool(d["created"]))
+
+    def add_concept_name(self, concept_id: int, name: ConceptName) -> Concept:
+        return Concept.from_json(cast("Json", self._http.post(f"/api/v1/concepts/{concept_id}/names", asdict(name))))
+
+    def merge_concepts(self, concept_id: int, other: int, tags: Sequence[str] = ()) -> Concept:
+        body: Json = {"other": other, "tags": list(tags)}
+        return Concept.from_json(cast("Json", self._http.post(f"/api/v1/concepts/{concept_id}/merge", body)))
 
     def find(self, name: str) -> Found:
         return Found.from_json(cast("Json", self._http.get("/api/v1/find", params={"name": name})))

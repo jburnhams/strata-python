@@ -1,0 +1,217 @@
+"""An asset library whose words are strata-taxonomy's. Needs the db extra (`strata-python[db]`).
+
+An app keeps no names of its own: its concepts table is an id the app's rows point at and `ref`, the id of the concept
+in strata-taxonomy, which holds the names, variants, category and meaning.
+
+    class Concept(RefRow, Base):
+        __tablename__ = "concepts"
+
+    VOCABULARY = Vocabulary(TaxonomyClient(app="etch"))
+    PICTURES = ReferencedLibrary(Concept, Picture, Decision, VOCABULARY, noun="picture", slot=(Picture.look,))
+    PICTURES.find(db, "motor car")
+    PICTURES.hold(db, "flag of wales", category="flag")     # the row to file a new asset under
+
+The concepts are read whole and held in memory, never stored: at most every `every` seconds the version is compared and
+they are read again when it moved. While strata-taxonomy is down the copy in memory goes on answering; a process that
+has none yet raises `Unavailable`."""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from sqlalchemy import Integer, Select, and_, false, or_, select
+from sqlalchemy.orm import InstrumentedAttribute, Mapped, MappedAsDataclass, Session, mapped_column
+
+from strata_python.assets.names import clean_name
+from strata_python.assets.store import NOT_NAMES, AssetLibrary, AssetRow, DecisionRow, starts_a_word
+from strata_python.clients.taxonomy import Concept, ConceptName, Rejected, TaxonomyClient, Unavailable
+
+
+class RefRow(MappedAsDataclass, kw_only=True):
+    """A concept as an app keeps it: which one it is in strata-taxonomy."""
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, init=False)
+    ref: Mapped[int] = mapped_column(Integer, unique=True)
+
+
+def _starts(text: str, word: str) -> bool:
+    return f" {text.lower().replace('-', ' ')}".find(f" {word}") >= 0
+
+
+@dataclass
+class _Index:
+    version: int
+    by_id: dict[int, Concept] = field(default_factory=dict[int, Concept])
+    alias_of: dict[int, int] = field(default_factory=dict[int, int])  # a merged id: the one it is now
+    called: dict[str, tuple[int, str]] = field(default_factory=dict[str, tuple[int, str]])
+
+
+def _index(version: int, concepts: Iterable[Concept]) -> _Index:
+    out = _Index(version)
+    ordered = sorted(concepts, key=lambda c: c.id)
+    for c in ordered:
+        out.by_id[c.id] = c
+        out.alias_of |= dict.fromkeys(c.merged, c.id)
+    # `AssetLibrary.named`'s order: a heading wins over a name, a name over a plural, a plural over another name, and the
+    # older concept wins a tie. Only another name stands for tags.
+    for column in ("heading", "name", "plural"):
+        for c in ordered:
+            if text := str(getattr(c, column)):
+                out.called.setdefault(text.lower(), (c.id, ""))
+    for c in ordered:
+        tagged = {n.text.lower(): n.tags for n in c.names if n.source not in NOT_NAMES}
+        for text, tags in tagged.items():
+            out.called.setdefault(text, (c.id, tags))
+        # A plural that is also a name with tags ("paw prints") means those assets.
+        plural = c.plural.lower()
+        if plural in tagged and out.called.get(plural) == (c.id, ""):
+            out.called[plural] = (c.id, tagged[plural])
+    return out
+
+
+class Vocabulary:
+    """strata-taxonomy's concepts, held in memory and read again when they change. Safe to share between threads."""
+
+    def __init__(
+        self, client: TaxonomyClient, *, every: float = 15, clock: Callable[[], float] = time.monotonic
+    ) -> None:
+        self.client, self.every, self._clock = client, every, clock
+        self._lock = threading.Lock()
+        self._held: _Index | None = None
+        self._asked = 0.0
+
+    def stale(self) -> None:
+        """Ask again on the next read: after writing, or in a test."""
+        self._asked = float("-inf")
+
+    def _index(self) -> _Index:
+        with self._lock:
+            held, now = self._held, self._clock()
+            if held is not None and now - self._asked < self.every:
+                return held
+            try:
+                if held is None or self.client.concepts_version() != held.version:
+                    book = self.client.concepts()
+                    held = self._held = _index(book.version, book.concepts)
+            except (Unavailable, Rejected):
+                if held is None:
+                    raise
+            self._asked = now
+            return held
+
+    def get(self, ref: int) -> Concept:
+        """The concept an id means now, following merges. KeyError when strata-taxonomy has none."""
+        index = self._index()
+        found = index.by_id.get(index.alias_of.get(ref, ref))
+        if found is None:
+            raise KeyError(f"strata-taxonomy has no concept {ref}.")
+        return found
+
+    def all(self) -> list[Concept]:
+        return list(self._index().by_id.values())
+
+    def named(self, name: str) -> tuple[Concept, str] | None:
+        """The concept a name means and the tags the name stands for."""
+        index = self._index()
+        hit = index.called.get(clean_name(name))
+        return (index.by_id[hit[0]], hit[1]) if hit else None
+
+    def refs(self, concept: Concept) -> list[int]:
+        """Every id that means this concept, so that rows filed before a merge are still found."""
+        return [concept.id, *concept.merged]
+
+    def starting(self, word: str) -> dict[str, list[int]]:
+        """The ids of concepts that have a word starting with `word`, by the tags that word stands for ("": any)."""
+        out: dict[str, list[int]] = {}
+        for c in self.all():
+            words = (c.name, c.heading, c.plural, c.category)
+            if any(_starts(t, word) for t in words):
+                out.setdefault("", []).extend(self.refs(c))
+                continue
+            for tags in {n.tags for n in c.names if _starts(n.text, word)}:
+                out.setdefault(tags, []).extend(self.refs(c))
+        return out
+
+    def ensure(self, name: str, *, names: Sequence[ConceptName] = (), strict: bool = False, **fields: str) -> Concept:
+        made = self.client.ensure_concept(name, names=names, strict=strict, **fields)
+        self.stale()
+        return made.concept
+
+
+class ReferencedLibrary[C: RefRow, R: AssetRow, D: DecisionRow](AssetLibrary[Any, Any, R, D]):
+    """`AssetLibrary` over a concepts table of references: the same answers, with the words from `vocabulary`."""
+
+    def __init__(
+        self,
+        concept: type[C],
+        asset: type[R],
+        decision: type[D],
+        vocabulary: Vocabulary,
+        *,
+        noun: str = "asset",
+        slot: Sequence[InstrumentedAttribute[Any]] = (),
+        on_decision: Callable[[Session, R, D], None] | None = None,
+    ) -> None:
+        # No alias table: every use of one is overridden below.
+        super().__init__(concept, type(None), asset, decision, noun=noun, slot=slot, on_decision=on_decision)
+        self.vocabulary = vocabulary
+
+    def of(self, row: C) -> Concept:
+        """What an app's concept row is."""
+        return self.vocabulary.get(row.ref)
+
+    def rows(self, db: Session, concept: Concept) -> list[C]:
+        """The app's rows for a concept, the one for its current id first."""
+        c: type[C] = self.concept
+        found = db.scalars(select(c).where(c.ref.in_(self.vocabulary.refs(concept))).order_by(c.id))
+        return sorted(found, key=lambda row: row.ref != concept.id)
+
+    def named(self, db: Session, name: str) -> tuple[C, str] | None:
+        """None too for a thing the app has nothing of."""
+        hit = self.vocabulary.named(name)
+        if hit is None:
+            return None
+        rows = self.rows(db, hit[0])
+        return (rows[0], hit[1]) if rows else None
+
+    def held(self, db: Session, concept: Concept) -> C:
+        """The app's row for a concept, added (not committed) if it has none."""
+        rows = self.rows(db, concept)
+        if rows:
+            return rows[0]
+        row = self.concept(ref=concept.id)
+        db.add(row)
+        db.flush()
+        return row
+
+    def hold(self, db: Session, name: str, **fields: Any) -> C:
+        """The app's row for this name, asking strata-taxonomy to make the concept if it has none."""
+        hit = self.vocabulary.named(name)
+        return self.held(db, hit[0] if hit else self.vocabulary.ensure(name, **fields))
+
+    def name_of(self, concept: C) -> str:
+        return self.of(concept).name
+
+    def variants_of(self, concept: C) -> str:
+        return self.of(concept).variants
+
+    def same(self, db: Session, concept: C) -> list[int]:
+        return [row.id for row in self.rows(db, self.of(concept))] or [concept.id]
+
+    def matching(
+        self, query: Select[*tuple[Any, ...]], q: str, *more: InstrumentedAttribute[str]
+    ) -> Select[*tuple[Any, ...]]:
+        c: type[C] = self.concept
+        r = self.asset
+        for word in clean_name(q).replace("-", " ").split():
+            by_tags = self.vocabulary.starting(word)
+            named = [
+                and_(c.ref.in_(refs), r.tags == tags) if tags else c.ref.in_(refs) for tags, refs in by_tags.items()
+            ]
+            own = [starts_a_word(col, word) for col in (r.tags, *more)]
+            query = query.where(or_(false(), *named, *own))
+        return query

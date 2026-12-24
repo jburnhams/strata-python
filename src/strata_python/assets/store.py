@@ -203,9 +203,10 @@ class AssetLibrary[C: ConceptRow, A: AliasRow, R: AssetRow, D: DecisionRow]:
         (`first`: a look), else the preferred one, else the first variant, else one that is no variant, else one that
         suits the app (`then`: its default look), else one with no other tags, else the oldest."""
         r = self.asset
-        rows = db.scalars(select(r).where(r.concept_id == concept.id, r.status == "approved").order_by(r.id))
+        mine = r.concept_id.in_(self.same(db, concept))
+        rows = db.scalars(select(r).where(mine, r.status == "approved").order_by(r.id))
         wanted = set(tags.split())
-        facets = parse_variants(concept.variants).values()
+        facets = parse_variants(self.variants_of(concept)).values()
         plain, lesser = {v[0] for v in facets} - wanted, {value for v in facets for value in v[1:]} - wanted
 
         def rank(row: R) -> tuple[bool, bool, bool, bool, bool, bool, int]:
@@ -241,8 +242,20 @@ class AssetLibrary[C: ConceptRow, A: AliasRow, R: AssetRow, D: DecisionRow]:
         row = row or self.best(db, concept, wanted, first=first, then=then)
         if row is None:
             tagged = f" tagged {wanted}" if wanted else ""
-            raise KeyError(f"There is no approved {self.noun} of {concept.name!r}{tagged}.")
+            raise KeyError(f"There is no approved {self.noun} of {self.name_of(concept)!r}{tagged}.")
         return row
+
+    # What a concept is. An app whose words are kept elsewhere answers these from there (`referenced`).
+
+    def name_of(self, concept: C) -> str:
+        return concept.name
+
+    def variants_of(self, concept: C) -> str:
+        return concept.variants
+
+    def same(self, db: Session, concept: C) -> list[int]:
+        """The rows of the app's concepts table that are this one thing."""
+        return [concept.id]
 
     # Search
 
@@ -255,10 +268,10 @@ class AssetLibrary[C: ConceptRow, A: AliasRow, R: AssetRow, D: DecisionRow]:
         c, a, r = self.concept, self.alias, self.asset
         for word in clean_name(q).replace("-", " ").split():
             named = select(a.id).where(
-                a.concept_id == c.id, or_(a.tags == "", a.tags == r.tags), _starts_a_word(a.text, word)
+                a.concept_id == c.id, or_(a.tags == "", a.tags == r.tags), starts_a_word(a.text, word)
             )
             columns = (c.name, c.heading, c.plural, c.category, c.tags, r.tags, *more)
-            query = query.where(or_(*(_starts_a_word(col, word) for col in columns), named.exists()))
+            query = query.where(or_(*(starts_a_word(col, word) for col in columns), named.exists()))
         return query
 
     def page(
@@ -341,7 +354,8 @@ class AssetLibrary[C: ConceptRow, A: AliasRow, R: AssetRow, D: DecisionRow]:
             return []
         r = self.asset
         same = [col == getattr(asset, col.key) for col in self.slot]
-        held = select(r).where(r.concept_id == concept.id, r.status == "approved", r.id != asset.id, *same)
+        mine = r.concept_id.in_(self.same(db, concept))
+        held = select(r).where(mine, r.status == "approved", r.id != asset.id, *same)
         olds = list(db.scalars(held))
         for old in olds:
             asset.preferred = asset.preferred or old.preferred
@@ -371,7 +385,8 @@ class AssetLibrary[C: ConceptRow, A: AliasRow, R: AssetRow, D: DecisionRow]:
         if asset.status != "approved":
             raise ValueError(f"Only an approved {self.noun} can be preferred; this one is {asset.status}.")
         r = self.asset
-        db.execute(update(r).where(r.concept_id == concept.id, r.id != asset.id).values(preferred=False))
+        mine = r.concept_id.in_(self.same(db, concept))
+        db.execute(update(r).where(mine, r.id != asset.id).values(preferred=False))
         asset.preferred = True
         db.commit()
         return asset
@@ -387,7 +402,7 @@ class AssetLibrary[C: ConceptRow, A: AliasRow, R: AssetRow, D: DecisionRow]:
         ]
 
 
-def _starts_a_word(column: InstrumentedAttribute[str], word: str) -> ColumnElement[bool]:
+def starts_a_word(column: InstrumentedAttribute[str], word: str) -> ColumnElement[bool]:
     # A hyphen counts as a space, so "nature" starts a word of "animals-nature".
     words = func.replace(func.lower(column), "-", " ")
     return or_(words.startswith(word, autoescape=True), words.contains(f" {word}", autoescape=True))
