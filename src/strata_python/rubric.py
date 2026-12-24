@@ -11,8 +11,10 @@ Why it is shaped this way:
   (`strata_models_judge` builds the real one), so everything else is exact and testable.
 - **A model cannot fail a learner by failing.** A timeout, an error or a reply of the wrong shape is `answered`, and a
   criterion counts as met only when the model quotes words that are in the reply.
-- **Constraints are data** (`relation`, `distinct`, `equal`, `parity`, `sum`, `filled`, `family`), evaluated here, never
-  `eval`ed. Terms are slot ids or ints; `+` and `-` run left to right with no precedence.
+- **Constraints are data** (`relation`, `distinct`, `equal`, `parity`, `sum`, `filled`, `family`, number properties,
+  whole-table rules; see `_KINDS`), evaluated here, never `eval`ed. Terms are slot ids or ints; `+`, `-`, times and divide run left to
+  right with no precedence.
+- **A count the pupil must find is never sent**: `open_rows` gives a list that grows, and a `members` set needs it.
 - **Private answers leave nothing behind**: only `{status}` (`stored_record`), never text, and no model call.
 - **A question whose source is uncertain is `open`**, and one with no accepted answer or rule is `unscored`.
 
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import math
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -53,7 +56,7 @@ __all__ = [
     "to_verdict",
 ]
 
-Mode = Literal["accept", "constraint", "explain", "open", "private", "completion"]
+Mode = Literal["accept", "exact", "constraint", "explain", "open", "private", "completion"]
 Input = Literal["choice", "number", "text", "speech", "slots", "completion", "drawing"]
 Status = Literal["correct", "incorrect", "partial", "answered", "unsure", "unscored"]
 Marker = Literal["exact", "constraint", "model", "none"]
@@ -68,6 +71,9 @@ _MAX_SLOTS = 30
 _MAX_CONFIDENT_ATTEMPT = 2
 _CONFIDENCE = 0.6
 _BUDGET = 200_000
+_MAX_EXACT = 120
+_EXACT_KEYS = (".", ",", "+", "-", "×", "÷", "<", ">")  # noqa: RUF001
+_SIGNS = ("<", ">", "=")
 
 
 def heard_clearly(confidence: object) -> bool:
@@ -95,10 +101,11 @@ class Need(_Model):
 
 class Slot(_Model):
     id: str = Field(min_length=1, max_length=20)
-    type: Literal["int", "op", "word"] = "int"
+    type: Literal["int", "op", "word", "sign"] = "int"  # `sign` is <, > or =
     min: int | None = None
     max: int | None = None
     rows: int | None = Field(default=None, ge=1, le=_MAX_ROWS)
+    choices: tuple[str, ...] | None = Field(default=None, min_length=2, max_length=8)  # a `word` slot picked, not typed
 
 
 class Criterion(_Model):
@@ -118,7 +125,7 @@ class Rubric(_Model):
 
 
 class RubricParams(_Model):
-    prompt: str = Field(min_length=1, max_length=200)
+    prompt: str = Field(min_length=1, max_length=600)
     mode: Mode
     input: Input = "text"
     choices: tuple[str, ...] = Field(default=(), max_length=8)
@@ -129,6 +136,10 @@ class RubricParams(_Model):
     need: Literal["any", "all"] | Need = "any"
     slots: tuple[Slot, ...] = Field(default=(), max_length=_MAX_SLOTS)
     constraints: tuple[dict[str, Any], ...] = Field(default=(), max_length=30)
+    forms: tuple[str, ...] = Field(default=(), max_length=20)  # `exact`: every whole answer that is right
+    open_rows: bool = False  # rows are added one at a time and their number is never shown
+    # Rows that pass, where brute force cannot find them (large numbers, words); checked like any answer.
+    solution: tuple[dict[str, int | str], ...] = Field(default=(), max_length=_MAX_ROWS)
     rubric: Rubric | None = None
     scene: dict[str, Any] | None = None  # a picture for the question, as `strata_python.scene` lays it out
     private: bool = False
@@ -143,6 +154,7 @@ class RubricParams(_Model):
             raise ValueError("explain needs a rubric")
         if self.mode == "constraint" and not self.constraints:
             raise ValueError("constraint needs constraints")
+        self._check_exact()
         if not set(self.choice_pictures) <= set(self.choices):
             raise ValueError("choice_pictures must name choices")
         if self.input != "drawing" and any(_constraint_kind(c) in _DRAWN for c in self.constraints):
@@ -161,7 +173,29 @@ class RubricParams(_Model):
         # A family reads the whole response in its own shape, so the other kinds of constraint cannot be judged with it.
         if 0 < sum("family" in c for c in self.constraints) < len(self.constraints):
             raise ValueError("family constraints cannot be mixed with other constraints")
+        if any(s.choices and s.type != "word" for s in self.slots):
+            raise ValueError("only a word slot takes choices")
+        if self.open_rows and (not self.slots or any(s.rows for s in self.slots)):
+            raise ValueError("open_rows needs slots that give no number of rows")
+        if not self.open_rows and any("members" in c for c in self.constraints):
+            raise ValueError("members needs open_rows, so that their number is not shown")
+        if self.solution and (self.mode != "constraint" or self.input != "slots"):
+            raise ValueError("solution goes with a constraint question answered in slots")
+        if self.solution:
+            rows = [dict(r) for r in self.solution]
+            if _mark_constraints(self, {"rows": rows}, {}).status != "correct":
+                raise ValueError("the solution does not pass the constraints")
         return self
+
+    def _check_exact(self) -> None:
+        if self.mode != "exact":
+            if self.forms:
+                raise ValueError("forms go with exact mode")
+            return
+        if self.input not in ("text", "number", "speech") or not self.forms:
+            raise ValueError("exact needs forms and a typed or spoken answer")
+        if any(not _fold(f) or len(f) > _MAX_EXACT for f in self.forms):
+            raise ValueError(f"each form is 1 to {_MAX_EXACT} characters")
 
 
 @dataclass(frozen=True)
@@ -351,24 +385,65 @@ def _mark_accept(params: RubricParams, texts: list[str], fuzzy: bool) -> Mark:
     return Mark("incorrect", "exact", unmet=unmet, reason="not_accepted", feedback=params.hint or "Have another look.")
 
 
+def _fold(text: str) -> str:
+    """Case, spacing, a closing full stop and the look of a minus or apostrophe; every other symbol counts."""
+    said = " ".join(text.replace("−", "-").replace("–", "-").replace("’", "'").split()).casefold()  # noqa: RUF001
+    return said.removesuffix(".").rstrip()
+
+
+def _mark_exact(params: RubricParams, text: str) -> Mark:
+    if _fold(text) in {_fold(f) for f in params.forms}:
+        return Mark("correct", "exact", feedback=params.sentence or params.forms[0])
+    return Mark("incorrect", "exact", reason="not_accepted", feedback=params.hint or "Have another look.")
+
+
 # ---------------------------------------------------------------- constraints
 
 _COMPARE = {"=", "<", ">", "<=", ">="}
-_ARITH = {"+", "-"}
-_KINDS = {
-    "relation", "distinct", "equal", "parity", "sum", "filled", "family",
-    "difference", "extremes", "initial", "shape", "mirror", "uses",
-}  # fmt: skip
+_ARITH = {"+", "-", "×", "÷"}  # noqa: RUF001
+_OP_SLOT = ("+", "-")
+# Each kind, with the other keys it may carry.
+_KINDS: dict[str, frozenset[str]] = {
+    kind: frozenset(extra.split())
+    for kind, extra in {
+        "relation": "",
+        "distinct": "unordered within",
+        "equal": "",
+        "parity": "is",
+        "sum": "is",
+        "filled": "",
+        "family": "params",
+        "difference": "either older names",
+        "extremes": "",
+        "initial": "is words",
+        "shape": "min",
+        "mirror": "",
+        "uses": "is",
+        "remainder": "by is",
+        "multiple": "of",
+        "divides": "into",
+        "square": "",
+        "rounded": "of to",
+        "not": "",
+        "exclude": "rows unordered",
+        "encodes": "key",
+        "roman": "",
+        "members": "rows unordered",
+        "varied": "min",
+        "one_rule": "",
+    }.items()
+}
 _DRAWN = ("shape", "mirror")
 # Judged over all the rows at once, not row by row.
-_TABLE = ("filled", "distinct", "family", "extremes", "initial", *_DRAWN)
+_TABLE = ("filled", "distinct", "family", "extremes", "initial", "members", "varied", "one_rule", *_DRAWN)
+_PLACES_TO = (10, 100, 1000, 10_000, 100_000)
 
 
 def _constraint_kind(c: Mapping[str, Any]) -> str:
-    keys = set(c) - {"is", "unordered", "within", "params", "words", "min"}
-    if len(keys) != 1 or not keys <= _KINDS:
-        raise ValueError(f"unknown constraint {dict(c)!r}")
-    return next(iter(keys))
+    for kind in set(c) & set(_KINDS):
+        if set(c) - {kind} <= _KINDS[kind]:
+            return kind
+    raise ValueError(f"unknown constraint {dict(c)!r}")
 
 
 def _check_constraint(c: Mapping[str, Any], slots: Mapping[str, Slot]) -> None:
@@ -380,13 +455,14 @@ def _check_constraint(c: Mapping[str, Any], slots: Mapping[str, Slot]) -> None:
 
     if kind == "relation":
         terms = cast("list[object]", c["relation"])
-        if len(terms) < 3 or len(terms) % 2 == 0 or not any(t in _COMPARE for t in terms[1::2]):
+        signs = {i for i, s in slots.items() if s.type == "sign"}
+        if len(terms) < 3 or len(terms) % 2 == 0 or not any(t in _COMPARE or t in signs for t in terms[1::2]):
             raise ValueError("relation alternates terms and operators and compares at least once")
         for i, t in enumerate(terms):
             if i % 2 == 0:
                 if type(t) is not int and t not in slots:
                     raise ValueError(f"relation: unknown term {t!r}")
-            elif t not in _COMPARE | _ARITH and not (t in slots and slots[cast("str", t)].type == "op"):
+            elif t not in _COMPARE | _ARITH and not (t in slots and slots[cast("str", t)].type in ("op", "sign")):
                 raise ValueError(f"relation: unknown operator {t!r}")
     elif kind in ("distinct", "equal", "parity", "sum"):
         known(cast("list[object]", c[kind]))
@@ -419,6 +495,7 @@ def _check_constraint(c: Mapping[str, Any], slots: Mapping[str, Slot]) -> None:
             if len(pair) != 2:
                 raise ValueError("difference needs a, b and is, each [years, months]")
             known(pair)
+        _check_older(c, slots)
     elif kind == "extremes":
         known(cast("list[object]", c["extremes"]))
     elif kind == "initial":
@@ -435,8 +512,104 @@ def _check_constraint(c: Mapping[str, Any], slots: Mapping[str, Slot]) -> None:
     elif kind == "mirror":
         if c["mirror"] not in ("vertical", "horizontal"):
             raise ValueError("mirror is vertical or horizontal")
-    elif not isinstance(c["family"], str):
-        raise ValueError("family needs a name")
+    elif kind == "family":
+        if not isinstance(c["family"], str):
+            raise ValueError("family needs a name")
+    else:
+        _check_rule(kind, c, slots)
+
+
+def _check_older(c: Mapping[str, Any], slots: Mapping[str, Slot]) -> None:
+    if not isinstance(c.get("either", False), bool):
+        raise ValueError("difference: either is true or false")
+    older, names = c.get("older"), c.get("names")
+    if older is None and names is None:
+        return
+    if not isinstance(older, str) or older not in slots or slots[older].type != "word":
+        raise ValueError("difference: older is a word slot")
+    given = cast("list[object]", names) if isinstance(names, list) else []
+    if len(given) != 3 or any(not isinstance(n, str) or not n for n in given) or len({_plain(n) for n in given}) != 3:
+        raise ValueError("difference: names is three different words: first older, second older, the same")
+
+
+def _check_rule(kind: str, c: Mapping[str, Any], slots: Mapping[str, Slot]) -> None:
+    def ids(value: object, types: tuple[str, ...] = ("int",), count: int | None = None) -> list[str]:
+        found = cast("list[object]", value) if isinstance(value, list) else []
+        if not found or (count and len(found) != count) or any(not isinstance(i, str) or i not in slots for i in found):
+            raise ValueError(f"{kind}: unknown or missing slot in {value!r}")
+        if any(slots[cast("str", i)].type not in types for i in found):
+            raise ValueError(f"{kind}: slots must be of type {' or '.join(types)}")
+        return cast("list[str]", found)
+
+    def number_or_slot(value: object, least: int) -> None:
+        if not (type(value) is int and value >= least) and not (isinstance(value, str) and value in slots):
+            raise ValueError(f"{kind}: needs a slot or a number from {least}, not {value!r}")
+
+    def table(width: int) -> None:
+        rows = c.get("rows")
+        if not isinstance(rows, list) or not rows or len(cast("list[object]", rows)) > _MAX_ROWS:
+            raise ValueError(f"{kind}: needs rows")
+        for row in cast("list[object]", rows):
+            if not isinstance(row, list) or len(cast("list[object]", row)) != width:
+                raise ValueError(f"{kind}: each row has one value per slot")
+            if any(not isinstance(v, (int, str)) for v in cast("list[object]", row)):
+                raise ValueError(f"{kind}: values are numbers or words")
+
+    if kind in ("remainder", "multiple", "divides", "square", "rounded"):
+        ids(c[kind])
+    if kind == "remainder":
+        by, rest = c.get("by"), c.get("is")
+        if type(by) is not int or type(rest) is not int or not 0 <= rest < by:
+            raise ValueError("remainder needs by, and is: from 0 to less than by")
+    elif kind == "multiple":
+        number_or_slot(c.get("of"), 1)
+    elif kind == "divides":
+        number_or_slot(c.get("into"), 1)
+    elif kind == "rounded":
+        number_or_slot(c.get("of"), 0)
+        to = c.get("to", "any")
+        places = cast("list[object]", to) if isinstance(to, list) else []
+        if to != "any" and (not places or any(t not in _PLACES_TO for t in places)):
+            raise ValueError(f"rounded: to is any, or a list of {_PLACES_TO}")
+    elif kind == "not":
+        if not isinstance(c["not"], Mapping):
+            raise ValueError("not takes a rule about one row")
+        inner = cast("Mapping[str, Any]", c["not"])
+        if _constraint_kind(inner) in (*_TABLE, "not"):
+            raise ValueError("not takes a rule about one row")
+        _check_constraint(inner, slots)
+    elif kind in ("exclude", "members"):
+        table(len(ids(c[kind], ("int", "word", "op", "sign"))))
+    elif kind == "varied":
+        ids(c[kind])
+        if type(c.get("min")) is not int or c["min"] < 2:
+            raise ValueError("varied needs min, 2 or more")
+    elif kind == "roman":
+        pair = cast("list[object]", c[kind]) if isinstance(c[kind], list) else []
+        numeral, value = pair if len(pair) == 2 else (None, None)
+        ids([numeral], ("word",))
+        ids([value])
+    elif kind == "encodes":
+        ids(c[kind], ("word",), 2)
+        key = c.get("key")
+        entries = cast("Mapping[object, object]", key if isinstance(key, Mapping) else {})
+        if not entries or not all(
+            isinstance(k, str) and len(k) == 1 and isinstance(v, str) and v.strip() for k, v in entries.items()
+        ):
+            raise ValueError("encodes needs key: a code for each letter")
+        if len({cast("str", k).lower() for k in entries}) != len(entries):
+            raise ValueError("encodes: letters are read without case, so each is given once")
+    elif kind == "one_rule":
+        groups = cast("list[object]", c["one_rule"])
+        if not isinstance(c["one_rule"], list) or len(groups) < 2:
+            raise ValueError("one_rule needs two or more lists of rules")
+        for group in groups:
+            if not isinstance(group, list) or not group:
+                raise ValueError("one_rule needs two or more lists of rules")
+            for inner in cast("list[Mapping[str, Any]]", group):
+                if _constraint_kind(inner) in _TABLE:
+                    raise ValueError("one_rule takes rules about one row")
+                _check_constraint(inner, slots)
 
 
 Row = dict[str, object]
@@ -458,11 +631,17 @@ def _value(slot: Slot, raw: object) -> object | None:
         low = 0 if slot.min is None else slot.min
         high = 10**9 if slot.max is None else slot.max
         return raw if low <= raw <= high else None
+    if slot.type == "word" and type(raw) is int:
+        raw = str(raw)
     if not isinstance(raw, str) or len(raw) > 40:
         return None
     text = raw.strip()
     if slot.type == "op":
-        return text if text in _ARITH else None
+        return text if text in _OP_SLOT else None
+    if slot.type == "sign":
+        return text if text in _SIGNS else None
+    if slot.choices and text not in slot.choices:
+        return None
     word = _Word(" ".join(normalise(text)))
     word.said = text.lower().rstrip(".!?")
     return word or None
@@ -483,7 +662,12 @@ def _relation(terms: Sequence[object], row: Row) -> bool:
         if total is None or right is None or op not in _COMPARE | _ARITH:
             return False
         if op in _ARITH:
-            total += right if op == "+" else -right
+            if op == "÷":
+                if right == 0 or total % right:
+                    return False
+                total //= right
+            else:
+                total = total + right if op == "+" else total - right if op == "-" else total * right
         else:
             if compare is not None and previous is not None:
                 held &= _holds(previous, compare, total)
@@ -509,7 +693,17 @@ def _row_ok(c: Mapping[str, Any], row: Row) -> bool:
             if type(y) is not int or type(m) is not int or not 0 <= m <= 11:
                 return False
             months.append(12 * y + m)
-        return months[0] - months[1] == months[2]
+        apart = months[0] - months[1]
+        older = c.get("older")
+        if older is not None:
+            names = cast("list[str]", c["names"])  # first older, second older, the same
+            if _plain(row.get(older)) != _plain(names[0 if apart > 0 else 1 if apart < 0 else 2]):
+                return False
+        return (abs(apart) if c.get("either") else apart) == months[2]
+    if kind == "not":
+        inner = cast("Mapping[str, Any]", c["not"])
+        # A blank is not a way of breaking a rule.
+        return all(row.get(i) is not None for i in _slot_ids(inner)) and not _row_ok(inner, row)
     values = [row.get(i) for i in cast("list[str]", c[kind])]
     if any(v is None for v in values):
         return False
@@ -524,8 +718,75 @@ def _row_ok(c: Mapping[str, Any], row: Row) -> bool:
         return all(type(v) is int and v % 2 == want for v in values)
     if kind == "sum":
         return all(type(v) is int for v in values) and sum(cast("list[int]", values)) == c["is"]
+    if kind == "exclude":
+        unordered = bool(c.get("unordered"))
+        mine = _plain_key(values, unordered)
+        return all(_plain_key(w, unordered) != mine for w in cast("list[list[object]]", c["rows"]))
+    if kind == "encodes":
+        message, code = (cast("_Word", v).said.replace(" ", "") for v in values)
+        key = {k.lower(): v.replace(" ", "").lower() for k, v in cast("Mapping[str, str]", c["key"]).items()}
+        return all(ch in key for ch in message) and "".join(key[ch] for ch in message) == code
+    if kind == "roman":
+        from strata_python.maths.roman_numerals import roman_to_int
+
+        return roman_to_int(cast("_Word", values[0]).said.upper()) == values[1]
+    if kind in ("remainder", "multiple", "divides", "square", "rounded"):
+        numbers = cast("list[int]", values)
+        return all(_property(kind, c, n, row) for n in numbers)
     # distinct within one row
     return len(set(values)) == len(values)
+
+
+def _slot_ids(c: Mapping[str, Any]) -> list[str]:
+    """Every slot a one-row rule reads, whether or not the row has it."""
+    kind = _constraint_kind(c)
+    if kind == "relation":
+        named = [t for t in cast("list[object]", c[kind]) if t not in _COMPARE | _ARITH]
+    elif kind == "difference":
+        d = cast("Mapping[str, list[object]]", c[kind])
+        named = [*d["a"], *d["b"], *d["is"], c.get("older")]
+    else:
+        named = [*cast("list[object]", c[kind]), c.get("of"), c.get("into")]
+    # A number in `of` or `into`, or in a relation, is not a slot.
+    return [i for i in named if isinstance(i, str)]
+
+
+def _property(kind: str, c: Mapping[str, Any], n: int, row: Row) -> bool:
+    def other(key: str) -> int | None:
+        v = c[key] if type(c[key]) is int else row.get(c[key])
+        return v if type(v) is int else None
+
+    if kind == "remainder":
+        return n % cast("int", c["by"]) == c["is"]
+    if kind == "square":
+        return n >= 0 and math.isqrt(n) ** 2 == n
+    if kind == "multiple":
+        of = other("of")
+        return bool(of) and n % of == 0
+    if kind == "divides":
+        into = other("into")
+        return into is not None and n != 0 and into % n == 0
+    source = other("of")
+    if source is None:
+        return False
+    to = c.get("to", "any")
+    # "Any sensible place" stops where the number would round away to nothing. Halves round up.
+    places = _PLACES_TO if to == "any" else cast("list[int]", to)
+    return any(n == (source + p // 2) // p * p and (to != "any" or n != 0 or source == 0) for p in places)
+
+
+def _plain(value: object) -> str:
+    """A slot value or an authored one, as the same text."""
+    if isinstance(value, _Word):
+        return str(value)
+    if isinstance(value, str) and value not in _COMPARE | _ARITH:
+        return " ".join(normalise(value))
+    return str(value)
+
+
+def _plain_key(values: Sequence[object], unordered: bool) -> tuple[str, ...]:
+    out = [_plain(v) for v in values]
+    return tuple(sorted(out) if unordered else out)
 
 
 def _describe(c: Mapping[str, Any]) -> str:
@@ -552,6 +813,30 @@ def _describe(c: Mapping[str, Any]) -> str:
         return f"Draw a {c['shape']} with its line joined up."
     if kind == "mirror":
         return "Make both halves match."
+    if kind == "remainder":
+        return f"Divide by {c['by']}. Is {c['is']} left over?"
+    if kind in ("multiple", "divides", "square", "rounded"):
+        said = {
+            "multiple": f"a multiple of {c.get('of')}",
+            "divides": f"a factor of {c.get('into')}",
+            "square": "a square number",
+            "rounded": f"{c.get('of')} rounded",
+        }[kind]
+        return f"Is each of {', '.join(cast('list[str]', c[kind]))} {said}?"
+    if kind == "not":
+        return "Look again at what the answer must not be."
+    if kind == "exclude":
+        return "That one is already there. Find a new one."
+    if kind == "encodes":
+        return "Check each letter against the code."
+    if kind == "roman":
+        return "Does the numeral match the number?"
+    if kind == "members":
+        return "Check for any that are missing or do not belong."
+    if kind == "varied":
+        return "Find more results that are different."
+    if kind == "one_rule":
+        return "Use the same rule every time."
     return "Fill in more answers."
 
 
@@ -645,7 +930,8 @@ def _mark_constraints(
     met: list[str] = []
     unmet: list[tuple[str, Mapping[str, Any]]] = []
     good = [True] * len(rows)
-    for i, c in enumerate(params.constraints):
+    # `varied` counts rows that pass the other rules, so it is judged after them.
+    for i, c in sorted(enumerate(params.constraints), key=lambda pair: "varied" in pair[1]):
         kind = _constraint_kind(c)
         cid = _constraint_id(c, i)
         if kind == "filled":
@@ -673,6 +959,31 @@ def _mark_constraints(
             ]
             good = [g and x for g, x in zip(good, results, strict=True)]
             ok = bool(rows) and all(results)
+        elif kind == "members":
+            unordered = bool(c.get("unordered"))
+            wanted = [_plain_key(w, unordered) for w in c["rows"]]
+            left = list(wanted)
+            for j, r in enumerate(rows):
+                key = _plain_key([r.get(i) for i in c["members"]], unordered)
+                if key in left:
+                    left.remove(key)
+                else:
+                    good[j] = False
+            ok = not left and len(rows) == len(wanted)
+        elif kind == "varied":
+            # Only a row that is otherwise right adds a result.
+            results_of = {
+                tuple(r.get(i) for i in c["varied"])
+                for r, g in zip(rows, good, strict=True)
+                if g and all(r.get(i) is not None for i in c["varied"])
+            }
+            ok = len(results_of) >= c["min"]
+        elif kind == "one_rule":
+            fits = [[all(_row_ok(x, r) for x in group) for r in rows] for group in c["one_rule"]]
+            # The rule most rows follow; the others are the wrong ones.
+            best = max(fits, key=sum)
+            good = [g and b for g, b in zip(good, best, strict=True)]
+            ok = bool(rows) and all(best)
         elif kind == "distinct" and not c.get("within"):
             keys = [_key(r, c["distinct"], bool(c.get("unordered"))) for r in rows]
             ok = len(set(keys)) == len(keys)
@@ -693,7 +1004,8 @@ def _mark_constraints(
     ids = tuple(u for u, _ in unmet) or ("filled",)
     feedback = params.hint or (_describe(unmet[0][1]) if unmet else "Fill in every answer.")
     if right and rows:
-        return Mark("partial", "constraint", tuple(met), ids, "partial", f"{min(right, needed)} are right. {feedback}")
+        count = right if params.open_rows else min(right, needed)
+        return Mark("partial", "constraint", tuple(met), ids, "partial", f"{count} are right. {feedback}")
     return Mark(
         "incorrect", "constraint", tuple(met), ids, _constraint_kind(unmet[0][1]) if unmet else "blank", feedback
     )
@@ -716,9 +1028,9 @@ def _solutions(params: RubricParams, limit: int) -> list[Row]:
     for s in params.slots:
         if s.type == "word":
             raise ValueError("word slots cannot be brute forced")
-        if s.type == "op":
-            domains.append(("+", "-"))
-            width = 2
+        if s.type in ("op", "sign"):
+            domains.append(_OP_SLOT if s.type == "op" else _SIGNS)
+            width = len(domains[-1])
         else:
             low = 0 if s.min is None else s.min
             high = 20 if s.max is None else s.max
@@ -782,7 +1094,29 @@ def _largest(candidates: list[tuple[Row, list[tuple[str, ...]]]], found: list[Ro
 
 def example_rows(params: RubricParams) -> list[Row] | None:
     """One passing set of rows, or None when there are too few solutions."""
-    needed = max([_rows_needed(params), *(c["filled"]["min"] for c in params.constraints if "filled" in c)])
+    if params.solution:
+        return [dict(r) for r in params.solution]
+    for c in params.constraints:
+        if "members" in c:
+            rows = [dict(zip(cast("list[str]", c["members"]), w, strict=True)) for w in c["rows"]]
+            return rows if _mark_constraints(params, {"rows": rows}, {}).status == "correct" else None
+    needed = max(
+        [
+            _rows_needed(params),
+            *(c["filled"]["min"] for c in params.constraints if "filled" in c),
+            *(c["min"] for c in params.constraints if "varied" in c),
+        ]
+    )
+    for i, c in enumerate(params.constraints):
+        if "one_rule" in c:  # each rule in turn, as the rows' own constraints
+            others = (*params.constraints[:i], *params.constraints[i + 1 :])
+            for group in c["one_rule"]:
+                found = example_rows(params.model_copy(update={"constraints": (*others, *group)}))
+                if found is not None:
+                    return found
+            return None
+    if any("varied" in c for c in params.constraints):
+        return _varied_rows(params, needed)
     extremes = [c["extremes"] for c in params.constraints if "extremes" in c]
     if extremes:
         # The first rows found may tie for fewest or most, so take every solution and try rows whose totals differ
@@ -803,6 +1137,42 @@ def example_rows(params: RubricParams) -> list[Row] | None:
         return None
     rows = _solutions(params, needed)
     return rows if len(rows) >= needed else None
+
+
+def _varied_rows(params: RubricParams, needed: int) -> list[Row] | None:
+    """Rows whose `varied` results differ: first those that add a new one, then any to make up the number."""
+    rules = [c for c in params.constraints if "varied" in c]
+    distinct = [c for c in params.constraints if _constraint_kind(c) == "distinct" and not c.get("within")]
+    # `distinct` is kept while choosing, not while listing: the first row per key may be one that adds no result.
+    free = params.model_copy(update={"constraints": tuple(c for c in params.constraints if c not in distinct)})
+    pool = _solutions(free, _BUDGET)
+    chosen: list[Row] = []
+    used: set[tuple[int, tuple[str, ...]]] = set()
+    results: list[set[tuple[object, ...]]] = [set() for _ in rules]
+
+    def keys(row: Row) -> set[tuple[int, tuple[str, ...]]]:
+        return {(n, _key(row, c["distinct"], bool(c.get("unordered")))) for n, c in enumerate(distinct)}
+
+    def take(row: Row) -> None:
+        chosen.append(row)
+        used.update(keys(row))
+        for found, c in zip(results, rules, strict=True):
+            found.add(tuple(row[i] for i in c["varied"]))
+
+    for row in pool:
+        adds = any(
+            len(found) < c["min"] and tuple(row[i] for i in c["varied"]) not in found
+            for found, c in zip(results, rules, strict=True)
+        )
+        if adds and not keys(row) & used:
+            take(row)
+    for row in pool:
+        if len(chosen) >= needed:
+            break
+        if not keys(row) & used and (distinct or row not in chosen):
+            take(row)
+    passes = len(chosen) <= _MAX_ROWS and _mark_constraints(params, {"rows": chosen}, {}).status == "correct"
+    return chosen if passes else None
 
 
 def family_checkers() -> dict[str, FamilyCheck]:
@@ -987,6 +1357,8 @@ def _mark(
             )
     if params.mode == "explain":
         return _mark_explain(params, " ".join(texts), judge)
+    if params.mode == "exact":
+        return _mark_exact(params, " ".join(texts))
     return _mark_accept(params, texts, params.input == "text" and response.get("input") != "speech")
 
 
@@ -1020,6 +1392,8 @@ def _one_answer(params: RubricParams) -> str:
     if params.mode == "accept" and params.accept:
         needed = 1 if params.need == "any" else len(params.accept) if params.need == "all" else params.need.min
         return ", ".join(a.value for a in params.accept[:needed])
+    if params.mode == "exact":
+        return params.forms[0]
     if params.mode == "explain" and params.rubric is not None:
         return params.rubric.examples.passing[0]
     if params.mode == "constraint":
@@ -1072,9 +1446,14 @@ def stimulus(params: RubricParams, choices: Sequence[str] | None = None) -> dict
         out["multiple"] = params.need != "any" and params.mode == "accept"
     if params.slots:
         out["slots"] = [
-            {k: v for k, v in s.model_dump().items() if v is not None and k != "rows"} for s in params.slots
+            {k: v for k, v in s.model_dump(mode="json").items() if v is not None and k != "rows"} for s in params.slots
         ]
-        out["rows"] = _rows_needed(params)
+        if params.open_rows:
+            out["add_rows"] = True
+        else:
+            out["rows"] = _rows_needed(params)
+    if params.mode == "exact" and params.input == "text":
+        out["keys"] = list(_EXACT_KEYS)
     if params.choice_pictures:
         out["choice_pictures"] = dict(params.choice_pictures)
     if params.mode == "completion":

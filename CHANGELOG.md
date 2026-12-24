@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata.maths.rubric_marker@1`: number-property rules (`remainder`, `multiple`, `divides`, `square`, `rounded`, `not`), `exclude` for printed answers, `×` and `÷` in relations, `sign` slots, sets of rows whose number is not shown (`members`, `open_rows`), `varied`, `one_rule`, `encodes`, `roman`, ages either way round with who is older (`either`, `older` and `names` beside `difference`), an authored `solution`, and `mode: "exact"` for whole-answer phrases and signs. `prompt` takes up to 600 characters. A board must draw the new stimulus keys `add_rows`, slot `choices`, `sign` slots and `keys`.
+
 ## 1.0.34 (2026-12-24)
 
 ### Fixed
