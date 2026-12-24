@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.geo` (standard library): `distance_m`, `path_length_m`, `bounds`, `simplify` (a path with fewer points, for drawing) and `cluster` (positions grouped into places).
+
 ## 1.1.0 (2026-12-24)
 
 ### Changed
