@@ -1,0 +1,121 @@
+# Other platforms and older Pythons. Nothing (a merge, a release) waits for this workflow, so it can queue as long as it
+# likes. A failure here is still a real failure to fix.
+name: Extended
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '0 5 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: extended-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  platform:
+    runs-on: ${{ matrix.os }}
+    env:
+      STRATA_TEST_FFMPEG: '1'
+      STRATA_TEST_PG: ${{ matrix.os == 'windows-latest' && '1' || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+        - windows-latest
+        - macos-latest
+    steps:
+    - uses: actions/checkout@v7
+    - uses: astral-sh/setup-uv@v7
+      with:
+        python-version: '3.13'
+        enable-cache: true
+    - name: PostgreSQL server binaries
+      if: runner.os == 'Linux'
+      run: |
+        ls /usr/lib/postgresql/*/bin/initdb || (sudo apt-get update && sudo apt-get install -y postgresql)
+        # pgvector, for strata_python.db.vectors' Postgres tests (the version matching the installed server)
+        v=$(ls /usr/lib/postgresql | sort -n | tail -1)
+        ls /usr/share/postgresql/$v/extension/vector.control || (sudo apt-get update && sudo apt-get install -y postgresql-$v-pgvector)
+    - name: ffmpeg (strata_python.media runs the real tools)
+      shell: bash
+      run: |
+        if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then ffmpeg -version | head -1; exit 0; fi
+        case "${{ runner.os }}" in
+          Linux) sudo apt-get update && sudo apt-get install -y ffmpeg ;;
+          # The Chocolatey feed has refused the ffmpeg package (2026-11-25: 0/0 installed, exit 0), so fall back to the static build
+          # on GitHub, and check the tools are there either way: a missing ffmpeg must fail here, not as 28 test errors later.
+          Windows)
+            if choco install ffmpeg -y --no-progress && [ -x /c/ProgramData/chocolatey/bin/ffmpeg.exe ]; then
+              echo "C:\ProgramData\chocolatey\bin" >> "$GITHUB_PATH"
+            else
+              curl -fsSL --retry 4 -o "$RUNNER_TEMP/ffmpeg.zip" https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip
+              unzip -q "$RUNNER_TEMP/ffmpeg.zip" -d "$RUNNER_TEMP/ffmpeg"
+              cygpath -w "$RUNNER_TEMP/ffmpeg/ffmpeg-master-latest-win64-gpl/bin" >> "$GITHUB_PATH"
+            fi ;;
+        esac
+    - name: ffmpeg is installed
+      shell: bash
+      run: ffmpeg -version | head -1 && ffprobe -version | head -1
+    - run: uv sync --locked
+    - run: uv run --no-sync pytest tests/unit -n auto
+    - if: ${{ !cancelled() }}
+      run: uv run --no-sync pytest tests/integration
+  older-python:
+    runs-on: ubuntu-latest
+    env:
+      STRATA_TEST_PG: '1'
+      STRATA_TEST_FFMPEG: '1'
+    steps:
+    - uses: actions/checkout@v7
+    - uses: astral-sh/setup-uv@v7
+      with:
+        python-version: '3.13'
+        enable-cache: true
+    - name: PostgreSQL server binaries
+      run: |
+        ls /usr/lib/postgresql/*/bin/initdb || (sudo apt-get update && sudo apt-get install -y postgresql)
+        # pgvector, for strata_python.db.vectors' Postgres tests (the version matching the installed server)
+        v=$(ls /usr/lib/postgresql | sort -n | tail -1)
+        ls /usr/share/postgresql/$v/extension/vector.control || (sudo apt-get update && sudo apt-get install -y postgresql-$v-pgvector)
+    - name: ffmpeg (strata_python.media runs the real tools)
+      shell: bash
+      run: |
+        if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then ffmpeg -version | head -1; exit 0; fi
+        case "${{ runner.os }}" in
+          Linux) sudo apt-get update && sudo apt-get install -y ffmpeg ;;
+          # The Chocolatey feed has refused the ffmpeg package (2026-11-25: 0/0 installed, exit 0), so fall back to the static build
+          # on GitHub, and check the tools are there either way: a missing ffmpeg must fail here, not as 28 test errors later.
+          Windows)
+            if choco install ffmpeg -y --no-progress && [ -x /c/ProgramData/chocolatey/bin/ffmpeg.exe ]; then
+              echo "C:\ProgramData\chocolatey\bin" >> "$GITHUB_PATH"
+            else
+              curl -fsSL --retry 4 -o "$RUNNER_TEMP/ffmpeg.zip" https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip
+              unzip -q "$RUNNER_TEMP/ffmpeg.zip" -d "$RUNNER_TEMP/ffmpeg"
+              cygpath -w "$RUNNER_TEMP/ffmpeg/ffmpeg-master-latest-win64-gpl/bin" >> "$GITHUB_PATH"
+            fi ;;
+        esac
+    - name: ffmpeg is installed
+      shell: bash
+      run: ffmpeg -version | head -1 && ffprobe -version | head -1
+    - name: Python 3.11
+      run: |-
+        uv sync --locked --python 3.11
+        uv run --no-sync pytest tests/unit -n auto
+        uv run --no-sync pytest tests/integration
+    - if: ${{ !cancelled() }}
+      name: Python 3.12
+      run: |-
+        uv sync --locked --python 3.12
+        uv run --no-sync pytest tests/unit -n auto
+        uv run --no-sync pytest tests/integration
+  audit:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - uses: astral-sh/setup-uv@v7
+    - run: uv audit --locked --ignore-until-fixed GHSA-rr9w-vmjp-9cg9

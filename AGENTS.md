@@ -63,7 +63,7 @@ src/strata_python/   oslib, settings, web, cli, contracts, client, files, links,
 tests/unit/          one test module per module; tests/conftest.py loads the plugin and holds the tiny_project fixture
 tests/integration/   the gate on a tiny project; serve in a separate process
 scripts/check        the gate (uv run --locked strata-check)
-.github/workflows/   ci.yml; release.yml (bump PR, tag, GitHub release); pypi-publish.yml (check, build, public check, upload)
+.github/workflows/   ci.yml (the one job a PR waits for); extended.yml (macOS, Windows, older Pythons; nothing waits); release.yml (bump PR, tag, GitHub release); pypi-publish.yml (check, build, public check, upload)
 ```
 
 ## Tooling (uv)
