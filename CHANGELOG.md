@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.0.34 (2026-12-24)
+
 ### Fixed
 
 - `lessons.detail_item` no longer offers the lesson's other claims as wrong answers, since the lesson said them too; a lesson with no contrasts now raises `CannotBuild` for a detail round.
