@@ -165,7 +165,7 @@ class Vocabulary:
             blank = any(v and not getattr(concept, k) for k, v in fields.items())
             if not blank and all(clean_name(n.text) in have for n in names):
                 return hit
-        made = self.ensure(concept.name if hit else name, names=names, **fields)
+        made = self.ensure(hit[0].name if hit else name, names=names, **fields)  # pyright: ignore[reportArgumentType]
         return made, hit[1] if hit else ""
 
 
