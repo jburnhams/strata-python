@@ -18,6 +18,7 @@ from typing import Any, Literal, cast
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from strata_python.exercises import Verdict
+from strata_python.maths._grid_lattice import Lattice
 from strata_python.maths._picture_family import BAD, PictureFamily, as_list
 from strata_python.maths._value_parse import (
     MAX_TEXT,
@@ -45,8 +46,11 @@ from strata_python.templates.model import Step
 
 __all__ = [
     "Art",
+    "Figure",
+    "FigureLabel",
     "Item",
     "OpenList",
+    "Polygon",
     "Relation",
     "ValueEntryGenerator",
     "ValueEntryGeneratorParams",
@@ -87,21 +91,45 @@ def _rational(text: str) -> Fraction:
         raise ValueError(f"{text!r} is not an exact number") from None
 
 
+class Polygon(_Frozen):
+    points: tuple[tuple[float, float], ...] = Field(min_length=3, max_length=100)
+    fill: str | None = Field(default=None, max_length=20)  # shaded with this colour
+
+
+class FigureLabel(_Frozen):
+    at: tuple[float, float]
+    text: str = Field(min_length=1, max_length=20)  # a letter or a house number: never its class or size
+
+
+class Figure(_Frozen):
+    """A figure to read, drawn from geometry on a lattice (`[column, row]` from the top left, as `grid_work`)."""
+
+    lattice: Lattice
+    polygons: tuple[Polygon, ...] = Field(default=(), max_length=60)
+    segments: tuple[tuple[tuple[float, float], tuple[float, float]], ...] = Field(default=(), max_length=200)
+    labels: tuple[FigureLabel, ...] = Field(default=(), max_length=60)
+
+
 class Art(_Frozen):
-    """The question's drawing: a `strata_python.scene` scene, or a picture the app knows by reference."""
+    """The question's drawing: a `strata_python.scene` scene, a lattice figure, or a picture the app knows by
+    reference."""
 
     scene: Scene | None = None
+    figure: Figure | None = None
     picture: str | None = None
     alt: str = Field(min_length=1)
 
     @model_validator(mode="after")
     def _one(self) -> Art:
-        if (self.scene is None) == (self.picture is None):
-            raise ValueError("art is a scene or a picture reference")
+        if sum(v is not None for v in (self.scene, self.figure, self.picture)) != 1:
+            raise ValueError("art is one of a scene, a figure or a picture reference")
         return self
 
     def shown(self) -> dict[str, Any]:
-        drawing = {"scene": self.scene.to_dict()} if self.scene else {"picture": self.picture}
+        if self.figure:
+            drawing: dict[str, Any] = {"figure": self.figure.model_dump(mode="json", exclude_none=True)}
+        else:
+            drawing = {"scene": self.scene.to_dict()} if self.scene else {"picture": self.picture}
         return {**drawing, "alt": self.alt}
 
 
