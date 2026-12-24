@@ -23,6 +23,10 @@ The shared Python server code for the strata apps: the modules every app copied 
 - **Windows is supported**: OS differences live in `oslib`; do not import `fcntl` or call `os.kill(pid, 0)` elsewhere. Windows-only branches (`if WIN:`) are excluded from the coverage number but run on the Windows CI leg.
 - **The pytest plugin changes every app's tests**: its autouse fixtures must stay cheap and safe to have installed (`isolated_env` only touches the app prefix when `strata_env_prefix` is set). This repo loads both plugins from `tests/conftest.py` and disables their entry points (`-p no:strata_python -p no:strata_python_db`) so coverage sees their lines. The db plugin is registered in every app: until the app asks for it (the db extra and `[tool.strata-db]`, or `strata_db = true`) it must import nothing beyond the standard library and pytest and add no option another plugin may also add (`--pg` is added only once it is on). Once on, it imports the installed Postgres drivers in `pytest_load_initial_conftests`, on purpose: the guard has to wrap them before conftest.py and the app's modules can open a connection, so it cannot wait for a fixture. This repo sets `strata_db = true`, since it has no `[tool.strata-db]` of its own. SQLAlchemy and Alembic still load only when a fixture runs.
 
+## Dependencies: stay current
+
+**Updating needs no permission: stay current, major versions included.** A third-party release must be 48 hours old before we take it, in case it was hijacked; our own packages are exempt. `[tool.uv]` `exclude-newer`, `.npmrc` `min-release-age` and the Dependabot `cooldown` enforce this where the repo has them. Override it only with the owner's permission, per package, with a comment saying why (`exclude-newer-package` in `pyproject.toml`; `min-release-age-exclude[]` in `.npmrc`). Dependabot security updates skip the cooldown, and one can fail on a fix younger than 48 hours: that needs the same override.
+
 ## Testing policy
 
 Prefer real code over mocks. A test that runs the real thing finds the bugs that matter; a mock only proves the code agrees with the test.
