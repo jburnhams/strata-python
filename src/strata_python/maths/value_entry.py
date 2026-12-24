@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from strata_python.exercises import Verdict
 from strata_python.maths._picture_family import BAD, PictureFamily, as_list
 from strata_python.maths._value_parse import (
+    MAX_TEXT,
     PLACES,
     SMALL,
     TENS,
@@ -763,29 +764,33 @@ def _written(form: str, value: Fraction) -> list[dict[str, Any]]:
 
 
 def _targets(item: Item) -> list[Fraction]:
-    """Values an example might use: the stated ones, then ever finer decimals inside every range at once."""
+    """Values an example might use: the stated ones, then a short decimal inside everything that limits the value."""
     if item.any_of:
         out = [_rational(a) for a in item.any_of]
     else:
         out = [_rational(item.answer)] if isinstance(item.answer, str) else []
-    lows = [_rational(b.above) for b in (item.between, item.approx) if b and b.above is not None]
-    highs = [_rational(b.below) for b in (item.between, item.approx) if b and b.below is not None]
-    if not (item.between or item.approx):
-        return out
-    if item.answer is not None and not item.any_of and not item.free:
-        slack = _rational(item.tolerance or "0")
-        lows.append(_rational(cast("str", item.answer)) - slack)
-        highs.append(_rational(cast("str", item.answer)) + slack)
+    ranges = [b for b in (item.between, item.approx) if b]
+    lows = [_rational(b.above) for b in ranges if b.above is not None]
+    highs = [_rational(b.below) for b in ranges if b.below is not None]
+    # A tolerance limits the value only where no range does, as in `_value_fault`.
+    if not ranges:
+        if item.tolerance is None or item.any_of or item.free:
+            return out
+        centre, slack = _rational(cast("str", item.answer)), _rational(item.tolerance)
+        lows, highs = [centre - slack], [centre + slack]
     low, high = max(lows, default=None), min(highs, default=None)
     out += [end for end in (low, high) if end is not None]
     if low is not None and high is not None:
         out.append((low + high) / 2)
-    for places in range(7):
+    # The coarsest decimal that fits; no typed answer holds more places than a field takes characters.
+    for places in range(MAX_TEXT):
         step = Fraction(1, 10**places)
-        if low is not None:
-            out.append((low // step + 1) * step)
-        elif high is not None:
-            out.append((-(-high // step) - 1) * step)
+        # Just above the lower end, or with none just below the upper.
+        up = (low // step + 1) * step if low is not None else None
+        inside = up if up is not None else (-(-cast("Fraction", high) // step) - 1) * step
+        if high is None or inside < high:
+            out.append(inside)
+            break
     return out
 
 

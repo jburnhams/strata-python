@@ -11,6 +11,7 @@ from fractions import Fraction
 from typing import Literal, cast
 
 __all__ = [
+    "MAX_TEXT",
     "PLACES",
     "SMALL",
     "TENS",

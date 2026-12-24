@@ -609,6 +609,11 @@ def test_typed_quantities_are_held_to_the_form(form: str, answer: str, right: st
 
 
 ANSWERABLE: list[dict[str, Any]] = [
+    {"answer": "1/3", "form": "decimal", "tolerance": "0.01"},
+    {"answer": "-2/3", "form": "decimal", "tolerance": "0.000000001"},
+    {"kind": "quantity", "dimension": "length", "unit": "cm", "answer": "1/3", "form": "decimal", "tolerance": "0.01"},
+    {"form": "decimal", "between": ["0.3333333333", "0.3333333334"]},
+    {"form": "decimal", "answer": "1/3", "approx": ["0.333333333", "0.333333334"]},
     {"answer": "1/3", "form": "decimal", "approx": ["0.33", "0.34"]},
     {"between": ["0", "10"], "approx": ["5", "20"]},
     {"between": ["5", None], "approx": [None, "5.001"]},
