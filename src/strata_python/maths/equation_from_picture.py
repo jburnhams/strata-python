@@ -37,6 +37,13 @@ from strata_python.maths._equation_composer import (
     example_composer,
 )
 from strata_python.maths._picture_family import literal
+from strata_python.maths._stated_composer import (
+    StatedParams,
+    check_stated,
+    example_stated,
+    stated_feedback,
+    stated_stimulus,
+)
 from strata_python.maths._times_composer import TimesParams, check_times, example_times, times_feedback, times_stimulus
 from strata_python.templates.model import (
     BuiltRound,
@@ -494,6 +501,8 @@ class EquationGeneratorParams(_Frozen):
     compose: ComposerParams | None = None
     # Version 2: × ÷, brackets, remainders and rules (MEP times-divide-composer), in place of `item`.
     times: TimesParams | None = None
+    # Lines listed as tiles (MEP equation-composer), in place of `item`.
+    stated: StatedParams | None = None
 
 
 _KINDS = ("apple", "ball", "boat", "car", "duck", "egg", "fish", "flower", "leaf", "star", "sweet", "tree")
@@ -590,6 +599,8 @@ class EquationFromPictureGenerator:
             return self._composed(p.compose, wording, rng)
         if p.times is not None:
             return self._times(p.times, wording)
+        if p.stated is not None:
+            return self._stated(p.stated, wording)
         item = p.item
         if item is None:
             modes: tuple[Mode, ...] = ("fixed", "family", "open", "change")
@@ -624,9 +635,21 @@ class EquationFromPictureGenerator:
             key={"times": item.model_dump(mode="json", by_alias=True)},
         )
 
+    def _stated(self, item: StatedParams, wording: Wording) -> BuiltRound:
+        prompt = format_text(wording.prompt, literal(item.instruction), {})
+        return BuiltRound(
+            prompt=prompt,
+            say=format_text(wording.say, literal(prompt), {}),
+            answer=None,
+            stimulus=stated_stimulus(item) | {"instruction": prompt},
+            key={"stated": item.model_dump(mode="json")},
+        )
+
     def check(self, key: Mapping[str, Any], response: Mapping[str, Any]) -> Verdict:
         if "times" in key:
             return check_times(TimesParams.model_validate(key["times"]), response)
+        if "stated" in key:
+            return check_stated(StatedParams.model_validate(key["stated"]), response)
         if "compose" in key:
             return check_composer(ComposerParams.model_validate(key["compose"]), response)
         return check_equation_from_picture(_item(key), response)
@@ -635,6 +658,8 @@ class EquationFromPictureGenerator:
         """A mark and a sentence for each slot."""
         if "times" in key:
             slots = times_feedback(TimesParams.model_validate(key["times"]), response)
+        elif "stated" in key:
+            slots = stated_feedback(StatedParams.model_validate(key["stated"]), response)
         elif "compose" in key:
             slots = composer_feedback(ComposerParams.model_validate(key["compose"]), response)
         else:
@@ -654,6 +679,13 @@ class EquationFromPictureGenerator:
                 invalid=({"lines": "2+3=5", "columns": "x"}, {"lines": [[1]], "columns": [1]}),
                 # A question that asks for nothing accepts an empty sheet, so it is no trap there.
                 traps=() if check_times(question, empty).correct else (TrapResponse(empty, reason),),
+            )
+        if "stated" in key:
+            stated = StatedParams.model_validate(key["stated"])
+            return SampleResponses(
+                valid=(example_stated(stated),),
+                invalid=({"sentences": "2+3=5"},),
+                traps=(TrapResponse(response={"sentences": []}, misconception="incomplete"),),
             )
         if "compose" in key:
             sheet = ComposerParams.model_validate(key["compose"])
@@ -679,6 +711,12 @@ class EquationFromPictureGenerator:
             question = TimesParams.model_validate(key["times"])
             problems = [] if check_times(question, example_times(question)).correct else ["No response passes."]
             if {"accept", "structures", "require", "rule", "open"} & set(built.stimulus):
+                problems.append("Stimulus must not leak the key.")
+            return problems
+        if "stated" in key:
+            stated = StatedParams.model_validate(key["stated"])
+            problems = [] if check_stated(stated, example_stated(stated)).correct else ["No response passes."]
+            if {"accept", "require", "original"} & set(built.stimulus):
                 problems.append("Stimulus must not leak the key.")
             return problems
         if "compose" in key:

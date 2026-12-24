@@ -26,6 +26,13 @@ Asked: a scene should be able to add an animal Etch already has.
 - One `measure` task covers the spec's groups A to E (printed lines, shape sides, scales, curves, bent routes) instead of widening `perimeter`: every box is a sum over hidden lengths.
 - Not built: loci, the draggable fraction strip, the still ruler question (`value_entry` can ask it), drawing a rectangle plan or cover copy, choosing a route on a map, end-to-end marking of sides on a line.
 
+**Composer: listed lines and more `times` sentences** (`claude/composer`). Asked: build the "Still missing" needs of the equation-composer and times-divide-composer specs that mark deterministically.
+
+- **new** `maths/_stated_composer.py`: lines listed as tiles, so decimals, units, signed numbers and letters need no parser.
+- `maths/_times_composer.py`: the options listed in the changelog; `equations.py`: `parse_line(largest=)`, and `x` is a letter when it is among the letters.
+- `maths/equation_from_picture.py`: the `stated` param. **new** `tests/unit/test_mep_composer_stated.py`.
+- Left for later: fraction and decimal arithmetic, unit conversion, a line tied to another line's numbers (bound variables, checks of the pupil's own quotient), own-rule tables, three-factor regrouping, picture and word answers.
+
 **`value_entry`: typed answers marked by what they are worth** (`claude/value-entry`). Asked: build the MEP value-entry component spec; `rubric_marker` matches phrases anywhere in the words, so wrong answers passed.
 
 - **new** `maths/value_entry.py`: params, judging, relations, open lists, stimulus, generator; **new** `maths/_value_parse.py`: whole-field reading with `Fraction`.

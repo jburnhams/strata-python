@@ -89,17 +89,17 @@ class Sentence:
         return "-" in self.left.signs or "-" in self.right.signs
 
 
-def _number(token: object, symbols: Mapping[str, int]) -> int | None:
+def _number(token: object, symbols: Mapping[str, int], largest: int = MAX_NUMBER) -> int | None:
     if type(token) is int:
-        return token if 0 <= token <= MAX_NUMBER else None
+        return token if 0 <= token <= largest else None
     if not isinstance(token, str):
         return None
     if token in symbols:
         return symbols[token]
-    if not (1 <= len(token) <= 4 and token.isascii() and token.isdigit()):
+    if not (1 <= len(token) <= len(str(largest)) and token.isascii() and token.isdigit()):
         return None
     value = int(token)
-    return value if value <= MAX_NUMBER else None
+    return value if value <= largest else None
 
 
 def parse(tokens: object, symbols: Mapping[str, int] | None = None) -> Sentence | None:
@@ -227,15 +227,19 @@ class Line:
     remainder: Node | None = None
 
 
-def parse_line(tokens: object, letters: Sequence[str] = (), remainder: str = "r") -> Line | None:
+def parse_line(
+    tokens: object, letters: Sequence[str] = (), remainder: str = "r", largest: int = MAX_NUMBER
+) -> Line | None:
     """Expressions with + - × ÷ and brackets joined by "=", normal precedence; "`remainder` s" may end the last side.
-    `letters` are names that may stand for numbers. At most `MAX_LINE` tokens; never raises."""
+    `letters` are names that may stand for numbers ("x" among
+    them is then a letter, not a times sign) and no number passes `largest`. At most `MAX_LINE` tokens; never raises."""
     if not isinstance(tokens, (list, tuple)):
         return None
     items = cast("Sequence[object]", tokens)
     if not 1 <= len(items) <= MAX_LINE:
         return None
     at = 0
+    times = tuple(t for t in _TIMES if t not in letters)
 
     def peek() -> object:
         return items[at] if at < len(items) else None
@@ -252,12 +256,12 @@ def parse_line(tokens: object, letters: Sequence[str] = (), remainder: str = "r"
             return inner
         if isinstance(token, str) and token in letters:
             return token
-        return _number(token, {})
+        return _number(token, {}, largest)
 
     def term() -> Node | None:
         nonlocal at
         node = atom()
-        while node is not None and isinstance(peek(), str) and peek() in (*_TIMES, *_DIVIDE):
+        while node is not None and isinstance(peek(), str) and peek() in (*times, *_DIVIDE):
             sign = peek()
             at += 1
             other = atom()
