@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-24 (placing a picture by reference)
+
+**A drawing can place a library picture without a model reading its SVG**
+Asked: a scene should be able to add an animal Etch already has.
+
+- `svg/drawing.py`: the `picture` shape and `Drawing.pictures`, rendered as a nested `<svg>`.
+- **new** `tests/unit/test_svg_picture.py`. `AGENTS.md`: the layout line.
+
 ## 2026-12-23 (macOS CI runs apart)
 
 **macOS CI runs in its own workflow, so nothing waits for it**

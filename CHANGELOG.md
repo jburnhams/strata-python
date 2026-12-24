@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `svg.drawing` has a `picture` shape: `{ref, x, y, w, h}` places a whole SVG (from `Drawing.pictures[ref]`, which the app fills, so a model only names the ref) into a box, checked by `svg.guard` and with its ids kept apart.
+
 ## 1.0.30 (2026-12-23)
 
 ### Fixed
