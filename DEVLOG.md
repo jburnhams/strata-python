@@ -2,6 +2,16 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-24 (one asset library)
+
+**What strata-etch and strata-threedee both do with a library of assets** (`claude/project-thread-g4qog6`). Asked: can the two share code for browsing and searching, now that strata-taxonomy will own the concepts.
+
+- **new** `src/strata_python/assets/names.py`, `assets/store.py`: Etch's rules for a name, a variant, a search and a decision, over tables the app declares from shared columns. The look (Etch) and the pack (threedee) stay the app's own, passed as `slot`, `first` and `then`.
+- Differs from Etch in one way: tags that were asked for no longer count against an asset when the best one is chosen.
+- **new** `tests/unit/test_assets.py`: SQLite and Postgres.
+- `AGENTS.md`: the layout. `CHANGELOG.md`.
+- Not here yet: loading the taxonomy's names, merging and renaming concepts. Etch and threedee both run on this, each with columns of its own on an asset and a decision; every name in Etch's catalogue gives the same picture as before.
+
 ## 2026-12-24 (rounds that vary)
 
 **Authoring could not build a ladder of steps on several maths generators.** Each took a fixed question, which never varies, or a free draw with no size.

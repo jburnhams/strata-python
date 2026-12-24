@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.assets`: a library of assets (pictures, 3D models) kept against the concepts they show. `assets.names` (standard library only) writes names, tags and variants one way; `assets.store` (the `[db]` extra) gives the shared columns (`ConceptRow`, `AliasRow`, `AssetRow`, `DecisionRow`) and `AssetLibrary` over an app's own tables: `find` by name, `matching` and `page` for a search, `counts` for its filters, and `approve`, `reject`, `reopen`, `prefer` and `decisions`. A `keyword` alias finds a concept in a search and never answers for it.
+
 ## 1.0.35 (2026-12-24)
 
 ### Added
