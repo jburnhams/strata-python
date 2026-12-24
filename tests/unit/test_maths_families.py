@@ -116,7 +116,7 @@ def _registry() -> GeneratorRegistry:
 
 def test_registry_registers_all_maths_generators() -> None:
     reg = _registry()
-    assert len(MATHS_GENERATORS) == 57
+    assert len(MATHS_GENERATORS) == 58
     assert [g.ref for g in reg.list()] == [
         "strata.maths.arrange_pieces",
         "strata.maths.arrow_diagram",
@@ -174,6 +174,7 @@ def test_registry_registers_all_maths_generators() -> None:
         "strata.maths.shape_attributes",
         "strata.maths.shape_properties",
         "strata.maths.spoken_answer",
+        "strata.maths.value_entry",
         "strata.maths.word_problem_story",
     ]
     for cap in reg.capabilities():
@@ -345,6 +346,14 @@ def test_common_helpers_edge_cases() -> None:
                     scaffolding="stretch",
                     params={"denominators": [2, 3, 4], "subdivide_max": 2, "arrangements": 3},
                 ),
+            ),
+        ),
+        _template(
+            "value_entry",
+            "strata.maths.value_entry",
+            (
+                Step(label="supported", scaffolding="supported", params={"kind": "number"}),
+                Step(label="independent", scaffolding="independent", params={}),
             ),
         ),
         _template(

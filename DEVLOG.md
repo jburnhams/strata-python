@@ -2,6 +2,16 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-24
+
+**`value_entry`: typed answers marked by what they are worth** (`claude/value-entry`). Asked: build the MEP value-entry component spec; `rubric_marker` matches phrases anywhere in the words, so wrong answers passed.
+
+- **new** `maths/value_entry.py`: params, judging, relations, open lists, stimulus, generator; **new** `maths/_value_parse.py`: whole-field reading with `Fraction`.
+- `maths/__init__.py`, `maths/feedback.py`: registered.
+- **new** `tests/unit/test_mep_value_entry.py`; `test_maths_families.py`, `test_maths_wave2.py`: 58 generators. README, AGENTS.md: count.
+- Read into the spec where it was brief: ranges are open and `tolerance` closed; `table_of` means every value is in that times table; `as_percent_of_unit` needs the % sign; a relation's cells are marked `free`.
+- Not built: accepting any true written statement (l077/a01 b). No kind takes a sentence.
+
 ## 2026-12-24 (dependency age)
 
 **Third-party releases wait 48 hours before we take them** (branch `claude/project-thread-h713dv`)

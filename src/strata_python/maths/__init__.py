@@ -173,6 +173,7 @@ from strata_python.maths.shape_properties import (
     validate_grid_rows,
 )
 from strata_python.maths.spoken_answer import SpokenAnswerGenerator
+from strata_python.maths.value_entry import ValueEntryGenerator
 from strata_python.maths.word_problem_story import WordProblemStoryGenerator
 from strata_python.templates.model import Generator, GeneratorRegistry
 
@@ -234,6 +235,7 @@ MATHS_GENERATORS: tuple[Generator, ...] = (
     CrosswordGenerator(),
     RoundRouteGenerator(),
     ProductPuzzleGenerator(),
+    ValueEntryGenerator(),
 )
 
 
@@ -331,6 +333,7 @@ __all__ = [
     "ShapePropertiesGenerator",
     "ShapePropertiesParams",
     "SpokenAnswerGenerator",
+    "ValueEntryGenerator",
     "WordProblemStoryGenerator",
     "all_generators",
     "apply_branch_op",
