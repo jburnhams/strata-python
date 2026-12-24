@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from strata_python.exercises import Verdict
 from strata_python.maths._picture_family import BAD, PictureFamily, as_list
 from strata_python.maths._value_parse import (
+    PLACES,
     SMALL,
     TENS,
     UNITS,
@@ -39,6 +40,7 @@ from strata_python.maths._value_parse import (
 )
 from strata_python.maths.roman_numerals import int_to_roman, roman_to_int
 from strata_python.scene import Scene
+from strata_python.templates.model import Step
 
 __all__ = [
     "Art",
@@ -193,6 +195,12 @@ class Item(_Frozen):
         elif self.kind == "none":
             if self.answer is not None:
                 raise ValueError(f"{where}: kind none has no answer")
+        elif self.kind == "number_words" and not (
+            isinstance(self.answer, str)
+            and _rational(self.answer).denominator == 1
+            and 0 <= _rational(self.answer) < 1_000_000
+        ):
+            raise ValueError(f"{where}: number_words needs a whole number from 0 to 999999")
         elif not (isinstance(self.answer, str) or (self.answer is None and ranged and self.kind in _NUMERIC)):
             raise ValueError(f"{where}: needs an answer")
         if self.tolerance is not None and (self.answer is None or _rational(self.tolerance) < 0):
@@ -292,6 +300,11 @@ class OpenList(_Frozen):
             raise ValueError("pairs needs total, dimension and unit")
         elif _rational(self.total) <= 0:
             raise ValueError("pairs needs a positive total")
+        for text in (t for pair in self.printed for t in pair):
+            try:
+                parse_quantity(text, words=True)
+            except Bad:
+                raise ValueError(f"{text!r} is not a quantity") from None
         return self
 
 
@@ -375,7 +388,10 @@ def _text_of(entry: Mapping[str, object]) -> str:
     unit = entry.get("unit")
     if unit is not None and text:
         _, name = unit_name(unit)
-        text = f"£{text}" if name == "£" and not text.startswith("£") else f"{text} {'' if name == '£' else name}"
+        if name != "£":
+            text = f"{text} {name}"
+        elif not text.lstrip("- ").startswith("£"):
+            text = f"-£{text[1:].lstrip()}" if text.startswith("-") else f"£{text}"
     return text.strip()
 
 
@@ -392,7 +408,7 @@ def _number(item: Item, entry: Mapping[str, object]) -> Number:
     return parse_number(text, words=item.words, tails=(item.of,) if item.of else ())
 
 
-def _quantity(item: Item, entry: Mapping[str, object]) -> tuple[Quantity, Number | None]:
+def _quantity(item: Item, entry: Mapping[str, object]) -> tuple[Quantity, tuple[Number, ...]]:
     """The quantity typed, in the smallest unit; a bare number counts only where the unit is printed."""
     dimension = cast("Dimension", item.dimension)
     tails = (item.of,) if item.of else ()
@@ -404,7 +420,7 @@ def _quantity(item: Item, entry: Mapping[str, object]) -> tuple[Quantity, Number
         found, name = unit_name(unit) if unit is not None else (dimension, cast("str", item.unit))
         if found != dimension:
             raise Bad("wrong_unit")
-        return Quantity(boxes.value * UNITS[dimension][name], dimension, ((*boxes.written(), name),)), boxes
+        return Quantity(boxes.value * UNITS[dimension][name], dimension, ((*boxes.written(), name),)), (boxes,)
     text = _text_of(entry)
     if not text:
         raise Bad("incomplete")
@@ -415,10 +431,10 @@ def _quantity(item: Item, entry: Mapping[str, object]) -> tuple[Quantity, Number
             raise
         bare = parse_number(text, words=item.words, tails=tails)
         unit = cast("str", item.unit)
-        return Quantity(bare.value * UNITS[dimension][unit], dimension, ((*bare.written(), unit),)), bare
+        return Quantity(bare.value * UNITS[dimension][unit], dimension, ((*bare.written(), unit),)), (bare,)
     if typed.dimension != dimension:
         raise Bad("wrong_unit")
-    return typed, None
+    return typed, typed.numbers
 
 
 def _value_fault(item: Item, value: Fraction) -> str | None:
@@ -439,20 +455,14 @@ def _value_fault(item: Item, value: Fraction) -> str | None:
 
 def _numeric(item: Item, entry: Mapping[str, object]) -> _Result:
     if item.kind == "quantity":
-        typed, bare = _quantity(item, entry)
+        typed, numbers = _quantity(item, entry)
         value = typed.value / UNITS[cast("str", item.dimension)][cast("str", item.unit)]
-        written, number = typed.written, bare
-        if item.given is not None and written == parse_quantity(item.given, words=True).written:
+        if item.given is not None and typed.written == parse_quantity(item.given, words=True).written:
             return _Result(0.0, "wrong_form", value)
-        if number is None and item.form != "any":
-            # One number with its unit can still be held to a form; a compound has none.
-            styles = {w[0] for w in cast("tuple[tuple[object, ...], ...]", written)}
-            if item.form == "decimal" and styles != {"decimal"}:
-                return _Result(0.0, "wrong_form", value)
         fault = _value_fault(item, value)
     else:
         number = _number(item, entry)
-        value = number.value
+        value, numbers = number.value, (number,)
         fault = _value_fault(item, value)
         if (
             fault is None
@@ -460,7 +470,7 @@ def _numeric(item: Item, entry: Mapping[str, object]) -> _Result:
             and number.written() == parse_number(item.given, words=True).written()
         ):
             fault = "wrong_form"
-    if fault is None and number is not None and not _form_ok(item.form, number):
+    if fault is None and not all(_form_ok(item.form, n) for n in numbers):
         fault = "wrong_form"
     return _Result(0.0 if fault else _RIGHT, fault, value)
 
@@ -559,6 +569,27 @@ def _chain(item: Item, entry: Mapping[str, object]) -> _Result:
 
 def _is_empty(entry: Mapping[str, object]) -> bool:
     return not _boxed(entry) and entry.get("text") in (None, "") and entry.get("value") in (None, "")
+
+
+def _attempted(item: Item, entry: Mapping[str, object]) -> bool:
+    """Whether this field was answered, by what its own kind is answered with; stray keys are no evidence."""
+
+    def said(value: object) -> bool:
+        if isinstance(value, str):
+            return bool(value.strip())
+        if isinstance(value, list):
+            return any(said(v) for v in cast("list[object]", value))
+        if isinstance(value, Mapping):
+            return any(said(v) for v in cast("Mapping[str, object]", value).values())
+        return value is not None
+
+    if entry.get("none") is True:
+        return True
+    if item.kind == "set":
+        return said(entry.get("members"))
+    if item.kind == "chain":
+        return said(entry.get("rows"))
+    return any(said(entry.get(k)) for k in ("text", "value", "whole", "num", "den"))
 
 
 def _fold(text: str) -> str:
@@ -677,9 +708,7 @@ def _judge_all(q: ValueEntryParams, response: Mapping[str, object]) -> tuple[boo
         if not isinstance(ident, str) or ident not in known or ident in entries:
             return False, []
         entries[ident] = entry
-    filled = {
-        i for i, e in entries.items() if not _is_empty(e) or e.get("none") is True or e.get("members") or e.get("rows")
-    }
+    filled = {i.id for i in q.items if _attempted(i, entries.get(i.id, {}))}
     results: list[tuple[str, _Result]] = []
     for item in q.items:
         others = known - {item.id}
@@ -733,16 +762,34 @@ def _written(form: str, value: Fraction) -> list[dict[str, Any]]:
     return [*boxes, *texts] if form in ("fraction", "lowest") else [*texts, *boxes]
 
 
-def _target(item: Item) -> Fraction:
+def _targets(item: Item) -> list[Fraction]:
+    """Values an example might use: the stated ones, then ever finer decimals inside every range at once."""
     if item.any_of:
-        return _rational(item.any_of[0])
-    if isinstance(item.answer, str):
-        return _rational(item.answer)
-    return cast("Bounds", item.between or item.approx).inside()
+        out = [_rational(a) for a in item.any_of]
+    else:
+        out = [_rational(item.answer)] if isinstance(item.answer, str) else []
+    lows = [_rational(b.above) for b in (item.between, item.approx) if b and b.above is not None]
+    highs = [_rational(b.below) for b in (item.between, item.approx) if b and b.below is not None]
+    if not (item.between or item.approx):
+        return out
+    if item.answer is not None and not item.any_of and not item.free:
+        slack = _rational(item.tolerance or "0")
+        lows.append(_rational(cast("str", item.answer)) - slack)
+        highs.append(_rational(cast("str", item.answer)) + slack)
+    low, high = max(lows, default=None), min(highs, default=None)
+    out += [end for end in (low, high) if end is not None]
+    if low is not None and high is not None:
+        out.append((low + high) / 2)
+    for places in range(7):
+        step = Fraction(1, 10**places)
+        if low is not None:
+            out.append((low // step + 1) * step)
+        elif high is not None:
+            out.append((-(-high // step) - 1) * step)
+    return out
 
 
-def _candidates(item: Item) -> list[dict[str, Any]]:
-    value = _target(item)
+def _candidates(item: Item, value: Fraction) -> list[dict[str, Any]]:
     if item.kind != "quantity":
         return _written(item.form, value)
     units = UNITS[cast("str", item.dimension)]
@@ -789,20 +836,18 @@ def _example_item(item: Item) -> dict[str, Any]:
         return {"id": ident, "text": int_to_roman(int(_rational(cast("str", item.answer))))}
     if item.kind == "expression":
         value = _rational(cast("str", item.answer))
-        whole, places = int(value), ("Th", "H", "T", "U")
-        digits = f"{whole % 10000:04d}"
-        said = [
-            f"{_plain(value)} + 0",
-            f"{_plain(value)} × 1",  # noqa: RUF001
-            " ".join(f"{d} {p}" for d, p in zip(digits, places, strict=True)),
-        ]
-        said.append(_plain(value))
+        size = _plain(abs(value))
+        places = _place_terms(abs(value))
+        if value < 0:  # no leading minus is read, so a negative is taken from nought
+            said = [f"0 - {size}", f"0 - {size} × 1", *([f"0 U - {places}"] if places else [])]  # noqa: RUF001
+        else:
+            said = [f"{size} + 0", f"{size} × 1", *([places] if places else []), size]  # noqa: RUF001
         rows = [{"id": ident, "text": text} for text in said]
         return next((r for r in rows if _judge_item(item, r, False).reason is None), rows[-1])
     if item.kind not in _NUMERIC:
         return {"id": ident, "text": item.answer}
-    ways = _candidates(item)
-    good = next((w for w in ways if _judge_item(item, w, False).reason is None), ways[0])
+    ways = [way for value in _targets(item) for way in _candidates(item, value)]
+    good = next((w for w in ways if _judge_item(item, w, False).reason is None), ways[0] if ways else {})
     return {"id": ident, **good}
 
 
@@ -818,6 +863,19 @@ def _say(n: int) -> str:
         tens, unit = divmod(n, 10)
         return TENS[tens - 2] + (f"-{SMALL[unit]}" if unit else "")
     return SMALL[n]
+
+
+def _place_terms(value: Fraction) -> str | None:
+    """`value` (not negative) in thousands to hundredths, "1 H 5 t"; None if it is finer than that."""
+    if (value * 100).denominator != 1:
+        return None
+    terms: list[str] = []
+    for place, size in PLACES.items():
+        count = value // size
+        value -= count * size
+        if count:
+            terms.append(f"{count} {place}")
+    return " ".join(terms) or "0 U"
 
 
 def example_value_entry(q: ValueEntryParams) -> dict[str, Any]:
@@ -844,6 +902,7 @@ def example_value_entry(q: ValueEntryParams) -> dict[str, Any]:
             first = total * Fraction(2 * n - 1, 2 ** (n.bit_length() + 1))
             if tuple(sorted((first, total - first))) not in seen:
                 pairs.append([said(first), said(total - first)])
+                seen.add(tuple(sorted((first, total - first))))
             n += 1
         out["extra"] = pairs
     return out
@@ -889,7 +948,7 @@ def _made(rng: random.Random, kind: str | None) -> ValueEntryParams:
     n = rng.randint(2, 98)
     item: dict[str, Any] = {"id": "a", "kind": kind}
     if kind == "number":
-        item["answer"] = _plain(Fraction(n + 100, 10))
+        item |= {"answer": _plain(Fraction(n + 100, 10)), "form": "decimal"}
         prompt = f"Write {n + 100} tenths as a decimal."
     elif kind == "fraction":
         parts = rng.randint(3, 12)
@@ -962,6 +1021,11 @@ class ValueEntryGenerator(PictureFamily[ValueEntryParams]):
                 listed["label"] = rules.label
             out["open_list"] = listed
         return out
+
+    def expected_cardinality(self, params: BaseModel, data: BaseModel, step: Step) -> int | None:
+        """An authored screen is the same for every seed, so the sweep must not ask it for variety."""
+        del data, step
+        return 1 if cast("ValueEntryGeneratorParams", params).spec else None
 
     def example(self, q: ValueEntryParams) -> dict[str, Any]:
         return example_value_entry(q)

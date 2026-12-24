@@ -7,6 +7,7 @@ is the built round's stored key."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any, cast
 
@@ -310,8 +311,12 @@ def _value_entry(q: values.ValueEntryParams, response: Mapping[str, object]) -> 
     typed = response.get("items")
     rows = cast("list[object]", typed) if isinstance(typed, list) else []
     entry: Mapping[str, object] = next((e for e in map(_map, rows) if e.get("id") == name), _map(None))
-    if reason == "not_a_value" and "," in str(entry.get("text", entry.get("value", ""))):
-        message = "Use a point for a decimal, not a comma."
+    if reason == "not_a_value" and any(i.id == name and i.kind in ("number", "fraction", "quantity") for i in q.items):
+        said = str(entry.get("text", entry.get("value", "")))
+        if re.search(r"[0-9],[0-9]{3}(?![0-9])", said):
+            message = "Leave out the commas."
+        elif re.search(r"[0-9],[0-9]", said):
+            message = "Use a point for a decimal, not a comma."
     return _out(message, [r is None for _, r in parts], highlight=[n for n, _ in failed])
 
 

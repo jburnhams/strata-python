@@ -8,8 +8,10 @@ from typing import Any, get_args
 
 import pytest
 from pydantic import ValidationError
+from test_maths_families import _ctx, _registry, _template
 
 from strata_python.maths import maths_feedback
+from strata_python.maths._value_parse import parse_quantity
 from strata_python.maths.value_entry import (
     Kind,
     ValueEntryGenerator,
@@ -18,7 +20,13 @@ from strata_python.maths.value_entry import (
     check_value_entry,
     example_value_entry,
 )
-from strata_python.templates.model import EmptyModel, Step, VerificationContext, Wording
+from strata_python.templates.model import (
+    EmptyModel,
+    Step,
+    VerificationContext,
+    Wording,
+)
+from strata_python.templates.verify import verify_template
 
 SCENE = {"nodes": [{"id": "r", "type": "shape", "at": [100, 100], "props": {"form": "circle"}}]}
 
@@ -548,3 +556,121 @@ def test_screen_needs_something_and_only_numbers_relate() -> None:
     assert check_value_entry(money, example_value_entry(money)).correct
     assert build(money).stimulus["open_list"] == {"input": "pairs"}
     assert ValueEntryGenerator().traps(money) == [({"items": [], "extra": []}, "incomplete")]
+
+
+def test_a_later_piece_keeps_its_own_sign() -> None:
+    assert parse_quantity("-1 m -50 cm").value == parse_quantity("-1 m 50 cm").value == -1500
+    assert parse_quantity("1 m -50 cm").value == 500
+
+
+def test_one_hundred_group_only() -> None:
+    q = screen({"kind": "number_words", "answer": "200"})
+    assert mark(q, "one hundred one hundred").reason == "not_a_value"
+    assert mark(q, "two hundred").correct
+    assert mark(screen({"kind": "number_words", "answer": "200200"}), "two hundred thousand two hundred").correct
+
+
+def test_comma_hint_only_where_it_helps() -> None:
+    built = build(screen({"answer": "1000"}, {"kind": "number_words", "answer": "105"}))
+
+    def say(a: str, b: str) -> str:
+        rows = [{"id": "a", "text": a}, {"id": "b", "text": b}]
+        out = maths_feedback("value_entry", built.key, {"items": rows})
+        assert out is not None
+        return str(out["message"])
+
+    words = "one hundred and five"
+    assert say("1,000", words) == "Leave out the commas."
+    assert say("1000,0", words).startswith("Use a point")
+    assert "comma" not in say("1000", "one hundred, five")
+
+
+def test_pound_chip_keeps_the_minus_first() -> None:
+    q = screen({"kind": "quantity", "dimension": "money", "unit": "£", "answer": "-1.5"})
+    assert mark(q, {"value": "-1.5", "unit": "£"}).correct
+    assert mark(q, {"value": "-£1.5", "unit": "£"}).correct
+
+
+@pytest.mark.parametrize(
+    ("form", "answer", "right", "wrong"),
+    [
+        ("lowest", "1/2", "1/2 cm", "2/4 cm"),
+        ("fraction", "1/2", "1/2 cm", "0.5 cm"),
+        ("mixed", "3/2", "1 1/2 cm", "3/2 cm"),
+        ("as_percent_of_unit", "1/2", "50% cm", "0.5 cm"),
+    ],
+)
+def test_typed_quantities_are_held_to_the_form(form: str, answer: str, right: str, wrong: str) -> None:
+    q = screen(
+        {"kind": "quantity", "dimension": "length", "unit": "cm", "answer": answer, "form": form, "unit_entry": "type"}
+    )
+    assert mark(q, right).correct
+    assert mark(q, wrong).reason == "wrong_form"
+
+
+ANSWERABLE: list[dict[str, Any]] = [
+    {"answer": "1/3", "form": "decimal", "approx": ["0.33", "0.34"]},
+    {"between": ["0", "10"], "approx": ["5", "20"]},
+    {"between": ["5", None], "approx": [None, "5.001"]},
+    {"form": "decimal", "between": [None, "-2"]},
+    {"answer": "1", "tolerance": "0.5", "between": ["1.2", None]},
+    {"kind": "expression", "answer": "0.5", "expression_forms": ["place_value"]},
+    {"kind": "expression", "answer": "1204.07", "expression_forms": ["place_value"]},
+    {"kind": "expression", "answer": "0", "expression_forms": ["place_value"]},
+    {"kind": "expression", "answer": "-1"},
+    {"kind": "expression", "answer": "-12", "expression_forms": ["place_value"]},
+    {"kind": "expression", "answer": "-3", "expression_forms": ["product"]},
+]
+
+
+@pytest.mark.parametrize("item", ANSWERABLE)
+def test_answerable_items_have_an_example(item: dict[str, Any]) -> None:
+    q = screen(item)
+    assert check_value_entry(q, example_value_entry(q)).correct
+
+
+def test_places_after_a_minus_are_all_taken_away() -> None:
+    assert mark(screen({"kind": "expression", "answer": "88"}), "1 H - 1 T 2 U").correct
+
+
+def test_example_pairs_do_not_repeat() -> None:
+    q = screen(open_list={"rule": "pairs", "total": "1", "dimension": "length", "unit": "m", "min": 20})
+    assert check_value_entry(q, example_value_entry(q)).correct
+
+
+@pytest.mark.parametrize("answer", ["-21", "1.5", "1000000"])
+def test_number_words_range_is_checked_at_load(answer: str) -> None:
+    with pytest.raises(ValidationError, match="number_words"):
+        screen({"kind": "number_words", "answer": answer})
+
+
+def test_bad_printed_pair_is_an_authoring_error() -> None:
+    with pytest.raises(ValidationError, match="not a quantity"):
+        screen(open_list={"rule": "pairs", "total": "1", "dimension": "length", "unit": "m", "printed": [["x", "1 m"]]})
+
+
+def test_generated_decimal_task_wants_a_decimal() -> None:
+    built = build(kind="number")
+    assert built.key["question"]["items"][0]["form"] == "decimal"
+
+
+def test_stray_keys_do_not_complete_a_no_number_field() -> None:
+    q = screen({"kind": "none"}, {"kind": "none"})
+    rows = [{"id": "a", "members": ["1"], "rows": [["1"]]}, {"id": "b", "members": ["1"]}]
+    assert check_value_entry(q, {"items": rows}).score == 0.0
+    beside = screen({"kind": "none"}, {"kind": "set", "answer": ["1"]})
+    assert mark(beside, "", {"members": ["1"]}).correct
+    assert not mark(beside, "", {"members": [" "]}).correct
+    assert not mark(beside, "", {"text": "1"}).correct
+
+
+def test_authored_screen_passes_the_publish_sweep() -> None:
+    spec = {"prompt": "Half of 8?", "items": [{"id": "a", "answer": "4"}]}
+    template = _template(
+        "authored",
+        "strata.maths.value_entry",
+        (Step(label="one", scaffolding="supported"),),
+        base_params={"spec": spec},
+    )
+    report = verify_template(template, _registry(), _ctx(), mode="publish", seeds=100)
+    assert report.ok, report.issues

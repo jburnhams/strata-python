@@ -5,12 +5,13 @@ Nothing here searches inside an answer, so "15 8" is not 15.8 and "1 1/3" is not
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from typing import Literal, cast
 
 __all__ = [
+    "PLACES",
     "SMALL",
     "TENS",
     "UNITS",
@@ -63,6 +64,7 @@ class Quantity:
     value: Fraction
     dimension: str
     written: tuple[object, ...]
+    numbers: tuple[Number, ...] = ()
 
 
 # Each unit's size in the dimension's smallest one, and the ways it may be spelled.
@@ -306,8 +308,8 @@ def parse_quantity(text: object, *, words: bool = False, tails: tuple[str, ...] 
                 if not phrase:
                     raise Bad
             number = parse_number(phrase, words=words, tails=tails)
-            if pieces and said.startswith("-"):
-                number = Number(-number.value, number.style)
+            if pieces and said.startswith("-") and not phrase.startswith("-"):
+                number = replace(number, value=-number.value)
             pieces.append((number, *unit_name(found[0])))
             start = found.end()
         if not pieces:
@@ -322,7 +324,8 @@ def parse_quantity(text: object, *, words: bool = False, tails: tuple[str, ...] 
     if sizes != sorted(set(sizes), reverse=True):
         raise Bad
     total = sum((n.value * size for (n, _, _), size in zip(pieces, sizes, strict=True)), Fraction(0))
-    return Quantity(total, dimension, tuple((*n.written(), unit) for n, _, unit in pieces))
+    written = tuple((*n.written(), unit) for n, _, unit in pieces)
+    return Quantity(total, dimension, written, tuple(n for n, _, _ in pieces))
 
 
 def parse_number_words(text: object) -> int:
@@ -339,12 +342,12 @@ def parse_number_words(text: object) -> int:
             return total
         return SMALL.index(words.pop(0)) if words and words[0] in SMALL[1:] else None
 
-    def rest() -> int:
+    def rest(group: Callable[[], int | None]) -> int:
         """What may follow "hundred" or "thousand": nothing, or ["and"] and more."""
         joined = bool(words) and words[0] == "and"
         if joined:
             words.pop(0)
-        found = below_thousand()
+        found = group()
         if found is None and joined:
             raise Bad
         return found or 0
@@ -353,7 +356,7 @@ def parse_number_words(text: object) -> int:
         if len(words) > 1 and words[1] == "hundred" and words[0] in ["a", *SMALL[1:10]]:
             head = words.pop(0)
             words.pop(0)
-            return 100 * (1 if head == "a" else SMALL.index(head)) + rest()
+            return 100 * (1 if head == "a" else SMALL.index(head)) + rest(below_hundred)
         return below_hundred()
 
     if words[:2] == ["a", "thousand"]:
@@ -363,7 +366,7 @@ def parse_number_words(text: object) -> int:
         raise Bad
     if words and words[0] == "thousand" and total:
         words.pop(0)
-        total = total * 1000 + rest()
+        total = total * 1000 + rest(below_thousand)
     if words:
         raise Bad
     return total
@@ -383,7 +386,7 @@ def parse_step(text: object) -> tuple[str, Number]:
     return op, number
 
 
-_PLACES = {"Th": 1000, "H": 100, "T": 10, "U": 1, "t": Fraction(1, 10), "h": Fraction(1, 100)}
+PLACES = {"Th": 1000, "H": 100, "T": 10, "U": 1, "t": Fraction(1, 10), "h": Fraction(1, 100)}
 _TOKEN = re.compile(rf" *(?:({_DECIMAL})(?: ?(Th|[HTUth])(?![A-Za-z]))?|([+\-×x*]))")  # noqa: RUF001
 
 
@@ -410,14 +413,14 @@ def parse_expression(text: object) -> tuple[Fraction, frozenset[str]]:
             else:
                 forms.add("product")
             continue
-        value = Fraction(digits.replace(" ", "")) * (_PLACES[place] if place else 1)
+        value = Fraction(digits.replace(" ", "")) * (PLACES[place] if place else 1)
         if place:
             forms.add("place_value")
         if not joiner:
             # "9 H 2 T" adds its places with no sign; two bare numbers side by side are not a sum.
             if not (place and placed):
                 raise Bad
-            terms.append(value)
+            terms.append(sign * value)
         elif joiner in "+-":
             terms.append(sign * value)
         else:
