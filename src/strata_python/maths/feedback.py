@@ -334,9 +334,7 @@ def _diagram_entry(q: diagrams.DiagramEntryParams, response: Mapping[str, object
     if parts is None:
         return _out("Try again.")
     failed = [name for name, reason in parts if reason is not None]
-    if not failed:
-        return _out(_RIGHT, [True] * len(parts))
-    out = _out("Check this one.", [r is None for _, r in parts], highlight=failed)
+    out = _out("Check this one." if failed else _RIGHT, [r is None for _, r in parts], highlight=failed)
     # Which box each status is: parts skip some boxes and add the pupil's own.
     out["items"] = [name for name, _ in parts]
     return out

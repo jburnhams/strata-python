@@ -442,6 +442,7 @@ def test_made_screens_verify(layout: str) -> None:
     said = maths_feedback("diagram_entry", key, example_diagram_entry(q))
     assert said is not None
     assert said["message"] == "Well done."
+    assert len(said["items"]) == len(said["item_statuses"])
     bad = maths_feedback("diagram_entry", key, {"other": 1})
     assert bad is not None
     assert bad["message"] == "Try again."
