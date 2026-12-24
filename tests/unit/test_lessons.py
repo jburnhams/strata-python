@@ -99,11 +99,11 @@ def test_before_after_claims_feed_order_and_every_reason_names_what_is_missing()
     lesson = _steps_lesson()
     assert supports(lesson, "order").ok
     by = {c.claim: c for c in coverage(lesson)}
-    assert by["b1"].rounds == ("detail", "order")
+    assert by["b1"].rounds == ("order",)  # no contrasts, so nothing the lesson did not say to offer
     assert "wrong version" in supports(lesson, "truefalse").reason
     assert "never shows" in supports(lesson, "transfer").reason
     assert "blank out" in supports(lesson, "gap").reason
-    assert "two or more claims" in supports(replace(lesson, claims=lesson.claims[:1]), "detail").reason
+    assert "needs a contrast" in supports(replace(lesson, claims=lesson.claims[:1]), "detail").reason
     assert "at least one claim" in supports(replace(lesson, claims=()), "detail").reason
     assert (
         "another claim"
@@ -276,3 +276,14 @@ def test_a_clashing_wrong_version_is_skipped_for_the_next_usable_one() -> None:
     item = true_false_item(both, "c1", truth=False)
     assert item.prompt == "A seed needs sweets."
     assert item.key is False
+
+
+def test_a_detail_item_never_offers_another_sentence_the_lesson_said() -> None:
+    said = {s.text for s in LESSON.sentences} | {c.text for c in LESSON.claims}
+    for claim in LESSON.claims:
+        for seed in range(5):
+            try:
+                item = detail_item(LESSON, claim.id, seed=seed)
+            except CannotBuild:
+                continue
+            assert [c.text for c in item.cards if c.text in said] == [claim.text]

@@ -2,7 +2,11 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
-## 2026-12-24 (placing a picture by reference)
+## 2026-12-24 
+**Detail rounds offered true sentences as wrong answers.** Found judging authoring rejections.
+- `src/strata_python/lessons.py`: `detail_item` draws wrong tiles from contrasts only.
+- `tests/unit/test_lessons.py`, `CHANGELOG.md`: test and entry.
+(placing a picture by reference)
 
 **A drawing can place a library picture without a model reading its SVG**
 Asked: a scene should be able to add an animal Etch already has.

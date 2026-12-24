@@ -254,11 +254,15 @@ def _picks(c: Claim, wrong: list[str], prompt: str, round_: str, seed: int) -> I
 
 
 def detail_item(lesson: Lesson, claim: str, *, seed: int = 0) -> Item:
-    """Which did the lesson say: the claim among its wrong versions, or among the lesson's other claims."""
+    """Which did the lesson say: the claim among wrong versions, its own first and then other claims'. Never another claim
+    as it stands, which the lesson said too and so would be a second right answer."""
     c = _claim(lesson, claim)
-    wrong = _wrongs(lesson, c)
+    said = {o.text.strip().lower() for o in lesson.claims} | {s.text.strip().lower() for s in lesson.sentences}
+    own = [w for k in lesson.contrasts if k.claim == c.id for w in k.wrong]
+    others = [w for k in lesson.contrasts if k.claim != c.id for w in k.wrong]
+    wrong = list(dict.fromkeys(w for w in (*own, *others) if w.strip().lower() not in said))
     if not wrong:
-        raise CannotBuild("needs two or more claims, so each is the others' wrong answer")
+        raise CannotBuild("needs a contrast: a wrong version of a claim, which the lesson did not say")
     return _picks(c, wrong, "Which did the lesson say?", "detail", seed)
 
 
