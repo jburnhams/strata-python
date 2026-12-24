@@ -144,8 +144,29 @@ class Vocabulary:
 
     def ensure(self, name: str, *, names: Sequence[ConceptName] = (), strict: bool = False, **fields: str) -> Concept:
         made = self.client.ensure_concept(name, names=names, strict=strict, **fields)
-        self.stale()
+        self.learn(made.concept)
         return made.concept
+
+    def learn(self, concept: Concept) -> None:
+        """Take a concept a write just answered with, without reading them all again. The version held is left as it
+        was, so the next check still reads whatever else changed."""
+        with self._lock:
+            if self._held is not None:
+                others = [c for i, c in self._held.by_id.items() if i != concept.id and i not in concept.merged]
+                self._held = _index(self._held.version, [*others, concept])
+
+    def tell(self, name: str, *, names: Sequence[ConceptName] = (), **fields: str) -> tuple[Concept, str]:
+        """The concept of this name and the tags the name stands for, telling strata-taxonomy only what it does not
+        have: the concept itself, a blank field or a name."""
+        hit = self.named(name)
+        if hit is not None:
+            concept = hit[0]
+            have = {concept.name, concept.heading.lower(), *(n.text for n in concept.names)}
+            blank = any(v and not getattr(concept, k) for k, v in fields.items())
+            if not blank and all(clean_name(n.text) in have for n in names):
+                return hit
+        made = self.ensure(concept.name if hit else name, names=names, **fields)
+        return made, hit[1] if hit else ""
 
 
 class ReferencedLibrary[C: RefRow, R: AssetRow, D: DecisionRow](AssetLibrary[Any, Any, R, D]):

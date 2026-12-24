@@ -135,6 +135,16 @@ def test_a_new_thing_is_made_there_and_kept_here_by_reference(db: Session):
         library.vocabulary.get(1234)
 
 
+def test_only_what_is_missing_is_told():
+    service = Service(CAT)
+    words = Vocabulary(service)
+    assert words.tell("moggy", category="animal") == (CAT, "")
+    assert not service.held[1:]  # nothing to tell
+    made, _ = words.tell("dog", category="animal")
+    assert words.named("dog") == (made, "")
+    assert service.reads == 1
+
+
 def test_the_copy_in_memory_answers_while_the_service_is_down():
     service, now = Service(CAT), [0.0]
     words = Vocabulary(service, every=10, clock=lambda: now[0])
