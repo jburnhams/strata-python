@@ -62,7 +62,18 @@ class HeardCountParams(_Frozen):
 
 
 class _HeardGeneratorParams(_Frozen):
+    """Without `spec` each round is drawn, within these bounds, so a step can be easy and still vary."""
+
     spec: HeardCountParams | None = None
+    count_min: int = Field(default=3, ge=1, le=40)
+    count_max: int = Field(default=12, ge=1, le=40)
+    change_max: int = Field(default=5, ge=0, le=10)  # 0: only "how many?"
+
+    @model_validator(mode="after")
+    def _check(self) -> _HeardGeneratorParams:
+        if self.count_min > self.count_max:
+            raise ValueError("count_min is above count_max")
+        return self
 
 
 class HeardCountGenerator(PictureFamily[HeardCountParams]):
@@ -75,14 +86,18 @@ class HeardCountGenerator(PictureFamily[HeardCountParams]):
     params_model = _HeardGeneratorParams
 
     def question(self, params: BaseModel, rng: random.Random) -> HeardCountParams:
-        return _made_or(
-            cast("_HeardGeneratorParams", params).spec,
-            lambda: HeardCountParams(
-                sound=rng.choice(("clap", "stamp", "knock")),
-                count=(count := rng.randint(3, 12)),
-                change=rng.choice((0, 0, rng.randint(1, 5), -rng.randint(1, min(5, count - 1)))),
-            ),
-        )
+        p = cast("_HeardGeneratorParams", params)
+
+        def make() -> HeardCountParams:
+            sound = rng.choice(("clap", "stamp", "knock"))
+            count = rng.randint(p.count_min, p.count_max)
+            fewer = min(p.change_max, count - 1)
+            change = 0
+            if p.change_max:
+                change = rng.choice((0, 0, rng.randint(1, p.change_max), -rng.randint(1, fewer) if fewer else 0))
+            return HeardCountParams(sound=sound, count=count, change=change)
+
+        return _made_or(p.spec, make)
 
     def stimulus(self, q: HeardCountParams, rng: random.Random) -> dict[str, Any]:
         del rng
@@ -143,7 +158,13 @@ class MarkCorrectParams(_Frozen):
 
 
 class _MarkGeneratorParams(_Frozen):
+    """Without `spec` the statements are drawn: `statements` of them, with sides no bigger than `number_max`."""
+
     spec: MarkCorrectParams | None = None
+    statements: int = Field(default=3, ge=1, le=8)
+    number_max: int | None = Field(default=None, ge=5, le=1000)  # unset: two-digit sums, to 60 and 19
+    operations: tuple[Literal["+", "-"], ...] = Field(default=("+", "-"), min_length=1, max_length=2)
+    signs: tuple[Literal["<", ">", "="], ...] = Field(default=("<", ">", "="), min_length=1, max_length=3)
 
 
 def _mark_one(s: Statement, raw: object) -> str | None:
@@ -175,18 +196,29 @@ class MarkCorrectGenerator(PictureFamily[MarkCorrectParams]):
     params_model = _MarkGeneratorParams
 
     def question(self, params: BaseModel, rng: random.Random) -> MarkCorrectParams:
+        p = cast("_MarkGeneratorParams", params)
+
         def make() -> MarkCorrectParams:
             made: list[Statement] = []
-            for i in range(3):
-                a, b = rng.randint(20, 60), rng.randint(2, 19)
-                op: Literal["+", "-"] = rng.choice(("+", "-"))
+            top = p.number_max
+            for i in range(p.statements):
+                op: Literal["+", "-"]
+                if top is None:
+                    a, b = rng.randint(20, 60), rng.randint(2, 19)
+                    op = rng.choice(p.operations)
+                else:
+                    op = rng.choice(p.operations)
+                    # The answer of a sum and the start of a take-away stay within the top.
+                    a = rng.randint(1, top - 1) if op == "+" else rng.randint(2, top)
+                    b = rng.randint(1, top - a) if op == "+" else rng.randint(1, a)
                 value = a + b if op == "+" else a - b
-                sign: Literal["<", ">", "="] = rng.choice(("<", ">", "="))
-                right = max(0, value + rng.choice((-3, 0, 3)))
+                sign: Literal["<", ">", "="] = rng.choice(p.signs)
+                step = 3 if top is None or top > 20 else 1
+                right = max(0, value + rng.choice((-step, 0, step)))
                 made.append(Statement(id=f"s{i + 1}", left=(a, op, b), sign=sign, right=right))
             return MarkCorrectParams(statements=tuple(made))
 
-        return _made_or(cast("_MarkGeneratorParams", params).spec, make)
+        return _made_or(p.spec, make)
 
     def stimulus(self, q: MarkCorrectParams, rng: random.Random) -> dict[str, Any]:
         del rng
@@ -630,7 +662,18 @@ class RoundRouteParams(_Frozen):
 
 
 class _RouteGeneratorParams(_Frozen):
+    """Without `spec` a zoo map is drawn: the start and `places` others in a loop, with one short cut from three up."""
+
     spec: RoundRouteParams | None = None
+    places: int = Field(default=3, ge=2, le=6)
+    road_min: int = Field(default=10, ge=1, le=100)
+    road_max: int = Field(default=25, ge=1, le=100)
+
+    @model_validator(mode="after")
+    def _check(self) -> _RouteGeneratorParams:
+        if self.road_min > self.road_max:
+            raise ValueError("road_min is above road_max")
+        return self
 
 
 def _route_fault(q: RoundRouteParams, part: Part, raw: object) -> str | None:
@@ -658,6 +701,21 @@ def _route_fault(q: RoundRouteParams, part: Part, raw: object) -> str | None:
     return "too_long" if part.max is not None and total >= part.max else None
 
 
+_START = ("s", "Start", 500, 900)
+_ZOO: dict[int, tuple[tuple[str, str, int, int], ...]] = {
+    n: (_START, *spots)
+    for n, spots in {
+        2: (("a", "Lions", 150, 200), ("b", "Seals", 850, 200)),
+        3: (("a", "Lions", 150, 500), ("b", "Zebras", 500, 100), ("c", "Seals", 850, 500)),
+        4: (("a", "Lions", 120, 560), ("b", "Zebras", 290, 120), ("c", "Seals", 710, 120), ("d", "Owls", 880, 560)),
+        5: (("a", "Lions", 110, 620), ("b", "Zebras", 180, 220), ("c", "Seals", 500, 90), ("d", "Owls", 820, 220),
+            ("e", "Bears", 890, 620)),
+        6: (("a", "Lions", 110, 650), ("b", "Zebras", 100, 320), ("c", "Seals", 320, 100), ("d", "Owls", 680, 100),
+            ("e", "Bears", 900, 320), ("f", "Snakes", 890, 650)),
+    }.items()
+}  # fmt: skip
+
+
 class RoundRouteGenerator(PictureFamily[RoundRouteParams]):
     """Native generator for `strata.maths.round_route@1`."""
 
@@ -666,15 +724,19 @@ class RoundRouteGenerator(PictureFamily[RoundRouteParams]):
     params_model = _RouteGeneratorParams
 
     def question(self, params: BaseModel, rng: random.Random) -> RoundRouteParams:
+        p = cast("_RouteGeneratorParams", params)
+
         def make() -> RoundRouteParams:
-            spots = (("s", "Start", 500, 900), ("a", "Lions", 150, 500), ("b", "Zebras", 500, 100),
-                     ("c", "Seals", 850, 500))  # fmt: skip
+            spots = _ZOO[p.places]
             nodes = tuple(Place(id=i, label=name, x=x, y=y) for i, name, x, y in spots)
-            pairs = (("s", "a"), ("a", "b"), ("b", "c"), ("c", "s"), ("s", "b"))
-            edges = tuple(Road(a=a, b=b, m=rng.randint(10, 25)) for a, b in pairs)
+            ids = [i for i, _, _, _ in spots]
+            pairs = [*itertools.pairwise(ids), (ids[-1], ids[0])]
+            if len(ids) > 3:
+                pairs.append((ids[0], ids[2]))
+            edges = tuple(Road(a=a, b=b, m=rng.randint(p.road_min, p.road_max)) for a, b in pairs)
             return RoundRouteParams(nodes=nodes, edges=edges, start="s", parts=(Part(id="a"),))
 
-        return _made_or(cast("_RouteGeneratorParams", params).spec, make)
+        return _made_or(p.spec, make)
 
     def stimulus(self, q: RoundRouteParams, rng: random.Random) -> dict[str, Any]:
         del rng
