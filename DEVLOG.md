@@ -2,15 +2,11 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
-## 2026-12-24 (strata-agent client)
+## 2026-12-24 (detail round wrong answers)
 
-**A client for strata-agent** (branch `claude/project-thread-iesqfr`)
-Asked: strata-taxonomy starts strata-agent jobs that check terms against its MCP tools; "strata-python should have a
-client, if not add one". strata-etch had its own transport for the drawing routes, and nothing covered plain runs.
-
-- **new** `src/strata_python/clients/agent.py`: `AgentClient` over `/api/runs`, on `ServiceClient` like the others. `wait` polls, since strata-agent has no `?wait=`.
-- **new** `tests/unit/test_agent_client.py`: against a stand-in service on loopback.
-- `README.md`, `AGENTS.md`: the new client. Etch's drawing routes are not covered: they are Etch's own contract.
+**Detail rounds offered true sentences as wrong answers.** Found judging authoring rejections.
+- `src/strata_python/lessons.py`: `detail_item` draws wrong tiles from contrasts only.
+- `tests/unit/test_lessons.py`, `CHANGELOG.md`: test and entry.
 
 ## 2026-12-24 (placing a picture by reference)
 
@@ -46,6 +42,16 @@ Asked: a scene should be able to add an animal Etch already has.
 Asked: drop the ask-first rule for version updates, and hold third-party releases for 48 hours, enforced in code.
 
 - `.github/dependabot.yml`, `AGENTS.md`, `pyproject.toml`, `uv.lock`: uv `exclude-newer`, npm `min-release-age` and Dependabot `cooldown` where the repo uses them, and the written rule updated to match.
+
+## 2026-12-24 (strata-agent client)
+
+**A client for strata-agent** (branch `claude/project-thread-iesqfr`)
+Asked: strata-taxonomy starts strata-agent jobs that check terms against its MCP tools; "strata-python should have a
+client, if not add one". strata-etch had its own transport for the drawing routes, and nothing covered plain runs.
+
+- **new** `src/strata_python/clients/agent.py`: `AgentClient` over `/api/runs`, on `ServiceClient` like the others. `wait` polls, since strata-agent has no `?wait=`.
+- **new** `tests/unit/test_agent_client.py`: against a stand-in service on loopback.
+- `README.md`, `AGENTS.md`: the new client. Etch's drawing routes are not covered: they are Etch's own contract.
 
 ## 2026-12-23 (macOS CI runs apart)
 

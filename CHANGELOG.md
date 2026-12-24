@@ -4,10 +4,14 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Fixed
+
+- `lessons.detail_item` no longer offers the lesson's other claims as wrong answers, since the lesson said them too; a lesson with no contrasts now raises `CannotBuild` for a detail round.
+
 ### Added
 
-- `strata_python.clients.agent`: ask strata-agent for a run (`submit`, with `mcp_servers` so the run can call your app's own MCP tools), `wait` for it, and read its answer (`Run.summary`, `json_answer`, `transcript`). `mcp_servers` needs a strata-agent whose `POST /api/runs` takes it.
 - `strata.maths.ruler@1` takes authored questions (give `prompt`): task `measure` (a `figure`, hidden `measures`, answer `boxes` with units, sums over measures for scales, perimeters and areas, estimates, printed choices), task `draw` with `draw` lines (lengths, ranges, multiples, parallel pairs, ticks, colours, a written length) and task `mark` (points a distance apart, by direction or along a path). `perimeter` shapes take `boxes` to ask for some sides only. Boards need the new stimulus fields.
+- `strata_python.clients.agent`: ask strata-agent for a run (`submit`, with `mcp_servers` so the run can call your app's own MCP tools), `wait` for it, and read its answer (`Run.summary`, `json_answer`, `transcript`). `mcp_servers` needs a strata-agent whose `POST /api/runs` takes it.
 
 ## 1.0.33 (2026-12-24)
 
