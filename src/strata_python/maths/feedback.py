@@ -7,6 +7,7 @@ is the built round's stored key."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any, cast
 
@@ -26,6 +27,7 @@ from strata_python.maths import product_puzzles as products
 from strata_python.maths import ruler as rulers
 from strata_python.maths import shape_attributes as shapes
 from strata_python.maths import spoken_answer as spoken
+from strata_python.maths import value_entry as values
 from strata_python.maths._mixed_scene import picked
 from strata_python.maths._parts import Part
 
@@ -283,6 +285,41 @@ def _drawing(kind: str, parts: list[Part] | None) -> Feedback:
     return _out(message, [r is None for _, r in parts], highlight=[name for name, _ in failed])
 
 
+# No sentence says how many a list holds or what a value or unit should be.
+_VALUES = {
+    "not_a_value": "Write just the answer, with nothing else in the box.",
+    "wrong_value": "Work this one out again.",
+    "wrong_form": "Read how the question asks you to write it.",
+    "missing_unit": "What is it measured in?",
+    "wrong_unit": "Check the unit.",
+    "incomplete": "There is more to do.",
+    "extra": "One does not fit.",
+}
+
+
+def _value_entry(q: values.ValueEntryParams, response: Mapping[str, object]) -> Feedback:
+    parts = values.value_entry_parts(q, response)
+    if parts is None:
+        return _out("Try again.")
+    failed = [(name, reason) for name, reason in parts if reason is not None]
+    if not failed:
+        return _out(_RIGHT, [True] * len(parts))
+    name, reason = failed[0]
+    message = _VALUES[reason]
+    if reason == "incomplete" and any(i.id == name and i.kind == "set" for i in q.items):
+        message = "Some are missing."
+    typed = response.get("items")
+    rows = cast("list[object]", typed) if isinstance(typed, list) else []
+    entry: Mapping[str, object] = next((e for e in map(_map, rows) if e.get("id") == name), _map(None))
+    if reason == "not_a_value" and any(i.id == name and i.kind in ("number", "fraction", "quantity") for i in q.items):
+        said = str(entry.get("text", entry.get("value", "")))
+        if re.search(r"[0-9],[0-9]{3}(?![0-9])", said):
+            message = "Leave out the commas."
+        elif re.search(r"[0-9],[0-9]", said):
+            message = "Use a point for a decimal, not a comma."
+    return _out(message, [r is None for _, r in parts], highlight=[n for n, _ in failed])
+
+
 _SMALL: dict[str, str] = {
     "wrong_number": "Listen again.",
     "wrong_mark": "Work out the left side again. Is that one true?",
@@ -364,6 +401,8 @@ def maths_feedback(kind: str, key: Mapping[str, Any], response: object, attempt:
     answer = _map(response)
     if kind == "spoken_answer":
         return _spoken(spoken.SpokenAnswerParams.model_validate(key["params"]), answer)
+    if kind == "value_entry":
+        return _value_entry(values.ValueEntryParams.model_validate(key["question"]), answer)
     if kind == "ruler":
         return _drawing(kind, rulers.ruler_parts(rulers.RulerParams.model_validate(key["question"]), answer))
     if kind == "draw_cut":

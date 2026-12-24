@@ -10,6 +10,18 @@ Asked: a scene should be able to add an animal Etch already has.
 - `svg/drawing.py`: the `picture` shape and `Drawing.pictures`, rendered as a nested `<svg>`.
 - **new** `tests/unit/test_svg_picture.py`. `AGENTS.md`: the layout line.
 
+## 2026-12-24
+
+**`value_entry`: typed answers marked by what they are worth** (`claude/value-entry`). Asked: build the MEP value-entry component spec; `rubric_marker` matches phrases anywhere in the words, so wrong answers passed.
+
+- **new** `maths/value_entry.py`: params, judging, relations, open lists, stimulus, generator; **new** `maths/_value_parse.py`: whole-field reading with `Fraction`.
+- `maths/__init__.py`, `maths/feedback.py`: registered.
+- **new** `tests/unit/test_mep_value_entry.py`; `test_maths_families.py`, `test_maths_wave2.py`: 58 generators. README, AGENTS.md: count.
+- Read into the spec where it was brief: ranges are open and `tolerance` closed; `table_of` means every value is in that times table; `as_percent_of_unit` needs the % sign; a relation's cells are marked `free`.
+- Review fixes (CodeRabbit), each with a test: a later compound piece keeps its own minus; one "hundred" per group; comma hint only on numeric fields, with its own words for thousands commas; a chip `£` goes after the minus; every form check applies to typed quantities (`_value_parse.Quantity.numbers`); example answers satisfy all ranges, negative and fractional expressions and distinct pairs; `number_words` range and printed pairs checked at load; the generated tenths task asks for a decimal; `expected_cardinality` of 1 for an authored spec; only a field's own kind of answer counts as done for "no number". Also: places after a minus are all taken away.
+- Review follow-ups: a tolerance alone also gets a decimal example, and a narrow range is searched to as many places as a field can hold.
+- Not built: accepting any true written statement (l077/a01 b). No kind takes a sentence.
+
 ## 2026-12-24 (dependency age)
 
 **Third-party releases wait 48 hours before we take them** (branch `claude/project-thread-h713dv`)
