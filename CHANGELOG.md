@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.1.1 (2026-12-24)
+
 ### Added
 
 - `clients.taxonomy.missing`: the items of a strata-taxonomy list (such as `key-concepts`, what a picture or model library should cover) that an app has nothing for. It compares meanings, and names only where one side has no meaning.
