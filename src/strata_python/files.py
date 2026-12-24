@@ -41,7 +41,7 @@ WIN = sys.platform == "win32"
 CHUNK = 1 << 20  # 1 MiB: big enough that the hash, not the syscalls, is the cost; small enough to stay out of memory
 
 
-def _windows_patient(fn: Callable[[], T], wait_s: float = 2.0) -> T:
+def _windows_patient[T](fn: Callable[[], T], wait_s: float = 2.0) -> T:
     """`fn()`, retried for up to `wait_s` on Windows while it raises PermissionError. Windows refuses to replace a file
     another process (or thread) has open, and refuses to open one while it is being replaced, so a writer and a
     reader that would never see each other on POSIX collide there for a few milliseconds. Elsewhere it runs once."""

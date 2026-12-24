@@ -8,11 +8,41 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 - `strata_python.geo` (standard library): `distance_m`, `path_length_m`, `bounds`, `simplify` (a path with fewer points, for drawing) and `cluster` (positions grouped into places).
 
+## 1.1.0 (2026-12-24)
+
+### Changed
+
+- Python 3.13 or later is required. An app sets `requires-python = ">=3.13"` to take this release; one below that keeps resolving the last release before it.
+
+## 1.0.38 (2026-12-24)
+
+### Added
+
+- `pen_canvas` tasks: `points` (dots, corner squares, joins to unprinted places), `containers` (a rule over several places), `clusters` (own pictures in groups), `copy` (copy beside a model), `portion` (part of an unmarked line), `bridge` (a line square between two lines).
+- `pen_canvas` `select`: `marks` (tick or cross told apart by shape), `inks`, `anyOf`, `optional`, `subsetOf`. `join`: `required`, `optional`, `total` with `values`, `cover`, `perTarget`, `printed`. `place`: `offerNone` with `count: 0`, `axis`, `sign`. `trace`: `eachPath`, `optional`, `ink`, `pathInks`, `anyOf`. `colour`: `parity`, `unitCounts`, `anyInk`, `penLines`, `distinct.sets` and `rotations`. `shapes`: pentagon, hexagon, quadrilateral, `ink`, `fill`, `width`, `height`, `order`, `relations`, `net`. `linesum`: values to 15000 and `repeat`.
+- `pen_canvas` inks `orange`, `white`, `stripes`, `spots`, `triangles`; `hidden` objects and regions; object `priority`; labels to 120 characters; a `percent` template. The board must draw these, offer the None button and sign box, and send `none` and `sign` events.
+
+## 1.0.37 (2026-12-24)
+
+## 1.0.36 (2026-12-24)
+
+### Added
+
+- `strata_python.clients.taxonomy`: read strata-taxonomy's word lists and picture catalogue whole (`word_list`, with a `version` to keep), or ask what there is for one everyday word (`find`: pictures, usual meaning, lists), so apps join words, pictures and models by meaning. Needs a strata-taxonomy with `/api/v1`.
+- `strata_python.assets`: a library of assets (pictures, 3D models) kept against the concepts they show. `assets.names` (standard library only) writes names, tags and variants one way; `assets.store` (the `[db]` extra) gives the shared columns (`ConceptRow`, `AliasRow`, `AssetRow`, `DecisionRow`) and `AssetLibrary` over an app's own tables: `find` by name, `matching` and `page` for a search, `counts` for its filters, and `approve`, `reject`, `reopen`, `prefer` and `decisions`. A `keyword` alias finds a concept in a search and never answers for it.
+
 ## 1.0.35 (2026-12-24)
 
 ### Added
 
+- `strata.maths` drawn rounds take bounds, so a template step can be easy and still vary: `heard_count@1` `count_min`/`count_max`/`change_max`, `mark_correct@1` `statements`/`number_max`/`operations`/`signs`, `round_route@1` `places`/`road_min`/`road_max`, `own_sort@1` `per_group`/`ways`. `spoken_answer@1` takes `turns_per_round` to ask a few of a pool of turns. Without them rounds are as before.
 - `strata.maths.rubric_marker@1`: number-property rules (`remainder`, `multiple`, `divides`, `square`, `rounded`, `not`), `exclude` for printed answers, `×` and `÷` in relations, `sign` slots, sets of rows whose number is not shown (`members`, `open_rows`), `varied`, `one_rule`, `encodes`, `roman`, ages either way round with who is older (`either`, `older` and `names` beside `difference`), an authored `solution`, and `mode: "exact"` for whole-answer phrases and signs. `prompt` takes up to 600 characters. A board must draw the new stimulus keys `add_rows`, slot `choices`, `sign` slots and `keys`.
+- `strata.maths.grid_work@1` marks much more: finds over typed numbers to 10000 with sum or product rules, turns, colours and cell-by-cell writing; new tasks `split`, `draw` (stated measures, tiling, copies and enlargements, views, cut-and-write-areas), `plot` (join, reflect, loci, fills), `lines`, `shade` and `terms`; typed move lists on `path`; labelled squares on `pieces`; and `boxes` and `choices` on any task. Old questions and stimuli are unchanged; the new ones need board work in strata-react.
+- `strata.maths.value_entry@1` art can be a `figure`: polygons, lines and labels on a lattice, drawn by the board.
+- `strata.maths.diagram_entry@1`: typed answers placed in the gaps of a drawn table, picture or factor tree, each marked in its place, with links that judge boxes together (magic squares, relation pictures, pairs making a total), levels on a scale and arrows the pupil draws. Its stimulus kind `diagram_entry` needs a strata-react board.
+- `strata_python.clients.agent`: ask strata-agent for a run (`submit`, with `mcp_servers` so the run can call your app's own MCP tools), `wait` for it, and read its answer (`Run.summary`, `json_answer`, `transcript`). `mcp_servers` needs a strata-agent whose `POST /api/runs` takes it.
+- `strata.maths.equation_from_picture@1` `stated` param: sheets whose right lines are listed as tiles (card sentences, comparisons of amounts and letters, routes read in order), each line with its own or a shared list, printed tiles before and after, mirrored comparisons, a true or untrue line of the pupil's own and the correction of a printed one. Stimulus mode `stated` needs a board.
+- The `times` param takes `ordered`, `bare`, `methods`, accepted entries with `brackets` required or barred, comparisons `<` `>` `≤` `≥`, a printed `stem` and a typed-number `#` in slots, chains of a picture's facts, open `relation`, `positional` and `optional`, rules with capitals, shapes, `x`, repeated letters and constants, numbers to 100000, up to 20 lines and 64 numbers to choose from.
 
 ## 1.0.34 (2026-12-24)
 
@@ -22,11 +52,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
-- `strata.maths.diagram_entry@1`: typed answers placed in the gaps of a drawn table, picture or factor tree, each marked in its place, with links that judge boxes together (magic squares, relation pictures, pairs making a total), levels on a scale and arrows the pupil draws. Its stimulus kind `diagram_entry` needs a strata-react board.
-- `strata_python.clients.agent`: ask strata-agent for a run (`submit`, with `mcp_servers` so the run can call your app's own MCP tools), `wait` for it, and read its answer (`Run.summary`, `json_answer`, `transcript`). `mcp_servers` needs a strata-agent whose `POST /api/runs` takes it.
 - `strata.maths.ruler@1` takes authored questions (give `prompt`): task `measure` (a `figure`, hidden `measures`, answer `boxes` with units, sums over measures for scales, perimeters and areas, estimates, printed choices), task `draw` with `draw` lines (lengths, ranges, multiples, parallel pairs, ticks, colours, a written length) and task `mark` (points a distance apart, by direction or along a path). `perimeter` shapes take `boxes` to ask for some sides only. Boards need the new stimulus fields.
-- `strata.maths.equation_from_picture@1` `stated` param: sheets whose right lines are listed as tiles (card sentences, comparisons of amounts and letters, routes read in order), each line with its own or a shared list, printed tiles before and after, mirrored comparisons, a true or untrue line of the pupil's own and the correction of a printed one. Stimulus mode `stated` needs a board.
-- The `times` param takes `ordered`, `bare`, `methods`, accepted entries with `brackets` required or barred, comparisons `<` `>` `≤` `≥`, a printed `stem` and a typed-number `#` in slots, chains of a picture's facts, open `relation`, `positional` and `optional`, rules with capitals, shapes, `x`, repeated letters and constants, numbers to 100000, up to 20 lines and 64 numbers to choose from.
 
 ## 1.0.33 (2026-12-24)
 

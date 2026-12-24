@@ -61,7 +61,7 @@ def after(
     return or_(key > last, and_(key == last, id_col > after_id))
 
 
-def page(
+def page[T](
     s: Session,
     query: Any,
     *,

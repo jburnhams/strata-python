@@ -26,7 +26,7 @@ PYPROJECT = textwrap.dedent(
     [project]
     name = "tiny"
     version = "0"
-    requires-python = ">=3.11"
+    requires-python = ">=3.13"
     [tool.ruff]
     line-length = 120
     [tool.pyright]

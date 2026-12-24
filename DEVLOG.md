@@ -7,6 +7,41 @@ Why each change was made and which files it touched, newest day first. For what 
 **Geography helpers for browsing location history.** Asked for shared code under a places app.
 
 - **New** `src/strata_python/geo.py`, `tests/unit/test_geo.py`; lines in `AGENTS.md`, `README.md`, `CHANGELOG.md`.
+
+## 2026-12-24 (Python 3.13)
+
+**The minimum Python is 3.13.** Asked: raise it, now that CI runs one version.
+
+- `pyproject.toml`, `uv.lock`, `tests/conftest.py`: `requires-python`, classifiers, ruff and pyright targets.
+- `ruff` then moved the generics to the `class C[T]` / `def f[T]` form across `src/`.
+
+## 2026-12-24 (a client for strata-taxonomy)
+
+**One client for the word lists, so no app writes its own** (`claude/project-thread-iesqfr`). Asked: get the word lists in, so the picture library, the model library and the teaching app can switch to them.
+
+- **new** `src/strata_python/clients/taxonomy.py`, `tests/unit/test_taxonomy_client.py`. `Found.meaning` is None when a word has several meanings and none is settled as the usual one, because a guess would join two different things.
+- `README.md`, `AGENTS.md`, `CHANGELOG.md`: the new module.
+
+## 2026-12-24 (one asset library)
+
+**What strata-etch and strata-threedee both do with a library of assets** (`claude/project-thread-g4qog6`). Asked: can the two share code for browsing and searching, now that strata-taxonomy will own the concepts.
+
+- **new** `src/strata_python/assets/names.py`, `assets/store.py`: Etch's rules for a name, a variant, a search and a decision, over tables the app declares from shared columns. The look (Etch) and the pack (threedee) stay the app's own, passed as `slot`, `first` and `then`.
+- Differs from Etch in one way: tags that were asked for no longer count against an asset when the best one is chosen.
+- **new** `tests/unit/test_assets.py`: SQLite and Postgres.
+- `AGENTS.md`: the layout. `CHANGELOG.md`.
+- Not here yet: loading the taxonomy's names, merging and renaming concepts. Etch and threedee both run on this, each with columns of its own on an asset and a decision; every name in Etch's catalogue gives the same picture as before.
+
+## 2026-12-24 (rounds that vary)
+
+**Authoring could not build a ladder of steps on several maths generators.** Each took a fixed question, which never varies, or a free draw with no size.
+- `src/strata_python/maths/interactions.py`, `own_sort.py`, `spoken_answer.py`: bounds on the draw.
+- `tests/unit/test_mep_variety.py` (**new**), `CHANGELOG.md`.
+
+## 2026-12-24: one CI job per PR
+
+- A PR waits for one Linux job in `ci.yml`, with parallel steps, because jobs queued for a runner far longer than they ran.
+
 ## 2026-12-24 (rubric marker rules)
 
 **`rubric_marker`: the deterministic needs still missing** (`claude/rubric-rules`). Asked: build what the MEP rubric-marker spec still lists that needs no judge, leaving what `value_entry` takes.
@@ -54,6 +89,23 @@ Asked: a scene should be able to add an animal Etch already has.
 - `maths/_times_composer.py`: the options listed in the changelog; `equations.py`: `parse_line(largest=)`, and `x` is a letter when it is among the letters.
 - `maths/equation_from_picture.py`: the `stated` param. **new** `tests/unit/test_mep_composer_stated.py`.
 - Left for later: fraction and decimal arithmetic, unit conversion, a line tied to another line's numbers (bound variables, checks of the pupil's own quotient), own-rule tables, three-factor regrouping, picture and word answers.
+
+**`grid_work`: the rest of the MEP grid-and-shapes spec that can be marked exactly** (`claude/grid-and-shapes`). Asked: build the spec's "Still missing" needs.
+
+- `maths/grid_work.py`: number grids, product rules, turns, colour, typed moves, labelled squares, boxes and choices, the nested tasks. It now sets `lean_key`, so an older release still marks the questions it knew.
+- **new** `maths/_grid_lattice.py` (exact geometry, isometric lattices as slanted axes), `maths/_grid_draw.py` (`draw`), `maths/_grid_marks.py` (`split`, `plot`, `lines`, `shade`, `terms`).
+- `maths/value_entry.py`: `Art.figure`, so reading a drawn figure is ordinary value entry, not a second input system.
+- **new** `tests/unit/test_mep_grid_tasks.py`.
+- Review fixes: `perimeter_is` needs `area`; `right_angles: 0` counts for holed shapes; cuts are tested between every meeting; loci include half dots; `congruent` names the odd part, not the others.
+- Choices where the spec was open: loci count only grid points exactly at the distance; a shaded share is allowed 8% of the share itself; a "within outline" tolerance of 3%; a distorted grid's copy is compared in grid indices, so no vertex map is needed.
+
+**`pen_canvas`: the deterministic needs left after 1.0.30** (`claude/mep-pen`). Asked: build the "still missing" list of the pen-canvas component spec; 117 records.
+
+- `pen_canvas.py`: six new tasks, new rules on `select`, `join`, `place`, `trace`, `colour`, `shapes`, `linesum`, new inks, hidden hit areas, `solve` for all of them.
+- Old behaviour unchanged: the finer shape reading is used only when a five or six sided or general four sided shape is asked for; pen over a printed line counts only with `penLines`.
+- Left: recognising a named drawing (needs a model judge), closed shapes read from printed plus drawn lines, crossed-out marks, typed follow-up boxes, choosing among one's own numbers, the longest of one's own lines.
+- **new** `tests/unit/test_pen_canvas_needs.py`. Tolerances are first guesses, to be tuned on recorded strokes.
+- After review: None counts on `axis`, `sign`, `relative` and `relate` places; `copy` dots match ink column by column; the 120-character label limit is tested.
 
 **`value_entry`: typed answers marked by what they are worth** (`claude/value-entry`). Asked: build the MEP value-entry component spec; `rubric_marker` matches phrases anywhere in the words, so wrong answers passed.
 
