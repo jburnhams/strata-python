@@ -1,5 +1,6 @@
 """`strata.maths.ruler@1` (MEP ruler spec): estimate and measure lines, measure sides and write the perimeter, draw a
-line of a given length and tick its parts, ink a share of a line, and place things a distance apart.
+line of a given length and tick its parts, ink a share of a line, and place things a distance apart. Authored questions
+also measure a figure and convert it, draw several stated lines and mark points (`_ruler_measure`).
 
 Lengths are scene centimetres (`units_per_cm`). The true lengths are worked out here and never sent to the browser."""
 
@@ -14,16 +15,17 @@ from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from strata_python import pen_canvas
 from strata_python.exercises import Verdict
 from strata_python.maths import _marks as marks
+from strata_python.maths import _ruler_measure as measuring
 from strata_python.maths._geometry import Point, segment_distance
 from strata_python.maths._parts import Part, verdict
 from strata_python.maths._picture_family import BAD, PictureFamily
+from strata_python.maths._ruler_measure import Box, DrawLine, Figure, GivenPoint, Mark, Measure
 
 __all__ = ["RulerGenerator", "RulerParams", "check_ruler", "example_ruler", "ruler_parts"]
 
-Task = Literal["estimate_measure", "perimeter", "draw", "ink_part", "place"]
+Task = Literal["estimate_measure", "perimeter", "draw", "ink_part", "place", "measure", "mark"]
 Ink = Literal["red", "blue", "green", "yellow", "brown", "black", "pink", "violet"]
 _NEAR = 0.3  # centimetres: a tick on a line, a join, a bend
 _ROW = 150.0  # between the rows of a place task
@@ -45,6 +47,7 @@ class Shape(_Frozen):
     h: int = Field(ge=1, le=15)
     at: Point  # top left, before turning about it
     turn: float = Field(default=0, ge=-180, le=180)
+    boxes: tuple[Literal[1, 2, 3, 4], ...] = Field(default=(), max_length=4)  # sides with a box; none given: all
 
 
 class Link(_Frozen):
@@ -81,6 +84,41 @@ class RulerParams(_Frozen):
     ink: Ink | None = None
     place: Place | None = None
     tolerance_cm: float = Field(default=0.5, gt=0, le=1)
+    prompt: str | None = Field(default=None, min_length=1, max_length=600)  # replaces the task's own words
+    figure: Figure = Figure()
+    measures: tuple[Measure, ...] = Field(default=(), max_length=40)
+    boxes: tuple[Box, ...] = Field(default=(), max_length=80)
+    draw: tuple[DrawLine, ...] = Field(default=(), max_length=4)
+    distinct: bool = False  # the `draw` lines all differ
+    points: tuple[GivenPoint, ...] = Field(default=(), max_length=12)
+    marks: tuple[Mark, ...] = Field(default=(), max_length=12)
+    join: tuple[tuple[str, str], ...] = Field(default=(), max_length=12)
+
+    def _authored(self) -> None:
+        for group in (self.measures, self.boxes, self.draw, (*self.points, *self.marks), self.figure.paths):
+            if len({x.id for x in group}) != len(group):
+                raise ValueError("ids are used once")
+        if self.prompt is None:
+            raise ValueError("an authored question says what to do")
+        measuring.check_boxes(self.boxes, self.measures, self.units_per_cm)
+        if self.task == "measure" and not self.boxes:
+            raise ValueError("measure needs boxes")
+        for n, line in enumerate(self.draw):
+            if line.of is not None and line.of not in [x.id for x in self.draw[:n]]:
+                raise ValueError("a line is drawn from an earlier line")
+            if line.parallel_mm is not None and (line.parts or line.ticks_mm or line.fills or line.written):
+                raise ValueError("a parallel pair takes no ticks, fills or written length")
+        if self.task == "mark":
+            known = {p.id for p in self.points}
+            paths = {p.id for p in self.figure.paths}
+            if not self.marks or not self.points:
+                raise ValueError("mark needs points and marks")
+            for m in self.marks:
+                if m.start not in known or (m.along and m.along not in paths) or not (m.label or m.along):
+                    raise ValueError("a mark starts at a known point, and is stamped or on a path")
+                known.add(m.id)
+            if any(a not in known or b not in known for a, b in self.join):
+                raise ValueError("join known points")
 
     @model_validator(mode="after")
     def _check(self) -> RulerParams:
@@ -97,6 +135,8 @@ class RulerParams(_Frozen):
         elif self.task == "perimeter":
             if not self.shapes or any(not _on_sheet(_outline(self, s)) for s in self.shapes):
                 raise ValueError("perimeter needs shapes on the sheet")
+        elif self.task in ("measure", "mark") or (self.task == "draw" and self.draw):
+            self._authored()
         elif self.task == "draw":
             if self.length_cm is None or self.length_cm * self.units_per_cm > 960:
                 raise ValueError("draw needs a length that fits the sheet")
@@ -204,7 +244,8 @@ def _perimeter(q: RulerParams, log: marks.Log) -> list[Part]:
     parts: list[Part] = []
     for s in q.shapes:
         for n, side in enumerate((s.w, s.h, s.w, s.h), 1):
-            parts.append(_box(log, f"len.{s.id}.{n}", side, q.tolerance_cm, "wrong_length"))
+            if not s.boxes or n in s.boxes:
+                parts.append(_box(log, f"len.{s.id}.{n}", side, q.tolerance_cm, "wrong_length"))
         parts.append((f"sum.{s.id}", _sentence(s, log.inputs.get(f"sum.{s.id}"))))
     return parts
 
@@ -217,21 +258,6 @@ def _segments(log: marks.Log) -> list[list[Point]] | None:
             return None
         paths.append([a, b])
     return paths if len(paths) <= 40 else None
-
-
-def _chains(paths: Sequence[Sequence[Point]], near: float) -> int:
-    """How many separate lines: strokes join when an end of one is on the other."""
-
-    def touches(a: Sequence[Point], b: Sequence[Point]) -> bool:
-        sides = list(itertools.pairwise(b)) or [(b[0], b[0])]
-        return any(segment_distance(p, *s) <= near for p in (a[0], a[-1]) for s in sides)
-
-    group = list(range(len(paths)))
-    for i, j in itertools.combinations(range(len(paths)), 2):
-        if group[i] != group[j] and (touches(paths[i], paths[j]) or touches(paths[j], paths[i])):
-            old = group[j]
-            group = [group[i] if g == old else g for g in group]
-    return len(set(group))
 
 
 def _draw(q: RulerParams, log: marks.Log) -> list[Part] | None:
@@ -253,15 +279,13 @@ def _draw(q: RulerParams, log: marks.Log) -> list[Part] | None:
     paths = [p for p in paths if sum(math.dist(a, b) for a, b in itertools.pairwise(p)) > near]
     if not paths:
         return [("line", "empty"), *rest, *box]
-    if _chains(paths, near) > 1:
+    if measuring.chains(paths, near) > 1:
         return [("line", "wrong_length"), *rest, *box]
-    points = [p for path in paths for p in pen_canvas.resample(path, 8)]
-    # The two points furthest apart, found from the furthest of any point: exact for a nearly straight line.
-    first = max(points, key=lambda p: math.dist(p, points[0]))
-    last = max(points, key=lambda p: math.dist(p, first))
-    length = math.dist(first, last)
-    if length < 1 or max(segment_distance(p, first, last) for p in points) >= near:
+    ends = measuring.straight_line(paths, near)
+    if ends is None:
         return [("line", "not_straight"), *rest, *box]
+    first, last = ends
+    length = math.dist(first, last)
     wrong = abs(length / q.units_per_cm - (q.length_cm or 0)) > q.tolerance_cm + 0.02
     parts: list[Part] = [("line", "wrong_length" if wrong else None)]
     if count:
@@ -283,32 +307,13 @@ def _draw(q: RulerParams, log: marks.Log) -> list[Part] | None:
     return parts + box
 
 
-def _covered(a: Point, b: Point, strokes: Sequence[pen_canvas.Stroke], near: float) -> float:
-    """How much of the line from a to b the strokes go over, in scene units."""
-    length = math.dist(a, b)
-    ux, uy = (b[0] - a[0]) / length, (b[1] - a[1]) / length
-    spans: list[tuple[float, float]] = []
-    for stroke in strokes:
-        dense = pen_canvas.resample(stroke.points, 4)
-        for p, q in itertools.pairwise(dense):
-            if segment_distance(p, a, b) <= near and segment_distance(q, a, b) <= near:
-                s = sorted(max(0.0, min(length, (r[0] - a[0]) * ux + (r[1] - a[1]) * uy)) for r in (p, q))
-                spans.append((s[0], s[1]))
-    total, end = 0.0, 0.0
-    for lo, hi in sorted(spans):
-        if hi > end:
-            total += hi - max(lo, end)
-            end = hi
-    return total
-
-
 def _ink_part(q: RulerParams, log: marks.Log) -> list[Part]:
     near = _NEAR * q.units_per_cm
     fraction = cast("Fraction_", q.fraction)
     parts: list[Part] = []
     for x in q.lines:
-        right = _covered(x.a, x.b, [s for s in log.strokes if s.ink == q.ink], near) / q.units_per_cm
-        other = _covered(x.a, x.b, [s for s in log.strokes if s.ink != q.ink], near) / q.units_per_cm
+        right = measuring.covered(x.a, x.b, [s for s in log.strokes if s.ink == q.ink], near) / q.units_per_cm
+        other = measuring.covered(x.a, x.b, [s for s in log.strokes if s.ink != q.ink], near) / q.units_per_cm
         reason = None
         if other > q.tolerance_cm:
             reason = "wrong_ink"
@@ -365,6 +370,15 @@ def ruler_parts(q: RulerParams, response: Mapping[str, object]) -> list[Part] | 
         log = marks.read_log(response)
     except marks.InkError:
         return None
+    if q.task == "measure":
+        return measuring.measure_parts(q.boxes, q.measures, q.units_per_cm, log)
+    if q.task == "mark":
+        extra = measuring.measure_parts(q.boxes, q.measures, q.units_per_cm, log)
+        found = measuring.mark_parts(q.marks, q.points, q.figure, q.join, q.units_per_cm, q.tolerance_cm, log)
+        return None if found is None else found + extra
+    if q.draw:
+        drawn = measuring.draw_parts(q.draw, q.distinct, q.units_per_cm, q.tolerance_cm, log)
+        return None if drawn is None else drawn + measuring.measure_parts(q.boxes, q.measures, q.units_per_cm, log)
     judge = {
         "estimate_measure": _estimate_measure,
         "perimeter": _perimeter,
@@ -385,14 +399,22 @@ def example_ruler(q: RulerParams) -> dict[str, Any]:
     """A correct response."""
     events: list[dict[str, Any]] = []
     inputs: dict[str, Any] = {}
-    if q.task == "estimate_measure":
+    if q.task in ("measure", "mark") or q.draw:
+        events, inputs = measuring.measure_example(q.boxes, q.measures, q.units_per_cm)
+        if q.task == "mark":
+            events += measuring.mark_example(q.marks, q.points, q.figure, q.join, q.units_per_cm)
+        elif q.draw:
+            more, written = measuring.draw_example(q.draw, q.units_per_cm)
+            events, inputs = events + more, inputs | written
+    elif q.task == "estimate_measure":
         for x in q.lines:
             true = _cm(q, x)
             events.append({"type": "estimate", "line": x.id, "value": math.floor(true) + 1})
             inputs |= {f"len.{x.id}": true, f"diff.{x.id}": abs(math.floor(true) + 1 - true)}
     elif q.task == "perimeter":
         for s in q.shapes:
-            inputs |= {f"len.{s.id}.{n}": v for n, v in enumerate((s.w, s.h, s.w, s.h), 1)}
+            sides = enumerate((s.w, s.h, s.w, s.h), 1)
+            inputs |= {f"len.{s.id}.{n}": v for n, v in sides if not s.boxes or n in s.boxes}
             inputs[f"sum.{s.id}"] = f"{s.w}+{s.h}+{s.w}+{s.h}={2 * (s.w + s.h)}"
     elif q.task == "draw":
         length = (q.length_cm or 0) * q.units_per_cm
@@ -420,6 +442,8 @@ def example_ruler(q: RulerParams) -> dict[str, Any]:
 
 
 def _prompt(q: RulerParams) -> str:
+    if q.prompt:
+        return q.prompt
     if q.task == "estimate_measure":
         return "Estimate each line. Then measure it and find the difference."
     if q.task == "perimeter":
@@ -440,6 +464,40 @@ def _prompt(q: RulerParams) -> str:
     return f"{said} Show where they could be" + (f" in {p.lines} different ways." if p.lines > 1 else ".")
 
 
+def _authored_stimulus(q: RulerParams) -> dict[str, Any]:
+    """What an authored question shows: the figure and the boxes, never a measure, a length or a target."""
+    out: dict[str, Any] = {}
+    figure = q.figure.model_dump(mode="json", exclude_none=True, exclude_defaults=True)
+    if figure:
+        out["figure"] = figure
+    if q.boxes:
+        hidden = {"id", "label", "at", "estimate", "choices", "type_unit"}
+        shown: list[dict[str, Any]] = []
+        for box in q.boxes:
+            one = box.model_dump(mode="json", include=hidden, exclude_defaults=True)
+            unit = None if box.accept or box.type_unit else measuring.box_unit(box, q.measures)
+            shown.append(one | ({"unit": unit} if unit else {}))
+        out["boxes"] = shown
+        if any(b.estimate for b in q.boxes):
+            out["ruler_after"] = "estimates"
+    if q.draw:
+        out["lines_to_draw"] = [
+            {"id": x.id, "zone": list(zone)}
+            | ({"label": x.label} if x.label else {})
+            | ({"printed": x.printed.model_dump(mode="json")} if x.printed else {})
+            | ({"written": x.written} if x.written else {})
+            | ({"ticks": True} if x.parts or x.ticks_mm else {})
+            for x, zone in zip(q.draw, measuring.zones(q.draw), strict=True)
+        ]
+    if q.points:
+        out["points"] = [p.model_dump(mode="json", exclude_none=True) for p in q.points]
+    if q.marks:
+        out["marks"] = [{"id": m.id} | ({"label": m.label} if m.label else {}) for m in q.marks]
+    if q.join:
+        out["join"] = True
+    return out
+
+
 def _made(rng: random.Random, task: str | None) -> RulerParams:
     task = task or rng.choice(("estimate_measure", "perimeter", "draw", "ink_part", "place"))
     lines = [{"id": i, "a": [100, y], "b": [100 + 50 * rng.randint(2, 12), y]} for i, y in (("a", 200), ("b", 320))]
@@ -448,6 +506,21 @@ def _made(rng: random.Random, task: str | None) -> RulerParams:
         spec["lines"] = lines
     elif task == "perimeter":
         spec["shapes"] = [{"id": "a", "w": rng.randint(2, 6), "h": rng.randint(1, 4), "at": [150, 150]}]
+    elif task == "measure":
+        end = [100 + 50 * rng.randint(2, 12), 200]
+        spec |= {
+            "prompt": "Measure the line.",
+            "figure": {"paths": [{"id": "a", "points": [[100, 200], end]}]},
+            "measures": [{"id": "a", "points": [[100, 200], end]}],
+            "boxes": [{"id": "a"}],
+        }
+    elif task == "mark":
+        mm = 10 * rng.randint(2, 8)
+        spec |= {
+            "prompt": f"Put a flag {mm // 10} cm to the right of the dot.",
+            "points": [{"id": "dot", "at": [200, 300]}],
+            "marks": [{"id": "flag", "from": "dot", "mm": mm, "direction": "right", "label": "flag"}],
+        }
     elif task == "draw":
         parts = rng.choice((2, 3, 4))
         spec |= {"length_cm": parts * rng.randint(2, 3), "parts": parts}
@@ -470,6 +543,7 @@ class RulerGenerator(PictureFamily[RulerParams]):
     ref = "strata.maths.ruler"
     question_model = RulerParams
     params_model = RulerGeneratorParams
+    lean_key = True  # an older release forbids fields it does not know
 
     def question(self, params: BaseModel, rng: random.Random) -> RulerParams:
         p = cast("RulerGeneratorParams", params)
@@ -481,15 +555,24 @@ class RulerGenerator(PictureFamily[RulerParams]):
         if q.lines:
             out["lines"] = [x.model_dump(mode="json") for x in q.lines]
         if q.shapes:
-            out["shapes"] = [{"id": s.id, "outline": [list(p) for p in _outline(q, s)]} for s in q.shapes]
+            out["shapes"] = [
+                {"id": s.id, "outline": [list(p) for p in _outline(q, s)]}
+                | ({"boxes": list(s.boxes)} if s.boxes else {})
+                for s in q.shapes
+            ]
         if q.task == "estimate_measure":
             out["ruler_after"] = "estimates"
-        if q.task == "draw":
+        if q.task in ("measure", "mark") or q.draw:
+            out |= _authored_stimulus(q)
+        elif q.task == "draw":
             out["part_box"] = "part" in {k for k, _ in ruler_parts(q, example_ruler(q)) or []}
         if q.ink:
             out["ink"] = q.ink
-        inks = ["black", "red", "blue", "green"] if q.task == "ink_part" else ["black"]
-        out["inks"] = list(dict.fromkeys([*inks, *([q.ink] if q.ink else [])]))  # the ink asked for is offered
+        colouring = q.task == "ink_part" or any(x.fills for x in q.draw)
+        inks = ["black", "red", "blue", "green"] if colouring else ["black"]
+        out["inks"] = list(
+            dict.fromkeys([*inks, *([q.ink] if q.ink else []), *(f.ink for x in q.draw for f in x.fills)])
+        )  # the ink asked for is offered
         if q.task == "place":
             p = cast("Place", q.place)
             out |= {
@@ -508,7 +591,7 @@ class RulerGenerator(PictureFamily[RulerParams]):
         return check_ruler(q, response)
 
     def traps(self, q: RulerParams) -> list[tuple[dict[str, Any], str]]:
-        if q.task == "draw":
+        if q.task == "draw" and not q.draw:
             long = ((q.length_cm or 0) + 1.5) * q.units_per_cm
             if 20 + long <= 1100:
                 line = {"type": "segment", "a": [20, 350], "b": [20 + long, 350]}
