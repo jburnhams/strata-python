@@ -93,6 +93,14 @@ Asked: a scene should be able to add an animal Etch already has.
 - Review fixes: `perimeter_is` needs `area`; `right_angles: 0` counts for holed shapes; cuts are tested between every meeting; loci include half dots; `congruent` names the odd part, not the others.
 - Choices where the spec was open: loci count only grid points exactly at the distance; a shaded share is allowed 8% of the share itself; a "within outline" tolerance of 3%; a distorted grid's copy is compared in grid indices, so no vertex map is needed.
 
+**`pen_canvas`: the deterministic needs left after 1.0.30** (`claude/mep-pen`). Asked: build the "still missing" list of the pen-canvas component spec; 117 records.
+
+- `pen_canvas.py`: six new tasks, new rules on `select`, `join`, `place`, `trace`, `colour`, `shapes`, `linesum`, new inks, hidden hit areas, `solve` for all of them.
+- Old behaviour unchanged: the finer shape reading is used only when a five or six sided or general four sided shape is asked for; pen over a printed line counts only with `penLines`.
+- Left: recognising a named drawing (needs a model judge), closed shapes read from printed plus drawn lines, crossed-out marks, typed follow-up boxes, choosing among one's own numbers, the longest of one's own lines.
+- **new** `tests/unit/test_pen_canvas_needs.py`. Tolerances are first guesses, to be tuned on recorded strokes.
+- After review: None counts on `axis`, `sign`, `relative` and `relate` places; `copy` dots match ink column by column; the 120-character label limit is tested.
+
 **`value_entry`: typed answers marked by what they are worth** (`claude/value-entry`). Asked: build the MEP value-entry component spec; `rubric_marker` matches phrases anywhere in the words, so wrong answers passed.
 
 - **new** `maths/value_entry.py`: params, judging, relations, open lists, stimulus, generator; **new** `maths/_value_parse.py`: whole-field reading with `Fraction`.

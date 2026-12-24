@@ -8,6 +8,14 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 - Python 3.13 or later is required. An app sets `requires-python = ">=3.13"` to take this release; one below that keeps resolving the last release before it.
 
+## 1.0.38 (2026-12-24)
+
+### Added
+
+- `pen_canvas` tasks: `points` (dots, corner squares, joins to unprinted places), `containers` (a rule over several places), `clusters` (own pictures in groups), `copy` (copy beside a model), `portion` (part of an unmarked line), `bridge` (a line square between two lines).
+- `pen_canvas` `select`: `marks` (tick or cross told apart by shape), `inks`, `anyOf`, `optional`, `subsetOf`. `join`: `required`, `optional`, `total` with `values`, `cover`, `perTarget`, `printed`. `place`: `offerNone` with `count: 0`, `axis`, `sign`. `trace`: `eachPath`, `optional`, `ink`, `pathInks`, `anyOf`. `colour`: `parity`, `unitCounts`, `anyInk`, `penLines`, `distinct.sets` and `rotations`. `shapes`: pentagon, hexagon, quadrilateral, `ink`, `fill`, `width`, `height`, `order`, `relations`, `net`. `linesum`: values to 15000 and `repeat`.
+- `pen_canvas` inks `orange`, `white`, `stripes`, `spots`, `triangles`; `hidden` objects and regions; object `priority`; labels to 120 characters; a `percent` template. The board must draw these, offer the None button and sign box, and send `none` and `sign` events.
+
 ## 1.0.37 (2026-12-24)
 
 ## 1.0.36 (2026-12-24)
