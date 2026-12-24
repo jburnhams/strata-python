@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.clients.agent`: ask strata-agent for a run (`submit`, with `mcp_servers` so the run can call your app's own MCP tools), `wait` for it, and read its answer (`Run.summary`, `json_answer`, `transcript`). `mcp_servers` needs a strata-agent whose `POST /api/runs` takes it.
+
 ## 1.0.32 (2026-12-24)
 
 ### Added

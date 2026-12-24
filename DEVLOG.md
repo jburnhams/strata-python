@@ -2,6 +2,16 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-24 (strata-agent client)
+
+**A client for strata-agent** (branch `claude/project-thread-iesqfr`)
+Asked: strata-taxonomy starts strata-agent jobs that check terms against its MCP tools; "strata-python should have a
+client, if not add one". strata-etch had its own transport for the drawing routes, and nothing covered plain runs.
+
+- **new** `src/strata_python/clients/agent.py`: `AgentClient` over `/api/runs`, on `ServiceClient` like the others. `wait` polls, since strata-agent has no `?wait=`.
+- **new** `tests/unit/test_agent_client.py`: against a stand-in service on loopback.
+- `README.md`, `AGENTS.md`: the new client. Etch's drawing routes are not covered: they are Etch's own contract.
+
 ## 2026-12-24 (placing a picture by reference)
 
 **A drawing can place a library picture without a model reading its SVG**
