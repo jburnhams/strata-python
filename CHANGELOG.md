@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata.maths` drawn rounds take bounds, so a template step can be easy and still vary: `heard_count@1` `count_min`/`count_max`/`change_max`, `mark_correct@1` `statements`/`number_max`/`operations`/`signs`, `round_route@1` `places`/`road_min`/`road_max`, `own_sort@1` `per_group`/`ways`. `spoken_answer@1` takes `turns_per_round` to ask a few of a pool of turns. Without them rounds are as before.
+
 ## 1.0.34 (2026-12-24)
 
 ### Fixed

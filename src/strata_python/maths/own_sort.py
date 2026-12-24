@@ -164,21 +164,26 @@ def own_sort_feedback(q: OwnSortParams, response: Mapping[str, object]) -> str |
     return None if reason is None else _MESSAGES.get(reason, "Look again.")
 
 
-def _made(rng: random.Random) -> OwnSortParams:
-    """Eight different numbers, so that odd/even and one or two digits sort them differently."""
-    values = [*rng.sample((1, 3, 5, 7, 9), 2), *rng.sample((2, 4, 6, 8), 2)]
-    values += [*rng.sample((11, 13, 15, 17, 19), 2), *rng.sample((10, 12, 14, 16, 18, 20), 2)]
+def _made(rng: random.Random, per_group: int = 2, ways: int | None = None) -> OwnSortParams:
+    """Different numbers, `per_group` of each of odd and even, one digit and two, so the two rules sort them
+    differently."""
+    values = [*rng.sample((1, 3, 5, 7, 9), per_group), *rng.sample((2, 4, 6, 8), per_group)]
+    values += [*rng.sample((11, 13, 15, 17, 19), per_group), *rng.sample((10, 12, 14, 16, 18, 20), per_group)]
     rng.shuffle(values)
     return OwnSortParams(
         cards=tuple(Card(id=f"c{v}", value=v) for v in values),
         boxes=2,
         rules=(Rule(id="parity", attr="parity"), Rule(id="digits", attr="digits")),
-        ways=rng.choice((1, 2)),
+        ways=rng.choice((1, 2)) if ways is None else ways,
     )
 
 
 class OwnSortGeneratorParams(_Frozen):
+    """Without `spec` the number cards are drawn: four times `per_group` of them."""
+
     spec: OwnSortParams | None = None
+    per_group: int = Field(default=2, ge=1, le=4)
+    ways: int | None = Field(default=None, ge=1, le=2)  # unset: one or two, drawn
 
 
 class OwnSortGenerator(PictureFamily[OwnSortParams]):
@@ -189,7 +194,8 @@ class OwnSortGenerator(PictureFamily[OwnSortParams]):
     params_model = OwnSortGeneratorParams
 
     def question(self, params: BaseModel, rng: random.Random) -> OwnSortParams:
-        return cast("OwnSortGeneratorParams", params).spec or _made(rng)
+        p = cast("OwnSortGeneratorParams", params)
+        return p.spec or _made(rng, p.per_group, p.ways)
 
     def stimulus(self, q: OwnSortParams, rng: random.Random) -> dict[str, Any]:
         cards = [c.model_dump(mode="json", exclude_none=True, exclude={"attrs"}) for c in q.cards]

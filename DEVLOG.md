@@ -2,6 +2,12 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-24 (rounds that vary)
+
+**Authoring could not build a ladder of steps on several maths generators.** Each took a fixed question, which never varies, or a free draw with no size.
+- `src/strata_python/maths/interactions.py`, `own_sort.py`, `spoken_answer.py`: bounds on the draw.
+- `tests/unit/test_mep_variety.py` (**new**), `CHANGELOG.md`.
+
 ## 2026-12-24 (detail round wrong answers)
 
 **Detail rounds offered true sentences as wrong answers.** Found judging authoring rejections.

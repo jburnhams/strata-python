@@ -110,6 +110,8 @@ class SpokenAnswerParams(BaseModel):
     scene: dict[str, Any] | None = None
     cover_after_s: int | None = Field(default=None, ge=3, le=60)
     choices_fallback: bool = False
+    # A step can hold a pool of turns and ask a few of them, drawn each round, in the order written.
+    turns_per_round: int | None = Field(default=None, ge=1, le=20)
 
     @model_validator(mode="after")
     def _check(self) -> SpokenAnswerParams:
@@ -409,8 +411,11 @@ class SpokenAnswerGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
-        del ctx, data, step, rng  # authored questions, asked in the order printed
+        del ctx, data, step
         p = cast("SpokenAnswerParams", params)
+        if p.turns_per_round is not None and p.turns_per_round < len(p.turns):
+            asked = sorted(rng.sample(range(len(p.turns)), p.turns_per_round))
+            p = p.model_copy(update={"turns": tuple(p.turns[i] for i in asked)})
         prompt = format_text(wording.prompt, literal(_PROMPT), {})
         return BuiltRound(
             prompt=prompt,
