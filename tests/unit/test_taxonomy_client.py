@@ -124,3 +124,17 @@ def test_a_service_that_is_down_says_so(monkeypatch: pytest.MonkeyPatch):
     assert not taxonomy.available()
     with pytest.raises(taxonomy.Unavailable, match="is not reachable"):
         taxonomy.TaxonomyClient(retries=0).lists()
+
+
+def test_what_an_app_has_nothing_for():
+    item = taxonomy.ListItem
+    sheep = item(id="sheep", label="sheep", meaning="m-sheep")
+    palm = item(id="palm", label="palm", meaning="m-hand-palm")
+    tv = item(id="tv", label="TV", names=(("alias", "Television"), ("keyword", "screen")))
+    kite = item(id="kite", label="kite", meaning="m-kite")
+    wanted = (sheep, palm, tv, kite)
+    assert taxonomy.missing(wanted, meanings=(), names={}) == wanted
+    # An ewe's picture shows a sheep; a palm tree is another thing with the name; an unread "kite" is taken at its word.
+    names = {"ewe": "m-sheep", "palm": "m-tree", "television": "m-tv", "kite": None}
+    assert taxonomy.missing(wanted, meanings={"m-sheep", "m-tree", "m-tv"}, names=names) == (palm,)
+    assert taxonomy.missing((tv,), meanings=(), names={"screen": None}) == (tv,)  # a search word names nothing
