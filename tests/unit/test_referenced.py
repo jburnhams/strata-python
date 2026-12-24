@@ -166,6 +166,7 @@ def test_the_memory_service_makes_adds_and_merges_over_http():
         assert client.ensure_concept("moggy").concept.id == CAT.id
         assert client.ensure_concept("moggy", strict=True).created
         client.add_concept_name(made.id, ConceptName("draig"))
+        assert client.change_concept(made.id, description="Red on green.").description == "Red on green."
         other = client.ensure_concept("ddraig").concept
         merged = client.merge_concepts(made.id, other.id, ["red"])
         assert merged.merged == {other.id: "red"}

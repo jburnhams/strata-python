@@ -77,6 +77,9 @@ class MemoryTaxonomy(TaxonomyClient):
             return concept
         return self.put(replace(concept, names=(*concept.names, replace(name, text=text))))
 
+    def change_concept(self, concept_id: int, **fields: str) -> Concept:
+        return self.put(replace(self.held[concept_id], **fields))
+
     def merge_concepts(self, concept_id: int, other: int, tags: Sequence[str] = ()) -> Concept:
         concept, gone = self.held[concept_id], self.held.pop(other)
         meant = " ".join(sorted(tags))
@@ -117,6 +120,10 @@ class MemoryTaxonomy(TaxonomyClient):
                 if parts[1:] == ["merge"]:
                     return self._answer(asdict(memory.merge_concepts(int(parts[0]), body["other"], body["tags"])))
                 return self.send_error(404)
+
+            def do_PATCH(self) -> None:
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                self._answer(asdict(memory.change_concept(int(self.path.rsplit("/", 1)[1]), **body)))
 
             def log_message(self, format: str, *args: Any) -> None:
                 pass

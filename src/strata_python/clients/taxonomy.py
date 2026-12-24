@@ -386,6 +386,11 @@ class TaxonomyClient:
         d = cast("Json", self._http.post("/api/v1/concepts", body))
         return Ensured(Concept.from_json(cast("Json", d["concept"])), str(d.get("tags") or ""), bool(d["created"]))
 
+    def change_concept(self, concept_id: int, **fields: str) -> Concept:
+        """Replace the given fields (`name`, `heading`, `plural`, `description`, ...); the rest are left."""
+        d = self._http.call("PATCH", f"/api/v1/concepts/{concept_id}", fields)
+        return Concept.from_json(cast("Json", d))
+
     def add_concept_name(self, concept_id: int, name: ConceptName) -> Concept:
         return Concept.from_json(cast("Json", self._http.post(f"/api/v1/concepts/{concept_id}/names", asdict(name))))
 
