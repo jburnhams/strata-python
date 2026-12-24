@@ -4,6 +4,9 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+- `strata.maths.draw_cut@1` takes `figure`, `parts` and `sides` to bound the figures it draws for itself.
+
 ## 1.1.0 (2026-12-24)
 
 ### Changed
