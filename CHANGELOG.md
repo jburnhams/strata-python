@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.0.36 (2026-12-24)
+
 ### Added
 
 - `strata_python.clients.taxonomy`: read strata-taxonomy's word lists and picture catalogue whole (`word_list`, with a `version` to keep), or ask what there is for one everyday word (`find`: pictures, usual meaning, lists), so apps join words, pictures and models by meaning. Needs a strata-taxonomy with `/api/v1`.
