@@ -1,4 +1,4 @@
-# ruff: noqa: RUF001, RUF002
+# ruff: noqa: RUF001, RUF002, RUF003
 """Version 2 of the sentence composer (MEP `times-divide-composer`), played by `equation_from_picture`'s `times` param:
 sentences with × ÷, brackets and remainders about pictures, stories and tables, and rules with letters.
 
@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from strata_python import pen_canvas as surface
 from strata_python import scene as scenes
-from strata_python.equations import MAX_LINE, Line, Node, canon, parse_line, value_of
+from strata_python.equations import MAX_LINE, RELATIONS, Line, Node, canon, parse_line, value_of
 from strata_python.exercises import Verdict
 from strata_python.maths._picture_family import as_list, as_map
 
@@ -41,10 +41,14 @@ MESSAGES = {
     "not_coloured": "Colour the picture with both colours first.",
     "incomplete": "There are more to write.",
 }
-_MAX_LINES = 16
+_MAX_LINES = 20
+_LARGEST = 100_000
+_COMPARE = ("<", ">", "≤", "≥")
+# Letters, and the drawn shapes a book writes its rules with.
+_VARIABLE = re.compile("[A-Za-z■□▲△●○★☆◆◇♥♡]")
 _BUDGET = 100_000
 _SIGNS = ("+", "−", "×", "÷", "(", ")")
-_NAME = re.compile(r"\d+|rem|[a-z]|[^\s]")
+_NAME = re.compile(r"\d+|rem|[^\s]")
 
 
 class _Frozen(BaseModel):
@@ -53,7 +57,7 @@ class _Frozen(BaseModel):
 
 class Part(_Frozen):
     groups: int = Field(ge=1, le=20)
-    each: int = Field(ge=1, le=100)
+    each: int = Field(ge=1, le=1000)
 
 
 class Structure(_Frozen):
@@ -63,17 +67,20 @@ class Structure(_Frozen):
 
     kind: Literal["equal", "array", "jumps", "share", "mixed", "parts", "loose", "repeat"]
     groups: int = Field(default=1, ge=0, le=20)
-    each: int = Field(default=1, ge=0, le=100)
-    rest: int = Field(default=0, ge=0, le=100)
+    each: int = Field(default=1, ge=0, le=1000)
+    rest: int = Field(default=0, ge=0, le=1000)
     split: bool = False
     parts: tuple[Part, ...] = Field(default=(), max_length=6)
     counts: tuple[int, ...] = Field(default=(), max_length=4)
-    total: int | None = Field(default=None, ge=1, le=1000)
+    total: int | None = Field(default=None, ge=1, le=_LARGEST)
 
 
 class Slot(_Frozen):
     structure: int | None = Field(default=None, ge=0, le=7)
-    template: tuple[str, ...] = Field(default=(), max_length=MAX_LINE)  # "?" one gap tile, "_" an optional one
+    template: tuple[str, ...] = Field(
+        default=(), max_length=MAX_LINE
+    )  # "?" one gap tile, "_" an optional one, "#" a number
+    stem: tuple[str, ...] = Field(default=(), max_length=8)  # printed before the line; the response holds the rest
 
 
 class Require(_Frozen):
@@ -87,18 +94,32 @@ class Require(_Frozen):
 
 class Sides(_Frozen):
     sides: tuple[str, str]
+    brackets: Literal["required", "barred"] | None = None
+
+
+class Expression(_Frozen):
+    """An accepted expression that says whether it is written with brackets."""
+
+    expr: str
+    brackets: Literal["required", "barred"]
+
+
+Accept = str | Sides | Expression
 
 
 class Open(_Frozen):
     numbers: tuple[int, ...] = Field(default=(), max_length=4)  # use exactly these, each as often as listed
     pools: tuple[tuple[int, ...], ...] = Field(default=(), max_length=3)  # one number from each pool
     choose: int | None = Field(default=None, ge=1, le=3)  # this many of `from_`
-    from_: tuple[int, ...] = Field(default=(), max_length=10, alias="from")
+    from_: tuple[int, ...] = Field(default=(), max_length=64, alias="from")
     count: int | None = Field(default=None, ge=2, le=4)
     ops: tuple[Literal["+", "−", "×", "÷"], ...] = ("+", "−", "×", "÷")
-    value: int | None = Field(default=None, ge=0, le=1000)
+    value: int | None = Field(default=None, ge=0, le=_LARGEST)
+    relation: Literal["=", "<", ">"] = "="  # how an expression stands to `value`
+    positional: bool = False  # the nth number comes from the nth pool
+    optional: tuple[str, ...] = Field(default=(), max_length=8)  # right, but not counted towards `require`
     pair_equal: bool = False
-    given: tuple[str, ...] = Field(default=(), max_length=8)  # printed expressions that do not count
+    given: tuple[str, ...] = Field(default=(), max_length=24)  # printed expressions that do not count
 
     model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
 
@@ -107,15 +128,16 @@ class Rule(_Frozen):
     """`vars`, the `equations` that hold between them and the free variables' ranges in `domain`; a variable with no
     range is worked out from an equation `[name, expression]`."""
 
-    vars: tuple[str, ...] = Field(min_length=2, max_length=4)
+    vars: tuple[str, ...] = Field(min_length=1, max_length=6)
     equations: tuple[tuple[str, str], ...] = Field(min_length=1, max_length=4)
-    domain: dict[str, tuple[int, int]] = Field(max_length=4)
+    domain: dict[str, tuple[int, int]] = Field(max_length=6)
+    repeats: bool = False  # a letter may be written more than once: "y = x × x + 1"
     bounds: tuple[tuple[str, Literal["<", "≤"], str], ...] = Field(default=(), max_length=3)
     printed: tuple[tuple[str, str], ...] = Field(default=(), max_length=4)  # forms that do not count as another way
 
 
 class Table(_Frozen):
-    rows: tuple[str, ...] = Field(min_length=2, max_length=4)
+    rows: tuple[str, ...] = Field(min_length=2, max_length=6)
     rule: Rule
     printed: tuple[dict[str, int], ...] = Field(default=(), max_length=8)
     own: int = Field(ge=1, le=8)
@@ -131,10 +153,14 @@ class ColourFirst(_Frozen):
 class TimesParams(_Frozen):
     task: Literal["picture", "story", "signs", "open", "rule", "table"] = "picture"
     structures: tuple[Structure, ...] = Field(default=(), max_length=8)
-    slots: tuple[Slot, ...] = Field(default=(), max_length=12)
+    slots: tuple[Slot, ...] = Field(default=(), max_length=_MAX_LINES)
     forms: tuple[Form, ...] = ()
     require: Require | None = None
-    accept: tuple[str | Sides, ...] = Field(default=(), max_length=12)
+    accept: tuple[Accept, ...] = Field(default=(), max_length=12)
+    # Whole ways of working: the sheet passes when every line of one of them is written.
+    methods: tuple[tuple[Accept, ...], ...] = Field(default=(), max_length=4)
+    bare: bool = False  # story: an accepted expression is written on its own, with no "="
+    ordered: bool = False  # "7×8=56" and "8×7=56" are two lines
     template: tuple[str, ...] = Field(default=(), max_length=MAX_LINE)
     gap_tiles: tuple[Literal["+", "−", "×", "÷", "(", ")"], ...] = ("+", "−", "×", "÷")
     differ: bool = False  # signs: the lines' results must all differ
@@ -161,11 +187,15 @@ class TimesParams(_Frozen):
         beyond = max(1, len(self.structures))
         if self.colour_first is None and any(s.structure is not None and s.structure >= beyond for s in self.slots):
             raise ValueError("a slot names a picture that is not there")
-        if self.task == "story" and (not self.accept or any(_accepted(a) is None for a in self.accept)):
+        if self.methods and (self.task != "story" or self.accept or not all(self.methods)):
+            raise ValueError("methods take the place of accept in a story")
+        if self.task == "story" and (not self.entries or any(_accepted(a) is None for a in self.entries)):
             raise ValueError("a story has expressions or equations it accepts")
         if self.task == "signs" and not (self.template or any(s.template for s in self.slots)):
             raise ValueError("signs need a template")
-        if self.task == "open" and (self.open is None or any(_words(g) is None for g in self.open.given)):
+        if self.task == "open" and (
+            self.open is None or any(_words(g) is None for g in (*self.open.given, *self.open.optional))
+        ):
             raise ValueError("open needs its terms")
         if self.task == "rule":
             _checked_rule(self.rule)
@@ -186,6 +216,11 @@ class TimesParams(_Frozen):
         return self
 
     @property
+    def entries(self) -> tuple[Accept, ...]:
+        """Everything a story line may be, however it is grouped into methods."""
+        return tuple(dict.fromkeys(e for m in self.methods for e in m)) if self.methods else self.accept
+
+    @property
     def lines(self) -> tuple[Slot, ...]:
         if self.slots:
             return self.slots
@@ -197,23 +232,52 @@ class TimesParams(_Frozen):
 def _words(text: str) -> list[str] | None:
     """An authored expression as tokens, checked to parse."""
     tokens = ["−" if t == "-" else t for t in _NAME.findall(text)]
-    return tokens if parse_line(tokens, _letters_in(tokens), "rem") else None
+    return tokens if parse_line(tokens, _letters_in(tokens), "rem", _LARGEST) else None
 
 
 def _letters_in(tokens: Sequence[str]) -> list[str]:
-    return [t for t in tokens if len(t) == 1 and "a" <= t <= "z"]
+    return [t for t in tokens if _VARIABLE.fullmatch(t)]
 
 
 def _side(text: str, letters: Sequence[str] = ()) -> Node | None:
-    line = parse_line(_NAME.findall(text.replace("-", "−")), letters)
+    line = parse_line(_NAME.findall(text.replace("-", "−")), letters, largest=_LARGEST)
     return line.sides[0] if line and len(line.sides) == 1 else None
 
 
-def _accepted(entry: str | Sides) -> list[Node] | None:
-    nodes = [_side(t) for t in ((entry,) if isinstance(entry, str) else entry.sides)]
+def _accepted(entry: Accept) -> list[Node] | None:
+    if isinstance(entry, str) and any(sign in entry for sign in _COMPARE):
+        tokens = ["−" if t == "-" else t for t in _NAME.findall(entry)]
+        compared = _comparison(tokens)
+        return None if compared is None else [compared[1], compared[2]]
+    texts = (entry.expr,) if isinstance(entry, Expression) else (entry,) if isinstance(entry, str) else entry.sides
+    nodes = [_side(t) for t in texts]
     if any(n is None or (value_of(n) is None and not _is_division(n)) for n in nodes):
         return None
     return cast("list[Node]", nodes)
+
+
+def _comparison(tokens: Sequence[str]) -> tuple[str, Node, Node] | None:
+    """(sign, left, right) of a line that compares two expressions."""
+    at = [i for i, t in enumerate(tokens) if t in _COMPARE]
+    if len(at) != 1:
+        return None
+    sides = [parse_line(list(part), largest=_LARGEST) for part in (tokens[: at[0]], tokens[at[0] + 1 :])]
+    if any(s is None or len(s.sides) != 1 or s.remainder is not None for s in sides):
+        return None
+    left, right = (cast("Line", s).sides[0] for s in sides)
+    return tokens[at[0]], left, right
+
+
+def _compared_key(sign: str, left: Node, right: Node) -> str:
+    """The same for "1<2" and "2>1"."""
+    if sign in (">", "≥"):
+        sign, left, right = {">": "<", "≥": "≤"}[sign], right, left
+    return canon(left) + sign + canon(right)
+
+
+def _compared_true(sign: str, left: Node, right: Node) -> bool:
+    a, b = value_of(left), value_of(right)
+    return a is not None and b is not None and RELATIONS[sign](a, b)
 
 
 def _is_division(node: Node | None) -> bool:
@@ -318,6 +382,21 @@ def _group_facts(s: Structure) -> Iterator[Fact]:
         for turns, size in ways:
             for a in range(1, turns):
                 yield _fact(_sum(_by(a, size), _by(turns - a, size)), total, "mul")
+
+
+def _orders(fact: Fact) -> list[Fact]:
+    """The fact, and with its factors or addends written the other way round."""
+    first = fact.sides[0]
+    if not isinstance(first, tuple) or first[0] == "÷":
+        return [fact]
+    if first[0] == "×":
+        turned: Node = ("×", tuple(reversed(cast("tuple[Node, ...]", first[1]))))
+    else:
+        pairs = cast("tuple[tuple[str, Node], ...]", first[1])
+        if any(sign != "+" for sign, _ in pairs):
+            return [fact]
+        turned = ("+", tuple(reversed(pairs)))
+    return [fact] if turned == first else [fact, Fact((turned, fact.sides[1]), fact.steps, fact.form, fact.rem)]
 
 
 def _facts(s: Structure) -> list[Fact]:
@@ -427,7 +506,9 @@ def _fits(template: Sequence[str], tokens: Sequence[str], gaps: Sequence[str]) -
                     after.add(at + 1)
                     if at + 1 < len(tokens) and tokens[at + 1] in gaps:
                         after.add(at + 2)
-            elif at < len(tokens) and (tokens[at] in gaps if want == "?" else tokens[at] == want):
+            elif at < len(tokens) and (
+                tokens[at] in gaps if want == "?" else tokens[at].isdigit() if want == "#" else tokens[at] == want
+            ):
                 after.add(at + 1)
         reach = after
     return len(tokens) in reach
@@ -496,9 +577,9 @@ def _tuples(rule: Rule) -> tuple[dict[str, int], ...]:
 def _checked_rule(rule: Rule | None) -> None:
     if rule is None:
         raise ValueError("a rule is needed")
-    if len(set(rule.vars)) != len(rule.vars) or any(not re.fullmatch("[a-z]", v) or v == "x" for v in rule.vars):
-        raise ValueError("variables are single letters other than x")
-    if any(v not in rule.vars or not 0 <= lo <= hi <= 1000 for v, (lo, hi) in rule.domain.items()):
+    if len(set(rule.vars)) != len(rule.vars) or any(not _VARIABLE.fullmatch(v) for v in rule.vars):
+        raise ValueError("variables are single letters or shapes")
+    if any(v not in rule.vars or not 0 <= lo <= hi <= _LARGEST for v, (lo, hi) in rule.domain.items()):
         raise ValueError("domain gives ranges for variables")
     if math.prod(hi - lo + 1 for lo, hi in rule.domain.values()) > 20_000:
         raise ValueError("the domain is too large")
@@ -546,7 +627,8 @@ def _line_key(line: Line) -> str:
 def _is_form_of(rule: Rule, line: Line) -> bool:
     """A rewrite of the rule: true for every tuple, false for some other, with at least two letters, none twice."""
     names = [v for s in (*line.sides, *((line.remainder,) if line.remainder is not None else ())) for v in _named(s)]
-    if len(line.sides) != 2 or len(names) < 2 or len(set(names)) != len(names):
+    # One name alone holds only for a rule that fixes it ("L = 0"): the search for a counter-example sees to that.
+    if len(line.sides) != 2 or not names or (not rule.repeats and len(set(names)) != len(names)):
         return False
     printed = {"=".join(sorted((canon(a), canon(b)))) for a, b in _rule_nodes(rule, rule.printed)}
     if _line_key(line) in printed:
@@ -596,8 +678,9 @@ def _numbers_allowed(o: Open, used: Sequence[int]) -> bool:
     if o.numbers:
         return sorted(used) == sorted(o.numbers)
     if o.pools:
+        orders = [tuple(used)] if o.positional else itertools.permutations(used)
         return len(used) == len(o.pools) and any(
-            all(v in pool for v, pool in zip(order, o.pools, strict=True)) for order in itertools.permutations(used)
+            all(v in pool for v, pool in zip(order, o.pools, strict=True)) for order in orders
         )
     if o.choose is not None:
         left = list(o.from_)
@@ -623,8 +706,10 @@ def _open_key(o: Open, line: Line) -> str | None:
         expressions = [s for s in line.sides if not isinstance(s, int)]
         if len(expressions) != 1:
             return None
-    if o.value is not None and value_of(expressions[0]) != o.value:
-        return None
+    if o.value is not None:
+        made = value_of(expressions[0])
+        if made is None or not RELATIONS[o.relation](made, o.value):
+            return None
     if any(_signs_in(e) - set(o.ops) for e in expressions):
         return None
     if not _numbers_allowed(o, [v for e in expressions for v in _numbers_in(e)]):
@@ -648,7 +733,7 @@ def _expressions(numbers: Sequence[int], ops: Sequence[str]) -> Iterator[tuple[l
             if span:
                 tokens.insert(2 * span[1] + 1, ")")
                 tokens.insert(2 * span[0], "(")
-            line = parse_line(tokens)
+            line = parse_line(tokens, largest=_LARGEST)
             if line:
                 yield tokens, line.sides[0]
 
@@ -662,6 +747,14 @@ def _number_sets(o: Open) -> Iterator[tuple[int, ...]]:
     elif o.choose is not None:
         yield from itertools.permutations(o.from_, o.choose)
     else:
+        if o.value is not None and o.count in (None, 2):
+            # A large target is out of reach of small numbers: share it out, or take from above it.
+            target = o.value + {"=": 0, "<": -1, ">": 1}[o.relation]
+            for a in range(1, 40):
+                if target - a >= 0:
+                    yield a, target - a
+                if target >= 0:
+                    yield target + a, a
         for count in (o.count,) if o.count else (2, 3):
             yield from itertools.product(range(1, 13), repeat=count)
 
@@ -678,7 +771,7 @@ def _open_lines(o: Open, numbers: tuple[int, ...]) -> Iterator[tuple[Line, list[
         return
     for tokens, node in _expressions(numbers, o.ops):
         value = value_of(node)
-        if value is not None and value <= 1000:
+        if value is not None and value <= _LARGEST:
             yield Line((node, value)), [*tokens, "=", str(value)]
         else:
             yield None
@@ -755,7 +848,13 @@ def _caps(p: TimesParams, structures: Sequence[Structure]) -> dict[int | None, R
         if any(s.kind == "loose" for s in chosen):
             out[index] = want
             continue
-        facts = {f.key: f for s in chosen for f in _facts(s) if not p.forms or f.form in p.forms}
+        facts = {
+            "".join(_fact_tokens(f)) if p.ordered else f.key: f
+            for s in chosen
+            for found in _facts(s)
+            for f in (_orders(found) if p.ordered else [found])
+            if not p.forms or f.form in p.forms
+        }
         if p.require is None:
             here = sum(1 for s in p.lines if s.structure == index) if index is not None else len(p.slots) or 1
             out[index] = Require(min=min(here, len(facts)))
@@ -777,26 +876,41 @@ def _judge_line(
 ) -> tuple[str | None, str | None, int | None, Form | None]:
     """(fault, identity, picture, form) of one written line."""
     letters = p.rule.vars if p.rule else ()
-    line = parse_line(tokens, letters, "rem" if p.task == "rule" else "r")
-    if line is None or len(line.sides) < 2:
+    if p.task in ("signs", "story", "open") and any(t in _COMPARE for t in tokens):
+        return _judge_comparison(p, slot, tokens)
+    line = parse_line(tokens, letters, "rem" if p.task == "rule" else "r", _LARGEST)
+    if line is None or len(line.sides) < (1 if p.bare else 2):
         return "invalid_value", None, None, None
     if not _fits(_template(p, slot), tokens, p.gap_tiles):
         return "wrong_form", None, None, None
     if p.task == "rule":
         rule = cast("Rule", p.rule)
-        return (None, _line_key(line), None, None) if _is_form_of(rule, line) else ("not_a_rule", None, None, None)
+        if not _is_form_of(rule, line):
+            return "not_a_rule", None, None, None
+        return None, "".join(tokens) if p.ordered else _line_key(line), None, None
+    if len(line.sides) == 1:
+        for number, entry in enumerate(p.entries):
+            nodes = cast("list[Node]", _accepted(entry))
+            if len(nodes) == 1 and canon(nodes[0]) == canon(line.sides[0]) and not _bracket_fault(entry, tokens):
+                return None, f"a{number}", None, None
+        return "not_in_picture", None, None, None
     if not _true(line):
         return "false_equation", None, None, None
     if p.task == "signs":
-        return None, _line_key(line), None, None
+        return None, _written_key(tokens) if p.ordered else _line_key(line), None, None
     if p.task == "open":
         key = _open_key(cast("Open", p.open), line)
+        if key is not None and p.ordered:
+            key = _written_key(tokens)
         return (None, key, None, None) if key is not None else ("wrong_form", None, None, None)
     if p.task == "story":
         value = value_of(line.sides[-1])
-        for number, entry in enumerate(p.accept):
+        refused: str | None = None
+        for number, entry in enumerate(p.entries):
+            if isinstance(entry, str) and any(sign in entry for sign in _COMPARE):
+                continue
             nodes = cast("list[Node]", _accepted(entry))
-            if isinstance(entry, str):
+            if isinstance(entry, (str, Expression)):
                 node = nodes[0]
                 steps = {canon(n) for n in _reductions(node)}
                 ends = value_of(node)
@@ -812,10 +926,14 @@ def _judge_line(
             else:
                 matched = sorted(canon(s) for s in line.sides) == sorted(canon(n) for n in nodes)
             if matched:
-                return None, f"a{number}", None, None
+                refused = _bracket_fault(entry, tokens)
+                if refused is None:
+                    return None, f"a{number}", None, None
+        if refused:
+            return refused, None, None, None
         if any(t in ("(", ")") for t in tokens):
             return "not_in_picture", None, None, None
-        brackets = any("(" in (e if isinstance(e, str) else " ".join(e.sides)) for e in p.accept)
+        brackets = any("(" in _entry_text(e) for e in p.entries)
         return ("needs_brackets" if brackets else "not_in_picture"), None, None, None
     chosen = range(len(structures)) if slot.structure is None else (slot.structure,)
     fault = "not_in_picture"
@@ -833,8 +951,74 @@ def _judge_line(
             if held is True:
                 if p.forms and fact.form not in p.forms:
                     return "wrong_form", None, None, None
-                return None, fact.key, slot.structure, fact.form
+                return None, _written_key(tokens) if p.ordered else fact.key, slot.structure, fact.form
+        joined = _chain(facts, line)
+        if joined is not None and (not p.forms or joined.form in p.forms):
+            return None, _written_key(tokens) if p.ordered else joined.key, slot.structure, joined.form
     return fault, None, None, None
+
+
+def _entry_text(entry: Accept) -> str:
+    return entry if isinstance(entry, str) else entry.expr if isinstance(entry, Expression) else " ".join(entry.sides)
+
+
+def _bracket_fault(entry: Accept, tokens: Sequence[str]) -> str | None:
+    """`canon` drops redundant brackets, so where the book asks about them the tiles themselves are looked at."""
+    if isinstance(entry, str) or entry.brackets is None:
+        return None
+    if entry.brackets == "required":
+        return None if "(" in tokens else "needs_brackets"
+    return "wrong_form" if "(" in tokens else None
+
+
+def _written_key(tokens: Sequence[str]) -> str:
+    """A line as written, but the same read from either end."""
+    return "=".join(sorted("".join(tokens).split("=")))
+
+
+def _chain(facts: Sequence[Fact], line: Line) -> Fact | None:
+    """ "7+7+7+7=4×7=28": three or more sides, each a side of some fact of this picture and all one value."""
+    if len(line.sides) < 3 or line.remainder is not None:
+        return None
+    sides = {canon(s): f for f in facts if f.rem is None for s in f.sides if not isinstance(s, int)}
+    total = {canon(s) for f in facts if f.rem is None for s in f.sides if isinstance(s, int)}
+    said = [canon(s) for s in line.sides]
+    if len(set(said)) != len(said) or not all(s in sides or s in total for s in said):
+        return None
+    named = [sides[s] for s in said if s in sides]
+    if not named:
+        return None
+    return Fact(line.sides, frozenset(), named[0].form)
+
+
+def _judge_comparison(p: TimesParams, slot: Slot, tokens: list[str]) -> tuple[str | None, str | None, int | None, None]:
+    compared = _comparison(tokens)
+    if compared is None:
+        return "invalid_value", None, None, None
+    if not _fits(_template(p, slot), tokens, p.gap_tiles):
+        return "wrong_form", None, None, None
+    if not _compared_true(*compared):
+        return "false_equation", None, None, None
+    key = _compared_key(*compared)
+    if p.task == "signs":
+        return None, key, None, None
+    if p.task == "story":
+        for number, entry in enumerate(p.entries):
+            if isinstance(entry, str) and any(sign in entry for sign in _COMPARE):
+                wanted = _comparison(["−" if t == "-" else t for t in _NAME.findall(entry)])
+                if wanted is not None and _compared_key(*wanted) == key:
+                    return None, f"a{number}", None, None
+        return "not_in_picture", None, None, None
+    # open: "expression > target"
+    o = cast("Open", p.open)
+    sign, left, right = compared
+    if isinstance(left, int):
+        sign, left, right = {"<": ">", ">": "<", "≤": "≥", "≥": "≤"}[sign], right, left
+    fits = sign == o.relation and right == o.value and not isinstance(left, int)
+    fits = fits and not _signs_in(left) - set(o.ops) and _numbers_allowed(o, _numbers_in(left))
+    if not fits or canon(left) in {canon(n) for text in o.given if (n := _side(text)) is not None}:
+        return "wrong_form", None, None, None
+    return None, canon(left), None, None
 
 
 def _judge(p: TimesParams, response: Mapping[str, object]) -> Judged | str:
@@ -859,13 +1043,13 @@ def _judge(p: TimesParams, response: Mapping[str, object]) -> Judged | str:
     results: set[int | None] = set()
     for number, item in enumerate(raw):
         tokens = as_list(item, MAX_LINE)
-        if tokens is None or not all(isinstance(t, str) and len(t) <= 4 for t in tokens):
+        if tokens is None or not all(isinstance(t, str) and len(t) <= 6 for t in tokens):
             return "invalid_value"
         if not tokens:
             faults.append(None)
             continue
         slot = slots[number] if number < len(slots) else Slot()
-        words = ["−" if t == "-" else t for t in cast("list[str]", tokens)]
+        words = ["−" if t == "-" else t for t in (*slot.stem, *cast("list[str]", tokens))]
         fault, key, picture, form = _judge_line(p, slot, words, structures)
         if fault is None:
             if key in seen:
@@ -873,19 +1057,31 @@ def _judge(p: TimesParams, response: Mapping[str, object]) -> Judged | str:
             else:
                 seen.add(cast("str", key))
                 if p.differ:
-                    line = cast("Line", parse_line(words))
-                    value = value_of(line.sides[-1])
+                    line = parse_line(words, largest=_LARGEST)
+                    value = None if line is None else value_of(line.sides[-1])
                     if value in results:
                         fault = "same_results"
                     results.add(value)
-                if fault is None:
+                if fault is None and not _is_optional(p, words):
                     good.append((picture, form))
         faults.append(fault)
     judged = Judged(faults, good)
+    if p.methods:
+        wanted = [{f"a{p.entries.index(e)}" for e in method} for method in p.methods]
+        judged.missing = None if any(w <= seen for w in wanted) else "incomplete"
+        return judged
     for index, want in _caps(p, structures).items():
         if _short(want, [form for picture, form in good if index is None or picture == index]):
             judged.missing = "incomplete"
     return judged
+
+
+def _is_optional(p: TimesParams, tokens: Sequence[str]) -> bool:
+    if p.task != "open" or p.open is None or not p.open.optional:
+        return False
+    line = parse_line(list(tokens), largest=_LARGEST)
+    optional = {canon(n) for text in p.open.optional if (n := _side(text)) is not None}
+    return line is not None and any(canon(s) in optional for s in line.sides)
 
 
 def _judge_table(table: Table, response: Mapping[str, object]) -> Judged | str:
@@ -966,7 +1162,7 @@ def _written(node: Node, inside: str = "") -> list[str]:
         tokens = _written(a[0], "×")
         for child in a[1:]:
             inner = _written(child, "×")
-            # "4×6÷3" reads left to right, so a division as a later factor keeps its brackets.  # noqa: RUF003
+            # "4×6÷3" reads left to right, so a division as a later factor keeps its brackets.
             tokens += ["×", "(", *inner, ")"] if isinstance(child, tuple) and child[0] == "÷" else ["×", *inner]
         return tokens
     left, right = cast("Node", node[1]), cast("Node", cast("tuple[object, ...]", node)[2])
@@ -980,11 +1176,15 @@ def _fact_tokens(fact: Fact) -> list[str]:
     return [*out, "r", str(fact.rem)] if fact.rem else out
 
 
-def _fill_template(p: TimesParams, template: Sequence[str], seen: set[str], results: set[int | None]) -> list[str]:
+def _fill_template(
+    p: TimesParams, template: Sequence[str], seen: set[str], results: set[int | None], stem: Sequence[str] = ()
+) -> list[str]:
     """A true filling of a template not written yet, searching the gaps within the budget."""
     choices: list[list[tuple[str, ...]]] = []
     for want in template:
-        if want == "?":
+        if want == "#":
+            choices.append([("#",)])
+        elif want == "?":
             choices.append([(t,) for t in p.gap_tiles])
         elif want == "_":
             choices.append([(), *((t,) for t in p.gap_tiles), *itertools.product(p.gap_tiles, repeat=2)])
@@ -992,32 +1192,48 @@ def _fill_template(p: TimesParams, template: Sequence[str], seen: set[str], resu
             choices.append([(want,)])
     for chosen in itertools.islice(itertools.product(*choices), _BUDGET):
         tokens = [t for part in chosen for t in part]
-        line = parse_line(tokens)
-        if line is None or len(line.sides) < 2 or not _true(line) or _line_key(line) in seen:
+        if "#" in tokens:
+            # A typed result is worked out from what stands on the other side of the sign before it.
+            at = tokens.index("#")
+            made = parse_line(tokens[: at - 1], largest=_LARGEST) if at > 1 else None
+            value = None if made is None or len(made.sides) != 1 else value_of(made.sides[0])
+            if value is None:
+                continue
+            tokens[at] = str(value)
+        compared = _comparison(tokens)
+        if compared is not None:
+            key, result = _compared_key(*compared), value_of(compared[1])
+            if not _compared_true(*compared):
+                continue
+        else:
+            line = parse_line(tokens, largest=_LARGEST)
+            if line is None or len(line.sides) < 2 or not _true(line):
+                continue
+            key, result = _line_key(line), value_of(line.sides[-1])
+        if key in seen or (p.differ and result in results):
             continue
-        if p.differ and value_of(line.sides[-1]) in results:
-            continue
-        seen.add(_line_key(line))
-        results.add(value_of(line.sides[-1]))
-        return tokens
+        seen.add(key)
+        results.add(result)
+        return tokens[len(stem) :]
     return []
 
 
-def _rule_lines(rule: Rule, need: int) -> list[list[str]]:
+def _rule_lines(rule: Rule, need: int, stem: Sequence[str] = ()) -> list[list[str]]:
     """Rewrites of the rule: a letter or number against two others, then the remainder form."""
     constants = sorted({n for a, b in _rule_nodes(rule, (*rule.equations, *rule.printed)) for n in
                         (*_numbers_in(a), *_numbers_in(b))})[:3]  # fmt: skip
     atoms = [*rule.vars, *(str(c) for c in constants)]
     signs = ("+", "−", "×", "÷")
     small = [[a] for a in atoms] + [[a, s, b] for a, s, b in itertools.product(atoms, signs, atoms)]
+    lefts = [list(stem[:-1])] if stem else [[a] for a in atoms]
     longer = [[*two, s, c] for two, s, c in itertools.product(small[len(atoms) :], signs, atoms)]
     found: dict[str, list[str]] = {}
     budget = _BUDGET
     for right in [*small, *longer]:
-        for left in atoms:
+        for left in lefts:
             budget -= 1
-            tokens = [left, "=", *right]
-            line = cast("Line", parse_line(tokens, rule.vars, "rem"))
+            tokens = [*left, "=", *right]
+            line = cast("Line", parse_line(tokens, rule.vars, "rem", _LARGEST))
             key = _line_key(line)
             if key not in found and _is_form_of(rule, line):
                 found[key] = tokens
@@ -1073,18 +1289,41 @@ def example_times(p: TimesParams) -> dict[str, Any]:
     if p.task == "signs":
         seen: set[str] = set()
         results: set[int | None] = set()
-        lines = [_fill_template(p, _template(p, s), seen, results) for s in slots]
+        lines = [_fill_template(p, _template(p, s), seen, results, s.stem) for s in slots]
     elif p.task == "open":
         want = _caps(p, structures)[None]
-        lines = _open_example(cast("Open", p.open), want.min or 1)
+        o = cast("Open", p.open)
+        lines = _open_example(o, want.min or 1)
+        if o.relation != "=":
+            # Said as a comparison with the target, not as a worked-out value.
+            lines = [[*line[: line.index("=")], o.relation, str(o.value)] for line in lines]
     elif p.task == "rule":
-        lines = _rule_lines(cast("Rule", p.rule), _caps(p, structures)[None].min or 1)
+        rule, need = cast("Rule", p.rule), _caps(p, structures)[None].min or 1
+        if not any(s.stem for s in slots):
+            lines = _rule_lines(rule, need)
+        else:
+            written: list[list[str]] = []
+            for at, slot in enumerate(slots):
+                spare = _rule_lines(rule, len(slots), slot.stem)
+                line: list[str] = next((t for t in spare if t not in written and need > 0), list[str]())
+                written.append(line)
+                need -= bool(line)
+                lines[at] = line[len(slot.stem) :]
     elif p.task == "story":
-        need = _caps(p, structures)[None].min or 1
+        need = len(p.methods[0]) if p.methods else _caps(p, structures)[None].min or 1
         options: list[list[str]] = []
-        for entry in p.accept:
+        for entry in p.methods[0] if p.methods else p.accept:
             nodes = cast("list[Node]", _accepted(entry))
-            if not isinstance(entry, str):
+            if isinstance(entry, str) and any(sign in entry for sign in _COMPARE):
+                options.append(["−" if t == "-" else t for t in _NAME.findall(entry)])
+            elif isinstance(entry, Expression):
+                # As authored: `_written` would drop the brackets the book asks for.
+                words = ["−" if t == "-" else t for t in _NAME.findall(entry.expr)]
+                made = value_of(nodes[0])
+                options.append(words if p.bare else [*words, "=", str(made)] if made is not None else [])
+            elif p.bare and len(nodes) == 1:
+                options.append(_written(nodes[0]))
+            elif isinstance(entry, Sides):
                 options.append([*_written(nodes[0]), "=", *_written(nodes[1])])
             elif (value := value_of(nodes[0])) is not None:
                 options.append([*_written(nodes[0]), "=", str(value)])
@@ -1096,10 +1335,20 @@ def example_times(p: TimesParams) -> dict[str, Any]:
         for tokens in options:
             if not need:
                 break
-            at = next((i for i in free if _fits(_template(p, slots[i]), tokens, p.gap_tiles)), None)
+            if not tokens:
+                continue
+            at = next(
+                (
+                    i
+                    for i in free
+                    if tokens[: len(slots[i].stem)] == list(slots[i].stem)
+                    and _fits(_template(p, slots[i]), tokens, p.gap_tiles)
+                ),
+                None,
+            )
             if at is not None:
                 free.remove(at)
-                lines[at] = tokens
+                lines[at] = tokens[len(slots[at].stem) :]
                 need -= 1
     else:
         caps = _caps(p, structures)
@@ -1112,18 +1361,28 @@ def example_times(p: TimesParams) -> dict[str, Any]:
                 if picture.kind == "loose":
                     pool += _loose_pool(cast("int", picture.total), p.forms)
                 else:
-                    pool += [(f.form, f.key, _fact_tokens(f)) for f in _facts(picture)
-                             if not p.forms or f.form in p.forms]  # fmt: skip
+                    found = [f for fact in _facts(picture) for f in (_orders(fact) if p.ordered else [fact])]
+                    pool += [
+                        (f.form, "".join(_fact_tokens(f)) if p.ordered else f.key, _fact_tokens(f))
+                        for f in found
+                        if not p.forms or f.form in p.forms
+                    ]
             got: list[str | None] = []
             for at in here:
                 for form, key, tokens in sorted(
                     pool, key=lambda o: got.count(o[0]) >= (getattr(want, o[0]) if o[0] else 0)
                 ):
-                    fits = _fits(_template(p, slots[at]), tokens, p.gap_tiles)
+                    stem = slots[at].stem
+                    if stem and "r" not in tokens:
+                        # "15 =" is finished by the fact read from its other end.
+                        cut = tokens.index("=")
+                        turned = [*tokens[cut + 1 :], "=", *tokens[:cut]]
+                        tokens = turned if turned[: len(stem)] == list(stem) else tokens
+                    fits = tokens[: len(stem)] == list(stem) and _fits(_template(p, slots[at]), tokens, p.gap_tiles)
                     if key is not None and key not in used and fits and _short(want, got):
                         used.add(key)
                         got.append(form)
-                        lines[at] = tokens
+                        lines[at] = tokens[len(stem) :]
                         break
     out: dict[str, Any] = {"lines": lines}
     if p.colour_first is not None:
@@ -1138,6 +1397,10 @@ def times_stimulus(p: TimesParams) -> dict[str, Any]:
         tiles += [*cast("Rule", p.rule).vars, "rem"]
     elif p.task in ("picture", "story"):
         tiles.append("r")
+    if p.task == "story" and any(sign in _entry_text(e) for e in p.entries for sign in _COMPARE):
+        tiles += ["<", ">"]
+    if p.task == "open" and p.open is not None and p.open.relation != "=":
+        tiles += ["<", ">"]
     out: dict[str, Any] = {
         "kind": "equation_from_picture",
         "mode": "times",
@@ -1148,6 +1411,7 @@ def times_stimulus(p: TimesParams) -> dict[str, Any]:
             {
                 **({"template": list(_template(p, s))} if _template(p, s) else {}),
                 **({"picture": s.structure} if s.structure is not None else {}),
+                **({"stem": list(s.stem)} if s.stem else {}),
             }
             for s in p.lines
         ],
