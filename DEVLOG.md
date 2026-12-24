@@ -77,6 +77,15 @@ Asked: a scene should be able to add an animal Etch already has.
 - `maths/equation_from_picture.py`: the `stated` param. **new** `tests/unit/test_mep_composer_stated.py`.
 - Left for later: fraction and decimal arithmetic, unit conversion, a line tied to another line's numbers (bound variables, checks of the pupil's own quotient), own-rule tables, three-factor regrouping, picture and word answers.
 
+**`grid_work`: the rest of the MEP grid-and-shapes spec that can be marked exactly** (`claude/grid-and-shapes`). Asked: build the spec's "Still missing" needs.
+
+- `maths/grid_work.py`: number grids, product rules, turns, colour, typed moves, labelled squares, boxes and choices, the nested tasks. It now sets `lean_key`, so an older release still marks the questions it knew.
+- **new** `maths/_grid_lattice.py` (exact geometry, isometric lattices as slanted axes), `maths/_grid_draw.py` (`draw`), `maths/_grid_marks.py` (`split`, `plot`, `lines`, `shade`, `terms`).
+- `maths/value_entry.py`: `Art.figure`, so reading a drawn figure is ordinary value entry, not a second input system.
+- **new** `tests/unit/test_mep_grid_tasks.py`.
+- Review fixes: `perimeter_is` needs `area`; `right_angles: 0` counts for holed shapes; cuts are tested between every meeting; loci include half dots; `congruent` names the odd part, not the others.
+- Choices where the spec was open: loci count only grid points exactly at the distance; a shaded share is allowed 8% of the share itself; a "within outline" tolerance of 3%; a distorted grid's copy is compared in grid indices, so no vertex map is needed.
+
 **`value_entry`: typed answers marked by what they are worth** (`claude/value-entry`). Asked: build the MEP value-entry component spec; `rubric_marker` matches phrases anywhere in the words, so wrong answers passed.
 
 - **new** `maths/value_entry.py`: params, judging, relations, open lists, stimulus, generator; **new** `maths/_value_parse.py`: whole-field reading with `Fraction`.
