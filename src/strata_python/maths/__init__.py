@@ -39,6 +39,7 @@ from strata_python.maths.comparison_signs import (
     check_comparison_signs,
     expected_signs,
 )
+from strata_python.maths.diagram_entry import DiagramEntryGenerator
 from strata_python.maths.draw_cut import DrawCutGenerator
 from strata_python.maths.equation_from_picture import EquationFromPictureGenerator
 from strata_python.maths.fact_family import (
@@ -236,6 +237,7 @@ MATHS_GENERATORS: tuple[Generator, ...] = (
     RoundRouteGenerator(),
     ProductPuzzleGenerator(),
     ValueEntryGenerator(),
+    DiagramEntryGenerator(),
 )
 
 
@@ -275,6 +277,7 @@ __all__ = [
     "ComparisonSignsGenerator",
     "ComparisonSignsParams",
     "CrosswordGenerator",
+    "DiagramEntryGenerator",
     "DrawCutGenerator",
     "EquationFromPictureGenerator",
     "FactFamilyGenerator",

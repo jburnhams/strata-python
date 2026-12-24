@@ -18,6 +18,12 @@ Asked: a scene should be able to add an animal Etch already has.
 
 ## 2026-12-24
 
+**`diagram_entry`: typed answers placed in the gaps of a drawing** (`claude/mep-diagram`). Asked: build the MEP diagram-entry component spec (tables, shapes on drawings, factor trees and the rest filled in place).
+
+- **new** `maths/diagram_entry.py`: table, scene and tree layouts, answer types, links, marks, drawn arrows, generator. Not built: the spec's `segments` task (bar cut into parts, places on a road) and rectangles drawn to size.
+- `maths/__init__.py`, `maths/feedback.py`: register; highlight the wrong boxes.
+- **new** `tests/unit/test_mep_diagram_entry.py`; `test_maths_families.py`, `test_maths_wave2.py`: 59 generators. README, AGENTS.md: count.
+
 **`ruler`: measure, draw several lines, mark points** (`claude/mep-ruler`). Asked: build the ruler spec's needs still missing after 1.0.30.
 
 - **new** `maths/_ruler_measure.py`: figure, measure, box, drawn-line and mark models with their judging; a small expression language so converted values follow the pupil's own accepted reading. The straightness, joining and coverage rules moved here from `maths/ruler.py`.

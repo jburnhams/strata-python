@@ -16,6 +16,7 @@ from strata_python.exercises import Verdict
 from strata_python.maths import arrange_pieces as arrange
 from strata_python.maths import chance_lists as chance
 from strata_python.maths import comparison_count as comparing
+from strata_python.maths import diagram_entry as diagrams
 from strata_python.maths import draw_cut as cutting
 from strata_python.maths import interactions as small
 from strata_python.maths import measure_compare as measure
@@ -328,6 +329,17 @@ def _value_entry(q: values.ValueEntryParams, response: Mapping[str, object]) -> 
     return _out(message, [r is None for _, r in parts], highlight=[n for n, _ in failed])
 
 
+def _diagram_entry(q: diagrams.DiagramEntryParams, response: Mapping[str, object]) -> Feedback:
+    parts = diagrams.diagram_entry_parts(q, response)
+    if parts is None:
+        return _out("Try again.")
+    failed = [name for name, reason in parts if reason is not None]
+    out = _out("Check this one." if failed else _RIGHT, [r is None for _, r in parts], highlight=failed)
+    # Which box each status is: parts skip some boxes and add the pupil's own.
+    out["items"] = [name for name, _ in parts]
+    return out
+
+
 _SMALL: dict[str, str] = {
     "wrong_number": "Listen again.",
     "wrong_mark": "Work out the left side again. Is that one true?",
@@ -411,6 +423,8 @@ def maths_feedback(kind: str, key: Mapping[str, Any], response: object, attempt:
         return _spoken(spoken.SpokenAnswerParams.model_validate(key["params"]), answer)
     if kind == "value_entry":
         return _value_entry(values.ValueEntryParams.model_validate(key["question"]), answer)
+    if kind == "diagram_entry":
+        return _diagram_entry(diagrams.DiagramEntryParams.model_validate(key["question"]), answer)
     if kind == "ruler":
         return _drawing(kind, rulers.ruler_parts(rulers.RulerParams.model_validate(key["question"]), answer))
     if kind == "draw_cut":
