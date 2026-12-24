@@ -12,7 +12,7 @@ Asked: a scene should be able to add an animal Etch already has.
 
 ## 2026-12-24
 
-**`ruler`: measure, draw several lines, mark points** (`claude/ruler-authored`). Asked: build the ruler spec's needs still missing after 1.0.30.
+**`ruler`: measure, draw several lines, mark points** (`claude/mep-ruler`). Asked: build the ruler spec's needs still missing after 1.0.30.
 
 - **new** `maths/_ruler_measure.py`: figure, measure, box, drawn-line and mark models with their judging; a small expression language so converted values follow the pupil's own accepted reading. The straightness, joining and coverage rules moved here from `maths/ruler.py`.
 - `maths/ruler.py`: tasks `measure` and `mark`, `draw` lines, authored `prompt`, `perimeter` side subsets; keys leave defaults out. `maths/feedback.py`: the new reasons.
