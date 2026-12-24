@@ -18,6 +18,12 @@ Asked: a scene should be able to add an animal Etch already has.
 
 ## 2026-12-24
 
+**`diagram_entry`: typed answers placed in the gaps of a drawing** (`claude/mep-diagram`). Asked: build the MEP diagram-entry component spec (tables, shapes on drawings, factor trees and the rest filled in place).
+
+- **new** `maths/diagram_entry.py`: table, scene and tree layouts, answer types, links, marks, drawn arrows, generator. Not built: the spec's `segments` task (bar cut into parts, places on a road) and rectangles drawn to size.
+- `maths/__init__.py`, `maths/feedback.py`: register; highlight the wrong boxes.
+- **new** `tests/unit/test_mep_diagram_entry.py`; `test_maths_families.py`, `test_maths_wave2.py`: 59 generators. README, AGENTS.md: count.
+
 **`ruler`: measure, draw several lines, mark points** (`claude/mep-ruler`). Asked: build the ruler spec's needs still missing after 1.0.30.
 
 - **new** `maths/_ruler_measure.py`: figure, measure, box, drawn-line and mark models with their judging; a small expression language so converted values follow the pupil's own accepted reading. The straightness, joining and coverage rules moved here from `maths/ruler.py`.
@@ -25,6 +31,13 @@ Asked: a scene should be able to add an animal Etch already has.
 - **new** `tests/unit/test_mep_ruler_authored.py`.
 - One `measure` task covers the spec's groups A to E (printed lines, shape sides, scales, curves, bent routes) instead of widening `perimeter`: every box is a sum over hidden lengths.
 - Not built: loci, the draggable fraction strip, the still ruler question (`value_entry` can ask it), drawing a rectangle plan or cover copy, choosing a route on a map, end-to-end marking of sides on a line.
+
+**Composer: listed lines and more `times` sentences** (`claude/composer`). Asked: build the "Still missing" needs of the equation-composer and times-divide-composer specs that mark deterministically.
+
+- **new** `maths/_stated_composer.py`: lines listed as tiles, so decimals, units, signed numbers and letters need no parser.
+- `maths/_times_composer.py`: the options listed in the changelog; `equations.py`: `parse_line(largest=)`, and `x` is a letter when it is among the letters.
+- `maths/equation_from_picture.py`: the `stated` param. **new** `tests/unit/test_mep_composer_stated.py`.
+- Left for later: fraction and decimal arithmetic, unit conversion, a line tied to another line's numbers (bound variables, checks of the pupil's own quotient), own-rule tables, three-factor regrouping, picture and word answers.
 
 **`value_entry`: typed answers marked by what they are worth** (`claude/value-entry`). Asked: build the MEP value-entry component spec; `rubric_marker` matches phrases anywhere in the words, so wrong answers passed.
 
