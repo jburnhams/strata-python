@@ -8,6 +8,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `svg.drawing` has a `picture` shape: `{ref, x, y, w, h}` places a whole SVG (from `Drawing.pictures[ref]`, which the app fills, so a model only names the ref) into a box, checked by `svg.guard` and with its ids kept apart.
 - `strata.maths.value_entry@1`: typed answer fields marked whole and exactly (numbers, fractions, quantities with units, sets of unshown size, chains, units, words, Roman numerals, rules, expressions, "no number"), with relations between fields and open lists. Its stimulus kind `value_entry` needs a board; `maths_feedback` covers it. An authored screen passes template verification; typed quantities are held to the item's form.
 
 ## 1.0.31 (2026-12-24)

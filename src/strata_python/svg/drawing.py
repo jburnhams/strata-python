@@ -6,7 +6,8 @@ step loses what it had already got right. The kinds are the few a flat redraw ne
 exist because the vectorise scene renderer draws `polyline` and `bezier` unfilled, so it cannot draw paper or a
 flat block of colour (strata-agent's docs/still-redraw.md). A `text` is one short label, set in the drawing's
 `font_family`, for a diagram that prints its words; `unlisted_words` checks them against a brief's labels. A `tile` is one motif placed on a lattice, so a wallpaper is a single
-shape with a few numbers and not hundreds of traced dots.
+shape with a few numbers and not hundreds of traced dots. A `picture` is a whole SVG from elsewhere (a library's
+fox), named by `ref` and set into a box.
 
 Everything a model passes is validated here and refused with a sentence that says what to change (strata-agent's tool
 semantics principle): colours are hex, numbers are finite, ids are plain words, and a path's
@@ -14,6 +15,7 @@ semantics principle): colours are hex, numbers are finite, ids are plain words, 
 
 import math
 import re
+import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from html import escape
 from typing import Any, Literal, cast
@@ -21,8 +23,9 @@ from typing import Any, Literal, cast
 from pydantic import Field
 
 from strata_python.contracts import ApiModel
+from strata_python.svg.guard import validate_and_measure_svg
 
-ShapeKind = Literal["rect", "ellipse", "polygon", "path", "tile", "scatter", "text"]
+ShapeKind = Literal["rect", "ellipse", "polygon", "path", "tile", "scatter", "text", "picture"]
 MotifKind = Literal["rect", "ellipse", "polygon", "path"]
 
 # The most instances one tile may draw. A wallpaper of a few hundred dots is normal; a runaway pitch of 0.1 px
@@ -32,6 +35,9 @@ MAX_MOTIF_PARTS = 8
 # Copies times the size of one copy: what the renderer has to walk, however compactly the SVG says it.
 MAX_SCATTER_GEOMETRY = 4_000_000
 MIN_SCALE = 0.05
+# A placed picture is somebody else's whole SVG: bounded per picture and in all, so a drawing stays a sensible size.
+MAX_PICTURE_BYTES = 200_000
+MAX_PICTURES_BYTES = 1_000_000
 MAX_SHAPES = 400
 # A polygon is bounded like a path (20000 characters) and a scatter, so one shape cannot make the SVG, or a render, unbounded.
 MAX_POINTS = 2000
@@ -43,6 +49,8 @@ _ID = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,31}$")
 _LABEL = re.compile(r"^\w[\w ',.!?-]{0,39}$")
 _FONT = re.compile(r"^[A-Za-z][A-Za-z0-9 -]{0,39}$")
 MAX_TEXT_SIZE = 200.0
+_REF = re.compile(r"^#?[A-Za-z0-9][A-Za-z0-9 ':._-]{0,119}$")
+_URL_ID = re.compile(r"url\(\s*([\"']?)#([^)\"'\s]+)\1\s*\)", re.IGNORECASE)
 _ANCHORS = ("start", "middle", "end")
 _PATH_D = re.compile(r"^[MmZzLlHhVvCcSsQqTtAa0-9eE.,\s+\-]{1,20000}$")
 
@@ -126,6 +134,14 @@ def validate_geometry(kind: str, params: dict[str, Any]) -> None:
         d = params.get("d")
         if not isinstance(d, str) or not _PATH_D.match(d):
             raise ValueError("path needs 'd': an SVG path string using only M L H V C S Q T A Z commands and numbers.")
+    elif kind == "picture":
+        for key in ("x", "y", "w", "h"):
+            _num(params, key, "picture")
+        if _num(params, "w", "picture") <= 0 or _num(params, "h", "picture") <= 0:
+            raise ValueError("picture needs w > 0 and h > 0.")
+        ref = params.get("ref")
+        if not isinstance(ref, str) or not _REF.match(ref):
+            raise ValueError("picture needs 'ref': the handle of a picture you were given, such as '#42'.")
     elif kind == "text":
         for key in ("x", "y", "size"):
             _num(params, key, "text")
@@ -139,7 +155,9 @@ def validate_geometry(kind: str, params: dict[str, Any]) -> None:
         if params.get("anchor", "start") not in _ANCHORS:
             raise ValueError("text anchor must be 'start', 'middle' or 'end' (which end of the label sits at x).")
     else:
-        raise ValueError(f"Unknown kind {kind!r}: use one of rect, ellipse, polygon, path, text, tile, scatter.")
+        raise ValueError(
+            f"Unknown kind {kind!r}: use one of rect, ellipse, polygon, path, text, tile, scatter, picture."
+        )
 
 
 def motif_parts(motif: Any) -> list[dict[str, Any]]:
@@ -338,6 +356,48 @@ def _tile_points(params: dict[str, Any]) -> list[tuple[float, float]]:
     return pts
 
 
+def _local(name: str) -> str:
+    return name.rsplit("}", 1)[-1]
+
+
+def _render_picture(shape: Shape, source: str) -> str:
+    """Another SVG as a nested `<svg>` in the box, scaled to fit with its shape kept. Its ids are prefixed with this
+    shape's, so two copies (or two pictures that both call a gradient "a") do not take each other's paint."""
+    validate_and_measure_svg(source)  # untrusted: no scripts, images or anything fetched
+    root = ET.fromstring(source)  # noqa: S314 - validated just above
+    view = root.get("viewBox")
+    if view is None:
+        size = [root.get(k, "").removesuffix("px") for k in ("width", "height")]
+        if not all(re.fullmatch(r"\d+(\.\d+)?", v) for v in size):
+            raise ValueError("A placed picture needs a viewBox, or a width and height in pixels.")
+        view = f"0 0 {size[0]} {size[1]}"
+    prefix = f"{shape.id}."  # no shape id holds a ".", so two placements can never make the same id
+    for element in root.iter():
+        if _local(element.tag) == "style":
+            raise ValueError("A placed picture may not carry a <style> element: its rules would restyle the drawing.")
+        element.tag = _local(element.tag)
+        attributes = {_local(k): v for k, v in element.attrib.items()}
+        element.attrib.clear()
+        for name, value in attributes.items():
+            if name == "id":
+                value = prefix + value
+            elif name == "href" and value.strip().startswith("#"):
+                value = "#" + prefix + value.strip()[1:]
+            element.set(name, _URL_ID.sub(lambda m: f"url(#{prefix}{m[2]})", value))
+    # What the root itself paints (fill="none" on an outline icon) applies to everything inside, so it is kept.
+    inherited = {
+        k: v for k, v in root.attrib.items() if k not in ("x", "y", "width", "height", "viewBox", "id", "version")
+    }
+    outer = ET.Element("svg", inherited)
+    p = shape.params
+    for name, value in (("x", p["x"]), ("y", p["y"]), ("width", p["w"]), ("height", p["h"])):
+        outer.set(name, _f(float(value)))
+    outer.set("viewBox", view)
+    outer.extend(list(root))
+    opacity = f' opacity="{_f(shape.opacity)}"' if shape.opacity < 1 else ""
+    return f'<g id="{shape.id}"{opacity}{_transform(shape)}>{ET.tostring(outer, encoding="unicode")}</g>'
+
+
 def _render_shape(shape: Shape) -> str:
     sid = shape.id
     if shape.kind == "scatter":
@@ -372,6 +432,9 @@ class Drawing(ApiModel):
     # render is given (`render_svg_to_png(font_files=...)`), and defaults to the generic family a browser resolves.
     font_family: str = "sans-serif"
     shapes: list[Shape] = Field(default_factory=_empty_shapes)
+    # The SVG behind each `picture` shape's `ref`. The host fills this from its library; a model only ever names a ref,
+    # so it places a fox without reading or retyping one.
+    pictures: dict[str, str] = Field(default_factory=dict)
 
     def to_svg(self) -> str:
         """The drawing as SVG. Everything that reaches the markup is checked here, not only when a shape is added, since
@@ -389,12 +452,25 @@ class Drawing(ApiModel):
             raise ValueError("Every shape in a drawing needs its own id.")
         for shape in self.shapes:
             validate_shape(shape)
-        body = "".join(_render_shape(s) for s in self.shapes)
+        placed = {s.id: self._source(s) for s in self.shapes if s.kind == "picture"}
+        if sum(len(source.encode()) for source in placed.values()) > MAX_PICTURES_BYTES:
+            raise ValueError("The placed pictures are too large together; place fewer.")
+        body = "".join(
+            _render_picture(s, placed[s.id]) if s.kind == "picture" else _render_shape(s) for s in self.shapes
+        )
         return (
             f'<svg xmlns="http://www.w3.org/2000/svg" width="{self.width}" height="{self.height}" '
             f'font-family="{self.font_family}" viewBox="0 0 {self.width} {self.height}">'
             f'<rect width="{self.width}" height="{self.height}" fill="{self.background}"/>{body}</svg>'
         )
+
+    def _source(self, shape: Shape) -> str:
+        source = self.pictures.get(str(shape.params["ref"]))
+        if source is None:
+            raise ValueError(f"There is no picture {shape.params['ref']!r} to place; get it first.")
+        if len(source.encode()) > MAX_PICTURE_BYTES:
+            raise ValueError(f"Picture {shape.params['ref']!r} is too large to place.")
+        return source
 
     def words(self) -> list[str]:
         """The text of every `text` shape, in drawing order: what a person would read off the picture."""

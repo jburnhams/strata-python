@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-24 (placing a picture by reference)
+
+**A drawing can place a library picture without a model reading its SVG**
+Asked: a scene should be able to add an animal Etch already has.
+
+- `svg/drawing.py`: the `picture` shape and `Drawing.pictures`, rendered as a nested `<svg>`.
+- **new** `tests/unit/test_svg_picture.py`. `AGENTS.md`: the layout line.
+
 ## 2026-12-24
 
 **`value_entry`: typed answers marked by what they are worth** (`claude/value-entry`). Asked: build the MEP value-entry component spec; `rubric_marker` matches phrases anywhere in the words, so wrong answers passed.
