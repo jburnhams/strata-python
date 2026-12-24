@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata.maths.value_entry@1`: typed answer fields marked whole and exactly (numbers, fractions, quantities with units, sets of unshown size, chains, units, words, Roman numerals, rules, expressions, "no number"), with relations between fields and open lists. Its stimulus kind `value_entry` needs a board; `maths_feedback` covers it. An authored screen passes template verification; typed quantities are held to the item's form.
+
 ## 1.0.31 (2026-12-24)
 
 ## 1.0.30 (2026-12-23)
