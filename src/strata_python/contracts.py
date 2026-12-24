@@ -24,7 +24,7 @@ and only one of those reads correctly in a browser. Use `utc(epoch)` to turn a s
 from __future__ import annotations
 
 import datetime
-from typing import Any, Generic, Literal, TypeVar
+from typing import Any, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -176,7 +176,7 @@ class WorkflowRun(ApiModel):
 T = TypeVar("T")
 
 
-class Page(ApiModel, Generic[T]):  # Generic, not `Page[T]`: Python 3.11 is supported
+class Page[T](ApiModel):
     """One page of a list. `next` is an opaque cursor (pass it back as `after`), None on the last page; a cursor, not an
     offset, so rows added while a person pages through do not repeat or vanish."""
 

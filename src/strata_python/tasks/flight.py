@@ -26,7 +26,7 @@ import logging
 import threading
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field
-from typing import Any, Generic, Literal, TypeVar
+from typing import Any, Literal, TypeVar
 
 from strata_python.contracts import Progress
 from strata_python.tasks.progress import ProgressReporter, reporting
@@ -50,7 +50,7 @@ def _now() -> datetime.datetime:
 
 
 @dataclass
-class Flight(Generic[K]):
+class Flight[K: Hashable]:
     """One run of a key. The run's function reads `.stopping`; everyone else reads the rest."""
 
     key: K
@@ -91,7 +91,7 @@ class Flight(Generic[K]):
         }
 
 
-class SingleFlight(Generic[K]):
+class SingleFlight[K: Hashable]:
     def __init__(self, name: str) -> None:
         self.name = name
         self._flights: dict[K, Flight[K]] = {}

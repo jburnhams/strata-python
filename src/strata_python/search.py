@@ -53,10 +53,10 @@ def accept(delta: float, temperature: float, rng: _Rng) -> bool:
     )  # at zero it is greedy: a worse move is never taken
 
 
-def anneal_state(
-    start: _S,
-    neighbour: Callable[[_S, int, float], _S | None],
-    score: Callable[[_S], float],
+def anneal_state[S](
+    start: S,
+    neighbour: Callable[[S, int, float], S | None],
+    score: Callable[[S], float],
     *,
     iters: int,
     t0: float = 0.3,
@@ -64,7 +64,7 @@ def anneal_state(
     cooling: float = 0.85,
     floor: float = 1e-3,
     rng: _Rng,
-) -> tuple[_S, float]:
+) -> tuple[S, float]:
     """Simulated annealing over any state with an exact score to maximise. `neighbour(state, step, temperature)` proposes one move, or
     `None` for a proposal that is not allowed (it still uses up the step, as a failed draw does); `score(state)` is computed only
     for a proposal that is allowed. The temperature falls linearly from `t0` to `floor` over `iters` steps, or geometrically by

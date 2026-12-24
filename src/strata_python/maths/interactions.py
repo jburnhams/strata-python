@@ -39,7 +39,7 @@ class _Frozen(BaseModel):
 T = TypeVar("T")
 
 
-def _made_or(spec: T | None, make: Callable[[], T]) -> T:
+def _made_or[T](spec: T | None, make: Callable[[], T]) -> T:
     return make() if spec is None else spec
 
 

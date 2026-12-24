@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Changed
+
+- Python 3.13 or later is required. An app sets `requires-python = ">=3.13"` to take this release; one below that keeps resolving the last release before it.
+
 ## 1.0.38 (2026-12-24)
 
 ### Added

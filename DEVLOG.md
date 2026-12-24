@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-24 (Python 3.13)
+
+**The minimum Python is 3.13.** Asked: raise it, now that CI runs one version.
+
+- `pyproject.toml`, `uv.lock`, `tests/conftest.py`: `requires-python`, classifiers, ruff and pyright targets.
+- `ruff` then moved the generics to the `class C[T]` / `def f[T]` form across `src/`.
+
 ## 2026-12-24 (a client for strata-taxonomy)
 
 **One client for the word lists, so no app writes its own** (`claude/project-thread-iesqfr`). Asked: get the word lists in, so the picture library, the model library and the teaching app can switch to them.

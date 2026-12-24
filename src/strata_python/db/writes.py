@@ -38,7 +38,7 @@ class ConflictingWrite(Conflict):
     `web.add_error_handlers` answers 409, with the id as the payload."""
 
 
-def insert_once(
+def insert_once[M](
     db: Session, model: type[M], key: Any, make: Callable[[], M], *, same: Callable[[M], bool]
 ) -> tuple[M, bool]:
     """Insert the row `make()` builds under the client-made id `key`, once. Returns the row and whether it was a
@@ -74,7 +74,7 @@ def insert_once(
     return old, True
 
 
-def lock_row(db: Session, model: type[M], key: Any) -> M:
+def lock_row[M](db: Session, model: type[M], key: Any) -> M:
     """Take the row lock on the `model` row `key` until this transaction ends, and return the row (KeyError, a 404
     through `add_error_handlers`, when there is none). Writes that each take it are serialised, so a time stamped under
     it orders them as the database saw them (Flashtap: an answer, a strike and an engine decision for one learner).
