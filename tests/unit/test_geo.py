@@ -29,3 +29,23 @@ def test_cluster_groups_around_the_heaviest():
     assert [c.members for c in geo.cluster(points[:2], 10)] == [[0], [1]]
     with pytest.raises(ValueError, match="positive"):
         geo.cluster(points, 0)
+
+
+def test_the_date_line_and_the_pole_are_like_anywhere_else():
+    across = [(10.0, 179.9999), (10.0, -179.9999)]
+    (one,) = geo.cluster(across, 100)
+    assert abs(one.at[1]) == pytest.approx(180, abs=0.001)
+    assert len(geo.cluster([(89.9999, 0.0), (89.9999, 180.0)], 100)) == 1
+    path = [(0.0, 179.999), (0.0, 180.0), (0.0, -179.999)]
+    assert geo.simplify(path, 5) == [path[0], path[-1]]
+
+
+def test_cluster_weights_and_edges():
+    assert geo.cluster([], 100) == []
+    near_both = [(51.0, 0.0), (51.002, 0.0), (51.0012, 0.0)]  # 222 m apart, the third nearer the second
+    assert [c.members for c in geo.cluster(near_both, 150, [3, 2, 1])] == [[0], [1, 2]]
+    (nothing,) = geo.cluster([(51.0, 0.0), (51.0005, 0.0)], 150, [0, 0])
+    assert (nothing.at, nothing.weight) == ((51.0, 0.0), 0)
+    for points, radius, weights in (([(0, 0)], float("nan"), None), ([(0, 0)], 1, [1, 2]), ([(0, 0)], 1, [-1])):
+        with pytest.raises(ValueError):
+            geo.cluster(points, radius, weights)

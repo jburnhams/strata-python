@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
-from math import asin, cos, radians, sin, sqrt
+from math import asin, atan2, cos, degrees, floor, hypot, radians, sin, sqrt
 
 __all__ = ["Cluster", "LatLon", "bounds", "cluster", "distance_m", "path_length_m", "simplify"]
 
@@ -35,11 +35,16 @@ def bounds(path: Sequence[LatLon]) -> tuple[LatLon, LatLon] | None:
 
 
 def simplify(path: Sequence[LatLon], tolerance_m: float) -> list[LatLon]:
-    """Douglas-Peucker: the fewest of the path's own points that stay within `tolerance_m` of all the others."""
-    if len(path) < 3 or tolerance_m <= 0:
+    """Douglas-Peucker: some of the path's own points, with all the others within `tolerance_m` of the line they make
+    (not always the fewest possible). Flat-earth arithmetic about the path's mean latitude, so for paths of a journey's
+    size, not of a continent's."""
+    if len(path) < 3 or not tolerance_m > 0:
         return list(path)
-    shrink = cos(radians(path[0][0]))
-    xy = [(lon * _DEGREE_M * shrink, lat * _DEGREE_M) for lat, lon in path]
+    shrink = cos(radians(sum(lat for lat, _ in path) / len(path)))
+    lons = [path[0][1]]
+    for _, lon in path[1:]:  # carried past 180 where the path crosses the date line, not jumped to -180
+        lons.append(lons[-1] + (lon - lons[-1] + 180) % 360 - 180)
+    xy = [(lon * _DEGREE_M * shrink, lat * _DEGREE_M) for (lat, _), lon in zip(path, lons, strict=True)]
     keep = [False] * len(path)
     keep[0] = keep[-1] = True
     spans = [(0, len(path) - 1)]
@@ -73,37 +78,43 @@ class Cluster:
 def cluster(points: Sequence[LatLon], radius_m: float, weights: Sequence[float] | None = None) -> list[Cluster]:
     """Group positions into places, heaviest first: each position joins the nearest place whose first (heaviest)
     position is within `radius_m`, else starts one. A grid keeps it near-linear for tens of thousands of positions."""
-    if radius_m <= 0:
+    if not radius_m > 0:
         raise ValueError("radius_m must be positive")
     w = [1.0] * len(points) if weights is None else list(weights)
-    cell = radius_m / _DEGREE_M
-    grid: dict[tuple[int, int], list[int]] = {}
+    if len(w) != len(points):
+        raise ValueError("there must be one weight for each position")
+    if not all(weight >= 0 for weight in w):
+        raise ValueError("weights must not be negative")
+    # Cubes of space, not of latitude and longitude, so the poles and the date line are like anywhere else.
+    grid: dict[tuple[int, int, int], list[int]] = {}
     seeds: list[LatLon] = []
     found: list[Cluster] = []
-    sums: list[tuple[float, float]] = []
+    sums: list[tuple[float, float, float]] = []
     for i in sorted(range(len(points)), key=lambda i: (-w[i], i)):
-        lat, lon = points[i]
-        row, column = int(lat // cell), int(lon // cell)
-        reach = int(1 / max(cos(radians(lat)), 0.02)) + 1  # cells of longitude narrow towards the poles
+        lat, lon = radians(points[i][0]), radians(points[i][1])
+        unit = (cos(lat) * cos(lon), cos(lat) * sin(lon), sin(lat))
+        x, y, z = (floor(v * _DIAMETER_M / 2 / radius_m) for v in unit)
         near = [
             (distance_m(points[i], seeds[c]), c)
-            for dr in (-1, 0, 1)
-            for dc in range(-reach, reach + 1)
-            for c in grid.get((row + dr, column + dc), ())
+            for dx in (-1, 0, 1)
+            for dy in (-1, 0, 1)
+            for dz in (-1, 0, 1)
+            for c in grid.get((x + dx, y + dy, z + dz), ())
         ]
         best = min((n for n in near if n[0] <= radius_m), default=None)
         if best is None:
             index = len(found)
-            grid.setdefault((row, column), []).append(index)
+            grid.setdefault((x, y, z), []).append(index)
             seeds.append(points[i])
             found.append(Cluster(points[i]))
-            sums.append((0.0, 0.0))
+            sums.append((0.0, 0.0, 0.0))
         else:
             index = best[1]
         place = found[index]
-        weight = max(w[i], 1e-9)
-        sums[index] = (sums[index][0] + lat * weight, sums[index][1] + lon * weight)
-        place.weight += weight
+        sx, sy, sz = (total + v * w[i] for total, v in zip(sums[index], unit, strict=True))
+        sums[index] = (sx, sy, sz)
+        place.weight += w[i]
         place.members.append(i)
-        place.at = (sums[index][0] / place.weight, sums[index][1] / place.weight)
+        if place.weight:  # positions that weigh nothing leave the place where it started
+            place.at = (degrees(atan2(sz, hypot(sx, sy))), degrees(atan2(sy, sx)))
     return sorted(found, key=lambda c: -c.weight)
