@@ -365,17 +365,17 @@ def recolour_glb(glb: bytes, parts: Sequence[Part], chosen: Mapping[str, str]) -
     for part in parts:
         if part.id not in changing:
             continue
-        found = [m for m in materials if m.get("name") in part.materials]
-        if not part.materials or {m["name"] for m in found} != set(part.materials):
+        found = [(i, m) for i, m in enumerate(materials) if m.get("name") in part.materials]
+        if not part.materials or {m["name"] for _, m in found} != set(part.materials):
             raise ValueError(
                 f"The parts of this model do not fit it: {part.id} names no material, or one not in the file."
             )
-        for material in found:
+        for index, material in found:
             pbr: dict[str, Any] = material.get("pbrMetallicRoughness") or {}
             material["pbrMetallicRoughness"] = pbr
             if "baseColorTexture" in pbr:
                 raise ValueError(f"{part.id} is painted from a picture, so its colour cannot be changed yet.")
-            if materials.index(material) in vertex_coloured:
+            if index in vertex_coloured:
                 raise ValueError(f"{part.id} has vertex colours, so its colour cannot be changed yet.")
             factor: list[float] = pbr.get("baseColorFactor", [1.0, 1.0, 1.0, 1.0])
             shade = "#" + "".join(f"{round(linear_to_srgb(c) * 255):02x}" for c in factor[:3])

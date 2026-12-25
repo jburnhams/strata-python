@@ -277,3 +277,16 @@ def test_vertex_colours_and_a_null_material_block() -> None:
     glb = struct.pack("<4sIII4s", b"glTF", 2, 20 + len(body), len(body), b"JSON") + body
     with pytest.raises(ValueError, match="vertex colours"):
         recolour_glb(glb, [PAINT], {"body": "#ff0000"})
+
+
+def test_vertex_colours_are_found_by_a_materials_place_not_its_look() -> None:
+    body = json.dumps(
+        {
+            "materials": [{"name": "paint"}, {"name": "paint"}],
+            "meshes": [{"primitives": [{"material": 1, "attributes": {"COLOR_0": 1}}]}],
+        }
+    ).encode()
+    body += b" " * (-len(body) % 4)
+    glb = struct.pack("<4sIII4s", b"glTF", 2, 20 + len(body), len(body), b"JSON") + body
+    with pytest.raises(ValueError, match="vertex colours"):
+        recolour_glb(glb, [PAINT], {"body": "#ff0000"})
