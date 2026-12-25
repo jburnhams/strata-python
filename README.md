@@ -74,6 +74,27 @@ A template step whose question is authored plays the same thing every time. Give
 
 Each entry is laid over the step's other params (`{**generator.params, **step.params}`), key by key, so shared params stay outside the list: `{"task": "path", "one_of": [{"spec": {...}}, {"spec": {...}}]}`. The entry's key is whatever authored field the generator has (`spec`, `item`, `compose`, `times`, `stated`, `question`, `game`, `authored`, `rubric`), and one pool may mix them. A step's own `one_of` replaces the template's. Marking, feedback and replay use the key of the drawn question only. A generator of your own takes pools by subclassing `PooledParams` for its `ParamsModel` and starting `generate` with `params = drawn(params, rng)`.
 
+## Customisable colours
+
+`strata_python.colours`: an asset declares parts, and a caller colours them by name or value.
+
+```python
+from strata_python import colours
+
+coin = colours.Part(id="metal", default="#f2bc1a", main=True, shades=["#d68f30", "#fff176"],
+                    colours=[colours.Colour(name="silver", value="#b8bec6")])
+chosen = colours.resolve([coin], {None: "silver"}, names={"red": "#d32f2f"})  # None: the main part
+svg = colours.recolour_svg(original, [coin], chosen)
+colours.key([coin], chosen)  # "metal=#b8bec6", for a cache beside the file's hash
+colours.offers([coin], "silver")  # Offer(part="metal", ...): for "all silver things", including what could be silver
+```
+
+`colours.recolour_glb(glb, parts, chosen)` does the same for a model, by the `materials` each part names (not yet for materials painted from a picture).
+
+A service takes a structured `ColourRequest(main=..., parts={...})` (reading words into one is strata-taxonomy's job) and passes `request.asked()` to `resolve`.
+
+A part takes its set `colours`, anything inside its `ranges` (OKLCh bands), or anything (`any_colour`). What cannot be met raises `ColourError` with one sentence per problem, and nothing is substituted. `names` is the shared colour vocabulary, which the library does not hold. `shapes` claims drawn elements by position where a shade is shared between parts.
+
 ## 3D models
 
 `strata_python.model3d` (the `[model3d]` extra: numpy, Pillow and manifold3d) reads glTF, writes other formats, draws a model as PNG or SVG (`still`, `realistic`) and makes lighter copies (`detail`).
