@@ -73,6 +73,30 @@ A template step whose question is authored plays the same thing every time. Give
 
 Each entry is laid over the step's other params (`{**generator.params, **step.params}`), key by key, so shared params stay outside the list: `{"task": "path", "one_of": [{"spec": {...}}, {"spec": {...}}]}`. The entry's key is whatever authored field the generator has (`spec`, `item`, `compose`, `times`, `stated`, `question`, `game`, `authored`, `rubric`), and one pool may mix them. A step's own `one_of` replaces the template's. Marking, feedback and replay use the key of the drawn question only. A generator of your own takes pools by subclassing `PooledParams` for its `ParamsModel` and starting `generate` with `params = drawn(params, rng)`.
 
+## 3D models
+
+`strata_python.model3d` (the `[model3d]` extra: numpy and Pillow) reads glTF and writes other formats.
+
+```python
+from strata_python.model3d import gltf, pcx
+from strata_python.model3d.export import FORMATS, Options, export
+
+glb = gltf.pack(data, read)                     # a .gltf or .glb and the files beside it, as one GLB
+out = export(glb, "md2", Options(name="ranger", kind="player", palette=pcx.palette_from(pak_bytes)))
+out.files, out.notes, out.zip()                 # {"players/ranger/tris.md2": ...}, what to know, one download
+```
+
+| Format | What comes out |
+|---|---|
+| `md2`, kind `player` | `players/<name>/`: the 198 frames of a player model, skin, icon and an empty `weapon.md2` |
+| `md2`, kind `monster` | `models/monsters/<name>/`: skin and pain skin. With `like=` (the `tris.md2` of the monster to replace) its frame names, count, size and skin names are copied |
+| `md2`, kind `model` | `models/<name>/`: a plain stand/walk/run/attack/pain/death layout |
+| `obj` | the still model with one material and its picture |
+
+Unpack over the game folder. Clips are matched to actions by name (`clips={"run": "Gallop"}` overrides); an action with no clip moves the whole model (it lunges, recoils and falls over). Every material is baked into one skin of at most 512 x 480, and an MD2 takes 2048 points and 4096 triangles: a bigger model is refused. The original Quake 2 reads skins through the game's own palette, which is not shipped here: pass it (`pics/colormap.pcx`, or the `.pak` holding it) or the skin carries its own.
+
+A new format is a module with a `convert` and one entry in `export.FORMATS`.
+
 ## Move an app onto it
 
 The goal: an app keeps only its plumbing and business logic, and everything else comes from here. Work through the steps in order, one commit each, running `scripts/check` after every step. Each step says what to delete, so the app gets smaller as it goes. What changed in each release, and how to upgrade, is in [CHANGELOG.md](CHANGELOG.md).
