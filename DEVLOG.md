@@ -10,6 +10,15 @@ Why each change was made and which files it touched, newest day first. For what 
 - `maths/chance_lists.py`, `classification.py`, `branching_arrows.py`, `fraction_shading.py`: the faults authoring recorded.
 - **new** `tests/unit/test_authoring_bounds.py`.
 
+## 2026-12-25 (streaming and a folder browser)
+
+**Streaming and a folder browser.** Asked: a page over a shared folder with download, upload but no change or delete, viewing of many formats, and Tubes-like lower-bitrate streaming of large 4K video, in common code.
+
+- **new** `src/strata_python/streaming.py`: the ladder, VOD playlists, on-demand ffmpeg segments with a bounded cache; the HLS output and filter pieces tubes shares.
+- **new** `src/strata_python/browse.py`: `add_browser`.
+- `src/strata_python/hwenc.py`: NVENC on Linux.
+- **new** `tests/unit/test_streaming.py`, `tests/unit/test_browse.py`; `tests/unit/test_hwenc.py` follows.
+
 ## 2026-12-25 (what a scene may be asked)
 
 **A question is asked only when the learner can work out the answer** (`claude/project-thread-iesqfr`). Asked: the one test scene of strata-taxonomy's master plan (step W2): a child, a brown table and a blue table with a broken leg that is later mended, with the right questions asked and the impossible ones refused.
