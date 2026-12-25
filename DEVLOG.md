@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-25 (customisable colours)
+
+**Parts an asset lets a caller colour** (`claude/project-thread-5t0w79`). Asked: elements that can be recoloured within set colours or ranges, requested by name or value, with a useful error otherwise. Shared so Etch and threedee read requests alike; Repainting a texture atlas (the KayKit packs) is not done yet.
+
+- **new** `src/strata_python/colours.py`: the part declaration, resolving, filtering and SVG and GLB repainting (OKLCh, on `film_looks`).
+- **new** `tests/unit/test_colours.py`.
+- `README.md`, `CHANGELOG.md`: what an app can now do.
+
 ## 2026-12-25 (the newest approved asset answers)
 
 **Newest wins a tie** (`claude/newest-asset`). Asked: where several approved pictures match a concept or request, use the most recent.

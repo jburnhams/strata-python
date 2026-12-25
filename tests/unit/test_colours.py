@@ -1,0 +1,212 @@
+import json
+import struct
+
+import pytest
+
+from strata_python.colours import (
+    Colour,
+    ColourError,
+    ColourRequest,
+    Offer,
+    Part,
+    Range,
+    check_parts,
+    hex_value,
+    key,
+    offers,
+    recolour_glb,
+    recolour_svg,
+    resolve,
+    shift,
+)
+
+NAMES = {"red": "#d32f2f", "green": "#388e3c", "brown": "#6d4b41", "blue": "#1565c0"}
+DRESS = Part(id="body", default="#1565c0", main=True, any_colour=True, shades=["#0d47a1"])
+BUTTONS = Part(id="buttons", default="#ffffff", any_colour=True, shapes=[2])
+SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g"><stop stop-color="#0D47A1"/></linearGradient></defs>'
+    '<path d="M0 0" fill="#1565c0"/><path d="M1 1" style="fill:#0d47a1"/>'
+    '<circle r="1" fill="#0d47a1"/><rect width="1" height="1" fill="#eeeeee"/></svg>'
+)
+
+
+def test_values_are_read_short_or_long_and_others_refused() -> None:
+    assert hex_value(" #FaB ") == "#ffaabb"
+    with pytest.raises(ValueError, match="not a colour value"):
+        hex_value("red")
+
+
+def test_a_name_or_a_value_resolves_and_no_part_means_the_main_one() -> None:
+    assert resolve([DRESS, BUTTONS], {None: "Red", "buttons": "#0F0"}, NAMES) == {
+        "body": "#d32f2f",
+        "buttons": "#00ff00",
+    }
+
+
+def test_a_parts_own_name_wins_over_the_shared_word() -> None:
+    coin = Part(id="metal", default="#f2bc1a", main=True, colours=[Colour(name="Red", value="#c4703f")])
+    assert resolve([coin], {None: "red"}, NAMES) == {"metal": "#c4703f"}
+
+
+def test_every_problem_is_reported_with_what_is_allowed() -> None:
+    coin = Part(id="metal", default="#f2bc1a", main=True, colours=[Colour(name="silver", value="#b8bec6")])
+    with pytest.raises(ColourError) as raised:
+        resolve([coin], {None: "blue", "stalk": "red", "metal": "mauve-ish"}, NAMES)
+    said = raised.value.problems
+    assert said[0] == "metal cannot be blue; it takes silver (#b8bec6)."
+    assert said[1] == "This has no colourable part 'stalk'; its parts are: metal."
+    assert said[2] == "'mauve-ish' is not a known colour; metal takes silver (#b8bec6)."
+
+
+def test_no_main_part_two_colours_and_a_bad_value_are_errors() -> None:
+    with pytest.raises(ColourError, match="no main part"):
+        resolve([BUTTONS], {None: "red"}, NAMES)
+    with pytest.raises(ColourError, match="two colours"):
+        resolve([DRESS], {None: "red", "body": "green"}, NAMES)
+    with pytest.raises(ColourError, match="not a known colour"):
+        resolve([DRESS], {None: "#12"}, NAMES)
+
+
+def test_a_range_takes_values_and_names_inside_it_only() -> None:
+    browns = Range(name="bark", lightness=(0.25, 0.8), chroma=(0.0, 0.12), hue=(20, 90))
+    bark = Part(id="bark", default="#865b50", ranges=[browns])
+    assert resolve([bark], {"bark": "brown"}, NAMES) == {"bark": "#6d4b41"}
+    with pytest.raises(
+        ColourError, match=r"a value within bark \(lightness 25% to 80%, chroma 0 to 0.12, hue 20 to 90"
+    ):
+        resolve([bark], {"bark": "blue"}, NAMES)
+    assert not browns.holds("#ffffff")
+    assert browns.holds("#808080")  # a grey has no hue to be outside
+    assert not browns.holds("#000000")
+    assert not browns.holds("#d32f2f")
+
+
+def test_a_hue_band_wraps_through_zero() -> None:
+    reds = Range(hue=(340, 40))
+    assert reds.holds("#d32f2f")
+    assert not reds.holds("#388e3c")
+    assert "hue 340 to 40" in reds.describe()
+
+
+def test_a_part_with_nothing_listed_keeps_its_colour() -> None:
+    stalk = Part(id="stalk", default="#513630")
+    assert stalk.allows("#513630")
+    assert stalk.describe() == "only its own colour"
+
+
+def test_the_key_is_one_spelling_and_drops_what_is_as_drawn() -> None:
+    assert key([DRESS, BUTTONS], {"buttons": "#00ff00", "body": "#1565c0"}) == "buttons=#00ff00"
+
+
+def test_shading_keeps_its_order() -> None:
+    dark = shift("#0d47a1", "#1565c0", "#d32f2f")
+    light = shift("#80d8ff", "#1565c0", "#d32f2f")
+    assert sum(bytes.fromhex(dark[1:])) < sum(bytes.fromhex("d32f2f")) < sum(bytes.fromhex(light[1:]))
+    assert shift("#1565c0", "#1565c0", "#d32f2f") == "#d32f2f"
+
+
+def test_grey_and_white_families_move() -> None:
+    assert shift("#808080", "#808080", "#d32f2f") == "#d32f2f"
+    assert shift("#ffffff", "#ffffff", "#388e3c") == "#388e3c"
+
+
+def test_repainting_follows_shades_gradients_styles_and_claimed_shapes() -> None:
+    parts = [DRESS, BUTTONS]
+    out = recolour_svg(SVG, parts, {"body": "#d32f2f", "buttons": "#00ff00"})
+    dark = shift("#0d47a1", "#1565c0", "#d32f2f")
+    assert f'stop-color="{dark}"' in out
+    assert 'fill="#d32f2f"' in out
+    assert f'style="fill:{dark}"' in out
+    # The third drawn shape shares the body's shade but is a button.
+    assert f'<circle r="1" fill="{shift("#0d47a1", "#ffffff", "#00ff00")}"' in out
+    assert 'fill="#eeeeee"' in out
+
+
+def test_nothing_chosen_leaves_the_file_as_it_is() -> None:
+    assert recolour_svg(SVG, [DRESS], {}) == SVG
+    assert recolour_svg(SVG, [DRESS], {"body": "#1565c0"}) == SVG
+
+
+@pytest.mark.parametrize("stale", [{"shades": ["#123456"]}, {"shapes": [9]}])
+def test_parts_that_no_longer_fit_are_refused(stale: dict[str, list[object]]) -> None:
+    part = Part.model_validate({"id": "body", "default": "#1565c0", "any_colour": True, **stale})
+    with pytest.raises(ValueError, match="no longer fit"):
+        recolour_svg(SVG, [part], {"body": "#d32f2f"})
+
+
+@pytest.mark.parametrize(
+    ("parts", "said"),
+    [
+        ([DRESS, DRESS], "same id"),
+        ([DRESS, Part(id="b", default="#000000", main=True)], "main"),
+        ([DRESS, Part(id="b", default="#0d47a1")], "same shade"),
+        ([BUTTONS, Part(id="b", default="#000000", shapes=[2])], "same shape"),
+    ],
+)
+def test_a_declaration_that_could_paint_twice_is_refused(parts: list[Part], said: str) -> None:
+    with pytest.raises(ValueError, match=said):
+        check_parts(parts)
+
+
+def test_a_structured_request_names_the_main_colour_and_parts() -> None:
+    request = ColourRequest(main="red", parts={"buttons": "green"})
+    assert resolve([DRESS, BUTTONS], request.asked(), NAMES) == {"body": "#d32f2f", "buttons": "#388e3c"}
+    assert ColourRequest().asked() == {}
+
+
+def test_red_things_include_what_is_red_and_what_could_be() -> None:
+    apple = Part(id="skin", default="#dc0d28", main=True)
+    coin = Part(id="metal", default="#f2bc1a", main=True, colours=[Colour(name="scarlet", value="#c9302c")])
+    silver = Part(id="metal", default="#f2bc1a", main=True, colours=[Colour(name="silver", value="#b8bec6")])
+    assert offers([apple], "red", NAMES) == Offer(part="skin", value="#dc0d28", as_drawn=True)
+    assert offers([DRESS], "red", NAMES) == Offer(part="body", value="#d32f2f", as_drawn=False)
+    assert offers([coin], "red", NAMES) == Offer(part="metal", value="#c9302c", as_drawn=False)
+    assert offers([DRESS, BUTTONS], "red", NAMES, part="buttons") == Offer(
+        part="buttons", value="#d32f2f", as_drawn=False
+    )
+    assert offers([silver], "red", NAMES) is None
+    assert offers([BUTTONS], "red", NAMES) is None  # no main part
+    assert offers([apple], "mauve-ish", NAMES) is None
+
+
+def _glb(materials: list[dict[str, object]]) -> bytes:
+    body = json.dumps({"asset": {"version": "2.0"}, "materials": materials}).encode()
+    body += b" " * (-len(body) % 4)
+    tail = struct.pack("<I4s", 4, b"BIN\0") + b"\1\2\3\4"
+    return (
+        struct.pack("<4sII", b"glTF", 2, 20 + len(body) + len(tail))
+        + struct.pack("<I4s", len(body), b"JSON")
+        + body
+        + tail
+    )
+
+
+def _factors(glb: bytes) -> list[list[float]]:
+    length = struct.unpack_from("<I", glb, 12)[0]
+    assert struct.unpack_from("<I", glb, 8)[0] == len(glb)
+    return [m["pbrMetallicRoughness"]["baseColorFactor"] for m in json.loads(glb[20 : 20 + length])["materials"]]
+
+
+PAINT = Part(id="body", default="#ffffff", main=True, any_colour=True, materials=["paint"])
+
+
+def test_a_models_material_takes_the_colour_and_the_rest_is_untouched() -> None:
+    glb = _glb([{"name": "paint"}, {"name": "steel", "pbrMetallicRoughness": {"baseColorFactor": [0.5, 0.5, 0.5, 1]}}])
+    out = recolour_glb(glb, [PAINT], {"body": "#ff0000"})
+    painted, steel = _factors(out)
+    assert painted == pytest.approx([1.0, 0.0, 0.0, 1.0], abs=0.01)
+    assert steel == [0.5, 0.5, 0.5, 1]
+    assert out.endswith(b"\1\2\3\4")
+    assert recolour_glb(glb, [PAINT], {}) == glb
+
+
+def test_a_model_that_cannot_be_repainted_says_why() -> None:
+    textured = _glb([{"name": "paint", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}])
+    with pytest.raises(ValueError, match="painted from a picture"):
+        recolour_glb(textured, [PAINT], {"body": "#ff0000"})
+    with pytest.raises(ValueError, match="do not fit"):
+        recolour_glb(_glb([]), [PAINT], {"body": "#ff0000"})
+    with pytest.raises(ValueError, match="not a GLB"):
+        recolour_glb(b"nonsense", [PAINT], {"body": "#ff0000"})
+    with pytest.raises(ValueError, match="same material"):
+        check_parts([PAINT, Part(id="lid", default="#000000", materials=["paint"])])
