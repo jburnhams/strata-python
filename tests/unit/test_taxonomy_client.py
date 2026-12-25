@@ -9,6 +9,8 @@ import pytest
 from fastapi import FastAPI, HTTPException
 
 from strata_python.clients import taxonomy
+from strata_python.clients.taxonomy import Concept, ConceptName, Near, Place, TaxonomyClient, Understood, name_table
+from strata_python.clients.taxonomy_memory import MemoryTaxonomy
 
 PIG = {
     "id": "oewn-3-n",
@@ -138,3 +140,34 @@ def test_what_an_app_has_nothing_for():
     names = {"ewe": "m-sheep", "palm": "m-tree", "television": "m-tv", "kite": None}
     assert taxonomy.missing(wanted, meanings={"m-sheep", "m-tree", "m-tv"}, names=names) == (palm,)
     assert taxonomy.missing((tv,), meanings=(), names={"screen": None}) == (tv,)  # a search word names nothing
+
+
+def test_the_memory_fake_answers_understanding_and_places_over_http() -> None:
+    words = MemoryTaxonomy(Concept(1, "apple", names=(ConceptName("pomme", "green"),)))
+    words.listed = (Place("France", iso3="FRA", preferred=("France",), common=("la france",)),)
+    words.nearby = [Near(1, "apple", 0.2, True)]
+    with words.serve() as url:
+        client = TaxonomyClient(url)
+        assert client.places() == words.listed
+        got = client.understand("pomme", among=[1])
+        assert (got.concept_id, got.tags, got.how, got.nearest) == (1, "green", "name", (words.nearby[0],))
+        assert client.understand("nothing", meaning=False).concept_id is None
+        assert client.concepts().concepts
+
+
+def test_the_services_name_table_is_read_and_a_place() -> None:
+    got = Understood.from_json(
+        {"request": "map of france", "place": {"name": "France", "kind": "country", "common": ["la france"]}}
+    )
+    assert got.place
+    assert got.place.common == ("la france",)
+    assert got.concept_id is None
+    assert got.meaning_available
+
+
+def test_a_name_table_reads_headings_first_and_never_search_words() -> None:
+    concepts = [
+        Concept(2, "paw print", plural="paw prints", names=(ConceptName("paw prints", "several"),)),
+        Concept(1, "cat", heading="Cat", names=(ConceptName("animal", source="keyword"),)),
+    ]
+    assert name_table(concepts) == {"cat": (1, ""), "paw print": (2, ""), "paw prints": (2, "several")}

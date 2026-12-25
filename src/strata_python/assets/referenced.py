@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -27,8 +27,19 @@ from sqlalchemy import Integer, Select, and_, false, or_, select
 from sqlalchemy.orm import InstrumentedAttribute, Mapped, MappedAsDataclass, Session, mapped_column
 
 from strata_python.assets.names import clean_name
-from strata_python.assets.store import NOT_NAMES, AssetLibrary, AssetRow, DecisionRow, starts_a_word
-from strata_python.clients.taxonomy import Concept, ConceptName, Rejected, TaxonomyClient, Unavailable
+from strata_python.assets.store import AssetLibrary, AssetRow, DecisionRow, starts_a_word
+from strata_python.clients.taxonomy import (
+    Concept,
+    ConceptName,
+    Near,
+    Rejected,
+    TaxonomyClient,
+    Unavailable,
+    Understood,
+    name_table,
+)
+
+MAX_PARSED = 5000  # phrases remembered between changes to the concepts
 
 
 class RefRow(MappedAsDataclass, kw_only=True):
@@ -48,28 +59,17 @@ class _Index:
     by_id: dict[int, Concept] = field(default_factory=dict[int, Concept])
     alias_of: dict[int, int] = field(default_factory=dict[int, int])  # a merged id: the one it is now
     called: dict[str, tuple[int, str]] = field(default_factory=dict[str, tuple[int, str]])
+    # Phrases no name is, as strata-taxonomy read them: kept until the concepts change.
+    parsed: dict[str, tuple[int, str] | None] = field(default_factory=dict[str, "tuple[int, str] | None"])
 
 
-def _index(version: int, concepts: Iterable[Concept]) -> _Index:
+def _index(version: int, concepts: Iterable[Concept], called: Mapping[str, tuple[int, str]] | None = None) -> _Index:
     out = _Index(version)
     ordered = sorted(concepts, key=lambda c: c.id)
     for c in ordered:
         out.by_id[c.id] = c
         out.alias_of |= dict.fromkeys(c.merged, c.id)
-    # `AssetLibrary.named`'s order: a heading wins over a name, a name over a plural, a plural over another name, and the
-    # older concept wins a tie. Only another name stands for tags.
-    for column in ("heading", "name", "plural"):
-        for c in ordered:
-            if text := str(getattr(c, column)):
-                out.called.setdefault(text.lower(), (c.id, ""))
-    for c in ordered:
-        tagged = {n.text.lower(): n.tags for n in c.names if n.source not in NOT_NAMES}
-        for text, tags in tagged.items():
-            out.called.setdefault(text, (c.id, tags))
-        # A plural that is also a name with tags ("paw prints") means those assets.
-        plural = c.plural.lower()
-        if plural in tagged and out.called.get(plural) == (c.id, ""):
-            out.called[plural] = (c.id, tagged[plural])
+    out.called = dict(called) if called else name_table(ordered)  # strata-taxonomy's table, where it serves one
     return out
 
 
@@ -108,7 +108,7 @@ class Vocabulary:
             try:
                 if held is None or self.client.concepts_version() != held.version:
                     book = self.client.concepts()
-                    held = self._held = _index(book.version, book.concepts)
+                    held = self._held = _index(book.version, book.concepts, book.called)
             except (Unavailable, Rejected):
                 if held is None:
                     raise
@@ -128,11 +128,35 @@ class Vocabulary:
     def all(self) -> list[Concept]:
         return list(self._index().by_id.values())
 
-    def named(self, name: str) -> tuple[Concept, str] | None:
-        """The concept a name means and the tags the name stands for."""
+    def named(self, name: str, *, parse: bool = True) -> tuple[Concept, str] | None:
+        """The concept a name means and the tags the name stands for. A phrase that is no name ("sliced apple") is put
+        to strata-taxonomy unless `parse` is False, as a caller about to make a concept of the name wants. A name is
+        answered from the copy here, so it needs no call and goes on working while the service is down."""
         index = self._index()
-        hit = index.called.get(clean_name(name))
-        return (index.by_id[hit[0]], hit[1]) if hit else None
+        text = clean_name(name)
+        hit = index.called.get(text)
+        if hit is None and parse and " " in text:
+            hit = self._read(index, text)
+        if hit is None:
+            return None
+        found = index.by_id.get(index.alias_of.get(hit[0], hit[0]))
+        return (found, hit[1]) if found else None
+
+    def _read(self, index: _Index, text: str) -> tuple[int, str] | None:
+        if text in index.parsed:
+            return index.parsed[text]
+        try:
+            got = self.client.understand(text, meaning=False)
+        except (Unavailable, Rejected):
+            return None  # not kept: ask again when it is back
+        hit = None if got.concept_id is None else (got.concept_id, got.tags)
+        if len(index.parsed) < MAX_PARSED:
+            index.parsed[text] = hit
+        return hit
+
+    def near(self, request: str, *, among: Iterable[int], limit: int = 5) -> Understood:
+        """strata-taxonomy's reading of a request, with the concepts of `among` nearest to it in meaning."""
+        return self.client.understand(request, among=set(among), meaning=True, limit=limit)
 
     def refs(self, concept: Concept) -> list[int]:
         """Every id that means this concept, so that rows filed before a merge are still found."""
@@ -166,7 +190,7 @@ class Vocabulary:
     def tell(self, name: str, *, names: Sequence[ConceptName] = (), **fields: str) -> tuple[Concept, str]:
         """The concept of this name and the tags the name stands for, telling strata-taxonomy only what it does not
         have: the concept itself, a blank field or a name."""
-        hit = self.named(name)
+        hit = self.named(name, parse=False)
         if hit is not None:
             concept = hit[0]
             have = {concept.name, concept.heading.lower(), *(n.text for n in concept.names)}
@@ -213,6 +237,23 @@ class ReferencedLibrary[C: RefRow, R: AssetRow, D: DecisionRow](AssetLibrary[Any
         rows = self.rows(db, hit[0])
         return (rows[0], hit[1]) if rows else None
 
+    def nearest(self, db: Session, request: str, *, limit: int = 5) -> list[tuple[C, Near]]:
+        """The things here nearest to `request` in meaning, closest first, as strata-taxonomy judges it. Raises
+        `Unavailable` when it, or the model it asks, is down."""
+        c: type[C] = self.concept
+        rows: dict[int, C] = {}
+        for row in db.scalars(select(c).order_by(c.id)):
+            try:
+                ref = self.of(row).id
+            except KeyError:
+                continue  # a row whose concept the service no longer has
+            if ref not in rows or row.ref == ref:
+                rows[ref] = row
+        got = self.vocabulary.near(request, among=rows, limit=limit)
+        if not got.meaning_available:
+            raise Unavailable("Matching by meaning is not available just now.")
+        return [(rows[n.concept_id], n) for n in got.nearest if n.concept_id in rows]
+
     def held(self, db: Session, concept: Concept) -> C:
         """The app's row for a concept, added (not committed) if it has none."""
         rows = self.rows(db, concept)
@@ -225,7 +266,7 @@ class ReferencedLibrary[C: RefRow, R: AssetRow, D: DecisionRow](AssetLibrary[Any
 
     def hold(self, db: Session, name: str, **fields: Any) -> C:
         """The app's row for this name, asking strata-taxonomy to make the concept if it has none."""
-        hit = self.vocabulary.named(name)
+        hit = self.vocabulary.named(name, parse=False)
         return self.held(db, hit[0] if hit else self.vocabulary.ensure(name, **fields))
 
     def name_of(self, concept: C) -> str:

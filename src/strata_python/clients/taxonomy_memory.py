@@ -11,12 +11,23 @@ from __future__ import annotations
 import contextlib
 import json
 import threading
-from collections.abc import Generator, Sequence
+from collections.abc import Collection, Generator, Sequence
 from dataclasses import asdict, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from strata_python.clients.taxonomy import Concept, ConceptBook, ConceptName, Ensured, TaxonomyClient, Unavailable
+from strata_python.clients.taxonomy import (
+    Concept,
+    ConceptBook,
+    ConceptName,
+    Ensured,
+    Near,
+    Place,
+    TaxonomyClient,
+    Unavailable,
+    Understood,
+    name_table,
+)
 
 _FILLED = ("heading", "plural", "category", "subject_group", "meaning", "description", "variants")
 
@@ -29,6 +40,34 @@ class MemoryTaxonomy(TaxonomyClient):
         self.held = {c.id: c for c in concepts}
         self.number = 1
         self.down = False
+        self.phrases: dict[str, tuple[int, str]] = {}  # what `understand` reads that no name is: a test's to set
+        self.nearby: list[Near] = []  # what is near any request, closest first
+        self.meaning_down = False
+        self.listed: tuple[Place, ...] = ()  # what `places` answers
+
+    def places(self) -> tuple[Place, ...]:
+        self.concepts_version()
+        return self.listed
+
+    def understand(
+        self, request: str, *, among: Collection[int] | None = None, meaning: bool = True, limit: int = 5
+    ) -> Understood:
+        self.concepts_version()
+        text = " ".join(request.split()).lower()
+        hit = name_table(self.held.values()).get(text)
+        how = "name" if hit else ""
+        if hit is None and text in self.phrases:
+            hit, how = self.phrases[text], "variant"
+        near = [n for n in self.nearby if among is None or n.concept_id in among] if meaning else []
+        down = meaning and self.meaning_down
+        return Understood(
+            request,
+            hit[0] if hit else None,
+            hit[1] if hit else "",
+            how,
+            () if down else tuple(near[:limit]),
+            not down,
+        )
 
     def concepts_version(self) -> int:
         if self.down:
@@ -112,10 +151,14 @@ class MemoryTaxonomy(TaxonomyClient):
                 if self.path == "/api/v1/concepts":
                     book = memory.concepts()
                     return self._answer({"version": book.version, "concepts": [asdict(c) for c in book.concepts]})
+                if self.path == "/api/v1/places":
+                    return self._answer([asdict(p) for p in memory.places()])
                 return self.send_error(404)
 
             def do_POST(self) -> None:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path == "/api/v1/understand":
+                    return self._answer(asdict(memory.understand(body.pop("request"), **body)))
                 parts = self.path.strip("/").split("/")[3:]  # after api/v1/concepts
                 if not parts:
                     names = [ConceptName(**n) for n in body.pop("names", [])]
