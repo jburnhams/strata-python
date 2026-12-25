@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.2.6 (2026-12-25)
+
 ### Added
 
 - `strata_python.clients.etch`: `PictureMeta` has `shows` (the colour, state, broken part and action recorded for a drawing; an absent fact is not known), `concept_id`, `source_ref` and `tags`, and `source_meta("noto:red-apple")` finds a picture by where it was imported from. Needs a strata-etch of 2026-12-25 or later; an older one leaves the new fields empty.
