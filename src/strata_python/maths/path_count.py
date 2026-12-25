@@ -28,6 +28,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = [
     "Edge",
@@ -711,7 +712,7 @@ def _prompt(p: PathCountParams) -> str:
             return "Where does each one come out?"
 
 
-class PathCountGeneratorParams(BaseModel):
+class PathCountGeneratorParams(PooledParams):
     """Either one authored map (`question`) or a random one, optionally of one `task`."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -759,6 +760,7 @@ class PathCountGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         g = cast("PathCountGeneratorParams", params)
         p = g.question or _random_params(rng, g.task)

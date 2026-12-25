@@ -26,6 +26,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = [
     "SequenceGrade",
@@ -77,7 +78,7 @@ def _terms(start: int, rule: Sequence[RuleStep], count: int) -> list[int]:
     return out
 
 
-class SequenceRuleParams(BaseModel):
+class SequenceRuleParams(PooledParams):
     """An authored rule, or none and a seeded random question."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -539,6 +540,7 @@ class SequenceRuleGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("SequenceRuleParams", params)
         if not p.rule:

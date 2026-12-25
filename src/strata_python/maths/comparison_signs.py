@@ -22,6 +22,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = ["ComparisonSignsGenerator", "ComparisonSignsParams", "check_comparison_signs", "expected_signs"]
 
@@ -29,7 +30,7 @@ Sign = Literal["<", ">", "="]
 _OPPOSITE: dict[str, str] = {"<": ">", ">": "<", "=": "<"}
 
 
-class ComparisonSignsParams(BaseModel):
+class ComparisonSignsParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     count: int = Field(default=2, ge=2, le=5)
@@ -131,6 +132,7 @@ class ComparisonSignsGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("ComparisonSignsParams", params)
         values: list[int] = []

@@ -23,11 +23,12 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = ["NumberOrderGenerator", "NumberOrderParams", "check_number_order"]
 
 
-class NumberOrderParams(BaseModel):
+class NumberOrderParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     count: int = Field(default=5, ge=2, le=10)
@@ -113,6 +114,7 @@ class NumberOrderGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("NumberOrderParams", params)
         descending = p.direction == "descending" or (p.direction == "mixed" and rng.randrange(2) == 1)

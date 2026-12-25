@@ -22,6 +22,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = [
     "PlaceValueGenerator",
@@ -32,7 +33,7 @@ __all__ = [
 ]
 
 
-class PlaceValueParams(BaseModel):
+class PlaceValueParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     width: int = Field(default=3, ge=2, le=5)
@@ -199,6 +200,7 @@ class PlaceValueGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("PlaceValueParams", params)
         values = [_sample_value(p, rng) for _ in range(p.row_count)]

@@ -23,6 +23,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = [
     "PrimeListGenerator",
@@ -45,7 +46,7 @@ def primes_in_range(first: int, last: int) -> list[int]:
     return [n for n in range(max(first, 2), last + 1) if is_prime(n)]
 
 
-class PrimeListParams(BaseModel):
+class PrimeListParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     min_first: int = Field(default=1, ge=1, le=200)
@@ -141,6 +142,7 @@ class PrimeListGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("PrimeListParams", params)
         first, last, primes = _pick_prime_interval(p, rng)

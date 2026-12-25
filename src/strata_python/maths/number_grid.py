@@ -22,6 +22,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = [
     "NumberGridGenerator",
@@ -31,7 +32,7 @@ __all__ = [
 ]
 
 
-class NumberGridParams(BaseModel):
+class NumberGridParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     rows: int = Field(default=3, ge=1, le=10)
@@ -183,6 +184,7 @@ class NumberGridGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("NumberGridParams", params)
         total = p.rows * p.columns

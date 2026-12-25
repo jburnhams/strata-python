@@ -31,6 +31,7 @@ from strata_python.maths._value_parse import (
 )
 from strata_python.maths.value_entry import Art
 from strata_python.templates.model import Step
+from strata_python.templates.pool import PooledParams
 
 __all__ = [
     "Answer",
@@ -904,7 +905,7 @@ def _made(rng: random.Random, layout: Layout | None) -> DiagramEntryParams:
     )
 
 
-class DiagramEntryGeneratorParams(_Frozen):
+class DiagramEntryGeneratorParams(PooledParams, _Frozen):
     layout: Layout | None = None
     spec: DiagramEntryParams | None = None
 

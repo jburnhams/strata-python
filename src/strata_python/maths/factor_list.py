@@ -23,6 +23,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = [
     "FactorListGenerator",
@@ -64,7 +65,7 @@ def _candidates(min_value: int, max_value: int, kind: str) -> list[int]:
     return out
 
 
-class FactorListParams(BaseModel):
+class FactorListParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     min_value: int = Field(default=2, ge=1, le=500)
@@ -143,6 +144,7 @@ class FactorListGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("FactorListParams", params)
         number = rng.choice(_candidates(p.min_value, p.max_value, p.kind))

@@ -23,6 +23,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import drawn
 
 __all__ = ["BAD", "PictureFamily", "as_int", "as_list", "as_map", "distinct_strings", "literal", "string_pairs"]
 
@@ -155,6 +156,7 @@ class PictureFamily[Q: BaseModel](abc.ABC):
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         q = self.question(params, rng)
         stimulus, kept = self.drawn(q, rng)

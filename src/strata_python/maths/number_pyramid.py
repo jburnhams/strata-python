@@ -22,6 +22,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = [
     "NumberPyramidGenerator",
@@ -34,7 +35,7 @@ __all__ = [
 Coord = tuple[int, int]
 
 
-class NumberPyramidParams(BaseModel):
+class NumberPyramidParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     height: int = Field(default=3, ge=2, le=6)
@@ -230,6 +231,7 @@ class NumberPyramidGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("NumberPyramidParams", params)
         base = [rng.randint(p.min_base, p.max_base) for _ in range(p.height)]

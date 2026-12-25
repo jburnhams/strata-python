@@ -22,6 +22,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = ["MissingEquationGenerator", "MissingEquationParams", "check_missing_equation"]
 
@@ -30,7 +31,7 @@ Slot = Literal["left", "right", "result"]
 _OP_SYMBOL: dict[str, str] = {"+": "+", "-": "−", "*": "×", "/": "÷"}  # noqa: RUF001
 
 
-class MissingEquationParams(BaseModel):
+class MissingEquationParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     operations: tuple[Op, ...] = ("+", "-")
@@ -188,6 +189,7 @@ class MissingEquationGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("MissingEquationParams", params)
         left, op, right, result, missing = _sample_equation(p, rng)

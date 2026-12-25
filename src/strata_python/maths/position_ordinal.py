@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from strata_python.exercises import Verdict
 from strata_python.maths._picture_family import BAD, PictureFamily, as_int, as_list, as_map, distinct_strings
+from strata_python.templates.pool import PooledParams
 
 __all__ = [
     "PositionAsk",
@@ -577,7 +578,7 @@ def _question_text(q: PositionOrdinalParams) -> str:
             return f"Tick {which} one {_END_WORDS[cast('str', ask.start)]}."
 
 
-class PositionOrdinalGeneratorParams(BaseModel):
+class PositionOrdinalGeneratorParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     op: Op | None = None
