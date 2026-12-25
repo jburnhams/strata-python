@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.2.3 (2026-12-25)
+
 ### Added
 
 - `strata_python.scene_questions`: which questions a scene can be asked. `Telling` reads the pictures and what is told with them, `questions()` gives those with exactly one answer and those refused with the reason, and `answer` and `text` give one question's answer and words. A picture of the app's own (`art`) shows only what `Moment.shows` records of it.
