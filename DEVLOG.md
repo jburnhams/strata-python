@@ -9,6 +9,7 @@ Why each change was made and which files it touched, newest day first. For what 
 - **New** `src/strata_python/scene_questions.py`: facts from a scene and from what is told, each with one answer or a reason. What is not known is refused, never read as false. An app's own picture hides the node's colour and state, so what it shows is recorded beside it.
 - **New** `tests/unit/test_scene_questions.py`: that scene, with its WordNet meanings from taxonomies.
 - `README.md`, `AGENTS.md`, `CHANGELOG.md`: the module named.
+- `.github/workflows/extended.yml`: installs ffmpeg on macOS. The runner no longer has it and nothing installed it, so that job has failed on main too.
 
 ## 2026-12-25 (pools of authored questions)
 
