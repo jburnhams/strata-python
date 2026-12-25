@@ -201,7 +201,7 @@ class AssetLibrary[C: ConceptRow, A: AliasRow, R: AssetRow, D: DecisionRow]:
     ) -> R | None:
         """The approved asset a request for the concept gets, of those with every one of `tags`: one the caller asked for
         (`first`: a look), else the preferred one, else the first variant, else one that is no variant, else one that
-        suits the app (`then`: its default look), else one with no other tags, else the oldest."""
+        suits the app (`then`: its default look), else one with no other tags, else the newest."""
         r = self.asset
         mine = r.concept_id.in_(self.same(db, concept))
         rows = db.scalars(select(r).where(mine, r.status == "approved").order_by(r.id))
@@ -218,7 +218,7 @@ class AssetLibrary[C: ConceptRow, A: AliasRow, R: AssetRow, D: DecisionRow]:
                 bool(plain) and not has & plain,
                 not then(row),
                 bool(has - plain - wanted),
-                row.id,
+                -row.id,  # a newer one of an equal standing was made to better the older
             )
 
         return min((row for row in rows if wanted <= set(row.tags.split())), key=rank, default=None)

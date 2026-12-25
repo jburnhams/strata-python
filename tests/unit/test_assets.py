@@ -150,8 +150,8 @@ def test_the_asked_for_then_the_preferred_then_the_simplest(db: Session):
     tagged = picture(db, cat, "side-view")
     plain = picture(db, cat, look="noto")
     plain_own = picture(db, cat)
-    assert LIB.find(db, "cat").id == plain
-    assert LIB.find(db, "cat", then=lambda p: p.look == "own").id == plain_own
+    assert LIB.find(db, "cat").id == plain_own  # the newest of equals
+    assert LIB.find(db, "cat", then=lambda p: p.look == "noto").id == plain
     LIB.prefer(db, tagged)
     assert LIB.find(db, "cat").id == tagged
     assert LIB.find(db, "cat", first=lambda p: p.look == "noto").id == plain
