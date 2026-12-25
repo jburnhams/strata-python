@@ -7,6 +7,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 ### Added
 
 - `strata_python.model3d`: `Options(sounds={"death": [wav, ...], "pain": [...]})` puts a model's sounds in the Quake 2 export, converted to the WAV the game loads (a player's by the names the game asks for, others under `sound/<name>/`). `model3d.sound.to_game` converts one WAV, 32-bit float included.
+- `strata_python.clients.etch`: `PictureMeta` has `shows` (the colour, state, broken part and action recorded for a drawing; an absent fact is not known), `concept_id`, `source_ref` and `tags`, and `source_meta("noto:red-apple")` finds a picture by where it was imported from. Needs a strata-etch of 2026-12-25 or later; an older one leaves the new fields empty.
 
 ## 1.2.5 (2026-12-25)
 

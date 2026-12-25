@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-25 (what a picture shows, in the Etch client)
+
+**Apps can read what a picture shows** (`claude/project-thread-iesqfr`). Asked: let apps use the facts strata-etch now records, first for colour questions in Flashtap.
+
+- `src/strata_python/clients/etch.py`: `PictureMeta.shows`, `concept_id`, `source_ref`, `tags`; `source_meta`. The new fields follow `raw`, so building a `PictureMeta` by position still works.
+- `tests/unit/test_etch_client.py`: the fields, an older server without them, and an unknown source.
+- `README.md`, `CHANGELOG.md`: named.
+
 ## 2026-12-25
 
 **Sounds in the Quake 2 export.** Asked: make sounds available with 3D assets' animations.

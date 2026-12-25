@@ -40,6 +40,10 @@ def etch_service():
             "licence": "CC0",
             "attribution": "studio",
             "extra_field": "kept-in-raw",
+            "concept_id": 41,
+            "source_ref": "noto:cow",
+            "tags": ["side-view"],
+            "shows": {"colour": "brown", "state": None, "part": None, "doing": "standing"},
         },
         "bat (animal)": {
             "picture_id": 2,
@@ -119,6 +123,13 @@ def etch_service():
             raise HTTPException(404, f"No picture named {name!r}.")
         return {**row, "look": look or row["look"]}
 
+    @app.get("/api/v1/sources/{ref:path}/meta")
+    def get_source_meta(ref: str):
+        for row in pictures.values():
+            if row.get("source_ref") == ref:
+                return row
+        raise HTTPException(404, f"There is no approved picture imported as {ref!r}.")
+
     @app.get("/api/v1/picture")
     @app.get("/api/v1/pictures/{name:path}")
     def get_picture(name: str, look: str | None = None, format: str = "svg", size: int = 256):
@@ -197,6 +208,23 @@ def test_meta_regions_and_raw_preservation(etch_service, live_app, monkeypatch):
         assert isinstance(calls, list)
         assert ("meta", "bat (animal)", "ink") in calls
         assert ("meta", "map:uk-countries", None) in calls
+
+
+def test_what_a_picture_shows_and_where_it_came_from(etch_service, live_app, monkeypatch):
+    app, _ = etch_service
+    with live_app(app) as base:
+        monkeypatch.setenv("STRATA_ETCH_URL", base)
+        cow = etch.source_meta("noto:cow")
+        assert (cow.name, cow.concept_id, cow.source_ref, cow.tags) == ("cow", 41, "noto:cow", ("side-view",))
+        # A null fact is one not recorded, so it is left out rather than read as the word "None".
+        assert cow.shows == {"colour": "brown", "doing": "standing"}
+
+        # An older server sends none of these.
+        bat = etch.meta("bat (animal)")
+        assert (bat.concept_id, bat.source_ref, bat.tags, bat.shows) == (None, "", (), {})
+
+        with pytest.raises(etch.Rejected, match="noto:dodo"):
+            etch.source_meta("noto:dodo")
 
 
 def test_svg_png_manifest_and_request(etch_service, live_app, monkeypatch):
