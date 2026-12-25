@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.2.4 (2026-12-25)
+
 ### Added
 
 - `strata_python.streaming`: video to HLS with ffmpeg. `OnDemandHls` offers any local film at every quality up to its own size and converts only the segments a player asks for, so a large 4K file plays on a slow link and seeks anywhere. `event_hls_args` and `video_filters` are the growing-playlist and scale/HDR pieces for an app that converts from the start.
