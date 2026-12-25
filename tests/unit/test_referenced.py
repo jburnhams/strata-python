@@ -13,7 +13,15 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, MappedAsDataclass, Session, 
 
 from strata_python.assets.referenced import ReferencedLibrary, RefRow, Vocabulary
 from strata_python.assets.store import AssetRow, DecisionRow
-from strata_python.clients.taxonomy import Concept, ConceptBook, ConceptName, Ensured, TaxonomyClient, Unavailable
+from strata_python.clients.taxonomy import (
+    Concept,
+    ConceptBook,
+    ConceptName,
+    Ensured,
+    Near,
+    TaxonomyClient,
+    Unavailable,
+)
 from strata_python.clients.taxonomy_memory import MemoryTaxonomy
 from strata_python.db import NAMING_CONVENTION
 
@@ -80,7 +88,7 @@ def db() -> Iterator[Session]:
     engine.dispose()
 
 
-def _library(service: Service, **kw: Any) -> ReferencedLibrary[Row, Picture, Decision]:
+def _library(service: TaxonomyClient, **kw: Any) -> ReferencedLibrary[Row, Picture, Decision]:
     return ReferencedLibrary(Row, Picture, Decision, Vocabulary(service, **kw), noun="picture")
 
 
@@ -205,3 +213,31 @@ def test_the_memory_service_makes_adds_and_merges_over_http():
     memory.down = True
     with pytest.raises(Unavailable):
         memory.concepts()
+
+
+def test_a_phrase_is_read_by_the_service_once_and_not_when_filing() -> None:
+    words = MemoryTaxonomy(Concept(1, "apple", variants="cut: whole sliced"))
+    words.phrases["sliced apple"] = (1, "sliced")
+    vocabulary = Vocabulary(words, every=3600)
+    found = vocabulary.named("Sliced  apple")
+    assert found
+    assert (found[0].id, found[1]) == (1, "sliced")
+    words.down = True  # read before, so answered without asking
+    assert vocabulary.named("sliced apple")
+    assert vocabulary.named("apple")
+    assert vocabulary.named("baked apple") is None  # not read, and the service is away
+    assert vocabulary.named("sliced apple", parse=False) is None
+    words.down = False
+    words.phrases["baked apple"] = (1, "baked")
+    assert vocabulary.named("baked apple")  # a failed reading is not remembered
+
+
+def test_nearest_is_among_what_the_app_has(db: Session) -> None:
+    words = MemoryTaxonomy(Concept(1, "cat"), Concept(2, "dog"), Concept(3, "fox"))
+    words.nearby = [Near(3, "fox", 0.1, True), Near(2, "dog", 0.2, True)]
+    library = _library(words)
+    library.hold(db, "dog")
+    assert [(library.name_of(row), n.distance) for row, n in library.nearest(db, "hound")] == [("dog", 0.2)]
+    words.meaning_down = True
+    with pytest.raises(Unavailable):
+        library.nearest(db, "hound")

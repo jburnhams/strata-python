@@ -29,7 +29,7 @@ import time
 import urllib.parse
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 from strata_python.client import Json, Rejected, ServiceClient, Unavailable, env_url
 
@@ -50,15 +50,20 @@ __all__ = [
     "ListedWord",
     "Meaning",
     "MeaningDetail",
+    "Named",
+    "Near",
+    "Place",
     "Rejected",
     "TaxonomyClient",
     "Unavailable",
+    "Understood",
     "WordList",
     "available",
     "find",
     "lists",
     "meaning",
     "missing",
+    "name_table",
     "word_list",
 ]
 
@@ -350,6 +355,141 @@ class ConceptBook:
 
     version: int
     concepts: tuple[Concept, ...]
+    # What every name means, as the service settles it: name -> (concept id, the tags it stands for). Empty from an
+    # older service, when `name_table` over `concepts` says the same.
+    called: Mapping[str, tuple[int, str]] = field(default_factory=dict[str, "tuple[int, str]"])
+
+
+class _Name(Protocol):
+    @property
+    def text(self) -> str: ...
+    @property
+    def tags(self) -> str: ...
+    @property
+    def source(self) -> str: ...
+
+
+class Named(Protocol):
+    """What `name_table` reads of a concept: a `Concept`, or a server's own shape of one."""
+
+    @property
+    def id(self) -> int: ...
+    @property
+    def name(self) -> str: ...
+    @property
+    def heading(self) -> str: ...
+    @property
+    def plural(self) -> str: ...
+    @property
+    def names(self) -> Sequence[_Name]: ...
+
+
+def name_table(concepts: Iterable[Named]) -> dict[str, tuple[int, str]]:
+    """What each name means: a heading wins over a name, a name over a plural, a plural over another name, and the older
+    concept wins a tie. Only another name stands for tags; a `keyword` or `merged-word` never answers. strata-taxonomy
+    serves this table, so every app reads a name the same way."""
+    ordered = sorted(concepts, key=lambda c: c.id)
+    called: dict[str, tuple[int, str]] = {}
+    for column in ("heading", "name", "plural"):
+        for c in ordered:
+            if text := str(getattr(c, column)):
+                called.setdefault(text.lower(), (c.id, ""))
+    for c in ordered:
+        tagged = {n.text.lower(): n.tags for n in c.names if n.source not in ("keyword", "merged-word")}
+        for text, tags in tagged.items():
+            called.setdefault(text, (c.id, tags))
+        # A plural that is also a name with tags ("paw prints") means those assets.
+        plural = c.plural.lower()
+        own = (c.heading.lower(), c.name.lower())  # a heading or name stays the thing itself
+        if plural in tagged and plural not in own and called.get(plural) == (c.id, ""):
+            called[plural] = (c.id, tagged[plural])
+    return called
+
+
+@dataclass(frozen=True)
+class Place:
+    """A country, continent or nation. `name` is what it is called first; `common` are the everyday words for it."""
+
+    name: str
+    kind: str = "country"
+    id: str = ""
+    iso2: str = ""
+    iso3: str = ""
+    type: str = ""
+    status: str = ""
+    preferred: tuple[str, ...] = ()
+    official: tuple[str, ...] = ()
+    short: tuple[str, ...] = ()
+    alias: tuple[str, ...] = ()
+    common: tuple[str, ...] = ()
+
+    @classmethod
+    def from_json(cls, d: Json) -> Place:
+        return cls(
+            name=str(d["name"]),
+            kind=str(d.get("kind") or "country"),
+            id=str(d.get("id") or ""),
+            iso2=str(d.get("iso2") or ""),
+            iso3=str(d.get("iso3") or ""),
+            type=str(d.get("type") or ""),
+            status=str(d.get("status") or ""),
+            preferred=_strings(d, "preferred"),
+            official=_strings(d, "official"),
+            short=_strings(d, "short"),
+            alias=_strings(d, "alias"),
+            common=_strings(d, "common"),
+        )
+
+
+@dataclass(frozen=True)
+class Near:
+    """A concept near a request, by its words and its meaning together, best first. `distance` is cosine distance in
+    meaning (0 the same, up to 2), None when meaning could not be looked up; `close` is the service's word on whether
+    that is near enough to count; `words` says a word of the request is among the concept's own."""
+
+    concept_id: int
+    name: str
+    distance: float | None
+    close: bool
+    words: bool = False
+
+
+@dataclass(frozen=True)
+class Understood:
+    """What a request means. `concept_id` and `tags` are the thing and the variant of it, when a name said so (`how` is
+    "name", or "variant" for words round a name, as in "sliced apple"). `nearest` are concepts near in meaning, asked
+    for with `meaning=True`; `meaning_available` is False when meaning could not be looked up, and `nearest` is then
+    ranked by words alone, so none is not "nothing is near". `place` is a country or continent the request names."""
+
+    request: str
+    concept_id: int | None = None
+    tags: str = ""
+    how: str = ""
+    nearest: tuple[Near, ...] = ()
+    meaning_available: bool = True
+    place: Place | None = None
+
+    @classmethod
+    def from_json(cls, d: Json) -> Understood:
+        place = d.get("place")
+        return cls(
+            request=str(d["request"]),
+            concept_id=None if d.get("concept_id") is None else int(d["concept_id"]),
+            tags=str(d.get("tags") or ""),
+            how=str(d.get("how") or ""),
+            nearest=tuple(
+                Near(
+                    int(n["concept_id"]),
+                    str(n["name"]),
+                    None if n.get("distance") is None else float(n["distance"]),
+                    bool(n.get("close")),
+                    bool(n.get("words")),
+                )
+                for n in _rows(d, "nearest")
+            ),
+            meaning_available=bool(d.get("meaning_available", True)),
+            place=None if place is None else Place.from_json(cast("Json", place)),
+        )
 
 
 @dataclass(frozen=True)
@@ -393,7 +533,25 @@ class TaxonomyClient:
 
     def concepts(self) -> ConceptBook:
         d = cast("Json", self._http.get("/api/v1/concepts"))
-        return ConceptBook(int(d["version"]), tuple(Concept.from_json(c) for c in _rows(d, "concepts")))
+        called = cast("dict[str, list[Any]]", d.get("called") or {})
+        return ConceptBook(
+            int(d["version"]),
+            tuple(Concept.from_json(c) for c in _rows(d, "concepts")),
+            {name: (int(hit[0]), str(hit[1])) for name, hit in called.items()},
+        )
+
+    def understand(
+        self, request: str, *, among: Collection[int] | None = None, meaning: bool = True, limit: int = 5
+    ) -> Understood:
+        """What a request means. `among` keeps `nearest` to these concept ids (what an app has assets of); with
+        `meaning=False` only names are read, which needs no model."""
+        body: Json = {"request": request, "meaning": meaning, "limit": limit}
+        if among is not None:
+            body["among"] = sorted(among)
+        return Understood.from_json(cast("Json", self._http.post("/api/v1/understand", body)))
+
+    def places(self) -> tuple[Place, ...]:
+        return tuple(Place.from_json(p) for p in cast("list[Json]", self._http.get("/api/v1/places")))
 
     def concepts_version(self) -> int:
         return int(cast("Json", self._http.get("/api/v1/concepts/version"))["version"])

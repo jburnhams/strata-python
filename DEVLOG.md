@@ -9,6 +9,14 @@ Why each change was made and which files it touched, newest day first. For what 
 - `src/strata_python/assets/store.py`: the last tie-breaker of `AssetLibrary.best` is the newest row. A preferred asset, an asked look and tags still come first.
 - `tests/unit/test_assets.py`, `CHANGELOG.md`: follow.
 
+## 2026-12-25
+
+**strata-taxonomy reads requests.** Asked: it should own the understanding of a request and each app the asset.
+
+- `clients/taxonomy.py`, `clients/taxonomy_memory.py`: `understand`, `places`, `name_table`.
+- `assets/referenced.py`: names from the served table, phrases asked of the service, `nearest`.
+- `tests/unit/test_referenced.py`, `tests/unit/test_taxonomy_client.py`, `CHANGELOG.md`, `README.md`.
+
 ## 2026-12-25 (what a picture shows, in the Etch client)
 
 **Apps can read what a picture shows** (`claude/project-thread-iesqfr`). Asked: let apps use the facts strata-etch now records, first for colour questions in Flashtap.
