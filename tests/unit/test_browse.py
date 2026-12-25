@@ -157,12 +157,15 @@ def test_an_office_document_without_libreoffice_says_so(tmp_path):
 def test_an_office_document_is_converted_once(client, root, tmp_path, monkeypatch):
     fake = tmp_path / "bin" / "soffice"
     fake.parent.mkdir()
-    fake.write_text('#!/bin/sh\nwhile [ "$1" != --outdir ]; do shift; done\nprintf %%PDF > "$2/a.pdf"\n')
+    fake.write_text(
+        '#!/bin/sh\nwhile [ "$1" != --outdir ]; do shift; done\nprintf %%PDF > "$2/a.pdf"\necho run >> "$0.log"\n'
+    )
     fake.chmod(0o755)
     monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
     (root / "a.docx").write_bytes(b"x")
     assert client.get("/api/files/pdf/a.docx").content == b"%PDF"
     assert client.get("/api/files/pdf/a.docx").content == b"%PDF"
+    assert (fake.parent / "soffice.log").read_text().split() == ["run"]
     assert client.get("/api/files/pdf/notes.txt").status_code == 404
 
 
@@ -190,3 +193,26 @@ def test_a_video_is_described_and_streamed(client, root):
     assert client.get("/api/files/info", params={"path": "broken.mp4"}).json()["problem"]
     assert client.get(f"/api/files/hls/{browse.token_of('broken.mp4')}/master.m3u8").status_code == 415
     assert client.get("/api/files/info", params={"path": "notes.txt"}).json()["stream"] is None
+
+
+def test_a_video_under_a_second_still_has_a_thumbnail(client, root):
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25:duration=0.4",
+         "-c:v", "libx264", str(root / "blink.mp4")],
+        check=True,
+    )  # fmt: skip
+    assert client.get("/api/files/thumb/blink.mp4").content.startswith(b"\xff\xd8")
+
+
+def test_a_failed_copy_leaves_nothing_behind(tmp_path, monkeypatch):
+    temp = tmp_path / ".upload"
+    temp.write_bytes(b"data")
+
+    def fail(*_):
+        raise OSError("full")
+
+    monkeypatch.setattr(browse.os, "link", fail)
+    monkeypatch.setattr(browse.shutil, "copyfileobj", fail)
+    with pytest.raises(OSError, match="full"):
+        browse.keep_both(str(temp), str(tmp_path), "a.txt")
+    assert not (tmp_path / "a.txt").exists()

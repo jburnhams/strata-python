@@ -225,10 +225,15 @@ def keep_both(temp: str, folder: str, name: str) -> str:
             continue
         except OSError:  # a filesystem without hard links: create the name exclusively, then fill it
             try:
-                with open(target, "xb") as out, open(temp, "rb") as src:
-                    shutil.copyfileobj(src, out)
+                out = open(target, "xb")  # noqa: SIM115 -- closed below; only a file made here may be removed
             except FileExistsError:
                 continue
+            try:
+                with out, open(temp, "rb") as src:
+                    shutil.copyfileobj(src, out)
+            except BaseException:
+                os.unlink(target)  # our own half-written copy
+                raise
         os.unlink(temp)  # our own temporary file
         return chosen
     raise HTTPException(409, f"there are too many files called {name!r}")
@@ -325,11 +330,16 @@ def office_pdf(path: str, cache_dir: str, program: str = "soffice") -> str:
 
 def _video_frame(path: str, px: int) -> bytes:
     """A JPEG from a little way into a video."""
-    args = [*streaming.INPUT_GUARD, "-ss", "1", "-i", path, "-frames:v", "1", "-vf", f"scale='min({px},iw)':-2"]
     out: list[bytes] = []
-    for extra in (args, [a for a in args if a not in ("-ss", "1")]):  # a video under a second long
+    for seek in (["-ss", "1"], []):  # a video under a second long has nothing at 1 s
         out.clear()
-        media.ffmpeg([*extra, "-f", "image2", "-c:v", "mjpeg", "-"], sink=out.append, timeout=60)
+        extra = [*streaming.INPUT_GUARD, *seek, "-i", path, "-frames:v", "1", "-vf", f"scale='min({px},iw)':-2"]
+        try:
+            media.ffmpeg([*extra, "-f", "image2", "-c:v", "mjpeg", "-"], sink=out.append, timeout=60)
+        except media.MediaError:
+            if not seek:
+                raise
+            continue
         if out:
             return b"".join(out)
     raise media.MediaError("no frame")
