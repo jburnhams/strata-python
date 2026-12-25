@@ -7,6 +7,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 ### Added
 
 - `strata_python.colours`: an asset's colourable parts and what each may be (set colours with a name and a value, ranges, or any), `resolve` for a request by names or values (a `ColourError`, so a 400, saying what each part allows), `key` for caches, `ColourRequest` (a structured main and per-part colours), `offers` (whether an asset is or can be made a colour, for filtering) and `recolour_svg` / `recolour_glb`, which repaint a part's shades or a model's materials.
+- `strata_python.model3d`: `still.draw` (a transparent PNG of a GLB, standard, toon or flat), `still.vector` (the same view as SVG, from any camera), `detail.lighten` (lighter copies of a model) and `realistic.draw(glb, python)` (Blender Cycles, in the Python you pass that has bpy). The `[model3d]` extra now includes manifold3d.
 
 ## 1.3.2 (2026-12-25)
 

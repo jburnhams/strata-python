@@ -75,6 +75,7 @@ svg = [
 ]
 # strata_python.model3d: glTF read and written out as other formats (Quake 2 MD2, OBJ).
 model3d = [
+    "manifold3d>=4,<5",       # the lighter levels of detail (model3d.detail)
     "numpy>=2,<3",
     "pillow>=13,<14",
 ]
@@ -124,7 +125,8 @@ markers = ["integration: runs a real server or subprocess end-to-end (tests/inte
 
 [tool.coverage.run]
 source = ["src/strata_python"]
-omit = ["*/__main__.py"]   # two lines that call main(); tests/integration runs them as `python -m`
+# `__main__`: two lines that call main(), run by tests/integration as `python -m`. blender_render runs only inside Blender.
+omit = ["*/__main__.py", "*/model3d/blender_render.py"]
 branch = true
 
 [tool.coverage.report]
