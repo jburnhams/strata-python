@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- A maths generator step can draw from a list of authored questions: `params.one_of` is at least 2 different objects of params, each laid over the step's other params, and the round's seed picks one (README, "A pool of questions"). Every `strata.maths.*` generator takes it; `verify_template` accepts the variety and proves every entry. An app's own generator joins with `PooledParams` and `drawn` from `strata_python.templates`.
+
 ## 1.2.0 (2026-12-25)
 
 ### Added

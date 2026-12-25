@@ -30,6 +30,7 @@ from strata_python.maths._geometry import (
 from strata_python.maths._marks import number
 from strata_python.maths._parts import Part, verdict
 from strata_python.maths._picture_family import BAD, PictureFamily, as_list, as_map
+from strata_python.templates.pool import PooledParams
 
 __all__ = [
     "ArrangePiecesGenerator",
@@ -582,7 +583,7 @@ def _made(rng: random.Random, task: str | None) -> ArrangePiecesParams:
     return ArrangePiecesParams.model_validate(spec)
 
 
-class ArrangePiecesGeneratorParams(_Frozen):
+class ArrangePiecesGeneratorParams(PooledParams, _Frozen):
     task: Literal["join", "outline", "match", "tile"] | None = None
     spec: ArrangePiecesParams | None = None
 

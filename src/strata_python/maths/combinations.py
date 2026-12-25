@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from strata_python.exercises import Verdict
 from strata_python.maths._picture_family import BAD, PictureFamily, as_list, as_map
+from strata_python.templates.pool import PooledParams
 
 __all__ = ["CombinationsGenerator", "CombinationsParams", "check_combinations", "example_combinations", "ways"]
 
@@ -330,7 +331,7 @@ def _made(rng: random.Random, kind: Kind | None) -> CombinationsParams:
     return CombinationsParams(kind=kind, items=cards, target=rng.randint(5, 9))
 
 
-class CombinationsGeneratorParams(_Frozen):
+class CombinationsGeneratorParams(PooledParams, _Frozen):
     kind: Kind | None = None
     spec: CombinationsParams | None = None
 

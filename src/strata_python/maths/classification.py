@@ -22,6 +22,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = [
     "ClassificationGenerator",
@@ -34,7 +35,7 @@ __all__ = [
 PredicateKind = Literal["even", "odd", "two_digit", "contains_digit", "lt", "le", "gt", "ge", "multiple_of"]
 
 
-class ClassificationParams(BaseModel):
+class ClassificationParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     count: int = Field(default=8, ge=4, le=16)
@@ -221,6 +222,7 @@ class ClassificationGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("ClassificationParams", params)
         universe = list(range(p.min_value, p.max_value + 1))

@@ -24,11 +24,12 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = ["PenCanvasGenerator", "PenCanvasParams", "check_canvas"]
 
 
-class PenCanvasParams(BaseModel):
+class PenCanvasParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     task: Literal["any", "colour", "place", "join", "select", "trace"] = "any"
@@ -143,6 +144,7 @@ class PenCanvasGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("PenCanvasParams", params)
         canvas = p.authored or surface.generate(rng, p.task)

@@ -25,11 +25,12 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = ["FractionShadingGenerator", "FractionShadingParams", "check_fraction_shading"]
 
 
-class FractionShadingParams(BaseModel):
+class FractionShadingParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     denominators: tuple[int, ...] = (2, 4)
@@ -121,6 +122,7 @@ class FractionShadingGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("FractionShadingParams", params)
         den = rng.choice(p.denominators)

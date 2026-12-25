@@ -99,6 +99,7 @@ from strata_python.templates.overlay import (
     overlay_manifest_hash,
     verify_overlay,
 )
+from strata_python.templates.pool import PooledParams, drawn, pool_entries
 from strata_python.templates.runtime import (
     DEFAULT_MAX_CHOICES,
     DEFAULT_MIN_CHOICES,
@@ -241,6 +242,7 @@ __all__ = [
     "OverlaySentence",
     "OverlaySkillMode",
     "OverlayWordTiming",
+    "PooledParams",
     "PromoteTrialIn",
     "PublishIn",
     "PublishOut",
@@ -297,6 +299,7 @@ __all__ = [
     "check_template_response",
     "compute_overlay_affordances",
     "content_hash",
+    "drawn",
     "evaluate_trial_progress",
     "expand_candidates",
     "export_release_bundle",
@@ -314,6 +317,7 @@ __all__ = [
     "overlay_input_kinds",
     "overlay_manifest",
     "overlay_manifest_hash",
+    "pool_entries",
     "resolve_template_spec",
     "select_trial_slots",
     "snapshots_from_version",

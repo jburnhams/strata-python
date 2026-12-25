@@ -22,11 +22,12 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = ["NumberSequenceGenerator", "NumberSequenceParams", "check_number_sequence"]
 
 
-class NumberSequenceParams(BaseModel):
+class NumberSequenceParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     length: int = Field(default=5, ge=4, le=8)
@@ -143,6 +144,7 @@ class NumberSequenceGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("NumberSequenceParams", params)
         start = rng.randint(p.min_start, p.max_start)

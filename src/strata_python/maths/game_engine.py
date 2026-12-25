@@ -25,11 +25,12 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = ["GameEngineGenerator", "GameEngineParams"]
 
 
-class GameEngineParams(BaseModel):
+class GameEngineParams(PooledParams):
     """Either an authored `game` (its seed kept) or a random one, optionally of one `rules`.
 
     A random round without `rules` is one of the counter games; `guess` is only made when asked for."""
@@ -144,6 +145,7 @@ class GameEngineGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         g = cast("GameEngineParams", params)
         if isinstance(g.game, guess.GuessParams):

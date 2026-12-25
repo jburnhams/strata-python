@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from strata_python import pen_canvas as surface
 from strata_python.exercises import Verdict
 from strata_python.maths._picture_family import BAD, PictureFamily, as_int, as_list, as_map
+from strata_python.templates.pool import PooledParams
 
 __all__ = [
     "ChanceListsGenerator",
@@ -483,7 +484,7 @@ def _made(rng: random.Random, kind: str) -> ChanceListsParams:
     )
 
 
-class ChanceListsGeneratorParams(_Frozen):
+class ChanceListsGeneratorParams(PooledParams, _Frozen):
     kind: Literal["tally", "throws", "list"] | None = None
     spec: ChanceListsParams | None = None
 

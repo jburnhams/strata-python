@@ -22,6 +22,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = [
     "ColumnAdditionGenerator",
@@ -32,7 +33,7 @@ __all__ = [
 ]
 
 
-class ColumnAdditionParams(BaseModel):
+class ColumnAdditionParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     min_term: int = Field(default=10, ge=0, le=9999)
@@ -182,6 +183,7 @@ class ColumnAdditionGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("ColumnAdditionParams", params)
         terms = _sample_terms(p, rng)

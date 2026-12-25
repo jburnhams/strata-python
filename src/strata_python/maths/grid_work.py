@@ -37,6 +37,7 @@ from strata_python.maths._grid_marks import (
 )
 from strata_python.maths._parts import Part, verdict
 from strata_python.maths._picture_family import BAD, PictureFamily, as_int, as_list, as_map
+from strata_python.templates.pool import PooledParams
 
 __all__ = ["GridWorkGenerator", "GridWorkParams", "check_grid_work", "example_grid_work"]
 
@@ -732,7 +733,7 @@ def _prompt(q: GridWorkParams) -> str:
     return f"Find each shape where its numbers add up to {rule.sum}."
 
 
-class GridWorkGeneratorParams(_Frozen):
+class GridWorkGeneratorParams(PooledParams, _Frozen):
     task: Task | None = None
     spec: GridWorkParams | None = None
 

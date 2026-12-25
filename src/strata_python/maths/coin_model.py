@@ -35,6 +35,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = [
     "CoinModelGenerator",
@@ -628,7 +629,7 @@ def build_stimulus(p: CoinModelParams) -> dict[str, Any]:
     return out
 
 
-class CoinModelGeneratorParams(_Frozen):
+class CoinModelGeneratorParams(PooledParams, _Frozen):
     task: Task | Literal["any"] = "any"
     item: CoinModelParams | None = None
 
@@ -755,6 +756,7 @@ class CoinModelGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("CoinModelGeneratorParams", params)
         item = p.item

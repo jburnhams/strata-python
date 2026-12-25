@@ -23,6 +23,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = [
     "GRID_SEEDS",
@@ -84,7 +85,7 @@ _MAX_GRID_ROWS = 5
 _MAX_GRID_WIDTH = 8
 
 
-class ShapePropertiesParams(BaseModel):
+class ShapePropertiesParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     mode: Literal["solids", "grid", "mixed"] = "mixed"
@@ -223,6 +224,7 @@ class ShapePropertiesGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("ShapePropertiesParams", params)
         use_grid = p.mode == "grid" or (p.mode == "mixed" and rng.randrange(2) == 1)

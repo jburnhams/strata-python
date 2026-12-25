@@ -23,6 +23,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = [
     "MissingDigitGenerator",
@@ -34,7 +35,7 @@ __all__ = [
 Coord = tuple[int, int]
 
 
-class MissingDigitParams(BaseModel):
+class MissingDigitParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     width: int = Field(default=3, ge=2, le=5)
@@ -262,6 +263,7 @@ class MissingDigitGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("MissingDigitParams", params)
         if p.use_all_digits:

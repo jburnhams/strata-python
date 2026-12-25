@@ -23,6 +23,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = [
     "Growth",
@@ -94,7 +95,7 @@ class OpenRule(BaseModel):
     distinct: int | None = Field(default=None, ge=1, le=6)
 
 
-class PatternContinueParams(BaseModel):
+class PatternContinueParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     mode: Mode = "objects"
@@ -574,6 +575,7 @@ class PatternContinueGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("PatternContinueParams", params)
         if p.rows is None:

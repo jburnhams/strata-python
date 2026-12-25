@@ -22,6 +22,7 @@ from strata_python.maths._geometry import Point, segment_distance
 from strata_python.maths._parts import Part, verdict
 from strata_python.maths._picture_family import BAD, PictureFamily
 from strata_python.maths._ruler_measure import Box, DrawLine, Figure, GivenPoint, Mark, Measure
+from strata_python.templates.pool import PooledParams
 
 __all__ = ["RulerGenerator", "RulerParams", "check_ruler", "example_ruler", "ruler_parts"]
 
@@ -532,7 +533,7 @@ def _made(rng: random.Random, task: str | None) -> RulerParams:
     return RulerParams.model_validate(spec)
 
 
-class RulerGeneratorParams(_Frozen):
+class RulerGeneratorParams(PooledParams, _Frozen):
     task: Task | None = None
     spec: RulerParams | None = None
 

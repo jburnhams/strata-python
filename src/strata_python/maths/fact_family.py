@@ -22,11 +22,12 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = ["FactFamilyGenerator", "FactFamilyParams", "check_fact_family", "expected_fact_family"]
 
 
-class FactFamilyParams(BaseModel):
+class FactFamilyParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     min_part: int = Field(default=1, ge=1, le=50)
@@ -148,6 +149,7 @@ class FactFamilyGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("FactFamilyParams", params)
         a = rng.randint(p.min_part, p.max_part)

@@ -27,6 +27,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = [
     "MONTHS",
@@ -756,7 +757,7 @@ def _random_params(rng: random.Random, op: Op | None) -> CalendarDaysParams:
             )
 
 
-class CalendarDaysGeneratorParams(BaseModel):
+class CalendarDaysGeneratorParams(PooledParams):
     """Either one authored question (`question`) or a random one, optionally of one `op`."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -804,6 +805,7 @@ class CalendarDaysGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         g = cast("CalendarDaysGeneratorParams", params)
         p = g.question or _random_params(rng, g.op)

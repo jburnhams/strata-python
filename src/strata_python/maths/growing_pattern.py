@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from strata_python.exercises import Verdict
 from strata_python.maths._picture_family import BAD, PictureFamily, as_int, as_list
 from strata_python.maths.pattern_continue import normalise_token
+from strata_python.templates.pool import PooledParams
 
 __all__ = ["GrowingPatternGenerator", "GrowingPatternParams", "check_growing", "example_growing", "first_failing_pair"]
 
@@ -484,7 +485,7 @@ def _prompt(q: GrowingPatternParams) -> str:
     return "Carry on the pattern."
 
 
-class GrowingGeneratorParams(_Frozen):
+class GrowingGeneratorParams(PooledParams, _Frozen):
     mode: Mode | None = None
     spec: GrowingPatternParams | None = None
 

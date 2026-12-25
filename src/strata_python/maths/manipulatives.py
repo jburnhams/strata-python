@@ -43,6 +43,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = [
     "PUZZLES",
@@ -103,7 +104,7 @@ def matchstick_board(shown: str, moves: int = 1) -> ManipulativesSpec:
     )
 
 
-class ManipulativesParams(BaseModel):
+class ManipulativesParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     variant: Variant = "top_up"
@@ -313,6 +314,7 @@ class ManipulativesGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("ManipulativesParams", params)
         if p.variant == "clock":

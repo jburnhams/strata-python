@@ -35,6 +35,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = [
     "StoryGeneratorParams",
@@ -512,7 +513,7 @@ def example(p: StoryParams) -> dict[str, Any]:
 # ---------------------------------------------------------------- generator
 
 
-class StoryGeneratorParams(_Frozen):
+class StoryGeneratorParams(PooledParams, _Frozen):
     kind: Kind | Literal["any"] = "any"
     level: Literal["reception", "y1"] = "reception"
     item: StoryParams | None = None
@@ -712,6 +713,7 @@ class WordProblemStoryGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("StoryGeneratorParams", params)
         item = p.item

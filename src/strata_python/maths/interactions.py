@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from strata_python.exercises import Verdict
 from strata_python.maths._picture_family import BAD, PictureFamily, as_int, as_list, as_map
+from strata_python.templates.pool import PooledParams
 
 __all__ = [
     "BasketGenerator",
@@ -61,7 +62,7 @@ class HeardCountParams(_Frozen):
         return self
 
 
-class _HeardGeneratorParams(_Frozen):
+class _HeardGeneratorParams(PooledParams, _Frozen):
     """Without `spec` each round is drawn, within these bounds, so a step can be easy and still vary."""
 
     spec: HeardCountParams | None = None
@@ -157,7 +158,7 @@ class MarkCorrectParams(_Frozen):
         return self
 
 
-class _MarkGeneratorParams(_Frozen):
+class _MarkGeneratorParams(PooledParams, _Frozen):
     """Without `spec` the statements are drawn: `statements` of them, with sides no bigger than `number_max`."""
 
     spec: MarkCorrectParams | None = None
@@ -299,7 +300,7 @@ class BasketParams(_Frozen):
         return self
 
 
-class _BasketGeneratorParams(_Frozen):
+class _BasketGeneratorParams(PooledParams, _Frozen):
     spec: BasketParams | None = None
 
 
@@ -501,7 +502,7 @@ def solve_crossword(q: CrosswordParams) -> list[int] | None:
     return None if found is None else [found[i] for i in range(len(q.cells))]
 
 
-class _CrosswordGeneratorParams(_Frozen):
+class _CrosswordGeneratorParams(PooledParams, _Frozen):
     spec: CrosswordParams | None = None
 
 
@@ -661,7 +662,7 @@ class RoundRouteParams(_Frozen):
         return self
 
 
-class _RouteGeneratorParams(_Frozen):
+class _RouteGeneratorParams(PooledParams, _Frozen):
     """Without `spec` a zoo map is drawn: the start and `places` others in a loop, with one short cut from three up."""
 
     spec: RoundRouteParams | None = None

@@ -45,9 +45,11 @@ from strata_python.templates.overlay import (
     extract_overlay_binding,
     overlay_input_kinds,
 )
+from strata_python.templates.pool import pool_entries
 
 DRAFT_SEEDS = 200
 PUBLISH_SEEDS = 1000
+POOL_ENTRY_SEEDS = 3
 _RAW_ICON_PREFIXES = RAW_ICON_PREFIXES
 _FORBIDDEN_PHRASES = FORBIDDEN_PHRASES
 _UNEXPANDED_BRACE_RE = re.compile(r"\{[a-zA-Z_][a-zA-Z0-9_]*\}")
@@ -356,7 +358,9 @@ def _check_references(
     _check_picture_ref(template.icon.picture, "/icon/picture", ctx, issues)
     pic_refs_fn = getattr(gen, "picture_refs", None)
     if callable(pic_refs_fn):
-        for p_idx, ref_name in enumerate(cast("Iterable[str]", pic_refs_fn(base_params, data_model))):
+        entries = pool_entries(base_params) or (base_params,)
+        refs = dict.fromkeys(ref for p in entries for ref in cast("Iterable[str]", pic_refs_fn(p, data_model)))
+        for p_idx, ref_name in enumerate(refs):
             _check_picture_ref(
                 ref_name,
                 f"/generator/data/{p_idx}",
@@ -756,9 +760,12 @@ def _sweep_step(
     merged_params = {**template.generator.params, **step.params}
     names_mode = str(merged_params.get("names_mode", ""))
     expected_fn = getattr(gen, "expected_cardinality", None)
+    entries = pool_entries(params_model)
     expected_card: int | None = (
         cast("int | None", expected_fn(params_model, data_model, step)) if callable(expected_fn) else None
     )
+    if entries:
+        expected_card = len(entries)
 
     def once(code: str, stage: IssueStage, path: str, msg: str, seed: int, severity: IssueSeverity = "error") -> None:
         key = (code, path)
@@ -889,7 +896,8 @@ def _sweep_step(
             issues[:] = kept
 
         if ans is not None:
-            answers[ans] += 1
+            # A pool varies the question; two different questions may share an answer.
+            answers[json.dumps(built.key, sort_keys=True) if entries else ans] += 1
         if template.mechanics.scoring == "option_match":
             option_slots = max(option_slots, len(built.options))
             for idx, opt in enumerate(built.options):
@@ -1003,6 +1011,33 @@ def _check_picture_ref_once(
             issues.pop()
         else:
             seen.add(key)
+
+
+def _sweep_pool(
+    template: RoundTemplate,
+    gen: Generator,
+    params_model: BaseModel,
+    data_model: BaseModel,
+    ctx: VerificationContext,
+    step_idx: int,
+    step: Step,
+    seeds: int,
+    mode: VerifyMode,
+    words: dict[str, WordEntry],
+    issues: list[VerificationIssue],
+) -> None:
+    """Prove every entry of a pool on its own: a seeded sweep of the whole pool may never draw one of them."""
+    seen = {(i.code, i.step, i.message) for i in issues}
+    for index, entry in enumerate(pool_entries(params_model)):
+        found: list[VerificationIssue] = []
+        # Fewer seeds than the distribution checks need, so only the soundness checks run.
+        _sweep_step(
+            template, gen, entry, data_model, ctx, step_idx, step, min(seeds, POOL_ENTRY_SEEDS), mode, words, found
+        )
+        for issue in found:
+            if (issue.code, issue.step, issue.message) not in seen:
+                seen.add((issue.code, issue.step, issue.message))
+                issues.append(issue.model_copy(update={"path": f"/steps/{step_idx}/params/one_of/{index}"}))
 
 
 def verify_template(
@@ -1119,7 +1154,11 @@ def verify_template(
                 )
 
     if base_params is not None and data_model is not None:
-        _check_wording(template, gen.placeholders(base_params, data_model), issues)
+        entries = pool_entries(base_params) or (base_params,)
+        # A placeholder must be one every entry of a pool offers.
+        offered = [gen.placeholders(p, data_model) for p in entries]
+        allowed = frozenset(name for name in offered[0] if all(name in other for other in offered))
+        _check_wording(template, allowed, issues)
 
     # Layer 3: cross-system references (curriculum, scales, inputs, Etch manifest, hotspot regions, overlays).
     if base_params is not None and data_model is not None:
@@ -1149,6 +1188,7 @@ def verify_template(
             step_stats.append(
                 _sweep_step(template, gen, params_m, data_model, ctx, idx, step, n_seeds, mode, words, issues)
             )
+            _sweep_pool(template, gen, params_m, data_model, ctx, idx, step, n_seeds, mode, words, issues)
 
     ok = not any(i.severity == "error" for i in issues)
     return VerificationReport(

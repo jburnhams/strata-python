@@ -24,6 +24,7 @@ from strata_python.maths._picture_family import (
     distinct_strings,
     string_pairs,
 )
+from strata_python.templates.pool import PooledParams
 
 __all__ = [
     "SIGNS",
@@ -490,7 +491,7 @@ def _words(q: ComparisonCountParams) -> str:
             return "Join the groups that have the same number."
 
 
-class ComparisonCountGeneratorParams(BaseModel):
+class ComparisonCountGeneratorParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     op: Op | None = None
