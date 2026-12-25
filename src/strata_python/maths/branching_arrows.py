@@ -22,6 +22,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = [
     "BranchingArrowsGenerator",
@@ -33,7 +34,7 @@ __all__ = [
 BranchOp = Literal["+", "-", "*", "/"]
 
 
-class BranchingArrowsParams(BaseModel):
+class BranchingArrowsParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     min_start: int = Field(default=12, ge=0, le=500)
@@ -165,6 +166,7 @@ class BranchingArrowsGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("BranchingArrowsParams", params)
         lo = p.min_start

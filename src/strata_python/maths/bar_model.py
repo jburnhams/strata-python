@@ -22,11 +22,12 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = ["BarModelGenerator", "BarModelParams", "check_bar_model"]
 
 
-class BarModelParams(BaseModel):
+class BarModelParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     min_whole: int = Field(default=2, ge=2, le=100)
@@ -130,6 +131,7 @@ class BarModelGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("BarModelParams", params)
         whole = rng.randint(p.min_whole, p.max_whole)

@@ -55,6 +55,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = [
     "MESSAGES",
@@ -493,7 +494,7 @@ def build_stimulus(p: EquationPictureParams) -> dict[str, Any]:
 # ---------------------------------------------------------------- generator
 
 
-class EquationGeneratorParams(_Frozen):
+class EquationGeneratorParams(PooledParams, _Frozen):
     mode: Mode | Literal["any"] = "any"
     max_total: Literal[10, 20] = 10
     item: EquationPictureParams | None = None
@@ -593,6 +594,7 @@ class EquationFromPictureGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("EquationGeneratorParams", params)
         if p.compose is not None:

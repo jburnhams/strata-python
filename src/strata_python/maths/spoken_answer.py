@@ -49,6 +49,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = [
     "Heard",
@@ -101,7 +102,7 @@ class SpokenTurn(BaseModel):
         return r.mode != "accept" or bool(r.accept)
 
 
-class SpokenAnswerParams(BaseModel):
+class SpokenAnswerParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     turns: tuple[SpokenTurn, ...] = Field(min_length=1, max_length=20)
@@ -411,6 +412,7 @@ class SpokenAnswerGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("SpokenAnswerParams", params)
         if p.turns_per_round is not None and p.turns_per_round < len(p.turns):

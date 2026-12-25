@@ -61,6 +61,19 @@ Common code for the strata Python web server apps (FastAPI + CLI), the Python co
 | `strata-check` | The one gate: lockfile, ruff, `ruff format`, pyright strict, ty, unit tests with coverage |
 | `strata-public-check` | Fails on email addresses, private IPv4 addresses, home-folder paths, the repo's own `[tool.strata-public-check] deny` regexes and the owner's `STRATA_PUBLIC_DENY` ones in a tree, sdist or wheel; run before anything public is published. Reads Python, web source (`.ts`, `.tsx`, `.js`, `.css`, `.html`, `.mdx`, `.svg`...) and config text; in a git checkout only what git would commit, so tool output such as `.coverage` is skipped. Silence a false positive with `[tool.strata-public-check] exclude = ["web/package-lock.json"]` (or `--exclude`), or `strata-public-check: ignore` on the line (never applies to `STRATA_PUBLIC_DENY`) |
 
+## A pool of questions
+
+A template step whose question is authored plays the same thing every time. Give the generator `one_of` instead, a list of at least 2 different params objects, and the round's seed draws one:
+
+```json
+"generator": {
+  "ref": "strata.maths.value_entry", "version": 1,
+  "params": {"one_of": [{"spec": {...}}, {"spec": {...}}, {"spec": {...}}]}
+}
+```
+
+Each entry is laid over the step's other params (`{**generator.params, **step.params}`), key by key, so shared params stay outside the list: `{"task": "path", "one_of": [{"spec": {...}}, {"spec": {...}}]}`. The entry's key is whatever authored field the generator has (`spec`, `item`, `compose`, `times`, `stated`, `question`, `game`, `authored`, `rubric`), and one pool may mix them. A step's own `one_of` replaces the template's. Marking, feedback and replay use the key of the drawn question only. A generator of your own takes pools by subclassing `PooledParams` for its `ParamsModel` and starting `generate` with `params = drawn(params, rng)`.
+
 ## Move an app onto it
 
 The goal: an app keeps only its plumbing and business logic, and everything else comes from here. Work through the steps in order, one commit each, running `scripts/check` after every step. Each step says what to delete, so the app gets smaller as it goes. What changed in each release, and how to upgrade, is in [CHANGELOG.md](CHANGELOG.md).

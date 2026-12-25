@@ -18,6 +18,7 @@ from strata_python.exercises import Verdict
 from strata_python.maths import _symmetry as symmetry
 from strata_python.maths._parts import Part, verdict
 from strata_python.maths._picture_family import BAD, PictureFamily
+from strata_python.templates.pool import PooledParams
 
 __all__ = ["MirrorFoldGenerator", "MirrorFoldParams", "check_mirror_fold", "example_mirror_fold", "mirror_fold_parts"]
 
@@ -412,7 +413,7 @@ def _prompt(q: MirrorFoldParams) -> str:
     return f"{verb} so that it is {q.total_cm:g} cm long."
 
 
-class MirrorFoldGeneratorParams(_Frozen):
+class MirrorFoldGeneratorParams(PooledParams, _Frozen):
     task: Literal["half", "dots", "strip", "axes", "design", "piece"] | None = None
     spec: MirrorFoldParams | None = None
 

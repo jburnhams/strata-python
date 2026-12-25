@@ -32,6 +32,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = [
     "JumpSpec",
@@ -199,7 +200,7 @@ def jump_chain(line: LineSpec, jump: JumpSpec, sizes: Sequence[int] | None = Non
     return out
 
 
-class NumberLineMarkingParams(BaseModel):
+class NumberLineMarkingParams(PooledParams):
     """Authored lines, or none of them and a seeded random question (`task` picks which kind)."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -962,6 +963,7 @@ class NumberLineMarkingGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("NumberLineMarkingParams", params)
         if not p.lines and p.task != "steps":

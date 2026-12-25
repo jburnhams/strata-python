@@ -30,6 +30,7 @@ from strata_python.maths._geometry import (
 )
 from strata_python.maths._parts import Part, verdict
 from strata_python.maths._picture_family import BAD, PictureFamily, as_list, as_map
+from strata_python.templates.pool import PooledParams
 
 __all__ = ["DrawCutGenerator", "DrawCutParams", "check_draw_cut", "draw_cut_parts", "example_draw_cut"]
 
@@ -847,7 +848,7 @@ def _prompt(q: DrawCutParams) -> str:
     return f"Finish each {what}." if any(i.given for i in q.items) else f"Draw a {what}."
 
 
-class DrawCutGeneratorParams(_Frozen):
+class DrawCutGeneratorParams(PooledParams, _Frozen):
     task: Literal["shape", "cut", "edges"] | None = None
     spec: DrawCutParams | None = None
     # Bounds on a drawn (not authored) figure, so a ladder can go from halving a square to harder cuts.

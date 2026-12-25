@@ -25,6 +25,7 @@ from strata_python.maths._picture_family import (
     string_pairs,
 )
 from strata_python.scene import Scene
+from strata_python.templates.pool import PooledParams
 
 __all__ = [
     "STRAIGHT_DEGREES",
@@ -1013,7 +1014,7 @@ def _cubes(heights: Sequence[Sequence[int]]) -> dict[str, Any]:
     return Scene.model_validate({"viewBox": (600, 500), "nodes": [node]}).to_dict()
 
 
-class ShapeAttributesGeneratorParams(BaseModel):
+class ShapeAttributesGeneratorParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     task: Task | None = None

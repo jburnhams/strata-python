@@ -22,6 +22,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = [
     "RomanNumeralsGenerator",
@@ -58,7 +59,7 @@ _ADDITIVE_PAIRS: tuple[tuple[int, str], ...] = (
 _SYMBOL_VALUE: dict[str, int] = {sym: val for val, sym in _ADDITIVE_PAIRS}
 
 
-class RomanNumeralsParams(BaseModel):
+class RomanNumeralsParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     min_value: int = Field(default=1, ge=1, le=3999)
@@ -229,6 +230,7 @@ class RomanNumeralsGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("RomanNumeralsParams", params)
         to_roman = p.direction == "to_roman" or (p.direction == "mixed" and rng.randrange(2) == 0)

@@ -43,6 +43,7 @@ from strata_python.maths._value_parse import (
 from strata_python.maths.roman_numerals import int_to_roman, roman_to_int
 from strata_python.scene import Scene
 from strata_python.templates.model import Step
+from strata_python.templates.pool import PooledParams
 
 __all__ = [
     "Art",
@@ -1026,7 +1027,7 @@ def _made(rng: random.Random, kind: str | None) -> ValueEntryParams:
     return ValueEntryParams.model_validate({"prompt": prompt, "items": [item]})
 
 
-class ValueEntryGeneratorParams(_Frozen):
+class ValueEntryGeneratorParams(PooledParams, _Frozen):
     kind: Kind | None = None
     spec: ValueEntryParams | None = None
 

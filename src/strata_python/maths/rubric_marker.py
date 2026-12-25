@@ -29,6 +29,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = ["BANK", "RubricMarkerGenerator", "RubricMarkerParams"]
 
@@ -73,7 +74,7 @@ BANK: dict[str, Callable[[random.Random], dict[str, Any]]] = {
 }
 
 
-class RubricMarkerParams(BaseModel):
+class RubricMarkerParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     rubric: RubricParams | None = None
@@ -156,6 +157,7 @@ class RubricMarkerGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("RubricMarkerParams", params)
         rubric = p.rubric

@@ -24,6 +24,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = [
     "ArrowDiagramGenerator",
@@ -111,7 +112,7 @@ def _label_for(a: int, b: int, ops: Sequence[str]) -> list[Any] | None:
     return None
 
 
-class ArrowDiagramParams(BaseModel):
+class ArrowDiagramParams(PooledParams):
     """Authored diagram, or empty `numbers` for a seeded random chain."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -278,6 +279,7 @@ class ArrowDiagramGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("ArrowDiagramParams", params)
         if not p.numbers:

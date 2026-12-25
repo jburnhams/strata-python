@@ -26,6 +26,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = [
     "InequalityGrade",
@@ -107,7 +108,7 @@ def _names(expr: object, depth: int = 0) -> set[str]:
     raise ValueError(f"expression is outside the grammar: {expr!r}")
 
 
-class InequalitySetParams(_Model):
+class InequalitySetParams(PooledParams, _Model):
     """Authored statements, or none and a seeded random question (`mode` picks which kind)."""
 
     mode: Mode | None = None
@@ -658,6 +659,7 @@ class InequalitySetGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("InequalitySetParams", params)
         if not p.authored:

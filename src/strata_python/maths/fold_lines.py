@@ -22,6 +22,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = [
     "SYMMETRY_STEPS",
@@ -50,7 +51,7 @@ def expected_fold_angles(shape: str) -> tuple[int, ...]:
     return tuple(range(0, 180, step))
 
 
-class FoldLinesParams(BaseModel):
+class FoldLinesParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     shapes: tuple[SymmetryShape, ...] = (
@@ -155,6 +156,7 @@ class FoldLinesGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("FoldLinesParams", params)
         shape = rng.choice(p.shapes)

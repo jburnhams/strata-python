@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from strata_python.exercises import Verdict
 from strata_python.maths._picture_family import BAD, PictureFamily, as_list
+from strata_python.templates.pool import PooledParams
 
 __all__ = ["OwnSortGenerator", "OwnSortParams", "check_own_sort", "example_own_sort", "matched_rules"]
 
@@ -178,7 +179,7 @@ def _made(rng: random.Random, per_group: int = 2, ways: int | None = None) -> Ow
     )
 
 
-class OwnSortGeneratorParams(_Frozen):
+class OwnSortGeneratorParams(PooledParams, _Frozen):
     """Without `spec` the number cards are drawn: four times `per_group` of them."""
 
     spec: OwnSortParams | None = None

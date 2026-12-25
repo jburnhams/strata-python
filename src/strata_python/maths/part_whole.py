@@ -37,6 +37,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = [
     "PartWholeGenerator",
@@ -532,7 +533,7 @@ def _stimulus(p: PartWholeParams) -> dict[str, Any]:
     return out
 
 
-class PartWholeGeneratorParams(_Frozen):
+class PartWholeGeneratorParams(PooledParams, _Frozen):
     mode: Mode | Literal["any"] = "any"
     max_whole: int = Field(default=20, ge=10, le=100)
     item: PartWholeParams | None = None
@@ -633,6 +634,7 @@ class PartWholeGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("PartWholeGeneratorParams", params)
         item = p.item

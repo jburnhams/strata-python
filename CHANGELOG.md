@@ -8,6 +8,12 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 - `strata_python.scene_questions`: which questions a scene can be asked. `Telling` reads the pictures and what is told with them, `questions()` gives those with exactly one answer and those refused with the reason, and `answer` and `text` give one question's answer and words. A picture of the app's own (`art`) shows only what `Moment.shows` records of it.
 
+## 1.2.1 (2026-12-25)
+
+### Added
+
+- A maths generator step can draw from a list of authored questions: `params.one_of` is at least 2 different objects of params, each laid over the step's other params, and the round's seed picks one (README, "A pool of questions"). Every `strata.maths.*` generator takes it; `verify_template` accepts the variety and proves every entry. An app's own generator joins with `PooledParams` and `drawn` from `strata_python.templates`.
+
 ## 1.2.0 (2026-12-25)
 
 ### Added

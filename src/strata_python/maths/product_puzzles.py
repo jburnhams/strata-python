@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from strata_python.exercises import Verdict
 from strata_python.maths._picture_family import BAD, PictureFamily, as_int, as_list, as_map
+from strata_python.templates.pool import PooledParams
 
 __all__ = [
     "ProductPuzzleGenerator",
@@ -654,7 +655,7 @@ def _made(rng: random.Random) -> ProductPuzzleParams:
     return ProductPuzzleParams(task="fill", nodes=tuple(nodes), rules=rules)
 
 
-class ProductPuzzleGeneratorParams(_Frozen):
+class ProductPuzzleGeneratorParams(PooledParams, _Frozen):
     spec: ProductPuzzleParams | None = None
 
 

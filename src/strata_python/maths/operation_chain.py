@@ -22,6 +22,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = ["OperationChainGenerator", "OperationChainParams", "check_operation_chain", "run_chain"]
 
@@ -59,7 +60,7 @@ def _reachable_chain(
     return [s for s in start_values if can_finish(s, steps_left)]
 
 
-class OperationChainParams(BaseModel):
+class OperationChainParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     chain_length: int = Field(default=2, ge=2, le=4)
@@ -236,6 +237,7 @@ class OperationChainGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("OperationChainParams", params)
         nodes, ops = _sample_chain(p, rng)

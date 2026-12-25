@@ -23,6 +23,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = [
     "UNITS",
@@ -60,7 +61,7 @@ UNITS: dict[Dimension, dict[str, Decimal]] = {
 _POWERS_OF_TEN = (Decimal(10), Decimal(100), Decimal(1000), Decimal(10_000), Decimal(100_000), Decimal(1_000_000))
 
 
-class MeasurementConversionParams(BaseModel):
+class MeasurementConversionParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     dimensions: tuple[Dimension, ...] = ("length", "mass", "capacity", "money")
@@ -244,6 +245,7 @@ class MeasurementConversionGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("MeasurementConversionParams", params)
         dimension, from_unit, to_unit = rng.choice(_unit_pairs(p))

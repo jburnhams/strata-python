@@ -25,6 +25,7 @@ from strata_python.maths._picture_family import (
     string_pairs,
 )
 from strata_python.scene import Scene
+from strata_python.templates.pool import PooledParams
 
 __all__ = [
     "UNIT_CM",
@@ -572,7 +573,7 @@ def _prompt(q: MeasureCompareParams) -> str:
             return "Join each thing to what you would use to measure it."
 
 
-class MeasureCompareGeneratorParams(BaseModel):
+class MeasureCompareGeneratorParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     task: Task | None = None

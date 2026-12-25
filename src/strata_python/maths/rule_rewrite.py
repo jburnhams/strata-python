@@ -23,6 +23,7 @@ from strata_python.templates.model import (
     VerificationContext,
     Wording,
 )
+from strata_python.templates.pool import PooledParams, drawn
 
 __all__ = [
     "RuleRewriteGenerator",
@@ -50,7 +51,7 @@ class Relation(BaseModel):
         return self
 
 
-class RuleRewriteParams(BaseModel):
+class RuleRewriteParams(PooledParams):
     """Authored table, or no `vars` for a seeded random rule."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -397,6 +398,7 @@ class RuleRewriteGenerator:
         step: Step,
         rng: random.Random,
     ) -> BuiltRound:
+        params = drawn(params, rng)
         del ctx, data, step
         p = cast("RuleRewriteParams", params)
         if not p.vars:

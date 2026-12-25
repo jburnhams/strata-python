@@ -10,6 +10,15 @@ Why each change was made and which files it touched, newest day first. For what 
 - **New** `tests/unit/test_scene_questions.py`: that scene, with its WordNet meanings from taxonomies.
 - `README.md`, `AGENTS.md`, `CHANGELOG.md`: the module named.
 
+## 2026-12-25 (pools of authored questions)
+
+**A step can draw from a list of authored questions** (`claude/maths-question-pools`). Asked: authored modes took one fixed question, which the verifier refused as too little variety (`DIST_LOW_VARIETY`), so a template could not vary across plays.
+
+- **New** `src/strata_python/templates/pool.py`: `PooledParams` (`one_of`), `drawn`, `pool_entries`. A list of param objects rather than a list-typed `spec`, so one mechanism serves nested questions, flat params and params that go together (manipulatives' `spec` and `witness`). Not named `pool`, which an app's own generator already uses.
+- `src/strata_python/maths/*.py`: every `ParamsModel` subclasses `PooledParams`; every `generate` starts with `drawn`. Without a pool nothing is taken from the rng, so old seeds build the same rounds, and `one_of` is left out of dumps, so keys are unchanged.
+- `src/strata_python/templates/verify.py`: for a pool the variety counted is distinct questions, not answers; every entry is swept on its own; wording and picture references are checked over all entries.
+- **New** `tests/unit/test_templates_pool.py`. `templates/__init__.py`, `README.md`, `AGENTS.md`, `CHANGELOG.md`.
+
 ## 2026-12-24 (words held in strata-taxonomy)
 
 **An asset library whose words are strata-taxonomy's** (`claude/referenced-library`). Asked: Etch and threedee should keep only a reference to each thing, since the taxonomy owns the words.
