@@ -108,7 +108,7 @@ def test_a_part_with_no_order_or_material_is_read_in_turn():
 
 def test_whole_numbers_that_stand_for_shares_are_scaled():
     def change(doc):
-        doc["accessors"][1].update(componentType=5121, normalized=True, count=4)
+        doc["accessors"][1].update(componentType=5121, normalized=True)
 
     surface = gltf.Glb(edited(change)).surfaces[0]
     assert surface.uv is not None

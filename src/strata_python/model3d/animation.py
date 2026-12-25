@@ -16,6 +16,7 @@ import numpy as np
 
 from strata_python.model3d.gltf import Floats, Glb, ModelError, Surface
 
+CROUCH = 0.65  # how much of its height a crouched model keeps when no clip shows it
 LOOPS = frozenset({"idle", "walk", "run"})
 ACTIONS = ("idle", "walk", "run", "attack", "pain", "death", "jump", "crouch")
 # Words a clip's name may hold for each action, best first. Authors name clips as they like ("Armature|Trex_Run",
@@ -55,7 +56,8 @@ class Group:
 
     @property
     def crouched(self) -> bool:
-        return self.stem.startswith("cr")
+        """A player's crouched run of frames (`crwalk`, `crstnd`); "crouch" itself is an action's full name."""
+        return self.stem.startswith("cr") and not self.stem.startswith("crouch")
 
     @property
     def action(self) -> str:
@@ -135,6 +137,8 @@ def _solid(action: str, points: Floats, t: float) -> Floats:
         out[:, 2] += tall * 0.2 * swing
     elif action == "jump":
         out[:, 1] += tall * 0.3 * swing
+    elif action == "crouch":
+        out[:, 1] = floor + (out[:, 1] - floor) * CROUCH
     elif action == "idle":
         out[:, 1] = floor + (out[:, 1] - floor) * (1 + 0.01 * math.sin(2 * math.pi * t))
     return out
@@ -153,16 +157,19 @@ def pose(model: Glb, groups: list[Group], chosen: Mapping[str, str]) -> tuple[li
     frames: list[Floats] = []
     for group in groups:
         action = group.action
+        ducking = clip_for("crouch", names, chosen) if group.crouched and action == "idle" else None
+        if ducking is not None:  # standing still while crouched is what a crouch clip shows
+            action = "crouch"
         clip = clip_for(action, names, chosen)
         used[action] = names[clip] if clip is not None else ""
         for i in range(group.count):
             # A loop's last frame leads back to its first; anything else ends on its last moment.
             t = i / group.count if action in LOOPS else i / max(group.count - 1, 1)
             points = _solid(action, rest, t) if clip is None else points_of(model.posed(clip, t * clips[clip][1]))
-            if group.crouched and used.get("crouch", "") == "":
+            if group.crouched and ducking is None:
                 floor = float(rest[:, 1].min())
                 points = points.copy()
-                points[:, 1] = floor + (points[:, 1] - floor) * 0.65
+                points[:, 1] = floor + (points[:, 1] - floor) * CROUCH
             frames.append(points)
     if not frames:
         raise ModelError("There are no frames to make.")

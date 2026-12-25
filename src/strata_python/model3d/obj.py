@@ -16,7 +16,7 @@ def convert(model: Glb, name: str) -> dict[str, bytes]:
     high, wide = sheet.pixels.shape[:2]
     lines = [f"mtllib {name}.mtl", f"usemtl {name}"]
     for s in model.surfaces:
-        lines += [f"v {x:.6g} {y:.6g} {z:.6g}" for x, y, z in s.points]
+        lines += [f"v {x:.9g} {y:.9g} {z:.9g}" for x, y, z in s.points]
     for corner in sheet.corners.reshape(-1, 2):
         lines.append(f"vt {(corner[0] + 0.5) / wide:.6g} {1 - (corner[1] + 0.5) / high:.6g}")
     start, at = 1, 1

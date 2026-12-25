@@ -28,6 +28,7 @@ Read = Callable[[str], bytes]  # a file beside the model, by its relative path
 MAGIC = 0x46546C67
 JSON_CHUNK, BIN_CHUNK = 0x4E4F534A, 0x004E4942
 TRIANGLES = 4
+REPEAT, CLAMP, MIRRORED = 10497, 33071, 33648  # how a sampler treats a coordinate past the edge
 # Extensions that change how the bytes are read. A file that needs one would show nothing in strata-react's viewer,
 # which ships no decoder for them; one that merely offers them still reads.
 UNREADABLE = frozenset(
@@ -99,7 +100,15 @@ def _resource(uri: str, read: Read) -> bytes:
     parts = urllib.parse.urlsplit(uri)
     path = urllib.parse.unquote(parts.path)
     # A model is data from elsewhere: it may name a file beside it, never another host or a folder above.
-    if parts.scheme or parts.netloc or "://" in path or path.startswith("/") or "\\" in path or ".." in path.split("/"):
+    if (
+        parts.scheme
+        or parts.netloc
+        or "://" in path
+        or ":" in path
+        or path.startswith("/")
+        or "\\" in path
+        or ".." in path.split("/")
+    ):
         raise ModelError(f"The model refers to {uri!r}, which is not a file beside it.")
     return read(path)
 
@@ -151,6 +160,7 @@ class Surface:
     base: tuple[float, float, float, float]  # the material's colour, linear RGBA
     texture: int | None  # an index into `images`
     double_sided: bool
+    wrap: tuple[int, int] = (REPEAT, REPEAT)  # the texture sampler's, across and down
 
 
 class Glb:
@@ -198,9 +208,12 @@ class Glb:
     def clips(self) -> list[tuple[str, float]]:
         """Each animation's name and length in seconds, in the file's order."""
         out: list[tuple[str, float]] = []
-        for i, a in enumerate(self.doc.get("animations", [])):
-            ends = [float(self._accessor(s["input"])[-1, 0]) for s in a.get("samplers", [])]
-            out.append((str(a.get("name") or f"clip{i}"), max(ends, default=0.0)))
+        try:
+            for i, a in enumerate(self.doc.get("animations", [])):
+                ends = [float(self._accessor(s["input"])[-1, 0]) for s in a.get("samplers", [])]
+                out.append((str(a.get("name") or f"clip{i}"), max(ends, default=0.0)))
+        except (KeyError, IndexError, TypeError, ValueError) as e:
+            raise ModelError("The model's animation cannot be read.") from e
         return out
 
     def posed(self, clip: int, seconds: float) -> list[Surface]:
@@ -219,7 +232,9 @@ class Glb:
                 how = sampler.get("interpolation", "LINEAR")
                 moved.setdefault(node, {})[path] = _sample(times, values, seconds, how, path == "rotation")
             return list(self._scene(moved))
-        except (KeyError, IndexError, TypeError) as e:
+        except (KeyError, IndexError, TypeError, ValueError) as e:
+            if isinstance(e, ModelError):
+                raise
             raise ModelError("The model's animation cannot be read.") from e
 
     def _scene(self, moved: dict[int, Json] | None = None) -> Iterator[Surface]:
@@ -289,6 +304,11 @@ class Glb:
         slot = pbr.get("baseColorTexture")
         texture = self.doc["textures"][slot["index"]].get("source") if slot else None
         coord = f"TEXCOORD_{slot.get('texCoord', 0)}" if slot else ""
+        chosen = self.doc["textures"][slot["index"]].get("sampler") if slot else None
+        sampler: Json = self.doc["samplers"][chosen] if chosen is not None else {}
+        for name in (coord, "COLOR_0"):
+            if name in attributes and len(self._accessor(attributes[name])) != len(points):
+                raise ModelError("The model's geometry cannot be read.")
         r, g, b, a = pbr.get("baseColorFactor", [1, 1, 1, 1])
         return Surface(
             points=points,
@@ -298,6 +318,7 @@ class Glb:
             base=(r, g, b, a),
             texture=texture,
             double_sided=bool(material.get("doubleSided")),
+            wrap=(sampler.get("wrapS", REPEAT), sampler.get("wrapT", REPEAT)),
         )
 
     @property
@@ -342,10 +363,19 @@ def _sample(times: Floats, values: Floats, seconds: float, how: str, turn: bool)
         t2, t3 = t * t, t * t * t
         out = (2 * t3 - 3 * t2 + 1) * a + (t3 - 2 * t2 + t) * leaving + (3 * t2 - 2 * t3) * b + (t3 - t2) * arriving
     else:
-        if turn and float(a @ b) < 0:  # the same turn the other way round: go the short way
-            b = -b
-        out = a + (b - a) * t  # a rotation is made unit length by `_matrix`: near enough to a slerp between close keys
+        out = _slerp(a, b, t) if turn else a + (b - a) * t
     return [float(v) for v in out]
+
+
+def _slerp(a: Floats, b: Floats, t: float) -> Floats:
+    """Part of the way from one rotation to another at an even speed, the short way round."""
+    dot = float(a @ b)
+    if dot < 0:  # the same turn written the other way round
+        b, dot = -b, -dot
+    if dot > 0.9995:  # nearly the same: a straight line, made unit length by `_matrix`, and no division by zero
+        return a + (b - a) * t
+    angle = math.acos(dot)
+    return (a * math.sin((1 - t) * angle) + b * math.sin(t * angle)) / math.sin(angle)
 
 
 def _matrix(node: Json) -> Floats:

@@ -13,6 +13,7 @@ Unpack over the game folder (`baseq2` or a mod's)."""
 # pyright: reportUnknownMemberType=false
 
 import io
+import re
 from dataclasses import dataclass, field
 from typing import Literal, get_args
 
@@ -73,6 +74,14 @@ class Request:
     clips: dict[str, str] = field(default_factory=dict[str, str])  # action -> clip name
 
 
+def _skin_name(path: str) -> str:
+    """The file name of a reference model's skin. The file came from elsewhere, and this becomes a path written out."""
+    name = path.replace("\\", "/").rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,31}", name):
+        raise ValueError(f"The model to copy names a skin {path!r}, which cannot be used as a file name.")
+    return name
+
+
 def _to_game(points: Floats) -> Floats:
     """glTF (Y up, front +Z, so its left is +X) to Quake (Z up, front +X, left +Y)."""
     return points[..., [2, 0, 1]]
@@ -125,8 +134,17 @@ def convert(model: Glb, r: Request) -> tuple[dict[str, bytes], list[str]]:
     if r.kind == "player":
         height = height or PLAYER_HEIGHT
     names = [n for _, ns in groups for n in ns]
+    # Before any pose is made: each is a full copy of the model's points, and `md2.write` would only refuse afterwards.
+    if model.triangles > md2.MAX_TRIANGLES:
+        raise ModelError(f"An MD2 holds 1 to {md2.MAX_TRIANGLES} triangles; this one would have {model.triangles}.")
+    if len(names) > md2.MAX_FRAMES:
+        raise ModelError(f"An MD2 holds 1 to {md2.MAX_FRAMES} frames; this one would have {len(names)}.")
+    offsets = np.cumsum([0, *(len(s.points) for s in model.surfaces)])
+    faces = np.concatenate([s.faces + o for s, o in zip(model.surfaces, offsets, strict=False)])
+    drawn, faces = np.unique(faces, return_inverse=True)  # a point no triangle uses must not count towards the size
+    faces = faces.reshape(-1, 3)
     frames, used = animation.pose(model, [g for g, _ in groups], r.clips)
-    stacked = np.stack(frames)
+    stacked = np.stack(frames)[:, drawn]
     standing = stacked[0]
     size = float(standing[:, 1].max() - standing[:, 1].min())
     if size <= 1e-9:
@@ -138,8 +156,6 @@ def convert(model: Glb, r: Request) -> tuple[dict[str, bytes], list[str]]:
     game[..., 2] += feet
 
     sheet = bake(model, model.surfaces, height=md2.MAX_SKIN_HEIGHT)
-    offsets = np.cumsum([0, *(len(s.points) for s in model.surfaces)])
-    faces = np.concatenate([s.faces + o for s, o in zip(model.surfaces, offsets, strict=False)])
     keep, new = _weld(game)
     game = game[:, keep]
     # glTF's triangles are anticlockwise from outside, an MD2's clockwise.
@@ -154,7 +170,7 @@ def convert(model: Glb, r: Request) -> tuple[dict[str, bytes], list[str]]:
     else:
         folder, skins = f"models/{r.name}", [r.skin]
     if reference is not None and reference.skins:
-        skins = [p.rsplit("/", 1)[-1].rsplit(".", 1)[0] for p in reference.skins]
+        skins = [_skin_name(p) for p in reference.skins]
     paths = [f"{folder}/{s}.pcx" for s in skins]
     out = md2.Md2(
         skin_size=(sheet.pixels.shape[1], sheet.pixels.shape[0]),

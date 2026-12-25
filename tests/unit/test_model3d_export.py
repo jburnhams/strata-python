@@ -7,7 +7,7 @@ import pytest
 from PIL import Image
 from shapes3d import box
 
-from strata_python.model3d import animation, gltf, md2, pcx
+from strata_python.model3d import animation, bake, gltf, md2, pcx
 from strata_python.model3d.export import FORMATS, Options, export
 
 
@@ -293,3 +293,69 @@ def test_an_obj_holds_the_shape_and_its_picture_and_a_zip_is_the_same_twice():
     assert sorted(zipfile.ZipFile(io.BytesIO(out.zip())).namelist()) == sorted(out.files)
     assert export(rigged(), "obj", Options(name="box")).notes
     assert set(FORMATS) == {"md2", "obj"}
+
+
+def edited(change, data: bytes | None = None) -> bytes:
+    doc, binary = gltf.split_glb(data or still())
+    change(doc)
+    return gltf.join_glb(doc, binary)
+
+
+@pytest.mark.parametrize(("clips", "expected"), [(True, 1.0), (False, 0.65)])
+def test_a_crouch_frame_is_lowered_unless_a_clip_shows_it(clips: bool, expected: float):
+    data = still()
+    if clips:
+        data = edited(lambda d: d["animations"][0].update(name="Crouch"), rigged())
+    for stems in (("duck", "crstnd"), ("crstnd", "duck"), ("crouch",)):
+        frames, _ = animation.pose(gltf.Glb(data), [animation.Group(s, 2) for s in stems], {})
+        for frame in frames:
+            assert np.ptp(frame[:, 1]) == pytest.approx(expected, abs=0.01)
+
+
+def test_a_turn_keeps_an_even_speed_between_keys_far_apart():
+    quarter = gltf._sample(np.array([0.0, 1.0]), np.array([[0, 0, 0, 1], [0, 0, 1, 0]], float), 0.25, "LINEAR", True)
+    assert 2 * np.degrees(np.arctan2(quarter[2], quarter[3])) == pytest.approx(45)
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        (lambda d: d["animations"][0]["samplers"][0].update(input=999), "animation cannot be read"),
+        (lambda d: d["accessors"][1].update(count=4), "geometry cannot be read"),
+        (lambda d: d["bufferViews"][3].update(byteLength=4), "texture of the model"),
+    ],
+)
+def test_a_damaged_model_is_refused_with_the_reason(change, why: str):
+    with pytest.raises(gltf.ModelError, match=why):
+        export(edited(change, rigged()), "md2", Options(name="box"))
+
+
+@pytest.mark.parametrize(("wrap", "texel"), [(10497, 1), (33071, 3), (33648, 3)])
+def test_a_texture_is_wrapped_as_its_sampler_says(wrap: int, texel: int):
+    assert bake._texels(np.array([1.25]), 4, wrap)[0] == texel
+
+
+def test_a_point_no_triangle_uses_does_not_set_the_size():
+    data = edited(lambda d: d["accessors"][2].update(count=6))  # one face of the box: 4 of its 24 points
+    model = md2.read(export(data, "md2", Options(name="box", kind="player")).files["players/box/tris.md2"])
+    assert model.frames.shape[1] == 4
+    assert np.ptp(model.frames[0][:, 2]) == pytest.approx(56, abs=0.3)
+
+
+def test_a_model_past_the_limits_is_refused_before_it_is_posed(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(md2, "MAX_TRIANGLES", 11)
+    with pytest.raises(gltf.ModelError, match="this one would have 12"):
+        export(still(), "md2", Options(name="box"))
+    monkeypatch.setattr(md2, "MAX_TRIANGLES", 4096)
+    with pytest.raises(gltf.ModelError, match="frames"):
+        export(still(), "md2", Options(name="box", like=like(tuple(f"a{i}" for i in range(513)))))
+
+
+def test_a_reference_skin_name_cannot_leave_the_folder():
+    good = like(("a",))
+    bad = good.replace(b"models/monsters/infantry/skin.pcx", b"..\\..\\..\\..\\..\\..\\..\\outside.pcx\x00")
+    out = export(still(), "md2", Options(name="box", kind="monster", like=bad))
+    assert "models/monsters/box/outside.pcx" in out.files
+    assert not any("\\" in p or ".." in p for p in out.files)
+    with pytest.raises(ValueError, match="cannot be used"):
+        export(still(), "md2", Options(name="box", like=good.replace(b"infantry/skin.pcx", b"infantry/..\x00.pcx\x00")))

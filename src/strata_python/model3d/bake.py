@@ -15,7 +15,7 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 
-from strata_python.model3d.gltf import Floats, Glb, ModelError, Surface
+from strata_python.model3d.gltf import CLAMP, MIRRORED, Floats, Glb, ModelError, Surface
 
 LARGEST_CELL = 32  # pixels a side: past this a flat-shaded triangle gains nothing
 
@@ -46,6 +46,16 @@ def _layout(faces: int, width: int, height: int) -> tuple[int, int]:
     raise ModelError(f"The model has {faces} triangles, too many to paint on a {width} x {height} skin.")
 
 
+def _texels(coords: Floats, size: int, wrap: int) -> NDArray[np.int64]:
+    """Which pixel each texture coordinate falls on along one side."""
+    if wrap == CLAMP:
+        coords = np.clip(coords, 0, 1)
+    elif wrap == MIRRORED:
+        coords = 1 - np.abs(np.mod(coords, 2) - 1)
+    at = np.floor(coords * size).astype(np.int64)
+    return np.minimum(at, size - 1) if wrap in (CLAMP, MIRRORED) else at % size
+
+
 def bake(model: Glb, surfaces: list[Surface], width: int = 512, height: int = 480) -> Sheet:
     """The sheet for `surfaces` (normally `model.surfaces`), no larger than `width` x `height`."""
     total = sum(len(s.faces) for s in surfaces)
@@ -67,15 +77,18 @@ def bake(model: Glb, surfaces: list[Surface], width: int = 512, height: int = 48
     at = 0
     for s in surfaces:
         if s.texture is not None and s.texture not in textures:
-            with Image.open(io.BytesIO(model.image(s.texture))) as im:
-                textures[s.texture] = _linear(np.asarray(im.convert("RGB"), np.float64) / 255)
+            try:
+                with Image.open(io.BytesIO(model.image(s.texture))) as im:
+                    textures[s.texture] = _linear(np.asarray(im.convert("RGB"), np.float64) / 255)
+            except (OSError, ValueError, KeyError, IndexError) as e:
+                raise ModelError("A texture of the model cannot be read.") from e
         for face in s.faces:
             colour = np.tile(np.array(s.base[:3], np.float64), (len(weights), 1))
             if s.texture is not None and s.uv is not None:
                 texture = textures[s.texture]
                 uv = weights @ s.uv[face]
                 th, tw = texture.shape[:2]
-                colour *= texture[np.floor(uv[:, 1] * th).astype(int) % th, np.floor(uv[:, 0] * tw).astype(int) % tw]
+                colour *= texture[_texels(uv[:, 1], th, s.wrap[1]), _texels(uv[:, 0], tw, s.wrap[0])]
             if s.colours is not None:
                 colour *= weights @ s.colours[face]
             x, y = (at % across) * cell, (at // across) * cell
