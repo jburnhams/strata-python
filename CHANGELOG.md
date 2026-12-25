@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.2.2 (2026-12-25)
+
 ### Added
 
 - `strata_python.model3d` (the `[model3d]` extra): 3D models read from glTF and written out in other formats. `export.export(glb, "md2", Options(name=..., kind="player"))` makes a Quake 2 player, monster or animated model (MD2 and PCX skins, frames filled from the model's clips, or the model moved as one piece where it has none); `"obj"` gives the still model. `export.FORMATS` lists what there is, `gltf` packs, reads and poses GLB files, and `md2.read` reads an MD2 (README, "3D models").
