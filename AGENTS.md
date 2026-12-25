@@ -59,7 +59,7 @@ src/strata_python/   oslib, settings, web, cli, contracts, client, files, links,
   geography, sound_desk  marks for the globe and sound mixer boards (stdlib only)
   science            circuit bench, food web, branching key and particle model: rules and marks (stdlib only)
   clock              a settable clock face judged on its final hands (stdlib and pydantic)
-  scene, pen_canvas, equations, manipulatives, building, rubric, rubric_drawing, games/   pure engines behind the picture and open maths families (stdlib and pydantic)
+  scene, scene_questions (what a scene may be asked), pen_canvas, equations, manipulatives, building, rubric, rubric_drawing, games/   pure engines behind the picture and open maths families (stdlib and pydantic)
   model3d/           (the [model3d] extra) gltf (pack, read, pose a GLB), bake (all materials as one skin), animation (game actions to clips), md2, pcx, quake2 (player, monster and model files), obj, export (the list of formats); imported by name
   pages/             model (the page description, plain data) and render (the [pdf] extra: ReportLab writes, pdfium reads back)
 tests/unit/          one test module per module; tests/conftest.py loads the plugin and holds the tiny_project fixture

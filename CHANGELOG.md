@@ -13,6 +13,12 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 - `hwenc`: Linux uses NVENC too when it works (`encoder="auto"`); `STRATA_ENCODER=software` keeps x264.
 
+## 1.2.3 (2026-12-25)
+
+### Added
+
+- `strata_python.scene_questions`: which questions a scene can be asked. `Telling` reads the pictures and what is told with them, `questions()` gives those with exactly one answer and those refused with the reason, and `answer` and `text` give one question's answer and words. A picture of the app's own (`art`) shows only what `Moment.shows` records of it.
+
 ## 1.2.2 (2026-12-25)
 
 ### Added

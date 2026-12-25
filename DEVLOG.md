@@ -11,6 +11,15 @@ Why each change was made and which files it touched, newest day first. For what 
 - `src/strata_python/hwenc.py`: NVENC on Linux.
 - **new** `tests/unit/test_streaming.py`, `tests/unit/test_browse.py`; `tests/unit/test_hwenc.py` follows.
 
+## 2026-12-25 (what a scene may be asked)
+
+**A question is asked only when the learner can work out the answer** (`claude/project-thread-iesqfr`). Asked: the one test scene of strata-taxonomy's master plan (step W2): a child, a brown table and a blue table with a broken leg that is later mended, with the right questions asked and the impossible ones refused.
+
+- **New** `src/strata_python/scene_questions.py`: facts from a scene and from what is told, each with one answer or a reason. What is not known is refused, never read as false. An app's own picture hides the node's colour and state, so what it shows is recorded beside it.
+- **New** `tests/unit/test_scene_questions.py`: that scene, with its WordNet meanings from taxonomies.
+- `README.md`, `AGENTS.md`, `CHANGELOG.md`: the module named.
+- `.github/workflows/extended.yml`: installs ffmpeg on macOS. The runner no longer has it and nothing installed it, so that job has failed on main too.
+
 ## 2026-12-25 (3D model export)
 
 **3D models written out for other programs, Quake 2 first** (`claude/project-thread-gglwsd`). Asked: threedee should export Quake 2 models for players and monsters, as part of general export with the common code here.
