@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.2.0 (2026-12-25)
+
 ### Added
 
 - `strata_python.assets.referenced`: the asset library with its words held in strata-taxonomy. An app's concepts table is `RefRow` (`id`, `ref`), `Vocabulary` reads the concepts over the client and keeps them in memory, and `ReferencedLibrary` answers as `AssetLibrary` does. `AssetLibrary` gains `name_of`, `variants_of` and `same`.
