@@ -847,10 +847,27 @@ def _prompt(q: DrawCutParams) -> str:
     return f"Finish each {what}." if any(i.given for i in q.items) else f"Draw a {what}."
 
 
-def _made(rng: random.Random, task: str | None) -> DrawCutParams:
-    task = task or rng.choice(("shape", "cut", "edges"))
+class DrawCutGeneratorParams(_Frozen):
+    task: Literal["shape", "cut", "edges"] | None = None
+    spec: DrawCutParams | None = None
+    # Bounds on a drawn (not authored) figure, so a ladder can go from halving a square to harder cuts.
+    figure: Literal["square", "rectangle"] | None = None  # cut: what is cut
+    parts: int | None = Field(default=None, ge=2, le=4)  # cut: into how many equal pieces
+    sides: int | None = Field(default=None, ge=3, le=8)  # shape: how many sides to draw
+
+    @model_validator(mode="after")
+    def _bounds_fit_the_task(self) -> DrawCutGeneratorParams:
+        # A bound for another task would be silently ignored, and the ladder it was meant to make would not be there.
+        wanted = {name for name in ("figure", "parts") if getattr(self, name) is not None}
+        if (wanted and self.task != "cut") or (self.sides is not None and self.task != "shape"):
+            raise ValueError("figure and parts need task 'cut'; sides needs task 'shape'")
+        return self
+
+
+def _made(rng: random.Random, p: DrawCutGeneratorParams) -> DrawCutParams:
+    task = p.task or rng.choice(("shape", "cut", "edges"))
     if task == "shape":
-        sides = rng.choice((3, 4, 5, 6, 8))
+        sides = p.sides or rng.choice((3, 4, 5, 6, 8))
         spec: dict[str, Any] = {
             "task": task,
             "grid": {"cols": 12, "rows": 8},
@@ -858,9 +875,10 @@ def _made(rng: random.Random, task: str | None) -> DrawCutParams:
             "shape": {"sides": sides},
         }
     elif task == "cut":
-        w, h = rng.choice(((400, 300), (600, 200), (300, 300)))
+        sizes = {"square": ((200, 200), (300, 300), (400, 400)), "rectangle": ((400, 300), (600, 200), (400, 200))}
+        w, h = rng.choice(sizes[p.figure] if p.figure else ((400, 300), (600, 200), (300, 300)))
         outline = [[200, 200], [200 + w, 200], [200 + w, 200 + h], [200, 200 + h]]
-        parts = rng.choice((2, 4))
+        parts = p.parts or rng.choice((2, 4))
         spec = {
             "task": task,
             "items": [{"id": "a", "outline": outline}],
@@ -874,11 +892,6 @@ def _made(rng: random.Random, task: str | None) -> DrawCutParams:
     return DrawCutParams.model_validate(spec)
 
 
-class DrawCutGeneratorParams(_Frozen):
-    task: Literal["shape", "cut", "edges"] | None = None
-    spec: DrawCutParams | None = None
-
-
 class DrawCutGenerator(PictureFamily[DrawCutParams]):
     """Native generator for `strata.maths.draw_cut@1`."""
 
@@ -888,7 +901,7 @@ class DrawCutGenerator(PictureFamily[DrawCutParams]):
 
     def question(self, params: BaseModel, rng: random.Random) -> DrawCutParams:
         p = cast("DrawCutGeneratorParams", params)
-        return p.spec or _made(rng, p.task)
+        return p.spec or _made(rng, p)
 
     def stimulus(self, q: DrawCutParams, rng: random.Random) -> dict[str, Any]:
         del rng
