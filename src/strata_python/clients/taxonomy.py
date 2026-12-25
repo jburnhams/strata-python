@@ -29,7 +29,7 @@ import time
 import urllib.parse
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 from strata_python.client import Json, Rejected, ServiceClient, Unavailable, env_url
 
@@ -50,6 +50,7 @@ __all__ = [
     "ListedWord",
     "Meaning",
     "MeaningDetail",
+    "Named",
     "Near",
     "Place",
     "Rejected",
@@ -359,7 +360,31 @@ class ConceptBook:
     called: Mapping[str, tuple[int, str]] = field(default_factory=dict[str, "tuple[int, str]"])
 
 
-def name_table(concepts: Iterable[Concept]) -> dict[str, tuple[int, str]]:
+class _Name(Protocol):
+    @property
+    def text(self) -> str: ...
+    @property
+    def tags(self) -> str: ...
+    @property
+    def source(self) -> str: ...
+
+
+class Named(Protocol):
+    """What `name_table` reads of a concept: a `Concept`, or a server's own shape of one."""
+
+    @property
+    def id(self) -> int: ...
+    @property
+    def name(self) -> str: ...
+    @property
+    def heading(self) -> str: ...
+    @property
+    def plural(self) -> str: ...
+    @property
+    def names(self) -> Sequence[_Name]: ...
+
+
+def name_table(concepts: Iterable[Named]) -> dict[str, tuple[int, str]]:
     """What each name means: a heading wins over a name, a name over a plural, a plural over another name, and the older
     concept wins a tie. Only another name stands for tags; a `keyword` or `merged-word` never answers. strata-taxonomy
     serves this table, so every app reads a name the same way."""
