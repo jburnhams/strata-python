@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.model3d`: `Options(sounds={"death": [wav, ...], "pain": [...]})` puts a model's sounds in the Quake 2 export, converted to the WAV the game loads (a player's by the names the game asks for, others under `sound/<name>/`). `model3d.sound.to_game` converts one WAV, 32-bit float included.
+
 ## 1.2.5 (2026-12-25)
 
 ## 1.2.4 (2026-12-25)

@@ -4,6 +4,12 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-25
 
+**Sounds in the Quake 2 export.** Asked: make sounds available with 3D assets' animations.
+
+- **new** `src/strata_python/model3d/sound.py`; `model3d/quake2.py`, `model3d/export.py`: the `sounds` option. **new** `tests/unit/test_model3d_sound.py`. `CHANGELOG.md`.
+
+## 2026-12-25
+
 **Maths generators: what template authoring asked for.** Asked: check that authoring feedback reached the generators, and add parameters templates can control.
 
 - `maths/grid_work.py`, `measurement_conversion.py`, `missing_equation.py`, `interactions.py`: new bounds on drawn questions.

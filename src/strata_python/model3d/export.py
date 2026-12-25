@@ -25,6 +25,7 @@ class Options:
     palette: bytes | None = None
     like: bytes | None = None
     clips: dict[str, str] = field(default_factory=dict[str, str])
+    sounds: dict[str, list[bytes]] = field(default_factory=dict[str, list[bytes]])  # action -> takes, as WAV
 
 
 @dataclass(frozen=True)
@@ -52,7 +53,7 @@ class Format:
 
 
 def _md2(model: Glb, o: Options) -> Export:
-    request = quake2.Request(o.name, o.kind, o.skin, o.height, o.palette, o.like, o.clips)
+    request = quake2.Request(o.name, o.kind, o.skin, o.height, o.palette, o.like, o.clips, o.sounds)
     return Export(*quake2.convert(model, request))
 
 
@@ -64,7 +65,7 @@ def _obj(model: Glb, o: Options) -> Export:
 FORMATS: dict[str, Format] = {
     f.name: f
     for f in (
-        Format("md2", "Quake 2 model", ("kind", "skin", "height", "palette", "like", "clips"), _md2),
+        Format("md2", "Quake 2 model", ("kind", "skin", "height", "palette", "like", "clips", "sounds"), _md2),
         Format("obj", "Wavefront OBJ", (), _obj),
     )
 }

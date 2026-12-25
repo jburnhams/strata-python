@@ -94,6 +94,8 @@ out.files, out.notes, out.zip()  # {"players/ranger/tris.md2": ...}, what to kno
 | `md2`, kind `model` | `models/<name>/`: a plain stand/walk/run/attack/pain/death layout |
 | `obj` | the still model with one material and its picture |
 
+`Options(sounds={"death": [wav, ...], "pain": [...], "jump": [...]})` adds sounds to an `md2` export, converted to mono 16-bit 22050 Hz: a player's under the names the game asks for, any other model's under `sound/<name>/`, which only a mod (or a rename over a stock monster's files) plays.
+
 Unpack over the game folder. Clips are matched to actions by name (`clips={"run": "Gallop"}` overrides); an action with no clip moves the whole model (it lunges, recoils and falls over). Every material is baked into one skin (at most 512 x 480 for MD2, 1024 x 1024 for OBJ), and an MD2 takes 2048 points and 4096 triangles: a bigger model is refused. The original Quake 2 reads skins through the game's own palette, which is not shipped here: pass it (`pics/colormap.pcx`, or the `.pak` holding it) or the skin carries its own.
 
 A new format is a module with a `convert` and one entry in `export.FORMATS`.
