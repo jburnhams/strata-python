@@ -2,6 +2,15 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-25
+
+**Streaming and a folder browser.** Asked: a page over a shared folder with download, upload but no change or delete, viewing of many formats, and Tubes-like lower-bitrate streaming of large 4K video, in common code.
+
+- **new** `src/strata_python/streaming.py`: the ladder, VOD playlists, on-demand ffmpeg segments with a bounded cache; the HLS output and filter pieces tubes shares.
+- **new** `src/strata_python/browse.py`: `add_browser`.
+- `src/strata_python/hwenc.py`: NVENC on Linux.
+- **new** `tests/unit/test_streaming.py`, `tests/unit/test_browse.py`; `tests/unit/test_hwenc.py` follows.
+
 ## 2026-12-25 (3D model export)
 
 **3D models written out for other programs, Quake 2 first** (`claude/project-thread-gglwsd`). Asked: threedee should export Quake 2 models for players and monsters, as part of general export with the common code here.

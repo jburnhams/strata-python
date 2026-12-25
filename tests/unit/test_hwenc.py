@@ -16,11 +16,12 @@ def _probes(monkeypatch, *, has: bool, works: bool) -> None:
     monkeypatch.setattr(hwenc, "_works", lambda name: works)
 
 
-def test_each_platform_names_its_own_hardware_encoder_and_linux_has_none(monkeypatch):
+def test_each_platform_names_its_own_hardware_encoder(monkeypatch):
     _probes(monkeypatch, has=True, works=True)
     assert hwenc.hardware_h264("darwin") == "h264_videotoolbox"
     assert hwenc.hardware_h264("win32") == "h264_nvenc"
-    assert hwenc.hardware_h264("linux") is None
+    assert hwenc.hardware_h264("linux") == "h264_nvenc"
+    assert hwenc.hardware_h264("freebsd") is None
 
 
 def test_a_listed_encoder_that_does_not_encode_here_is_not_used(monkeypatch):
@@ -46,7 +47,7 @@ def test_video_args_are_x264_at_a_crf_or_the_hardware_encoder_at_a_bitrate(monke
     monkeypatch.setattr(hwenc.sys, "platform", "darwin")
     vt, name = hwenc.video_args("auto", preset="slow", crf=20, bitrate="3M")
     assert (name, "-preset" in vt) == ("h264_videotoolbox", False)
-    monkeypatch.setattr(hwenc.sys, "platform", "linux")
+    monkeypatch.setattr(hwenc.sys, "platform", "freebsd")
     assert hwenc.video_args("auto", preset="slow", crf=20, bitrate="3M")[1] == "libx264"  # no hardware: software
     with pytest.raises(ValueError, match="'software' or 'auto'"):
         hwenc.video_args("gpu", preset="slow", crf=20, bitrate="3M")

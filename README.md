@@ -81,9 +81,9 @@ Each entry is laid over the step's other params (`{**generator.params, **step.pa
 from strata_python.model3d import gltf, pcx
 from strata_python.model3d.export import FORMATS, Options, export
 
-glb = gltf.pack(data, read)                     # a .gltf or .glb and the files beside it, as one GLB
+glb = gltf.pack(data, read)  # a .gltf or .glb and the files beside it, as one GLB
 out = export(glb, "md2", Options(name="ranger", kind="player", palette=pcx.palette_from(pak_bytes)))
-out.files, out.notes, out.zip()                 # {"players/ranger/tris.md2": ...}, what to know, one download
+out.files, out.notes, out.zip()  # {"players/ranger/tris.md2": ...}, what to know, one download
 ```
 
 | Format | What comes out |
@@ -597,6 +597,20 @@ have no geometry: **to enable hotspot geometry validation, migrate the context t
 The snapshot decoder also accepts legacy ID-keyed regions objects in `regions` and `metadata.regions`, canonicalizing
 full geometry as part of its content hash. New snapshots use schema version 1. The existing generic release export and
 DB schema are unchanged.
+
+## A folder in the browser
+
+```python
+from strata_python import browse, web
+
+streams = browse.add_browser(app, "/api/files", lambda: settings.get("files"), cache_dir=cache)
+...  # streams.close() on shutdown
+web.add_web(app, dist)  # after
+```
+
+Listing, download with ranges, upload and new folder (both need the header `X-Upload: 1`, and neither ever replaces anything), thumbnails, JPEGs of HEIC/RAW/TIFF (`[images]`), PDFs of office documents (LibreOffice), archive contents, subtitles and adaptive HLS. The routes are listed in the module. The app's proxy does the login. strata-react's `FileBrowser` is the front end.
+
+`strata_python.streaming` is usable alone: `OnDemandHls(cache_dir).segment(source, "720p", 12)` with `master_playlist(source)` and `media_playlist(source)`.
 
 ## Develop
 

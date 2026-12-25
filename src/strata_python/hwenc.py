@@ -1,7 +1,7 @@
 """Which H.264 encoder an encode uses: the platform's hardware encoder when this ffmpeg has it and it works here, else software.
 
-macOS has VideoToolbox, Windows has NVENC (when the ffmpeg build has it and a driver and card answer), and everything else (Linux, or
-anything missing) is software libx264, so an encode runs anywhere ffmpeg does. ffmpeg lists `h264_nvenc` whenever the build has it, even
+macOS has VideoToolbox, Windows and Linux have NVENC (when the ffmpeg build has it and a driver and card answer), and everything else
+(anything missing) is software libx264, so an encode runs anywhere ffmpeg does. ffmpeg lists `h264_nvenc` whenever the build has it, even
 on a PC with no NVIDIA card, and then every encode fails at its start, so a listed encoder is used only after a one-frame test encode
 succeeds. `STRATA_ENCODER=software` forces software (a machine whose card should not be used, or a test that needs the same bytes
 everywhere). Hardware encoders are not bit-exact with x264 and take a bitrate, not a CRF: a caller that promises the same bytes twice
@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 ENV = "STRATA_ENCODER"
-_NAMES = {"darwin": "h264_videotoolbox", "win32": "h264_nvenc"}
+_NAMES = {"darwin": "h264_videotoolbox", "win32": "h264_nvenc", "linux": "h264_nvenc"}
 
 
 @functools.cache
