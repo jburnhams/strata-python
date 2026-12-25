@@ -2,6 +2,12 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-24 (words held in strata-taxonomy)
+
+**An asset library whose words are strata-taxonomy's** (`claude/referenced-library`). Asked: Etch and threedee should keep only a reference to each thing, since the taxonomy owns the words.
+
+- **New** `src/strata_python/assets/referenced.py`, `clients/taxonomy_memory.py`, `tests/unit/test_referenced.py`. `assets/store.py`: `name_of`, `variants_of` and `same` hooks. `clients/taxonomy.py`: the concept calls. Review fixes: one thread refreshes the words while the others use the copy; merged ids tested.
+
 ## 2026-12-24 (what a library is missing)
 
 **One way to compare a wanted list with what an app has** (`claude/project-thread-iesqfr`). Asked: strata-taxonomy should offer a list of key concepts for pictures, which each app reads to check it has them.
