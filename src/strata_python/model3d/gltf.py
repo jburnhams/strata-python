@@ -1,0 +1,397 @@
+"""Reading and packing glTF 2.0: the master format every strata app keeps a 3D model in.
+
+A model's master is a single GLB: JSON, geometry and pictures in one file, so one hash names all of it and a browser
+gets it in one request. Packs often ship the other form (a `.gltf` beside a `.bin` and a shared texture), so `pack`
+folds those in. `Glb` then reads what the library records (triangles, real size) and what `thumbs` draws.
+
+Written here rather than taken from a library because the whole need is this file: numpy reads the arrays, and the
+format's own validator is not a Python package. `Glb.posed` samples an animation clip, which is what a format that
+stores frames rather than a skeleton is made from (`quake2`). Two limits, checked on the way in instead of failing in a viewer
+later: no compressed geometry or textures (`UNREADABLE`), and no reference to a file on another host."""
+
+import base64
+import json
+import math
+import struct
+import urllib.parse
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, replace
+from typing import Any, cast
+
+import numpy as np
+from numpy.typing import NDArray
+
+Json = dict[str, Any]
+Floats = NDArray[np.float64]
+Read = Callable[[str], bytes]  # a file beside the model, by its relative path
+
+MAGIC = 0x46546C67
+JSON_CHUNK, BIN_CHUNK = 0x4E4F534A, 0x004E4942
+TRIANGLES = 4
+REPEAT, CLAMP, MIRRORED = 10497, 33071, 33648  # how a sampler treats a coordinate past the edge
+# Extensions that change how the bytes are read. A file that needs one would show nothing in strata-react's viewer,
+# which ships no decoder for them; one that merely offers them still reads.
+UNREADABLE = frozenset(
+    {"KHR_draco_mesh_compression", "EXT_meshopt_compression", "KHR_texture_basisu", "KHR_mesh_quantization"}
+)
+COMPONENTS: dict[int, str] = {5120: "i1", 5121: "u1", 5122: "<i2", 5123: "<u2", 5125: "<u4", 5126: "<f4"}
+WIDTHS = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
+
+
+class ModelError(ValueError):
+    """A file the library cannot keep; the sentence says why (a ValueError, so the server answers 400)."""
+
+
+# ---- one file ----------------------------------------------------------------------------------------------------------
+
+
+def split_glb(data: bytes) -> tuple[Json, bytes]:
+    """A GLB's JSON and its binary chunk (empty when it has none)."""
+    if len(data) < 20 or struct.unpack_from("<I", data)[0] != MAGIC:
+        raise ModelError("This is not a GLB file.")
+    version, length = struct.unpack_from("<II", data, 4)
+    if version != 2:
+        raise ModelError(f"This is glTF {version}; the library keeps glTF 2.0.")
+    if length > len(data):
+        raise ModelError("The GLB file is cut short.")
+    doc: Json | None = None
+    binary = b""
+    at = 12
+    while at + 8 <= length:
+        size, kind = struct.unpack_from("<II", data, at)
+        if at + 8 + size > length:
+            raise ModelError("The GLB file is cut short.")
+        chunk = data[at + 8 : at + 8 + size]
+        if kind == JSON_CHUNK and doc is None:
+            doc = _json(chunk)
+        elif kind == BIN_CHUNK and not binary:
+            binary = chunk
+        at += 8 + size
+    if doc is None:
+        raise ModelError("The GLB file has no glTF inside.")
+    return doc, binary
+
+
+def _json(data: bytes) -> Json:
+    try:
+        doc = json.loads(data)
+    except ValueError as e:
+        raise ModelError("The model's JSON cannot be read.") from e
+    if not isinstance(doc, dict):
+        raise ModelError("The model's JSON cannot be read.")
+    return cast(Json, doc)
+
+
+def join_glb(doc: Json, binary: bytes) -> bytes:
+    """A GLB of `doc` and `binary`. Compact JSON in the document's own order, so the same input gives the same bytes."""
+    text = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode()
+    text += b" " * (-len(text) % 4)
+    binary += b"\0" * (-len(binary) % 4)
+    chunks = struct.pack("<II", len(text), JSON_CHUNK) + text
+    if binary:
+        chunks += struct.pack("<II", len(binary), BIN_CHUNK) + binary
+    return struct.pack("<III", MAGIC, 2, 12 + len(chunks)) + chunks
+
+
+def _resource(uri: str, read: Read) -> bytes:
+    if uri.startswith("data:"):
+        head, _, body = uri.partition(",")
+        return base64.b64decode(body) if head.endswith(";base64") else urllib.parse.unquote_to_bytes(body)
+    parts = urllib.parse.urlsplit(uri)
+    path = urllib.parse.unquote(parts.path)
+    # A model is data from elsewhere: it may name a file beside it, never another host or a folder above.
+    if (
+        parts.scheme
+        or parts.netloc
+        or "://" in path
+        or ":" in path
+        or path.startswith("/")
+        or "\\" in path
+        or ".." in path.split("/")
+    ):
+        raise ModelError(f"The model refers to {uri!r}, which is not a file beside it.")
+    return read(path)
+
+
+def pack(data: bytes, read: Read) -> bytes:
+    """One self-contained GLB from a `.glb` or `.gltf`'s bytes; `read` gives the files beside it."""
+    is_glb = data[:4] == b"glTF"
+    doc, own = split_glb(data) if is_glb else (_json(data), b"")
+    buffers: list[Json] = doc.get("buffers", [])
+    images: list[Json] = doc.get("images", [])
+    if is_glb and len(buffers) <= 1 and not any("uri" in x for x in [*buffers, *images]):
+        return data  # already one file: kept byte for byte, so its hash is the publisher's
+    binary = bytearray()
+    starts: list[int] = []
+    for b in buffers:
+        binary += b"\0" * (-len(binary) % 4)
+        starts.append(len(binary))
+        binary += (_resource(b["uri"], read) if "uri" in b else own)[: b["byteLength"]]
+    views: list[Json] = doc.setdefault("bufferViews", [])
+    for v in views:
+        v["byteOffset"] = starts[v.get("buffer", 0)] + v.get("byteOffset", 0)
+        v["buffer"] = 0
+    for image in images:
+        if "uri" not in image:
+            continue
+        uri = image.pop("uri")
+        picture = _resource(uri, read)
+        image["mimeType"] = "image/png" if picture[:4] == b"\x89PNG" else "image/jpeg"
+        binary += b"\0" * (-len(binary) % 4)
+        image["bufferView"] = len(views)
+        views.append({"buffer": 0, "byteOffset": len(binary), "byteLength": len(picture)})
+        binary += picture
+    binary += b"\0" * (-len(binary) % 4)  # a GLB's chunks end on four bytes, so the length said is the length there
+    doc["buffers"] = [{"byteLength": len(binary)}]
+    return join_glb(doc, bytes(binary))
+
+
+# ---- what is in it -----------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Surface:
+    """One drawn piece in the scene's space: `points` (n, 3), `faces` (m, 3), and how it is coloured."""
+
+    points: Floats
+    faces: NDArray[np.int64]
+    uv: Floats | None
+    colours: Floats | None  # per point, linear RGB
+    base: tuple[float, float, float, float]  # the material's colour, linear RGBA
+    texture: int | None  # an index into `images`
+    double_sided: bool
+    wrap: tuple[int, int] = (REPEAT, REPEAT)  # the texture sampler's, across and down
+
+
+class Glb:
+    """A self-contained GLB, read. Raises ModelError for one the library cannot show."""
+
+    def __init__(self, data: bytes) -> None:
+        self.doc, self.binary = split_glb(data)
+        needs = UNREADABLE.intersection(self.doc.get("extensionsRequired", []))
+        if needs:
+            raise ModelError(f"The model needs {', '.join(sorted(needs))}, which the viewer cannot read.")
+        if any("uri" in x for x in [*self.doc.get("buffers", []), *self.doc.get("images", [])]):
+            raise ModelError("The model refers to files outside itself; pack it first.")
+        try:
+            self.surfaces = list(self._scene())
+        except (KeyError, IndexError, TypeError, ValueError) as e:
+            if isinstance(e, ModelError):
+                raise
+            raise ModelError("The model's geometry cannot be read.") from e
+        if not any(len(s.faces) for s in self.surfaces):
+            raise ModelError("The model has no triangles to draw.")
+        if not all(np.isfinite(s.points).all() for s in self.surfaces):
+            raise ModelError("The model's geometry cannot be read.")
+
+    def view(self, index: int) -> bytes:
+        v = self.doc["bufferViews"][index]
+        start = v.get("byteOffset", 0)
+        return self.binary[start : start + v["byteLength"]]
+
+    def image(self, index: int) -> bytes:
+        return self.view(self.doc["images"][index]["bufferView"])
+
+    def _accessor(self, index: int) -> Floats:
+        a = self.doc["accessors"][index]
+        kind = np.dtype(COMPONENTS[a["componentType"]])
+        width, count = WIDTHS[a["type"]], a["count"]
+        if "sparse" in a or "bufferView" not in a:
+            raise ModelError("The model stores its points as sparse data, which the library cannot read.")
+        view = self.doc["bufferViews"][a["bufferView"]]
+        stride = view.get("byteStride") or kind.itemsize * width
+        start = view.get("byteOffset", 0) + a.get("byteOffset", 0)
+        rows = np.ndarray((count, width), kind, self.binary, start, (stride, kind.itemsize)).astype(np.float64)
+        return rows / np.iinfo(kind).max if a.get("normalized") and kind.kind in "iu" else rows
+
+    @property
+    def clips(self) -> list[tuple[str, float]]:
+        """Each animation's name and length in seconds, in the file's order."""
+        out: list[tuple[str, float]] = []
+        try:
+            for i, a in enumerate(self.doc.get("animations", [])):
+                ends = [float(self._accessor(s["input"])[-1, 0]) for s in a.get("samplers", [])]
+                out.append((str(a.get("name") or f"clip{i}"), max(ends, default=0.0)))
+        except (KeyError, IndexError, TypeError, ValueError) as e:
+            raise ModelError("The model's animation cannot be read.") from e
+        return out
+
+    def posed(self, clip: int, seconds: float) -> list[Surface]:
+        """The surfaces as animation `clip` has them `seconds` in. The same surfaces in the same order as `surfaces`, so
+        a point keeps its index from pose to pose. Morph target weights are not applied."""
+        try:
+            animation = self.doc["animations"][clip]
+            moved: dict[int, Json] = {}
+            for channel in animation["channels"]:
+                node, path = channel["target"].get("node"), channel["target"]["path"]
+                if node is None or path not in ("translation", "rotation", "scale"):
+                    continue
+                sampler = animation["samplers"][channel["sampler"]]
+                times = self._accessor(sampler["input"])[:, 0]
+                values = self._accessor(sampler["output"])
+                how = sampler.get("interpolation", "LINEAR")
+                moved.setdefault(node, {})[path] = _sample(times, values, seconds, how, path == "rotation")
+            return list(self._scene(moved))
+        except (KeyError, IndexError, TypeError, ValueError) as e:
+            if isinstance(e, ModelError):
+                raise
+            raise ModelError("The model's animation cannot be read.") from e
+
+    def _scene(self, moved: dict[int, Json] | None = None) -> Iterator[Surface]:
+        nodes: list[Json] = self.doc.get("nodes", [])
+        if moved:
+            nodes = [{**n, **moved[i]} if i in moved else n for i, n in enumerate(nodes)]
+        scenes: list[Json] = self.doc.get("scenes", [])
+        chosen: int = self.doc.get("scene", 0)
+        children = {c for n in nodes for c in n.get("children", [])}
+        parentless = [i for i in range(len(nodes)) if i not in children]
+        roots: list[int] = scenes[chosen].get("nodes", []) if scenes else parentless
+        todo: list[tuple[int, Floats]] = [(r, np.eye(4)) for r in roots]
+        world: dict[int, Floats] = {}
+        while todo:
+            index, parent = todo.pop()
+            if index in world:  # a node has one parent in glTF; a loop here would never end
+                raise ModelError("The model's parts refer to each other in a loop.")
+            node = nodes[index]
+            world[index] = parent @ _matrix(node)
+            todo += [(c, world[index]) for c in node.get("children", [])]
+        if not scenes and len(world) < len(nodes):  # a node no parentless one leads to is in a loop
+            raise ModelError("The model's parts refer to each other in a loop.")
+        for index, place in world.items():
+            node = nodes[index]
+            if "mesh" not in node:
+                continue
+            # A rigged mesh is drawn where its joints put it, and its own node's place is ignored (glTF 2.0, "Skins").
+            joints = self._joints(node["skin"], world) if "skin" in node else None
+            for p in self.doc["meshes"][node["mesh"]]["primitives"]:
+                if p.get("mode", TRIANGLES) == TRIANGLES:  # lines and points carry no surface
+                    yield self._surface(p, place) if joints is None else self._skinned(p, joints)
+
+    def _joints(self, index: int, world: dict[int, Floats]) -> Floats:
+        """Each joint's matrix in the pose the file stores (n, 4, 4)."""
+        skin = self.doc["skins"][index]
+        joints: list[int] = skin["joints"]
+        if "inverseBindMatrices" in skin:
+            inverse = self._accessor(skin["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1)
+        else:
+            inverse = np.broadcast_to(np.eye(4), (len(joints), 4, 4))
+        return np.stack([world[j] @ inverse[i] for i, j in enumerate(joints)])
+
+    def _skinned(self, p: Json, joints: Floats) -> Surface:
+        attributes = p["attributes"]
+        sets = sorted(k.removeprefix("JOINTS_") for k in attributes if k.startswith("JOINTS_"))  # four joints each
+        which = np.hstack([self._accessor(attributes[f"JOINTS_{n}"]) for n in sets]).astype(np.int64)
+        weights = np.hstack([self._accessor(attributes[f"WEIGHTS_{n}"]) for n in sets])
+        weights = weights / np.maximum(weights.sum(axis=1, keepdims=True), 1e-12)
+        blend = np.einsum("nk,nkij->nij", weights, joints[which])
+        local = self._accessor(attributes["POSITION"])
+        points = np.einsum("nij,nj->ni", blend[:, :3, :3], local) + blend[:, :3, 3]
+        flat = self._surface(p, np.eye(4))
+        return replace(flat, points=points)
+
+    def _surface(self, p: Json, place: Floats) -> Surface:
+        attributes = p["attributes"]
+        local = self._accessor(attributes["POSITION"])
+        points = local @ place[:3, :3].T + place[:3, 3]
+        order = self._accessor(p["indices"])[:, 0] if "indices" in p else np.arange(len(points))
+        faces: NDArray[np.int64] = order.astype(np.int64)[: len(order) // 3 * 3].reshape(-1, 3)
+        if (faces >= len(points)).any():
+            raise ModelError("The model's geometry cannot be read.")
+        if np.linalg.det(place[:3, :3]) < 0:  # a mirrored part is wound the other way round
+            faces = faces[:, ::-1]
+        material: Json = self.doc["materials"][p["material"]] if "material" in p else {}
+        pbr = material.get("pbrMetallicRoughness", {})
+        slot = pbr.get("baseColorTexture")
+        texture = self.doc["textures"][slot["index"]].get("source") if slot else None
+        coord = f"TEXCOORD_{slot.get('texCoord', 0)}" if slot else ""
+        chosen = self.doc["textures"][slot["index"]].get("sampler") if slot else None
+        sampler: Json = self.doc["samplers"][chosen] if chosen is not None else {}
+        for name in (coord, "COLOR_0"):
+            if name in attributes and len(self._accessor(attributes[name])) != len(points):
+                raise ModelError("The model's geometry cannot be read.")
+        r, g, b, a = pbr.get("baseColorFactor", [1, 1, 1, 1])
+        return Surface(
+            points=points,
+            faces=faces,
+            uv=self._accessor(attributes[coord]) if texture is not None and coord in attributes else None,
+            colours=self._accessor(attributes["COLOR_0"])[:, :3] if "COLOR_0" in attributes else None,
+            base=(r, g, b, a),
+            texture=texture,
+            double_sided=bool(material.get("doubleSided")),
+            wrap=(sampler.get("wrapS", REPEAT), sampler.get("wrapT", REPEAT)),
+        )
+
+    @property
+    def triangles(self) -> int:
+        return sum(len(s.faces) for s in self.surfaces)
+
+    @property
+    def bounds(self) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+        """The lowest and highest corner of what is drawn."""
+        low = np.min([s.points[s.faces].reshape(-1, 3).min(axis=0) for s in self.surfaces if len(s.faces)], axis=0)
+        high = np.max([s.points[s.faces].reshape(-1, 3).max(axis=0) for s in self.surfaces if len(s.faces)], axis=0)
+        a, b, c = (float(v) for v in low)
+        x, y, z = (float(v) for v in high)
+        return (a, b, c), (x, y, z)
+
+    @property
+    def size(self) -> tuple[float, float, float]:
+        """Width, height and depth in the file's units, which glTF says are metres."""
+        (a, b, c), (x, y, z) = self.bounds
+        return x - a, y - b, z - c
+
+    @property
+    def animations(self) -> int:
+        return len(self.doc.get("animations", []))
+
+
+def _sample(times: Floats, values: Floats, seconds: float, how: str, turn: bool) -> list[float]:
+    """One channel's value at a time, held at its ends. A cubic spline's keys are (in tangent, value, out tangent)."""
+    cubic = how == "CUBICSPLINE"
+    keys = values[1::3] if cubic else values
+    after = int(np.searchsorted(times, seconds, side="right"))
+    if after == 0 or after >= len(times):
+        return [float(v) for v in keys[0 if after == 0 else len(times) - 1]]
+    before = after - 1
+    a, b = keys[before], keys[after]
+    span = float(times[after] - times[before])
+    t = (seconds - float(times[before])) / span
+    if how == "STEP":
+        out = a
+    elif cubic:
+        leaving, arriving = values[3 * before + 2] * span, values[3 * after] * span
+        t2, t3 = t * t, t * t * t
+        out = (2 * t3 - 3 * t2 + 1) * a + (t3 - 2 * t2 + t) * leaving + (3 * t2 - 2 * t3) * b + (t3 - t2) * arriving
+    else:
+        out = _slerp(a, b, t) if turn else a + (b - a) * t
+    return [float(v) for v in out]
+
+
+def _slerp(a: Floats, b: Floats, t: float) -> Floats:
+    """Part of the way from one rotation to another at an even speed, the short way round."""
+    dot = float(a @ b)
+    if dot < 0:  # the same turn written the other way round
+        b, dot = -b, -dot
+    if dot > 0.9995:  # nearly the same: a straight line, made unit length by `_matrix`, and no division by zero
+        return a + (b - a) * t
+    angle = math.acos(dot)
+    return (a * math.sin((1 - t) * angle) + b * math.sin(t * angle)) / math.sin(angle)
+
+
+def _matrix(node: Json) -> Floats:
+    if "matrix" in node:
+        return np.array(node["matrix"], dtype=np.float64).reshape(4, 4).T  # glTF writes columns first
+    x, y, z, w = node.get("rotation", [0, 0, 0, 1])
+    n = math.sqrt(x * x + y * y + z * z + w * w) or 1.0
+    x, y, z, w = x / n, y / n, z / n, w / n
+    turn = np.array(
+        [
+            [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+        ]
+    )
+    out = np.eye(4)
+    out[:3, :3] = turn * np.array(node.get("scale", [1, 1, 1]), dtype=np.float64)
+    out[:3, 3] = node.get("translation", [0, 0, 0])
+    return out

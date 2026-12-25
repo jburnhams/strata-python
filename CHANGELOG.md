@@ -8,6 +8,12 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 - `strata_python.scene_questions`: which questions a scene can be asked. `Telling` reads the pictures and what is told with them, `questions()` gives those with exactly one answer and those refused with the reason, and `answer` and `text` give one question's answer and words. A picture of the app's own (`art`) shows only what `Moment.shows` records of it.
 
+## 1.2.2 (2026-12-25)
+
+### Added
+
+- `strata_python.model3d` (the `[model3d]` extra): 3D models read from glTF and written out in other formats. `export.export(glb, "md2", Options(name=..., kind="player"))` makes a Quake 2 player, monster or animated model (MD2 and PCX skins, frames filled from the model's clips, or the model moved as one piece where it has none); `"obj"` gives the still model. `export.FORMATS` lists what there is, `gltf` packs, reads and poses GLB files, and `md2.read` reads an MD2 (README, "3D models").
+
 ## 1.2.1 (2026-12-25)
 
 ### Added
