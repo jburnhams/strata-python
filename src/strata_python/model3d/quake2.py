@@ -7,6 +7,9 @@
   run of frames is filled from the matching clip. Without it the frames are a plain layout, for a mod's own monster.
 * **model** (`models/<name>/`): the plain layout, for anything else.
 
+Sounds are given by action. The game finds a player's own by name in its folder; any other model's are played only by
+code, so they are put under `sound/<name>/` for a mod to use, or to be renamed over a stock monster's.
+
 Unpack over the game folder (`baseq2` or a mod's)."""
 
 # numpy types several functions as partly unknown; every array here is annotated instead.
@@ -21,7 +24,7 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image, ImageDraw
 
-from strata_python.model3d import animation, md2, pcx
+from strata_python.model3d import animation, md2, pcx, sound
 from strata_python.model3d.animation import Group
 from strata_python.model3d.bake import Sheet, bake
 from strata_python.model3d.gltf import Floats, Glb, ModelError
@@ -61,6 +64,12 @@ PLAIN = tuple(
 )
 PLAYER_HEIGHT, PLAYER_FEET = 56.0, -24.0  # the player's box: z from -24 to +32
 UNITS_PER_METRE = 32.0  # a 1.75 m person is the player's 56
+# The names the game asks a player model for (`p_client.c`, `p_view.c`), by the action that makes each.
+PLAYER_SOUNDS = {
+    "death": ("death1", "death2", "death3", "death4"),
+    "pain": tuple(f"pain{health}_{take}" for health in (25, 50, 75, 100) for take in (1, 2)),
+    "jump": ("jump1", "fall1", "fall2"),
+}
 
 
 @dataclass(frozen=True)
@@ -72,6 +81,36 @@ class Request:
     palette: bytes | None = None  # 768 bytes, from `pcx.palette_from`
     like: bytes | None = None  # an MD2 whose frames, size and skin names to copy
     clips: dict[str, str] = field(default_factory=dict[str, str])  # action -> clip name
+    sounds: dict[str, list[bytes]] = field(default_factory=dict[str, list[bytes]])  # action -> takes, as WAV
+
+
+def _sounds(r: Request) -> tuple[dict[str, bytes], list[str]]:
+    unknown = sorted(set(r.sounds) - set(animation.ACTIONS))
+    if unknown:
+        raise ValueError(f"There is no action {unknown[0]!r}; the actions are {', '.join(animation.ACTIONS)}.")
+    files: dict[str, bytes] = {}
+    unused: list[str] = []
+    for action, takes in r.sounds.items():
+        if not takes:
+            continue
+        ready = [sound.to_game(t) for t in takes]
+        if r.kind == "player":
+            names = PLAYER_SOUNDS.get(action)
+            if names is None:
+                unused.append(action)
+                continue
+            # Every name is filled, the takes going round, so none is left to the stock marine's voice.
+            files.update({f"players/{r.name}/{n}.wav": ready[i % len(ready)] for i, n in enumerate(names)})
+        else:
+            files.update({f"sound/{r.name}/{action}{i + 1}.wav": t for i, t in enumerate(ready)})
+    notes: list[str] = []
+    if files:
+        notes.append(f"{len(files)} sound files.")
+        if r.kind != "player":
+            notes.append("The game plays these only if a mod asks for them, or renamed over a stock monster's.")
+    if unused:
+        notes.append(f"The game has no player sound for {', '.join(sorted(unused))}, so these were left out.")
+    return files, notes
 
 
 def _skin_name(path: str) -> str:
@@ -205,7 +244,9 @@ def convert(model: Glb, r: Request) -> tuple[dict[str, bytes], list[str]]:
         )
         files[f"{folder}/weapon.md2"] = md2.write(nothing)
 
-    notes = [f"{len(names)} frames, {len(keep)} points, {len(faces)} triangles."]
+    heard, heard_notes = _sounds(r)
+    files.update(heard)
+    notes = [f"{len(names)} frames, {len(keep)} points, {len(faces)} triangles.", *heard_notes]
     filled = [f"{a} from {c}" for a, c in used.items() if c]
     moved = [a for a, c in used.items() if not c]
     if filled:
