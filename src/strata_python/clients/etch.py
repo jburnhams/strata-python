@@ -6,6 +6,7 @@ with `strata-python` and no extra install.
     meta = etch.meta("map:uk-countries")
     svg = etch.svg("cow")
     png = etch.png("bat (animal)", size=128)
+    etch.source_meta("noto:red-apple").shows  # {"colour": "red", "state": "whole"}
     snap = etch.manifest(look="flat")
     req = etch.request("diagram:plant-parts", spec={"kind": "diagram", "labels": ["leaf", "stem"]})
 
@@ -42,11 +43,16 @@ __all__ = [
     "meta",
     "png",
     "request",
+    "source_meta",
     "svg",
 ]
 
 
 def _empty_json() -> Json:
+    return {}
+
+
+def _no_facts() -> dict[str, str]:
     return {}
 
 
@@ -125,7 +131,11 @@ class PictureRegion:
 
 @dataclass(frozen=True)
 class PictureMeta:
-    """Metadata returned by `GET /api/v1/pictures/{name}/meta`."""
+    """Metadata returned by `GET /api/v1/pictures/{name}/meta`.
+
+    `shows` is what can be seen in this drawing (`colour`, `state`, `part`, `doing`), in the form
+    `scene_questions.Moment.shows` takes for a node. A fact that is absent is not known, never "no": do not ask a
+    learner about it, and do not offer the picture as a wrong answer to a question about it."""
 
     picture_id: int
     name: str
@@ -139,6 +149,11 @@ class PictureMeta:
     licence: str
     attribution: str
     raw: Json = field(default_factory=_empty_json, repr=False)
+    # After `raw` so a positional construction keeps its meaning; the defaults are what an older server leaves out.
+    concept_id: int | None = None  # strata-taxonomy's id: the same thing in every app
+    source_ref: str = ""  # where an import came from: "noto:red-apple"
+    tags: tuple[str, ...] = ()
+    shows: Mapping[str, str] = field(default_factory=_no_facts)
 
     @classmethod
     def from_json(cls, d: Json) -> PictureMeta:
@@ -159,6 +174,10 @@ class PictureMeta:
             licence=str(d.get("licence", "")),
             attribution=str(d.get("attribution", "")),
             raw=d,
+            concept_id=_opt_int(d, "concept_id"),
+            source_ref=str(d.get("source_ref") or ""),
+            tags=tuple(str(t) for t in cast("Iterable[Any]", d.get("tags") or ())),
+            shows={k: str(v) for k, v in (_opt_dict(d, "shows") or {}).items() if v is not None},
         )
 
 
@@ -272,6 +291,11 @@ class EtchClient:
         data = cast("Json", self._http.get(path, params=params))
         return PictureMeta.from_json(data)
 
+    def source_meta(self, source_ref: str) -> PictureMeta:
+        """The approved picture imported as `source_ref` (`noto:red-apple`), for an app that still names pictures so."""
+        data = cast("Json", self._http.get(f"/api/v1/sources/{_encode_name(source_ref)}/meta"))
+        return PictureMeta.from_json(data)
+
     def svg(self, name: str, *, look: str | None = None) -> bytes:
         path, params = _picture_endpoint(name)
         params["format"] = "svg"
@@ -322,6 +346,10 @@ def available(*, timeout: float = 2.0, app: str | None = None) -> bool:
 
 def meta(name: str, *, look: str | None = None, app: str | None = None) -> PictureMeta:
     return EtchClient(app=app).meta(name, look=look)
+
+
+def source_meta(source_ref: str, *, app: str | None = None) -> PictureMeta:
+    return EtchClient(app=app).source_meta(source_ref)
 
 
 def svg(name: str, *, look: str | None = None, app: str | None = None) -> bytes:
