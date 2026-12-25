@@ -2,6 +2,15 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-25 (3D model export)
+
+**3D models written out for other programs, Quake 2 first** (`claude/project-thread-gglwsd`). Asked: threedee should export Quake 2 models for players and monsters, as part of general export with the common code here.
+
+- **New** `src/strata_python/model3d/`: `gltf.py` is strata-threedee's GLB reader (as of its PR 11), moved here and given `clips` and `posed`; `bake.py`, `animation.py`, `md2.py`, `anorms.py`, `pcx.py`, `quake2.py`, `obj.py`, `export.py`. The MD2 and PCX code is written from the formats' descriptions; nothing is taken from the GPL engine but the normal table, which is part of the file format.
+- **New** `src/strata_python/model3d/__init__.py`: what the package holds and how to call it.
+- **New** `tests/unit/test_model3d_gltf.py` (threedee's), `test_model3d_export.py` (the formats), `shapes3d.py` (a small glTF box). `pyproject.toml`, `uv.lock`: the `model3d` extra.
+- `README.md` (a "3D models" section), `AGENTS.md` (the layout line), `CHANGELOG.md` (what apps get).
+
 ## 2026-12-25 (pools of authored questions)
 
 **A step can draw from a list of authored questions** (`claude/maths-question-pools`). Asked: authored modes took one fixed question, which the verifier refused as too little variety (`DIST_LOW_VARIETY`), so a template could not vary across plays.

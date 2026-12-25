@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.13"
 
 [options]
@@ -1263,6 +1263,10 @@ images = [
     { name = "pillow-jxl-plugin" },
     { name = "rawpy" },
 ]
+model3d = [
+    { name = "numpy" },
+    { name = "pillow" },
+]
 pdf = [
     { name = "pillow" },
     { name = "pypdfium2" },
@@ -1279,7 +1283,7 @@ vision = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "strata-python", extra = ["audio", "db", "dev", "images", "pdf", "svg", "vision"] },
+    { name = "strata-python", extra = ["audio", "db", "dev", "images", "model3d", "pdf", "svg", "vision"] },
 ]
 
 [package.metadata]
@@ -1288,9 +1292,11 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115,<1" },
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.27,<1" },
     { name = "numpy", marker = "extra == 'audio'", specifier = ">=2,<3" },
+    { name = "numpy", marker = "extra == 'model3d'", specifier = ">=2,<3" },
     { name = "numpy", marker = "extra == 'vision'", specifier = ">=2,<3" },
     { name = "opencv-python-headless", marker = "extra == 'vision'", specifier = ">=4.10,<6" },
     { name = "pillow", marker = "extra == 'images'", specifier = ">=13,<14" },
+    { name = "pillow", marker = "extra == 'model3d'", specifier = ">=13,<14" },
     { name = "pillow", marker = "extra == 'pdf'", specifier = ">=13,<14" },
     { name = "pillow", marker = "extra == 'svg'", specifier = ">=13,<14" },
     { name = "pillow-heif", marker = "extra == 'images'", specifier = ">=1.1,<2" },
@@ -1313,10 +1319,10 @@ requires-dist = [
     { name = "tzdata", marker = "sys_platform == 'win32'" },
     { name = "uvicorn", specifier = ">=0.32,<1" },
 ]
-provides-extras = ["dev", "db", "pdf", "images", "svg", "vision", "audio"]
+provides-extras = ["dev", "db", "pdf", "images", "svg", "model3d", "vision", "audio"]
 
 [package.metadata.requires-dev]
-dev = [{ name = "strata-python", extras = ["dev", "db", "pdf", "images", "vision", "audio", "svg"] }]
+dev = [{ name = "strata-python", extras = ["dev", "db", "pdf", "images", "vision", "audio", "svg", "model3d"] }]
 
 [[package]]
 name = "ty"
