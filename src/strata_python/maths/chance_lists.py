@@ -463,7 +463,14 @@ def _made(rng: random.Random, kind: str) -> ChanceListsParams:
     if kind == "tally":
         rows = tuple(Row(id=f"r{n}", label=f"{10 * n + 1} to {10 * n + 10}", over=10 * n, upto=10 * n + 10)
                      for n in range(3))  # fmt: skip
-        data = tuple(rng.randint(1, 30) for _ in range(rng.randint(8, 12)))
+        # "Which has most?" needs one answer: a tie for first is drawn again.
+        while True:
+            data = tuple(rng.randint(1, 30) for _ in range(rng.randint(8, 12)))
+            counts = sorted(
+                sum(r.over < v <= r.upto for v in data) for r in rows if r.over is not None and r.upto is not None
+            )
+            if counts[-1] > counts[-2]:
+                break
         return ChanceListsParams(
             kind="tally", rows=rows, data=data, questions=(Question(id="a", text="Which has most?", ask="most"),)
         )

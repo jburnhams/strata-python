@@ -124,6 +124,20 @@ def check_branching_arrows(
     return Verdict(False, score, "wrong_value")
 
 
+def _every_arrow(p: BranchingArrowsParams, start: int) -> list[tuple[str, int]]:
+    """All the arrows these params allow from `start`."""
+    arrows: list[tuple[str, int]] = []
+    if "+" in p.operations:
+        arrows += [("+", n) for n in range(1, p.max_add_sub + 1)]
+    if "-" in p.operations:
+        arrows += [("-", n) for n in range(1, min(p.max_add_sub, start) + 1)]
+    if "*" in p.operations:
+        arrows += [("*", n) for n in range(2, p.max_mul_div + 1)]
+    if "/" in p.operations:
+        arrows += [("/", n) for n in range(2, p.max_mul_div + 1) if start % n == 0]
+    return arrows
+
+
 _PLACEHOLDERS = frozenset({"start", "branch_count", "hidden_count"})
 
 
@@ -198,7 +212,11 @@ class BranchingArrowsGenerator:
                     candidates.append(("/", rng.choice(divisors)))
             if not candidates:
                 raise RuntimeError(f"No valid branch operation exists for start={start} and operations={p.operations}.")
-            op, operand = rng.choice(candidates)
+            # Two arrows the same would print one's answer beside the other's gap, so one is repeated only when the
+            # params and the start leave no other to draw.
+            used = {(b["op"], b["operand"]) for b in branches}
+            fresh = [c for c in candidates if c not in used] or [c for c in _every_arrow(p, start) if c not in used]
+            op, operand = rng.choice(fresh or candidates)
             val = apply_branch_op(start, op, operand)
             if val is None:
                 raise RuntimeError(f"Generated invalid branch {(op, operand)!r} for start={start}.")

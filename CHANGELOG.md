@@ -8,12 +8,17 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- Bounds that template authoring asked for, so a ladder can start small: `grid_work` `moves_min`, `moves_max`, `diagonals`, `pieces`, `digit_max`; `measurement_conversion` `units`; `missing_equation` `max_result`; `number_crossword` `digit_max`. `classification` wording takes `{other}`, the second group's name.
 - `strata_python.streaming`: video to HLS with ffmpeg. `OnDemandHls` offers any local film at every quality up to its own size and converts only the segments a player asks for, so a large 4K file plays on a slow link and seeks anywhere. `event_hls_args` and `video_filters` are the growing-playlist and scale/HDR pieces for an app that converts from the start.
 - `strata_python.browse.add_browser`: routes that list a folder, download, view, play and add to it, and never change or remove what is there (README, "A folder in the browser").
 
 ### Changed
 
 - `hwenc`: Linux uses NVENC too when it works (`encoder="auto"`); `STRATA_ENCODER=software` keeps x264.
+
+### Fixed
+
+- `chance_lists` "Which has most?" is never a tie; `classification` names the other group ("numbers 33 or more", not "not numbers less than 33"); `branching_arrows` draws the same arrow twice only when there is no other to draw; fractions are read aloud in words ("three quarters") by `fraction_shading` and the picture generators.
 
 ## 1.2.3 (2026-12-25)
 

@@ -110,6 +110,26 @@ def describe_predicate(predicate: Mapping[str, Any]) -> str:
     return labels[op]
 
 
+def describe_complement(predicate: Mapping[str, Any]) -> str:
+    """The other group in words a learner would say: "numbers 33 or more", not "not numbers less than 33"."""
+    op = str(predicate["op"])
+    arg = predicate.get("value")
+    labels = {
+        "even": "odd numbers",
+        "odd": "even numbers",
+        "two_digit": "numbers without two digits",
+        "contains_digit": f"numbers without the digit {arg}",
+        "lt": f"numbers {arg} or more",
+        "le": f"numbers greater than {arg}",
+        "gt": f"numbers {arg} or less",
+        "ge": f"numbers less than {arg}",
+        "multiple_of": f"numbers that are not multiples of {arg}",
+    }
+    if op not in labels:
+        raise ValueError(f"Unknown predicate op: {op!r}.")
+    return labels[op]
+
+
 def _candidate_predicates_for_op(op: PredicateKind, min_value: int, max_value: int) -> list[dict[str, Any]]:
     if op in ("even", "odd", "two_digit"):
         return [{"op": op}]
@@ -180,7 +200,7 @@ def check_classification(
     return Verdict(False, correct_count / len(source_values), "wrong_group")
 
 
-_PLACEHOLDERS = frozenset({"count", "rule"})
+_PLACEHOLDERS = frozenset({"count", "rule", "other"})
 
 
 class ClassificationGenerator:
@@ -245,8 +265,9 @@ class ClassificationGenerator:
         matching = [v for v in values if eval_predicate(v, predicate)]
         complement = [v for v in values if not eval_predicate(v, predicate)]
         rule = describe_predicate(predicate)
-        fmt = {"count": p.count, "rule": rule}
-        prompt = format_text(wording.prompt, "Sort the numbers into {rule} and not {rule}.", fmt)
+        other = describe_complement(predicate)
+        fmt = {"count": p.count, "rule": rule, "other": other}
+        prompt = format_text(wording.prompt, "Sort the numbers into {rule} and {other}.", fmt)
         say = format_text(wording.say, prompt, fmt)
         return BuiltRound(
             prompt=prompt,
@@ -257,7 +278,7 @@ class ClassificationGenerator:
                 "values": values,
                 "predicate": predicate,
                 "matching_label": rule,
-                "complement_label": f"not {rule}",
+                "complement_label": other,
             },
             key={
                 "values": values,

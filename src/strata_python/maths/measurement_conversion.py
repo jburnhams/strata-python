@@ -71,6 +71,7 @@ class MeasurementConversionParams(PooledParams):
     min_value: int = Field(default=1, ge=0, le=10000)
     max_value: int = Field(default=800, ge=1, le=10000)
     require_integer_result: bool = False
+    units: tuple[str, ...] = ()  # only these units are asked about, so a ladder can start at cm and m; empty: all
 
     @model_validator(mode="after")
     def _check_bounds(self) -> MeasurementConversionParams:
@@ -80,6 +81,8 @@ class MeasurementConversionParams(PooledParams):
             raise ValueError(f"min_count ({self.min_count}) must be <= max_count ({self.max_count}).")
         if self.min_value > self.max_value:
             raise ValueError(f"min_value ({self.min_value}) must be <= max_value ({self.max_value}).")
+        if unknown := set(self.units) - {n for d in UNITS for n in UNITS[d]}:
+            raise ValueError(f"Unknown units: {sorted(unknown)}.")
         if not _unit_pairs(self):
             raise ValueError(
                 "No unit pair can generate values inside [min_value, max_value] with the requested settings."
@@ -186,7 +189,7 @@ def _unit_pairs(p: MeasurementConversionParams) -> list[tuple[Dimension, str, st
     pairs: list[tuple[Dimension, str, str]] = []
     for dim in p.dimensions:
         unit_map = UNITS[dim]
-        names = list(unit_map)
+        names = [n for n in unit_map if not p.units or n in p.units]
         for src in names:
             for dst in names:
                 if src == dst:

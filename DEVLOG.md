@@ -4,6 +4,14 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-25
 
+**Maths generators: what template authoring asked for.** Asked: check that authoring feedback reached the generators, and add parameters templates can control.
+
+- `maths/grid_work.py`, `measurement_conversion.py`, `missing_equation.py`, `interactions.py`: new bounds on drawn questions.
+- `maths/chance_lists.py`, `classification.py`, `branching_arrows.py`, `fraction_shading.py`: the faults authoring recorded.
+- **new** `tests/unit/test_authoring_bounds.py`.
+
+## 2026-12-25 (streaming and a folder browser)
+
 **Streaming and a folder browser.** Asked: a page over a shared folder with download, upload but no change or delete, viewing of many formats, and Tubes-like lower-bitrate streaming of large 4K video, in common code.
 
 - **new** `src/strata_python/streaming.py`: the ladder, VOD playlists, on-demand ffmpeg segments with a bounded cache; the HLS output and filter pieces tubes shares.

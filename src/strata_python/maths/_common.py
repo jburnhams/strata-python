@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from decimal import Decimal, InvalidOperation
 from typing import TypeGuard, cast
@@ -79,3 +80,22 @@ def format_text(text: Text, default: str, values: Mapping[str, object], variant:
     """Format a template wording string (or `default` when empty) with `values`."""
     tpl = pick_text(text, variant) or default
     return tpl.format_map(values)
+
+
+_ONES = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven")
+_PARTS = {2: "half", 3: "third", 4: "quarter", 5: "fifth", 6: "sixth", 7: "seventh", 8: "eighth", 9: "ninth",
+          10: "tenth", 12: "twelfth"}  # fmt: skip
+
+
+def fraction_words(numerator: int, denominator: int) -> str:
+    """ "three quarters"; empty for parts with no everyday name."""
+    part = _PARTS.get(denominator)
+    if part is None or not 1 <= numerator <= len(_ONES):
+        return ""
+    many = "halves" if part == "half" else f"{part}s"
+    return f"{_ONES[numerator - 1]} {part if numerator == 1 else many}"
+
+
+def say_fractions(line: str) -> str:
+    """`line` with its written fractions in words, for reading aloud: "Shade three quarters of the shape."."""
+    return re.sub(r"\b(\d{1,2})/(\d{1,2})\b", lambda m: fraction_words(int(m[1]), int(m[2])) or m[0], line)

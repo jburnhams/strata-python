@@ -15,7 +15,7 @@ from typing import Any, cast
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from strata_python.exercises import Verdict
-from strata_python.maths._common import format_text, parse_int_list
+from strata_python.maths._common import format_text, fraction_words, parse_int_list
 from strata_python.templates.model import (
     BuiltRound,
     EmptyModel,
@@ -144,7 +144,11 @@ class FractionShadingGenerator:
             else "Shade {numerator}/{denominator} in {arrangements} different ways."
         )
         prompt = format_text(wording.prompt, default_prompt, values)
-        say = format_text(wording.say, prompt, values)
+        # "3/4" read aloud is not "three quarters", so the generator's own line is spoken in words.
+        spoken = prompt
+        if prompt == format_text("", default_prompt, values) and (words := fraction_words(num, den)):
+            spoken = prompt.replace(f"{num}/{den}", words)
+        say = format_text(wording.say, spoken, values)
         return BuiltRound(
             prompt=prompt,
             say=say,
