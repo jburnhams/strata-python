@@ -171,3 +171,8 @@ def test_a_name_table_reads_headings_first_and_never_search_words() -> None:
         Concept(1, "cat", heading="Cat", names=(ConceptName("animal", source="keyword"),)),
     ]
     assert name_table(concepts) == {"cat": (1, ""), "paw print": (2, ""), "paw prints": (2, "several")}
+
+
+def test_a_plural_that_is_the_name_is_not_read_as_a_variant() -> None:
+    sheep = Concept(1, "sheep", plural="sheep", names=(ConceptName("sheep", "farm"),))
+    assert name_table([sheep]) == {"sheep": (1, "")}

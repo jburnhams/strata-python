@@ -56,6 +56,7 @@ def _starts(text: str, word: str) -> bool:
 @dataclass
 class _Index:
     version: int
+    client: TaxonomyClient  # who said all this, so a phrase is read by the same one
     by_id: dict[int, Concept] = field(default_factory=dict[int, Concept])
     alias_of: dict[int, int] = field(default_factory=dict[int, int])  # a merged id: the one it is now
     called: dict[str, tuple[int, str]] = field(default_factory=dict[str, tuple[int, str]])
@@ -63,8 +64,13 @@ class _Index:
     parsed: dict[str, tuple[int, str] | None] = field(default_factory=dict[str, "tuple[int, str] | None"])
 
 
-def _index(version: int, concepts: Iterable[Concept], called: Mapping[str, tuple[int, str]] | None = None) -> _Index:
-    out = _Index(version)
+def _index(
+    client: TaxonomyClient,
+    version: int,
+    concepts: Iterable[Concept],
+    called: Mapping[str, tuple[int, str]] | None = None,
+) -> _Index:
+    out = _Index(version, client)
     ordered = sorted(concepts, key=lambda c: c.id)
     for c in ordered:
         out.by_id[c.id] = c
@@ -107,8 +113,9 @@ class Vocabulary:
                 return held
             try:
                 if held is None or self.client.concepts_version() != held.version:
-                    book = self.client.concepts()
-                    held = self._held = _index(book.version, book.concepts, book.called)
+                    client = self.client
+                    book = client.concepts()
+                    held = self._held = _index(client, book.version, book.concepts, book.called)
             except (Unavailable, Rejected):
                 if held is None:
                     raise
@@ -146,7 +153,7 @@ class Vocabulary:
         if text in index.parsed:
             return index.parsed[text]
         try:
-            got = self.client.understand(text, meaning=False)
+            got = index.client.understand(text, meaning=False)
         except (Unavailable, Rejected):
             return None  # not kept: ask again when it is back
         hit = None if got.concept_id is None else (got.concept_id, got.tags)
@@ -185,7 +192,7 @@ class Vocabulary:
         with self._lock:
             if self._held is not None:
                 others = [c for i, c in self._held.by_id.items() if i != concept.id and i not in concept.merged]
-                self._held = _index(self._held.version, [*others, concept])
+                self._held = _index(self._held.client, self._held.version, [*others, concept])
 
     def tell(self, name: str, *, names: Sequence[ConceptName] = (), **fields: str) -> tuple[Concept, str]:
         """The concept of this name and the tags the name stands for, telling strata-taxonomy only what it does not

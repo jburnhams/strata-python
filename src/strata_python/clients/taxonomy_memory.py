@@ -4,7 +4,7 @@
     library.vocabulary.client = words            # in the test's process
     with words.serve() as url:                   # or over HTTP, for a command run as a subprocess (STRATA_TAXONOMY_URL)
 
-It makes and finds concepts as the service does for the simple cases; it knows nothing of meanings or the catalogue."""
+It makes and finds concepts as the service does for the simple cases; it knows nothing of meanings or the catalogue, and its `understand` recognises no places."""
 
 from __future__ import annotations
 

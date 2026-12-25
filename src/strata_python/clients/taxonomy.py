@@ -400,7 +400,8 @@ def name_table(concepts: Iterable[Named]) -> dict[str, tuple[int, str]]:
             called.setdefault(text, (c.id, tags))
         # A plural that is also a name with tags ("paw prints") means those assets.
         plural = c.plural.lower()
-        if plural in tagged and called.get(plural) == (c.id, ""):
+        own = (c.heading.lower(), c.name.lower())  # a heading or name stays the thing itself
+        if plural in tagged and plural not in own and called.get(plural) == (c.id, ""):
             called[plural] = (c.id, tagged[plural])
     return called
 
