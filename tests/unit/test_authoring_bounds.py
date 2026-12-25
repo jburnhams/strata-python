@@ -76,7 +76,8 @@ def test_fractions_are_spoken_in_words() -> None:
 
 def test_crossword_digits_can_be_limited() -> None:
     for built in _rounds("interactions", "CrosswordGenerator", {"digit_max": 3}, 30):
-        assert all(e["rule"]["equals"] <= 33 for e in built.key["question"]["entries"])
+        digits = "".join(str(e["rule"]["equals"]) for e in built.key["question"]["entries"])
+        assert set(digits) <= {"1", "2", "3"}
 
 
 def test_grid_work_drawn_questions_can_be_bounded() -> None:
@@ -99,3 +100,15 @@ def test_picture_generators_read_fractions_in_words() -> None:
     (built,) = _rounds("grid_work", "GridWorkGenerator", {"task": "shade"}, 1)
     assert "1/" in built.prompt
     assert "/" not in built.say
+
+
+def test_an_empty_prompt_variant_still_reads_fractions_in_words() -> None:
+    wording = Wording(prompt={"default": ""})
+    (built,) = _rounds("grid_work", "GridWorkGenerator", {"task": "shade"}, 1, wording)
+    assert "/" not in built.say
+
+
+def test_branching_arrows_repeat_only_when_nothing_else_is_left() -> None:
+    params = {"operations": ["*"], "max_mul_div": 3, "min_branches": 4, "max_branches": 4}
+    for built in _rounds("branching_arrows", "BranchingArrowsGenerator", params, 20):
+        assert {b["operand"] for b in built.stimulus["branches"]} == {2, 3}

@@ -146,7 +146,7 @@ class FractionShadingGenerator:
         prompt = format_text(wording.prompt, default_prompt, values)
         # "3/4" read aloud is not "three quarters", so the generator's own line is spoken in words.
         spoken = prompt
-        if not wording.prompt and (words := fraction_words(num, den)):
+        if prompt == format_text("", default_prompt, values) and (words := fraction_words(num, den)):
             spoken = prompt.replace(f"{num}/{den}", words)
         say = format_text(wording.say, spoken, values)
         return BuiltRound(

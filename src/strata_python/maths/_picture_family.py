@@ -160,12 +160,13 @@ class PictureFamily[Q: BaseModel](abc.ABC):
         del ctx, data, step
         q = self.question(params, rng)
         stimulus, kept = self.drawn(q, rng)
-        prompt = format_text(wording.prompt, literal(cast("str", stimulus["prompt"])), {})
+        own = cast("str", stimulus["prompt"])
+        prompt = format_text(wording.prompt, literal(own), {})
         stimulus["prompt"] = prompt
         stimulus["instruction"] = prompt
         return BuiltRound(
             prompt=prompt,
-            say=format_text(wording.say, literal(prompt if wording.prompt else say_fractions(prompt)), {}),
+            say=format_text(wording.say, literal(say_fractions(prompt) if prompt == own else prompt), {}),
             answer=None,
             stimulus=stimulus,
             key={"question": q.model_dump(mode="json", by_alias=True, exclude_defaults=self.lean_key), **kept},
