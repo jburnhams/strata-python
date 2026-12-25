@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-25
+
+**Maths generators: what template authoring asked for.** Asked: check that authoring feedback reached the generators, and add parameters templates can control.
+
+- `maths/grid_work.py`, `measurement_conversion.py`, `missing_equation.py`, `interactions.py`: new bounds on drawn questions.
+- `maths/chance_lists.py`, `classification.py`, `branching_arrows.py`, `fraction_shading.py`: the faults authoring recorded.
+- **new** `tests/unit/test_authoring_bounds.py`.
+
 ## 2026-12-25 (3D model export)
 
 **3D models written out for other programs, Quake 2 first** (`claude/project-thread-gglwsd`). Asked: threedee should export Quake 2 models for players and monsters, as part of general export with the common code here.

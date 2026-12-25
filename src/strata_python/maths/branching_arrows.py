@@ -198,7 +198,21 @@ class BranchingArrowsGenerator:
                     candidates.append(("/", rng.choice(divisors)))
             if not candidates:
                 raise RuntimeError(f"No valid branch operation exists for start={start} and operations={p.operations}.")
-            op, operand = rng.choice(candidates)
+            # Two arrows the same would print one's answer beside the other's gap.
+            used = {(b["op"], b["operand"]) for b in branches}
+            fresh = [c for c in candidates if c not in used]
+            for _ in range(20):
+                if fresh:
+                    break
+                more = [("+", rng.randint(1, p.max_add_sub))] if "+" in p.operations else []
+                if "-" in p.operations and start >= 1:
+                    more.append(("-", rng.randint(1, min(p.max_add_sub, start))))
+                if "*" in p.operations:
+                    more.append(("*", rng.randint(2, p.max_mul_div)))
+                if "/" in p.operations:
+                    more += [("/", d) for d in range(2, p.max_mul_div + 1) if start % d == 0]
+                fresh = [c for c in more if c not in used]
+            op, operand = rng.choice(fresh or candidates)
             val = apply_branch_op(start, op, operand)
             if val is None:
                 raise RuntimeError(f"Generated invalid branch {(op, operand)!r} for start={start}.")

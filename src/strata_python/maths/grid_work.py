@@ -688,24 +688,25 @@ def _made_nested(rng: random.Random, task: str) -> GridWorkParams:
     return GridWorkParams.model_validate({"task": task, "instruction": said, task: spec, "witness": witness})
 
 
-def _made(rng: random.Random, task: str | None) -> GridWorkParams:
-    task = task or rng.choice(("find", "path", "pieces"))
+def _made(rng: random.Random, p: GridWorkGeneratorParams) -> GridWorkParams:
+    task = p.task or rng.choice(("find", "path", "pieces"))
     if task in _NESTED:
         return _made_nested(rng, task)
     if task == "path":
         cols, rows = 7, 9
         at = start = (rng.randrange(2, 5), rng.randrange(2, 7))
         steps: list[str] = []
-        for _ in range(rng.randint(4, 8)):
-            way = rng.choice([w for w, (dc, dr) in ARROWS.items() if 0 <= at[0] + dc < cols and 0 <= at[1] + dr < rows])
+        ways = {w: d for w, d in ARROWS.items() if p.diagonals or len(w) == 1}
+        for _ in range(rng.randint(*p.moves())):
+            way = rng.choice([w for w, (dc, dr) in ways.items() if 0 <= at[0] + dc < cols and 0 <= at[1] + dr < rows])
             at = (at[0] + ARROWS[way][0], at[1] + ARROWS[way][1])
             steps.append(way)
         return GridWorkParams.model_validate({"task": task, "cols": cols, "rows": rows, "start": start, "steps": steps})
     if task == "pieces":
-        places = rng.sample([f"{c}{r}" for c in "ABCD" for r in range(1, 5)], 6)
+        places = rng.sample([f"{c}{r}" for c in "ABCD" for r in range(1, 5)], p.pieces or 6)
         pieces = [{"id": f"p{i + 1}", "art": f"piece-{i + 1}", "answer": a} for i, a in enumerate(places)]
         return GridWorkParams.model_validate({"task": task, "cols": 4, "rows": 4, "pieces": pieces})
-    grid = ["".join(str(rng.randint(1, 5)) for _ in range(4)) for _ in range(4)]
+    grid = ["".join(str(rng.randint(1, p.digit_max or 5)) for _ in range(4)) for _ in range(4)]
     cells = rng.choice(([(0, 0), (1, 0), (0, 1), (1, 1)], [(0, 0), (1, 0), (2, 0), (3, 0)]))
     total = sum(int(grid[r][c]) for c, r in cells)
     return GridWorkParams.model_validate(
@@ -736,6 +737,31 @@ def _prompt(q: GridWorkParams) -> str:
 class GridWorkGeneratorParams(PooledParams, _Frozen):
     task: Task | None = None
     spec: GridWorkParams | None = None
+    # Bounds on a drawn (not authored) question, so a ladder can start small.
+    moves_min: int | None = Field(default=None, ge=1, le=20)  # path: fewest arrows (4)
+    moves_max: int | None = Field(default=None, ge=1, le=20)  # path: most arrows (8)
+    diagonals: bool = True  # path: false uses up, down, left and right only
+    pieces: int | None = Field(default=None, ge=2, le=12)  # pieces: how many to place (6)
+    digit_max: int | None = Field(default=None, ge=1, le=9)  # find: the biggest digit on the grid (5)
+
+    @model_validator(mode="after")
+    def _bounds_fit_the_task(self) -> GridWorkGeneratorParams:
+        # A bound for another task would be silently ignored, and the ladder it was meant to make would not be there.
+        path = self.moves_min is not None or self.moves_max is not None or not self.diagonals
+        if (
+            (path and self.task != "path")
+            or (self.pieces is not None and self.task != "pieces")
+            or (self.digit_max is not None and self.task != "find")
+        ):
+            raise ValueError("moves and diagonals need task 'path'; pieces needs 'pieces'; digit_max needs 'find'")
+        low, high = self.moves()
+        if low > high:
+            raise ValueError("moves_min is above moves_max")
+        return self
+
+    def moves(self) -> tuple[int, int]:
+        low = self.moves_min if self.moves_min is not None else min(4, self.moves_max or 4)
+        return low, self.moves_max if self.moves_max is not None else max(8, low)
 
 
 def _nested_stimulus(q: GridWorkParams) -> dict[str, Any]:
@@ -776,7 +802,7 @@ class GridWorkGenerator(PictureFamily[GridWorkParams]):
 
     def question(self, params: BaseModel, rng: random.Random) -> GridWorkParams:
         p = cast("GridWorkGeneratorParams", params)
-        return p.spec or _made(rng, p.task)
+        return p.spec or _made(rng, p)
 
     def stimulus(self, q: GridWorkParams, rng: random.Random) -> dict[str, Any]:
         out: dict[str, Any] = {"kind": "grid_work", "task": q.task, "prompt": _prompt(q)}

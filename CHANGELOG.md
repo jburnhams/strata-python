@@ -4,6 +4,14 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- Bounds that template authoring asked for, so a ladder can start small: `grid_work` `moves_min`, `moves_max`, `diagonals`, `pieces`, `digit_max`; `measurement_conversion` `units`; `missing_equation` `max_result`; `number_crossword` `digit_max`. `classification` wording takes `{other}`, the second group's name.
+
+### Fixed
+
+- `chance_lists` "Which has most?" is never a tie; `classification` names the other group ("numbers 33 or more", not "not numbers less than 33"); `branching_arrows` never draws the same arrow twice; `fraction_shading` says "three quarters" aloud.
+
 ## 1.2.2 (2026-12-25)
 
 ### Added

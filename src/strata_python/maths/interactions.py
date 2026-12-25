@@ -503,7 +503,10 @@ def solve_crossword(q: CrosswordParams) -> list[int] | None:
 
 
 class _CrosswordGeneratorParams(PooledParams, _Frozen):
+    """Without `spec` a two by two grid is drawn from digits up to `digit_max`."""
+
     spec: CrosswordParams | None = None
+    digit_max: int = Field(default=9, ge=2, le=9)
 
 
 class CrosswordGenerator(PictureFamily[CrosswordParams]):
@@ -515,7 +518,8 @@ class CrosswordGenerator(PictureFamily[CrosswordParams]):
 
     def question(self, params: BaseModel, rng: random.Random) -> CrosswordParams:
         def make() -> CrosswordParams:
-            a, b, c, d = (rng.randint(1, 9) for _ in range(4))
+            top = cast("_CrosswordGeneratorParams", params).digit_max
+            a, b, c, d = (rng.randint(1, top) for _ in range(4))
             rows = [(10 * a + b, "across", (0, 1)), (10 * c + d, "across", (2, 3))]
             rows += [(10 * a + c, "down", (0, 2)), (10 * b + d, "down", (1, 3))]
             entries = tuple(

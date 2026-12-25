@@ -39,6 +39,8 @@ class MissingEquationParams(PooledParams):
     max_value: int = Field(default=12, ge=1, le=100)
     missing_slot: Literal["result", "left", "right", "mixed"] = "mixed"
     allow_zero: bool = False
+    # `max_value` bounds the two numbers worked on; this bounds every number printed, the sum or product too.
+    max_result: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
     def _check_bounds(self) -> MissingEquationParams:
@@ -48,6 +50,10 @@ class MissingEquationParams(PooledParams):
             raise ValueError(f"min_value ({self.min_value}) must be <= max_value ({self.max_value}).")
         if not self.allow_zero and self.min_value == 0:
             raise ValueError("min_value must be >= 1 unless allow_zero=True.")
+        lo = 0 if self.allow_zero else max(1, self.min_value)
+        smallest = {"+": 2 * lo, "-": 2 * lo, "*": max(1, lo) ** 2, "/": max(1, lo) ** 2}
+        if self.max_result is not None and any(smallest[op] > self.max_result for op in self.operations):
+            raise ValueError(f"max_result ({self.max_result}) is too small for min_value ({self.min_value}).")
         return self
 
 
@@ -121,7 +127,7 @@ def check_missing_equation(
     return Verdict(False, 0.0)
 
 
-def _sample_equation(p: MissingEquationParams, rng: random.Random) -> tuple[int, Op, int, int, Slot]:
+def _draw_equation(p: MissingEquationParams, rng: random.Random) -> tuple[int, Op, int, int, Slot]:
     op = rng.choice(p.operations)
     lo = 0 if p.allow_zero else max(1, p.min_value)
     hi = p.max_value
@@ -145,6 +151,18 @@ def _sample_equation(p: MissingEquationParams, rng: random.Random) -> tuple[int,
         a = b * res
     missing: Slot = p.missing_slot if p.missing_slot != "mixed" else rng.choice(("left", "right", "result"))
     return a, op, b, res, missing
+
+
+def _sample_equation(p: MissingEquationParams, rng: random.Random) -> tuple[int, Op, int, int, Slot]:
+    """One equation whose numbers are all within `max_result`, drawn again until one is (the params are checked to
+    allow one)."""
+    top = p.max_result
+    if top is not None:  # no operand above the bound either, so most draws fit
+        p = p.model_copy(update={"max_value": min(p.max_value, top)})
+    while True:
+        a, op, b, res, missing = _draw_equation(p, rng)
+        if top is None or max(a, b, res) <= top:
+            return a, op, b, res, missing
 
 
 _PLACEHOLDERS = frozenset({"equation_text", "op_symbol"})
