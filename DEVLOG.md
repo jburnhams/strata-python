@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-25 (3D drawing and detail levels move here)
+
+**Stills, SVG, detail levels and Blender rendering** (`claude/project-thread-fjdgd7`). Asked: merge strata-threedee into strata-etch, with 3D code common, and render a model from a camera as SVG.
+
+- **new** `src/strata_python/model3d/still.py` (threedee's `thumbs.py`, plus `vector`), `detail.py`, `realistic.py` and `blender_render.py`; `realistic.draw` now takes the Python to run instead of reading an environment variable.
+- `pyproject.toml`, `uv.lock`: manifold3d 4 in the `model3d` extra; the Blender script is outside coverage.
+- **new** `tests/unit/test_model3d_still.py`, `test_model3d_detail.py`, `test_model3d_realistic.py`; `README.md`, `AGENTS.md`: follow.
+
 ## 2026-12-25 (the newest approved asset answers)
 
 **Newest wins a tie** (`claude/newest-asset`). Asked: where several approved pictures match a concept or request, use the most recent.

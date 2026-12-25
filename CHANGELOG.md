@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.model3d`: `still.draw` (a transparent PNG of a GLB, standard, toon or flat), `still.vector` (the same view as SVG, from any camera), `detail.lighten` (lighter copies of a model) and `realistic.draw(glb, python)` (Blender Cycles, in the Python you pass that has bpy). The `[model3d]` extra now includes manifold3d.
+
 ## 1.3.2 (2026-12-25)
 
 ### Changed
