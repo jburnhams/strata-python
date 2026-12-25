@@ -24,9 +24,12 @@ def draw(glb: str, python: str, size: int = SIZE) -> bytes:
     view = [str(float(n)) for n in (*forward, still.MARGIN, still.FOV)]
     with tempfile.TemporaryDirectory() as folder:
         out = os.path.join(folder, "picture.png")
-        ran = subprocess.run(  # noqa: S603 - our own script, run by the Python the owner named
-            [python, SCRIPT, glb, out, str(size), *view], capture_output=True, text=True, timeout=600, check=False
-        )
+        try:
+            ran = subprocess.run(  # noqa: S603 - our own script, run by the Python the owner named
+                [python, SCRIPT, glb, out, str(size), *view], capture_output=True, text=True, timeout=600, check=False
+            )
+        except subprocess.TimeoutExpired as late:
+            raise ValueError("Blender did not draw the picture within ten minutes.") from late
         if ran.returncode or not os.path.isfile(out):
             last = (ran.stderr.strip() or ran.stdout.strip() or "no message").splitlines()[-1]
             raise ValueError(f"Blender did not draw the picture: {last}")

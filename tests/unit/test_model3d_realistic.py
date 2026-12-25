@@ -43,6 +43,15 @@ def test_the_picture_blender_wrote_is_returned_without_its_veil(monkeypatch: pyt
     assert alphas == [0, 193, 255]
 
 
+def test_a_blender_that_takes_too_long_is_reported(monkeypatch: pytest.MonkeyPatch):
+    def stuck(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        raise subprocess.TimeoutExpired(command, 600)
+
+    monkeypatch.setattr(subprocess, "run", stuck)
+    with pytest.raises(ValueError, match="within ten minutes"):
+        realistic.draw("box.glb", "python-with-bpy")
+
+
 @pytest.mark.skipif(not os.environ.get("BLENDER_PYTHON"), reason="needs Blender; set BLENDER_PYTHON to run it")
 def test_blender_draws_it(tmp_path: Path):
     assert realistic.draw(boxed(tmp_path), os.environ["BLENDER_PYTHON"], 64)[:4] == b"\x89PNG"

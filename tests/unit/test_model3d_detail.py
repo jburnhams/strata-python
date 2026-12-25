@@ -115,9 +115,9 @@ def test_a_model_with_a_texture_has_no_levels():
         detail.lighten(data, "low")
 
 
-def test_what_the_simplifier_does_not_read_is_left_alone():
+def test_a_model_placed_by_a_matrix_is_simplified_and_one_with_nothing_to_give_is_not():
     doc, binary = gltf.split_glb(a_toy())
-    # A sheet with no volume, and nodes placed by a matrix, as some exporters write them.
+    # A node placed by a matrix, as some exporters write them; then shapes of one triangle each.
     doc["nodes"][0]["matrix"] = [2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1]
     assert triangles(detail.lighten(gltf.join_glb(doc, binary), "low")) < triangles(a_toy())
     flat = gltf.split_glb(a_toy())

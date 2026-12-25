@@ -76,20 +76,26 @@ def _light(normals: Floats) -> Floats:
     return 0.38 + 0.08 * normals[:, 1] + 0.55 * np.clip(normals @ _sun(), 0, None)
 
 
+def _scene(
+    model: Glb, look: Drawn, view: tuple[Floats, Floats, Floats] | None
+) -> tuple[Floats, float, tuple[Floats, Floats, Floats]]:
+    """The model's middle, how far it reaches from there, and the camera's axes: the same for every way of drawing it."""
+    everything = np.concatenate([s.points[s.faces].reshape(-1, 3) for s in model.surfaces if len(s.faces)])
+    middle = (everything.min(axis=0) + everything.max(axis=0)) / 2
+    radius = float(np.linalg.norm(everything - middle, axis=1).max()) or 1.0
+    if look == "flat":
+        # A drawing is seen square on, from whichever side shows more of the thing, as the viewer turns it.
+        extent = np.ptp(everything, axis=0)
+        return middle, radius, camera(90.0 if extent[2] > extent[0] * 1.2 else 180.0, 0.0)
+    return middle, radius, view or camera()
+
+
 def draw(
     model: Glb, size: int = SIZE, look: Drawn = "standard", view: tuple[Floats, Floats, Floats] | None = None
 ) -> bytes:
     """The model as a square PNG on a transparent ground; `view` (`camera`'s) in place of the standard one."""
-    everything = np.concatenate([s.points[s.faces].reshape(-1, 3) for s in model.surfaces if len(s.faces)])
-    middle = (everything.min(axis=0) + everything.max(axis=0)) / 2
-    radius = float(np.linalg.norm(everything - middle, axis=1).max()) or 1.0
+    middle, radius, (right, up, forward) = _scene(model, look, view)
     flat = look == "flat"
-    if flat:
-        # A drawing is seen square on, from whichever side shows more of the thing, as the viewer turns it.
-        extent = np.ptp(everything, axis=0)
-        right, up, forward = camera(90.0 if extent[2] > extent[0] * 1.2 else 180.0, 0.0)
-    else:
-        right, up, forward = view or camera()
     distance = MARGIN * radius / math.sin(math.radians(FOV) / 2)
     side = size * SMOOTH
     scale = side / 2 / math.tan(math.radians(FOV) / 2)
@@ -125,15 +131,8 @@ def vector(
     """The same view as `draw`, as SVG: one flat polygon for each triangle facing the camera, painted from the far one
     to the near one. A texture gives each triangle the colour at its middle. Painting in order of distance is right for
     a solid made of small faces; two large faces that pass through each other can come out in the wrong order."""
-    everything = np.concatenate([s.points[s.faces].reshape(-1, 3) for s in model.surfaces if len(s.faces)])
-    middle = (everything.min(axis=0) + everything.max(axis=0)) / 2
-    radius = float(np.linalg.norm(everything - middle, axis=1).max()) or 1.0
+    middle, radius, (right, up, forward) = _scene(model, look, view)
     flat = look == "flat"
-    if flat:
-        extent = np.ptp(everything, axis=0)
-        right, up, forward = camera(90.0 if extent[2] > extent[0] * 1.2 else 180.0, 0.0)
-    else:
-        right, up, forward = view or camera()
     distance = MARGIN * radius / math.sin(math.radians(FOV) / 2)
     scale = size / 2 / math.tan(math.radians(FOV) / 2)
     shapes: list[tuple[float, str]] = []
