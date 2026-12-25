@@ -46,6 +46,11 @@ def _lin_to_srgb(x: float) -> float:
     return 12.92 * x if x <= 0.0031308 else 1.055 * (x ** (1.0 / 2.4)) - 0.055
 
 
+# Public for the other modules that move between the two.
+srgb_to_linear = _srgb_to_lin
+linear_to_srgb = _lin_to_srgb
+
+
 def _cbrt(x: float) -> float:
     return math.copysign(abs(x) ** (1.0 / 3.0), x)
 

@@ -13,16 +13,19 @@ import math
 import re
 import struct
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
-from pydantic import Field, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from strata_python.contracts import ApiModel
-from strata_python.film_looks import oklab_to_srgb, srgb_to_oklab
+from strata_python.film_looks import linear_to_srgb, oklab_to_srgb, srgb_to_linear, srgb_to_oklab
 
 _HEX = re.compile(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\Z")
 # The elements `Part.shapes` counts, in document order. Stops are not shapes: a gradient is repainted by its shades.
-_TAG = re.compile(r"<(?:[A-Za-z]+:)?([A-Za-z][\w-]*)\b(?:[^<>\"']|\"[^\"]*\"|'[^']*')*>")
+# Comments and CDATA come first so that what is inside them is neither counted nor repainted.
+_TAG = re.compile(
+    r"<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<(?:[A-Za-z]+:)?([A-Za-z][\w-]*)\b(?:[^<>\"']|\"[^\"]*\"|'[^']*')*>"
+)
 _DRAWN = frozenset(("rect", "circle", "ellipse", "line", "polyline", "polygon", "path", "text", "use"))
 # A paint as an attribute (fill="#abc") or in a style (fill:#abc).
 _PAINT = re.compile(
@@ -45,6 +48,7 @@ def hex_value(text: str) -> str:
 
 
 def _lch(value: str) -> tuple[float, float, float]:
+    value = hex_value(value)
     r, g, b = (int(value[i : i + 2], 16) / 255 for i in (1, 3, 5))
     lightness, a, b2 = srgb_to_oklab((r, g, b))
     return lightness, math.hypot(a, b2), math.degrees(math.atan2(b2, a)) % 360
@@ -86,6 +90,8 @@ class Range(ApiModel):
         if self.hue is None or chroma < _GREY:
             return True
         start, end = self.hue
+        if end - start >= 360:
+            return True
         return (hue - start) % 360 <= (end - start) % 360
 
     def describe(self) -> str:
@@ -125,6 +131,7 @@ class Part(ApiModel):
         return [hex_value(v) for v in values]
 
     def allows(self, value: str) -> bool:
+        value = hex_value(value)
         return (
             self.any_colour
             or value == self.default
@@ -140,7 +147,7 @@ class Part(ApiModel):
         return ", ".join(said) if said else "only its own colour"
 
 
-class ColourRequest(ApiModel):
+class ColourRequest(BaseModel):
     """A request's colours, already read from any words: one for the main part and any for named parts. Each is a
     colour's name or a `#` value."""
 
@@ -261,7 +268,7 @@ def offers(
 def key(parts: Sequence[Part], chosen: Mapping[str, str]) -> str:
     """One spelling of a choice, for a cache or an ETag beside the file's hash. A part left as drawn is left out."""
     defaults = {p.id: p.default for p in parts}
-    return ",".join(f"{k}={v}" for k, v in sorted(chosen.items()) if defaults.get(k) != v)
+    return ",".join(f"{k}={v}" for k, v in sorted((k, hex_value(v)) for k, v in chosen.items()) if defaults.get(k) != v)
 
 
 def shift(shade: str, base: str, target: str) -> str:
@@ -294,6 +301,8 @@ def recolour_svg(svg: str, parts: Sequence[Part], chosen: Mapping[str, str]) -> 
 
     def tag(match: re.Match[str]) -> str:
         nonlocal count
+        if match[1] is None:  # a comment or CDATA
+            return match[0]
         claimed = None
         if match[1] in _DRAWN:
             claimed = of_shape.get(count)
@@ -301,8 +310,10 @@ def recolour_svg(svg: str, parts: Sequence[Part], chosen: Mapping[str, str]) -> 
 
         def paint(found: re.Match[str]) -> str:
             shade = hex_value(found[2])
-            seen_shades.add(shade)
             part = claimed or of_shade.get(shade)
+            # A shade found only on another part's claimed shape is not this part's.
+            if claimed is None or of_shade.get(shade) is claimed:
+                seen_shades.add(shade)
             if part is None or part.id not in changing:
                 return found[0]
             return found[1] + shift(shade, part.default, changing[part.id])
@@ -317,27 +328,40 @@ def recolour_svg(svg: str, parts: Sequence[Part], chosen: Mapping[str, str]) -> 
     return out
 
 
-def _linear(c: float) -> float:
-    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
-
-
-def _encoded(c: float) -> float:
-    return c * 12.92 if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055
+def _read_glb(glb: bytes) -> tuple[dict[str, Any], bytes]:
+    """A GLB's JSON document and everything after it; a ValueError for anything that is not a whole GLB."""
+    bad = "This is not a GLB file."
+    if len(glb) < 20:
+        raise ValueError(bad)
+    magic, version, total, length, kind = struct.unpack_from("<4sIII4s", glb)
+    if magic != b"glTF" or version != 2 or kind != b"JSON" or total > len(glb) or 20 + length > total:
+        raise ValueError(bad)
+    try:
+        document = json.loads(glb[20 : 20 + length])
+    except ValueError as error:
+        raise ValueError(bad) from error
+    if not isinstance(document, dict):
+        raise ValueError(bad)
+    return cast("dict[str, Any]", document), glb[20 + length : total]
 
 
 def recolour_glb(glb: bytes, parts: Sequence[Part], chosen: Mapping[str, str]) -> bytes:
     """`glb` with the materials of each chosen part given a new base colour; geometry and everything else is kept byte
-    for byte. A material painted from a picture is refused: its colour is in the picture, and tinting over it would not
-    give the colour asked for. A ValueError when a named material is not in the file or the file is not a GLB."""
+    for byte. A material painted from a picture or by vertex colours is refused: both multiply the base colour, so
+    tinting over them would not give the colour asked for. A ValueError when a named material is not in the file or the file is not a GLB."""
     check_parts(parts)
     changing = {p.id: hex_value(chosen[p.id]) for p in parts if p.id in chosen and hex_value(chosen[p.id]) != p.default}
     if not changing:
         return glb
-    if len(glb) < 20 or glb[:4] != b"glTF" or glb[16:20] != b"JSON":
-        raise ValueError("This is not a GLB file.")
-    length = struct.unpack_from("<I", glb, 12)[0]
-    document: dict[str, Any] = json.loads(glb[20 : 20 + length])
+    document, rest = _read_glb(glb)
     materials: list[dict[str, Any]] = document.get("materials", [])
+    # Which materials a mesh also colours corner by corner.
+    vertex_coloured = {
+        primitive.get("material")
+        for mesh in document.get("meshes", [])
+        for primitive in mesh.get("primitives", [])
+        if "COLOR_0" in primitive.get("attributes", {})
+    }
     for part in parts:
         if part.id not in changing:
             continue
@@ -347,14 +371,16 @@ def recolour_glb(glb: bytes, parts: Sequence[Part], chosen: Mapping[str, str]) -
                 f"The parts of this model do not fit it: {part.id} names no material, or one not in the file."
             )
         for material in found:
-            pbr: dict[str, Any] = material.setdefault("pbrMetallicRoughness", {})
+            pbr: dict[str, Any] = material.get("pbrMetallicRoughness") or {}
+            material["pbrMetallicRoughness"] = pbr
             if "baseColorTexture" in pbr:
                 raise ValueError(f"{part.id} is painted from a picture, so its colour cannot be changed yet.")
+            if materials.index(material) in vertex_coloured:
+                raise ValueError(f"{part.id} has vertex colours, so its colour cannot be changed yet.")
             factor: list[float] = pbr.get("baseColorFactor", [1.0, 1.0, 1.0, 1.0])
-            shade = "#" + "".join(f"{round(_encoded(min(1.0, max(0.0, c))) * 255):02x}" for c in factor[:3])
+            shade = "#" + "".join(f"{round(linear_to_srgb(c) * 255):02x}" for c in factor[:3])
             to = shift(shade, part.default, changing[part.id])
-            pbr["baseColorFactor"] = [*(_linear(int(to[i : i + 2], 16) / 255) for i in (1, 3, 5)), factor[3]]
+            pbr["baseColorFactor"] = [*(srgb_to_linear(int(to[i : i + 2], 16) / 255) for i in (1, 3, 5)), factor[3]]
     body = json.dumps(document, separators=(",", ":")).encode()
     body += b" " * (-len(body) % 4)
-    rest = glb[20 + length :]
     return struct.pack("<4sIII4s", b"glTF", 2, 20 + len(body) + len(rest), len(body), b"JSON") + body + rest

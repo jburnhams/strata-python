@@ -210,3 +210,70 @@ def test_a_model_that_cannot_be_repainted_says_why() -> None:
         recolour_glb(b"nonsense", [PAINT], {"body": "#ff0000"})
     with pytest.raises(ValueError, match="same material"):
         check_parts([PAINT, Part(id="lid", default="#000000", materials=["paint"])])
+
+
+def test_a_full_hue_circle_takes_every_hue_and_values_may_be_written_any_way() -> None:
+    assert Range(hue=(0, 360)).holds("#388E3C")
+    assert DRESS.allows("#F00")
+    assert key([DRESS], {"body": "#1565C0"}) == ""
+    assert shift("#1565C0", "#1565c0", "#F00") == "#ff0000"
+    bark = Part(id="bark", default="#865b50", main=True, ranges=[Range(hue=(20, 90))])
+    assert offers([bark], "brown", NAMES) is not None
+
+
+def test_comments_and_cdata_are_neither_counted_nor_repainted() -> None:
+    svg = '<svg><!-- <path fill="#1565c0"/> --><style><![CDATA[<g fill="#1565c0">]]></style><path stroke="#FFF"/></svg>'
+    part = Part(id="trim", default="#ffffff", any_colour=True, shapes=[0])
+    out = recolour_svg(svg, [part], {"trim": "#ff0000"})
+    assert out == svg.replace("#FFF", "#ff0000")
+    with pytest.raises(ValueError, match="no longer fit"):
+        recolour_svg(SVG, [part.model_copy(update={"shapes": [-1]})], {"trim": "#ff0000"})
+
+
+def test_a_shade_seen_only_on_another_parts_shape_is_missing() -> None:
+    body = Part(id="body", default="#1565c0", any_colour=True, shades=["#eeeeee"])
+    trim = Part(id="trim", default="#000000", shapes=[3])
+    with pytest.raises(ValueError, match="no longer fit"):
+        recolour_svg(SVG, [body, trim], {"body": "#ff0000"})
+
+
+def test_a_models_shades_and_transparency_are_kept_across_its_materials() -> None:
+    grey = Part(id="body", default="#808080", any_colour=True, materials=["light", "dark"])
+    glb = _glb(
+        [
+            {"name": "light", "pbrMetallicRoughness": {"baseColorFactor": [0.5, 0.5, 0.5, 0.25]}},
+            {"name": "dark", "pbrMetallicRoughness": {"baseColorFactor": [0.05, 0.05, 0.05, 1]}},
+        ]
+    )
+    light, dark = _factors(recolour_glb(glb, [grey], {"body": "#ff0000"}))
+    assert light[3] == 0.25
+    assert light[0] > dark[0] > 0.0
+    assert light[0] > light[1]
+    assert dark[0] > dark[1]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        _glb([])[:24],
+        _glb([])[:4] + b"\1" + _glb([])[5:],
+        struct.pack("<4sIII4s", b"glTF", 2, 24, 4, b"JSON") + b"{{{ ",
+        struct.pack("<4sIII4s", b"glTF", 2, 24, 4, b"JSON") + b"[]  ",
+    ],
+)
+def test_a_broken_glb_is_refused(bad: bytes) -> None:
+    with pytest.raises(ValueError, match="not a GLB"):
+        recolour_glb(bad, [PAINT], {"body": "#ff0000"})
+
+
+def test_vertex_colours_and_a_null_material_block() -> None:
+    body = json.dumps(
+        {
+            "materials": [{"name": "paint", "pbrMetallicRoughness": None}],
+            "meshes": [{"primitives": [{"material": 0, "attributes": {"COLOR_0": 1}}]}],
+        }
+    ).encode()
+    body += b" " * (-len(body) % 4)
+    glb = struct.pack("<4sIII4s", b"glTF", 2, 20 + len(body), len(body), b"JSON") + body
+    with pytest.raises(ValueError, match="vertex colours"):
+        recolour_glb(glb, [PAINT], {"body": "#ff0000"})
