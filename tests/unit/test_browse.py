@@ -3,6 +3,7 @@
 import io
 import os
 import subprocess
+import sys
 import tarfile
 import zipfile
 
@@ -152,6 +153,7 @@ def test_an_office_document_without_libreoffice_says_so(tmp_path):
         browse.office_pdf(str(tmp_path / "a.docx"), str(tmp_path / "c"), program="no-such-program")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in for soffice is a shell script")
 def test_an_office_document_is_converted_once(client, root, tmp_path, monkeypatch):
     fake = tmp_path / "bin" / "soffice"
     fake.parent.mkdir()
