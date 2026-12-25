@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-25 (what a scene may be asked)
+
+**A question is asked only when the learner can work out the answer** (`claude/project-thread-iesqfr`). Asked: the one test scene of strata-taxonomy's master plan (step W2): a child, a brown table and a blue table with a broken leg that is later mended, with the right questions asked and the impossible ones refused.
+
+- **New** `src/strata_python/scene_questions.py`: facts from a scene and from what is told, each with one answer or a reason. What is not known is refused, never read as false. An app's own picture hides the node's colour and state, so what it shows is recorded beside it.
+- **New** `tests/unit/test_scene_questions.py`: that scene, with its WordNet meanings from taxonomies.
+- `README.md`, `AGENTS.md`, `CHANGELOG.md`: the module named.
+
 ## 2026-12-24 (words held in strata-taxonomy)
 
 **An asset library whose words are strata-taxonomy's** (`claude/referenced-library`). Asked: Etch and threedee should keep only a reference to each thing, since the taxonomy owns the words.
