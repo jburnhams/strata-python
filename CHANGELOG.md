@@ -12,6 +12,12 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 - `chance_lists` "Which has most?" is never a tie; `classification` names the other group ("numbers 33 or more", not "not numbers less than 33"); `branching_arrows` never draws the same arrow twice; fractions are read aloud in words ("three quarters") by `fraction_shading` and the picture generators.
 
+## 1.2.3 (2026-12-25)
+
+### Added
+
+- `strata_python.scene_questions`: which questions a scene can be asked. `Telling` reads the pictures and what is told with them, `questions()` gives those with exactly one answer and those refused with the reason, and `answer` and `text` give one question's answer and words. A picture of the app's own (`art`) shows only what `Moment.shows` records of it.
+
 ## 1.2.2 (2026-12-25)
 
 ### Added
