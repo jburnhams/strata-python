@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-25 (the newest approved asset answers)
+
+**Newest wins a tie** (`claude/newest-asset`). Asked: where several approved pictures match a concept or request, use the most recent.
+
+- `src/strata_python/assets/store.py`: the last tie-breaker of `AssetLibrary.best` is the newest row. A preferred asset, an asked look and tags still come first.
+- `tests/unit/test_assets.py`, `CHANGELOG.md`: follow.
+
 ## 2026-12-25 (what a picture shows, in the Etch client)
 
 **Apps can read what a picture shows** (`claude/project-thread-iesqfr`). Asked: let apps use the facts strata-etch now records, first for colour questions in Flashtap.

@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Changed
+
+- `strata_python.assets`: of several approved assets that answer a request equally well, a concept or name is now answered with the newest, not the oldest.
+
 ## 1.3.0 (2026-12-25)
 
 ## 1.2.6 (2026-12-25)
