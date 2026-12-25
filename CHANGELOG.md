@@ -10,7 +10,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Fixed
 
-- `chance_lists` "Which has most?" is never a tie; `classification` names the other group ("numbers 33 or more", not "not numbers less than 33"); `branching_arrows` never draws the same arrow twice; `fraction_shading` says "three quarters" aloud.
+- `chance_lists` "Which has most?" is never a tie; `classification` names the other group ("numbers 33 or more", not "not numbers less than 33"); `branching_arrows` never draws the same arrow twice; fractions are read aloud in words ("three quarters") by `fraction_shading` and the picture generators.
 
 ## 1.2.2 (2026-12-25)
 

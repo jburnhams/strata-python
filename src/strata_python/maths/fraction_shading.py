@@ -15,7 +15,7 @@ from typing import Any, cast
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from strata_python.exercises import Verdict
-from strata_python.maths._common import format_text, parse_int_list
+from strata_python.maths._common import format_text, fraction_words, parse_int_list
 from strata_python.templates.model import (
     BuiltRound,
     EmptyModel,
@@ -78,20 +78,6 @@ def check_fraction_shading(
         else:
             return Verdict(False, good / arrangements, "wrong_count")
     return Verdict(True, 1.0)
-
-
-_ONES = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven")
-_PARTS = {2: "half", 3: "third", 4: "quarter", 5: "fifth", 6: "sixth", 7: "seventh", 8: "eighth", 9: "ninth",
-          10: "tenth", 12: "twelfth"}  # fmt: skip
-
-
-def _fraction_words(numerator: int, denominator: int) -> str:
-    """ "three quarters"; empty for parts with no everyday name."""
-    part = _PARTS.get(denominator)
-    if part is None or not 1 <= numerator <= len(_ONES):
-        return ""
-    many = "halves" if part == "half" else f"{part}s"
-    return f"{_ONES[numerator - 1]} {part if numerator == 1 else many}"
 
 
 _PLACEHOLDERS = frozenset({"numerator", "denominator", "cells", "arrangements"})
@@ -160,7 +146,7 @@ class FractionShadingGenerator:
         prompt = format_text(wording.prompt, default_prompt, values)
         # "3/4" read aloud is not "three quarters", so the generator's own line is spoken in words.
         spoken = prompt
-        if not wording.prompt and (words := _fraction_words(num, den)):
+        if not wording.prompt and (words := fraction_words(num, den)):
             spoken = prompt.replace(f"{num}/{den}", words)
         say = format_text(wording.say, spoken, values)
         return BuiltRound(

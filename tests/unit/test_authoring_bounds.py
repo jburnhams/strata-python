@@ -93,3 +93,9 @@ def test_grid_work_drawn_questions_can_be_bounded() -> None:
         _rounds("grid_work", "GridWorkGenerator", {"task": "find", "pieces": 2}, 1)
     with pytest.raises(ValidationError, match="above"):
         _rounds("grid_work", "GridWorkGenerator", {"task": "path", "moves_min": 9, "moves_max": 2}, 1)
+
+
+def test_picture_generators_read_fractions_in_words() -> None:
+    (built,) = _rounds("grid_work", "GridWorkGenerator", {"task": "shade"}, 1)
+    assert "1/" in built.prompt
+    assert "/" not in built.say

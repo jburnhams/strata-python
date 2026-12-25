@@ -13,7 +13,7 @@ from typing import Any, ClassVar, TypeVar, cast
 from pydantic import BaseModel, ValidationError
 
 from strata_python.exercises import Verdict
-from strata_python.maths._common import format_text, is_strict_int
+from strata_python.maths._common import format_text, is_strict_int, say_fractions
 from strata_python.templates.model import (
     BuiltRound,
     EmptyModel,
@@ -165,7 +165,7 @@ class PictureFamily[Q: BaseModel](abc.ABC):
         stimulus["instruction"] = prompt
         return BuiltRound(
             prompt=prompt,
-            say=format_text(wording.say, literal(prompt), {}),
+            say=format_text(wording.say, literal(prompt if wording.prompt else say_fractions(prompt)), {}),
             answer=None,
             stimulus=stimulus,
             key={"question": q.model_dump(mode="json", by_alias=True, exclude_defaults=self.lean_key), **kept},
