@@ -8,6 +8,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 - `strata_python.assets`: of several approved assets that answer a request equally well, a concept or name is now answered with the newest, not the oldest.
 
+## 1.3.1 (2026-12-25)
+
 ### Added
 
 - `strata_python.clients.taxonomy`: `understand(request, among=, meaning=)` (the concept and variant a request means, the concepts nearest it by words (BM25) and meaning together, and a place it names), `places()`, `name_table` (what each name means, now settled in one place) and `ConceptBook.called`. Needs a strata-taxonomy with `/api/v1/understand`.
