@@ -245,8 +245,8 @@ class ReferencedLibrary[C: RefRow, R: AssetRow, D: DecisionRow](AssetLibrary[Any
         return (rows[0], hit[1]) if rows else None
 
     def nearest(self, db: Session, request: str, *, limit: int = 5) -> list[tuple[C, Near]]:
-        """The things here nearest to `request` in meaning, closest first, as strata-taxonomy judges it. Raises
-        `Unavailable` when it, or the model it asks, is down."""
+        """The things here nearest to `request` by words and meaning, best first, as strata-taxonomy ranks them. With
+        the model down they are ranked by words alone; `Unavailable` when that finds none, or the service is down."""
         c: type[C] = self.concept
         rows: dict[int, C] = {}
         for row in db.scalars(select(c).order_by(c.id)):
@@ -257,7 +257,7 @@ class ReferencedLibrary[C: RefRow, R: AssetRow, D: DecisionRow](AssetLibrary[Any
             if ref not in rows or row.ref == ref:
                 rows[ref] = row
         got = self.vocabulary.near(request, among=rows, limit=limit)
-        if not got.meaning_available:
+        if not got.meaning_available and not got.nearest:
             raise Unavailable("Matching by meaning is not available just now.")
         return [(rows[n.concept_id], n) for n in got.nearest if n.concept_id in rows]
 

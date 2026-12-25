@@ -6,7 +6,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
-- `strata_python.clients.taxonomy`: `understand(request, among=, meaning=)` (the concept and variant a request means, the concepts near it in meaning and a place it names), `places()`, `name_table` (what each name means, now settled in one place) and `ConceptBook.called`. Needs a strata-taxonomy with `/api/v1/understand`.
+- `strata_python.clients.taxonomy`: `understand(request, among=, meaning=)` (the concept and variant a request means, the concepts nearest it by words (BM25) and meaning together, and a place it names), `places()`, `name_table` (what each name means, now settled in one place) and `ConceptBook.called`. Needs a strata-taxonomy with `/api/v1/understand`.
 - `strata_python.assets.referenced`: names are read by the table strata-taxonomy serves; `Vocabulary.named` puts a phrase that is no name to it ("sliced apple"), `named(name, parse=False)` does not; `ReferencedLibrary.nearest` gives the things an app has that are near a request in meaning.
 
 ## 1.3.0 (2026-12-25)

@@ -443,21 +443,23 @@ class Place:
 
 @dataclass(frozen=True)
 class Near:
-    """A concept near in meaning. `distance` is cosine distance (0 the same, up to 2); `close` is the service's word on
-    whether it is near enough to count."""
+    """A concept near a request, by its words and its meaning together, best first. `distance` is cosine distance in
+    meaning (0 the same, up to 2), None when meaning could not be looked up; `close` is the service's word on whether
+    that is near enough to count; `words` says a word of the request is among the concept's own."""
 
     concept_id: int
     name: str
-    distance: float
+    distance: float | None
     close: bool
+    words: bool = False
 
 
 @dataclass(frozen=True)
 class Understood:
     """What a request means. `concept_id` and `tags` are the thing and the variant of it, when a name said so (`how` is
     "name", or "variant" for words round a name, as in "sliced apple"). `nearest` are concepts near in meaning, asked
-    for with `meaning=True`; `meaning_available` is False when that could not be looked up, so none is not "nothing is
-    near". `place` is a country or continent the request names."""
+    for with `meaning=True`; `meaning_available` is False when meaning could not be looked up, and `nearest` is then
+    ranked by words alone, so none is not "nothing is near". `place` is a country or continent the request names."""
 
     request: str
     concept_id: int | None = None
@@ -476,7 +478,13 @@ class Understood:
             tags=str(d.get("tags") or ""),
             how=str(d.get("how") or ""),
             nearest=tuple(
-                Near(int(n["concept_id"]), str(n["name"]), float(n["distance"]), bool(n["close"]))
+                Near(
+                    int(n["concept_id"]),
+                    str(n["name"]),
+                    None if n.get("distance") is None else float(n["distance"]),
+                    bool(n.get("close")),
+                    bool(n.get("words")),
+                )
                 for n in _rows(d, "nearest")
             ),
             meaning_available=bool(d.get("meaning_available", True)),

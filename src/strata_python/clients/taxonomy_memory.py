@@ -60,12 +60,14 @@ class MemoryTaxonomy(TaxonomyClient):
             hit, how = self.phrases[text], "variant"
         near = [n for n in self.nearby if among is None or n.concept_id in among] if meaning else []
         down = meaning and self.meaning_down
+        if down:  # words still rank them
+            near = [replace(n, distance=None, close=False) for n in near if n.words]
         return Understood(
             request,
             hit[0] if hit else None,
             hit[1] if hit else "",
             how,
-            () if down else tuple(near[:limit]),
+            tuple(near[:limit]),
             not down,
         )
 
