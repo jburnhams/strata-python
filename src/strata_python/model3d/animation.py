@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 import numpy as np
+from numpy.typing import NDArray
 
 from strata_python.model3d.gltf import Floats, Glb, ModelError, Surface
 
@@ -144,15 +145,19 @@ def _solid(action: str, points: Floats, t: float) -> Floats:
     return out
 
 
-def pose(model: Glb, groups: list[Group], chosen: Mapping[str, str]) -> tuple[list[Floats], dict[str, str]]:
-    """Every frame's points (in `model.surfaces` order), and which clip filled each action ("" where none did)."""
+def pose(
+    model: Glb, groups: list[Group], chosen: Mapping[str, str], drawn: NDArray[np.int64] | None = None
+) -> tuple[list[Floats], dict[str, str]]:
+    """Every frame's points (in `model.surfaces` order), and which clip filled each action ("" where none did). With
+    `drawn`, only those points, so one that no triangle uses cannot set how far a stand-in moves the model."""
     unknown = sorted(set(chosen) - set(ACTIONS))
     if unknown:
         raise ValueError(f"There is no action {unknown[0]!r}; the actions are {', '.join(ACTIONS)}.")
     clips = model.clips
     names = [name for name, _ in clips]
     idle = clip_for("idle", names, chosen)
-    rest = points_of(model.surfaces if idle is None else model.posed(idle, 0.0))
+    keep = slice(None) if drawn is None else drawn
+    rest = points_of(model.surfaces if idle is None else model.posed(idle, 0.0))[keep]
     used: dict[str, str] = {}
     frames: list[Floats] = []
     for group in groups:
@@ -165,7 +170,7 @@ def pose(model: Glb, groups: list[Group], chosen: Mapping[str, str]) -> tuple[li
         for i in range(group.count):
             # A loop's last frame leads back to its first; anything else ends on its last moment.
             t = i / group.count if action in LOOPS else i / max(group.count - 1, 1)
-            points = _solid(action, rest, t) if clip is None else points_of(model.posed(clip, t * clips[clip][1]))
+            points = _solid(action, rest, t) if clip is None else points_of(model.posed(clip, t * clips[clip][1]))[keep]
             if group.crouched and ducking is None:
                 floor = float(rest[:, 1].min())
                 points = points.copy()

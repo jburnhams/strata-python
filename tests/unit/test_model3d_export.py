@@ -359,3 +359,18 @@ def test_a_reference_skin_name_cannot_leave_the_folder():
     assert not any("\\" in p or ".." in p for p in out.files)
     with pytest.raises(ValueError, match="cannot be used"):
         export(still(), "md2", Options(name="box", like=good.replace(b"infantry/skin.pcx", b"infantry/..\x00.pcx\x00")))
+
+
+def test_a_far_off_unused_point_moves_nothing():
+    data = edited(lambda d: d["accessors"][2].update(count=6))  # one face of the box: its other points are unused
+    model = gltf.Glb(data)
+    drawn = np.unique(model.surfaces[0].faces)
+    frames, _ = animation.pose(model, [animation.Group("jump", 3)], {}, drawn)
+    assert frames[0].shape == (4, 3)
+    assert frames[1][:, 1].max() == pytest.approx(1.3, abs=0.01)
+
+
+def test_an_obj_keeps_points_apart_far_from_the_origin():
+    out = export(still(translation=[1e9, 0, 0]), "obj", Options(name="box"))
+    xs = {line.split()[1] for line in out.files["box.obj"].decode().splitlines() if line.startswith("v ")}
+    assert xs == {"1000000000", "1000000001"}

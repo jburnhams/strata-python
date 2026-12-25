@@ -143,8 +143,8 @@ def convert(model: Glb, r: Request) -> tuple[dict[str, bytes], list[str]]:
     faces = np.concatenate([s.faces + o for s, o in zip(model.surfaces, offsets, strict=False)])
     drawn, faces = np.unique(faces, return_inverse=True)  # a point no triangle uses must not count towards the size
     faces = faces.reshape(-1, 3)
-    frames, used = animation.pose(model, [g for g, _ in groups], r.clips)
-    stacked = np.stack(frames)[:, drawn]
+    frames, used = animation.pose(model, [g for g, _ in groups], r.clips, drawn)
+    stacked = np.stack(frames)
     standing = stacked[0]
     size = float(standing[:, 1].max() - standing[:, 1].min())
     if size <= 1e-9:
