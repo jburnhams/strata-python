@@ -29,5 +29,5 @@ fn lines(on: vec2f, width: f32) -> f32 { return max(outline(on, width), smoothst
     chalk = max(chalk, max(seam(at, max(1, i32(scale))) * 0.7, lines(on.xy, 3.4 * scale))); cover = max(cover, here);
   }
   chalk *= 0.82 + 0.3 * cloud(vec3f(p / 2.5, 1.0), 2u, 5u);
-  return laid(mix(sheet * (0.94 + 0.12 * cloud(vec3f(p / 120.0, 2.0), 3u, 9u)), vec3f(0.93, 0.97, 1.0), clamp(chalk, 0.0, 1.0)), cover);
+  return laid(mix(sheet_of(sheet, here) * (0.94 + 0.12 * cloud(vec3f(p / 120.0, 2.0), 3u, 9u)), vec3f(0.93, 0.97, 1.0), clamp(chalk, 0.0, 1.0)), cover);
 }

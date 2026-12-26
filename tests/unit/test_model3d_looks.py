@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import tracemalloc
 
 import numpy as np
 import pytest
@@ -61,6 +62,7 @@ def test_a_look_takes_other_numbers_but_only_ones_it_has():
     look = looks.load("lamplit").having({"brush": 7, "ink": (0, 0, 1)})
     assert "const brush = 7.0;\nconst" in look.code()
     assert "const ink = vec3f(0.0, 0.0, 1.0);" in look.code()
+    assert "const brush = 7.0;" in look.having({"brush": (7.0,)}).code()  # WGSL has no list of one
     assert looks.load("lamplit").numbers["brush"] != 7
     with pytest.raises(ValueError, match="no number called sparkle"):
         look.having({"sparkle": 1})
@@ -118,6 +120,37 @@ def test_a_crease_stays_sharp_and_a_curve_is_smoothed():
     assert sharp[0, 0] == pytest.approx([0, 0, 1])
 
 
+def test_where_a_thing_stands_does_not_change_which_corners_are_smoothed():
+    a = np.radians(30)
+    apart = np.array(
+        [[[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[0, 0, 0.1], [0, 1, 0.1], [-np.cos(a), 0, 0.1 - np.sin(a)]]], float
+    )
+    assert scene.creased(apart)[0, 0] == pytest.approx([0, 0, 1])
+    assert scene.creased(apart + np.array([1e6, 0, 0])) == pytest.approx(scene.creased(apart), abs=1e-6)
+
+
+def test_a_fan_of_thousands_round_one_point_does_not_fill_the_memory():
+    round_ = np.linspace(0, 2 * np.pi, 6001)
+    rim = np.stack([np.cos(round_), np.sin(round_), np.zeros(6001)], axis=1)
+    fan = np.stack([np.zeros((6000, 3)), rim[:-1], rim[1:]], axis=1)
+    tracemalloc.start()
+    try:
+        out = scene.creased(fan)
+        most = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert most < 150e6  # every pair at once is 288 MB, and grows with the square
+    assert out == pytest.approx(np.broadcast_to([0, 0, 1], out.shape))
+
+
+def test_a_texture_that_cannot_be_read_is_the_models_fault():
+    def lose(doc):
+        doc["images"][0].pop("bufferView")
+
+    with pytest.raises(gltf.ModelError, match="texture"):
+        scene.prepare([scene.Thing(glb(lose))])
+
+
 def test_what_cannot_be_put_in_a_scene_says_so():
     with pytest.raises(ValueError, match="nothing to draw"):
         scene.prepare([])
@@ -141,7 +174,111 @@ def test_materials_say_what_is_glass_what_glows_and_what_is_cut_out():
     assert (part["glass"], part["transmission"], part["cutoff"], part["glow"]) == (True, 0.9, 0.3, [2, 1, 0])
 
 
+def painted(alpha, mode, base=1.0) -> bytes:
+    """The box in a skin of one alpha, or of several from left to right; each face shows the whole skin."""
+    skin = np.full((8, 8, 4), 255, np.uint8)
+    skin[..., :3] = (200, 40, 40)
+    skin[..., 3] = np.repeat(np.atleast_1d(alpha), 8 // np.size(alpha))
+    png = io.BytesIO()
+    Image.fromarray(skin).save(png, "PNG")
+    files = box()
+    files["paint.png"] = png.getvalue()
+    head = json.loads(files["box.gltf"])
+    head["materials"][0] |= {"alphaMode": mode, "doubleSided": True}
+    head["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] = [1, 1, 1, base]
+    files["box.gltf"] = json.dumps(head).encode()
+    uv = np.tile(np.array([[0, 1], [1, 1], [1, 0], [0, 0]], "<f4"), (6, 1)).tobytes()
+    files["box.bin"] = files["box.bin"][:288] + uv + files["box.bin"][288 + len(uv) :]
+    return gltf.pack(files["box.gltf"], files.__getitem__)
+
+
+def test_only_what_is_clear_somewhere_is_drawn_as_glass():
+    def part(alpha, mode, base=1.0):
+        p = scene.prepare([scene.Thing(painted(alpha, mode, base))]).facts["parts"][0]
+        return p["glass"], p["cutoff"]
+
+    assert part((255, 0), "BLEND") == (True, -1)
+    assert part(255, "BLEND", 0.5) == (True, -1)
+    assert part(255, "BLEND") == (False, 0)  # many packs mark everything BLEND
+    assert part((255, 0), "OPAQUE") == (False, 0)
+    assert part((255, 0), "MASK") == (False, 0.5)
+
+
 # ---- drawing
+
+
+def test_clear_parts_of_a_skin_are_clear_only_where_the_material_says(renderer: draw.Renderer):
+    def cover(alpha, mode, base=1.0):
+        s = scene.prepare([scene.Thing(painted(alpha, mode, base))])
+        return (renderer.pixels(looks.load("standard"), s, 80, scene.Camera(yaw=180, pitch=0))[..., 3] > 128).mean()
+
+    whole = cover(255, "OPAQUE")
+    assert cover(0, "OPAQUE") == whole  # its alpha means nothing
+    assert cover(255, "OPAQUE", 0.2) == whole
+    assert cover(0, "BLEND") == cover(0, "MASK") == 0
+    assert cover(255, "BLEND", 0.5) == pytest.approx(whole, abs=0.02)
+
+
+def test_a_hole_in_a_skin_lets_the_lamp_through(renderer: draw.Renderer):
+    slab = scene.Slab((-3, -0.1, -3), (3, 0, 3), (0.6, 0.6, 0.6))
+
+    def floor(alpha, drawn=True):
+        card = scene.Thing(painted(alpha, "MASK"), at=(0, 0.5, 0), tall=1)
+        empty = scene.Thing(painted(0, "MASK"), at=(0, 0.5, 0), tall=1e-3)
+        s = scene.prepare([card if drawn else empty], [slab], fit=[card])
+        return renderer.pixels(looks.load("standard"), s, 120, scene.Camera(pitch=-60)).astype(int)
+
+    bare = floor(0, drawn=False)
+    assert abs(floor(0) - bare).max() <= 1
+    assert abs(floor(255) - bare).max() > 50
+
+
+def test_the_edge_of_glass_does_not_come_in_front_of_what_hides_it(renderer: draw.Renderer):
+    def clear(doc):
+        doc["materials"][0]["extensions"] = {"KHR_materials_transmission": {"transmissionFactor": 0.5}}
+
+    wall = scene.Thing(glb(), at=(0, 0, 0.6), tall=1)
+    behind = scene.Thing(glb(clear, colour=(20, 20, 250)), at=(0.1, 0.2, -0.6), tall=0.5, turn=20)
+    seen_from, look = scene.Camera(yaw=180, pitch=0), looks.load("standard")
+    alone = renderer.pixels(look, scene.prepare([wall], fit=[behind]), 160, seen_from).astype(int)
+    both = renderer.pixels(look, scene.prepare([wall, behind]), 160, seen_from).astype(int)
+    assert abs(both - alone).max() <= 2
+
+
+def test_a_soft_look_is_soft_at_its_edge_and_not_dark(renderer: draw.Renderer):
+    s = scene.prepare([scene.Thing(glb(colour=(250, 250, 250)))])
+    sharp = (renderer.pixels(looks.load("standard"), s, 200)[..., 3] % 255 != 0).sum()
+    for name in ("out-of-focus", "miniature", "zoom"):
+        im = renderer.pixels(looks.load(name), s, 200).astype(int)
+        edge = (im[..., 3] > 20) & (im[..., 3] < 235)
+        assert edge.sum() > 2 * sharp, name
+        assert im[edge][:, :3].min() > 40, name
+
+
+def test_a_bent_look_bends_the_outline_too(renderer: draw.Renderer):
+    s = scene.prepare([scene.Thing(glb(colour=(250, 250, 250)))])
+    for name in ("bulge", "swirl", "by-the-water"):
+        im = renderer.pixels(looks.load(name), s, 200).astype(int)
+        assert im[im[..., 3] == 255][:, :3].max(axis=1).min() > 40, name  # no black where the thing used to be
+
+
+def test_a_ground_shows_round_a_drawing_on_paper(renderer: draw.Renderer):
+    s = scene.prepare([scene.Thing(glb())])
+    for name in ("pencil", "woodcut", "watercolour", "blueprint"):
+        r, _, b, a = renderer.pixels(looks.load(name), s, 100, ground=(0, 0, 1))[2, 2].tolist()
+        assert (b > 200, r < 60, a) == (True, True, 255), name
+
+
+def test_hatching_is_as_dark_at_any_size(renderer: draw.Renderer):
+    s, look = scene.prepare([scene.Thing(glb())]), looks.load("crosshatch")
+
+    def tone(size):
+        im = renderer.pixels(look, s, size)
+        return im[im[..., 3] == 255][:, :3].mean()
+
+    small, middle, large = tone(90), tone(450), tone(900)
+    assert small == pytest.approx(large, abs=12)
+    assert middle == pytest.approx(large, abs=12)
 
 
 def test_every_look_draws_something_of_its_own(renderer: draw.Renderer):

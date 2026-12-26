@@ -66,6 +66,7 @@ class Look:
 
     def having(self, numbers: Mapping[str, Number]) -> "Look":
         """This look with some numbers changed. ValueError for one it has not got, or of another size."""
+        numbers = {k: v[0] if isinstance(v, tuple) and len(v) == 1 else v for k, v in numbers.items()}
         for key, value in numbers.items():
             if key not in self.numbers:
                 raise ValueError(f"{self.title} has no number called {key}.")

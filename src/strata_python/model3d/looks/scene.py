@@ -75,6 +75,7 @@ class _Piece:
     colours: Floats
     surface: gltf.Surface
     skin: int | None
+    clear: bool = False  # some of it can be seen through
 
 
 def prepare(
@@ -113,7 +114,7 @@ def prepare(
     for p in pieces:
         one = [(p.corners - middle) * reach, creased(p.corners), p.uv, p.rest, p.colours]
         rows.append(np.concatenate(one, axis=-1).reshape(-1, STRIDE).astype("<f4"))
-        parts.append({"first": first, "count": len(rows[-1]), **_material(p.surface), "image": p.skin})
+        parts.append({"first": first, "count": len(rows[-1]), **_material(p.surface, p.clear), "image": p.skin})
         first += len(rows[-1])
     every = np.vstack(rows)
     # Points are matched rounded and kept as they are: rounding them would move edges.
@@ -166,8 +167,12 @@ def _stand(t: Thing, marks: float, skins: list[Image.Image], seen: dict[tuple[by
         if s.texture is not None:
             key = (t.glb, s.texture)
             if key not in seen:
-                seen[key] = len(skins)
-                skins.append(Image.open(io.BytesIO(model.image(s.texture))).convert("RGBA"))
+                try:
+                    with Image.open(io.BytesIO(model.image(s.texture))) as im:
+                        skins.append(im.convert("RGBA"))
+                except (OSError, ValueError, KeyError, IndexError) as e:
+                    raise gltf.ModelError("A texture of the model cannot be read.") from e
+                seen[key] = len(skins) - 1
             skin = seen[key]
         made.append(
             _Piece(
@@ -178,6 +183,7 @@ def _stand(t: Thing, marks: float, skins: list[Image.Image], seen: dict[tuple[by
                 colours=s.colours[f] if s.colours is not None else np.ones((*f.shape, 3)),
                 surface=s,
                 skin=skin,
+                clear=_clear(s, skins[skin] if skin is not None else None),
             )
         )
     return made
@@ -205,7 +211,27 @@ def _block(b: Slab) -> _Piece:
     )
 
 
-def _material(s: gltf.Surface) -> dict[str, Any]:
+def _clear(s: gltf.Surface, skin: Image.Image | None) -> bool:
+    """Whether a surface marked BLEND really is clear anywhere. Many packs mark everything BLEND, and what is drawn as glass
+    casts no shadow and has no dark corners, so the part of the skin it uses is looked at too."""
+    if s.material.get("alphaMode") != "BLEND":
+        return False
+    if s.base[3] < 0.95:
+        return True
+    if skin is None or s.uv is None:
+        return False
+    used = s.uv[np.unique(s.faces)]
+    low, high = used.min(axis=0), used.max(axis=0)
+    if low.min() < 0 or high.max() > 1:  # it repeats, so any of it may be used
+        low, high = np.zeros(2), np.ones(2)
+    size = np.array(skin.size)
+    left, top = np.minimum(np.floor(low * size), size - 1).astype(int)
+    right, bottom = np.maximum(np.ceil(high * size).astype(int), (left + 1, top + 1))
+    least = np.asarray(skin.getchannel("A").crop((int(left), int(top), int(right), int(bottom)))).min()
+    return float(least) * s.base[3] < 0.95 * 255
+
+
+def _material(s: gltf.Surface, clear: bool) -> dict[str, Any]:
     m = s.material
     pbr, more = m.get("pbrMetallicRoughness", {}), m.get("extensions", {})
     through = float(more.get("KHR_materials_transmission", {}).get("transmissionFactor", 0))
@@ -219,8 +245,8 @@ def _material(s: gltf.Surface) -> dict[str, Any]:
         "metal": pbr.get("metallicFactor", 1),
         "rough": pbr.get("roughnessFactor", 1),
         "transmission": through,
-        "cutoff": m.get("alphaCutoff", 0.5) if mode == "MASK" else 0,
-        "glass": through > 0.05 or (mode == "BLEND" and s.base[3] < 0.95),
+        "cutoff": m.get("alphaCutoff", 0.5) if mode == "MASK" else -1 if clear else 0,
+        "glass": through > 0.05 or clear,
         "both": s.double_sided,
         "wrap": list(s.wrap),
     }
@@ -230,8 +256,11 @@ def creased(corners: Floats, limit: float = CREASE) -> Floats:
     """Which way each corner of the triangles (m, 3, 3) faces: smoothed over the ones it meets, but not over a crease."""
     faces = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
     faces /= np.maximum(np.linalg.norm(faces, axis=1, keepdims=True), 1e-20)
-    grid = max(float(np.abs(corners).max(initial=0)) * 1e-5, 1e-20)
-    _, who = np.unique(np.round(corners.reshape(-1, 3) / grid).astype(np.int64), axis=0, return_inverse=True)
+    points = corners.reshape(-1, 3)
+    # From its own corner: how far off it stands must not blur which points are one.
+    points = points - points.min(axis=0)
+    grid = max(float(points.max()) * 1e-5, 1e-20)
+    _, who = np.unique(np.round(points / grid).astype(np.int64), axis=0, return_inverse=True)
     who = who.ravel()
     owner = np.repeat(np.arange(len(corners)), 3)
     order = np.argsort(who, kind="stable")
@@ -241,8 +270,11 @@ def creased(corners: Floats, limit: float = CREASE) -> Floats:
     starts = np.concatenate([[0], np.cumsum(counts)[:-1]])
     for size in np.unique(counts):
         group = order[starts[counts == size][:, None] + np.arange(size)]
-        for some in np.array_split(group, max(1, len(group) * int(size) ** 2 // 4_000_000)):
+        for some in np.array_split(group, min(len(group), 1 + len(group) * int(size) ** 2 // 4_000_000)):
             f = faces[owner[some]]
-            near = (np.einsum("gik,gjk->gij", f, f) > limit).astype(float)
-            out[some] = near @ f
+            # A few corners of each at a time, when it is one point that thousands share: the middle of a fan.
+            wide = max(1, 4_000_000 // (len(some) * int(size)))
+            for i in range(0, int(size), wide):
+                near = (np.einsum("gik,gjk->gij", f[:, i : i + wide], f) > limit).astype(float)
+                out[some[:, i : i + wide]] = near @ f
     return (out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-20)).reshape(-1, 3, 3)

@@ -12,9 +12,13 @@ fn by_lamp(seen: vec3f) -> vec3f { // where a point is on the shadow map, and ho
   let p = seen - (frame.view * vec4f(0.0, 0.0, 0.0, 1.0)).xyz;
   return vec3f(dot(p, right), -dot(p, up), -dot(p, back)) / REACH * 0.5 + 0.5;
 }
-@vertex fn shadow_vs(v: Point) -> @builtin(position) vec4f {
+struct Shade { @builtin(position) on: vec4f, @location(0) uv: vec2f }
+@vertex fn shadow_vs(v: Point) -> Shade {
   let at = by_lamp((frame.view * vec4f(v.at, 1.0)).xyz);
-  return vec4f(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, at.z, 1.0);
+  return Shade(vec4f(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, at.z, 1.0), v.uv);
+}
+@fragment fn shadow_fs(v: Shade) { // a leaf's shadow is a leaf, not the card it is painted on
+  if (textureSample(skin, skin_sampler, v.uv).a * part.colour.a < part.cutoff) { discard; }
 }
 
 // ---- the model under the lamp and the moon
@@ -48,7 +52,9 @@ fn under(way: vec3f, light: vec3f, n: vec3f, eye: vec3f, base: vec3f, metal: f32
   let coat = coated(v.rest, length(across), own.rgb * v.colour);
   let near = coat.height;
   let nx = dpdx(near); let ny = dpdy(near);
-  if (own.a < part.cutoff) { discard; }
+  // `cutoff` is above 0 for a skin with holes, 0 for one with no clear parts whatever its alpha says, and -1 for one that
+  // is as clear as its alpha says.
+  if (own.a < part.cutoff || (part.cutoff < 0.0 && own.a < 0.004)) { discard; }
   let base = coat.colour;
 
   var n = normalize(v.faces); if (!front) { n = -n; }
@@ -69,7 +75,7 @@ fn under(way: vec3f, light: vec3f, n: vec3f, eye: vec3f, base: vec3f, metal: f32
   var light = under(lamp, lamp_light, n, eye, base, metal, rough) * open / 12.0;
   light += under(normalize(moon_way), moon_light, n, eye, base, metal, rough) + base * room_light + part.glow;
   var cover = 1.0;
-  if (part.cutoff > 0.0) { cover = 1.0; } else { cover = part.colour.a * (1.0 - 0.8 * part.transmission); }
+  if (part.cutoff <= 0.0) { cover = select(1.0, own.a, part.cutoff < 0.0) * (1.0 - 0.8 * part.transmission); }
   return Lit(vec4f(light, cover), vec4f(shape, -v.at.z));
 }
 
@@ -91,17 +97,21 @@ struct Shaded { @location(0) colour: vec4f, @location(1) cover: vec4f }
     let corner = clamp(1.0 - dark / 20.0 * 2.6, 0.0, 1.0);
     colour *= mix(darkest_corner, 1.0, clamp((corner - 0.35) / 0.65, 0.0, 1.0)) * mix(0.75, 1.0, corner);
   }
-  let g = textureLoad(three, here, 0);
-  if (g.a > 0.0) {
-    let gs = textureLoad(four, here, 0);
+  // At the edge of glass a point is part empty, and what is empty is all 0. How long the way it faces has come out says
+  // how much is not, whatever the glass lets through.
+  var gs = textureLoad(four, here, 0); let much = min(length(gs.xyz), 1.0);
+  if (much > 0.01) {
+    let g = textureLoad(three, here, 0) / much; gs /= much;
     if (solid < 0.5 || gs.w < s.w + 0.001) {
       // It bends what is behind it inwards, so a full bottle is full to its sides. With nothing there it is filled with
       // the room's dark, and gets an outline like anything else.
       let bent = on.xy - normalize(gs.xyz).xy * glass_bend * lens / gs.w;
       let behind = textureSampleLevel(one, smooth_, bent / frame.size, 0.0);
-      if (behind.a > 0.5) { colour = behind.rgb / behind.a; } else if (solid <= 0.0) { colour = empty_glass; }
-      colour = mix(colour, g.rgb, g.a);
-      solid = 1.0;
+      var through = colour;
+      if (behind.a > 0.5) { through = behind.rgb / behind.a; } else if (solid <= 0.0) { through = empty_glass; }
+      through = mix(through, g.rgb, min(g.a, 1.0));
+      colour = select(mix(colour, through, much), through, solid <= 0.0);
+      solid = max(solid, much);
     }
   }
   // Where one part passes in front of another, and, fainter, where the surface folds.

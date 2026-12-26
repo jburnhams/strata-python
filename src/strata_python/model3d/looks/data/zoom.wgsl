@@ -34,12 +34,12 @@ fn zoomBlur_sampleColor(
       sourceTextureSampler,
       texCoord + toCenter * percent * zoomBlur.strength / texSize
     );
-    color += offsetColor * weight;
+    color += vec4f(offsetColor.rgb * offsetColor.a, offsetColor.a) * weight; // by its cover, or empty ground darkens the edge
     total += weight;
   }
 
   color /= total;
-  return color;
+  return vec4f(color.rgb / max(color.a, 0.00001), color.a);
 }
 
 fn random(scale: vec3f, seed: f32) -> f32 { return fract(sin(dot(vec3f(at_now, 0.0) + seed, scale)) * 43758.5453 + seed); }
@@ -48,5 +48,5 @@ var<private> at_now: vec2f;
   let uv = on.xy / frame.size;
   at_now = on.xy; zoomBlur = zoomBlurUniforms(center_, strength_);
   let c = zoomBlur_sampleColor(one, smooth_, points(), uv);
-  return vec4f(clamp(c.rgb, vec3f(0.0), vec3f(1.0)), textureLoad(three, vec2i(on.xy), 0).a);
+  return vec4f(clamp(c.rgb, vec3f(0.0), vec3f(1.0)), c.a);
 }

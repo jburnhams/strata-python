@@ -39,7 +39,7 @@ fn mainFragment(
 
 	let blendColor: vec4<f32> = seen_at(one, smooth_, uv);
 
-	return vec4<f32>(color.rgb * blendColor.a, blendColor.a);
+	return vec4<f32>(color.rgb, blendColor.a);
 }
 @fragment fn step0_fs(@builtin(position) on: vec4f) -> @location(0) vec4f {
   let uv = on.xy / frame.size;

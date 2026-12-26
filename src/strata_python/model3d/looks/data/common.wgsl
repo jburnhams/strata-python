@@ -70,6 +70,8 @@ fn place(on: vec2f, z: f32) -> vec3f {
 }
 
 const GREY = vec3f(0.30, 0.59, 0.11);
+/** The sheet a drawing on paper is on: `paper` under the thing, and round it the scene's ground when there is one. */
+fn sheet_of(paper_: vec3f, cover: f32) -> vec3f { return mix(select(paper_, frame.ground.rgb, frame.ground.w > 0.0), paper_, cover); }
 /** The finished colour with the scene's ground behind it, or cut out when there is none (`ground.w` is 0). */
 fn laid(colour: vec3f, cover: f32) -> vec4f {
   if (frame.ground.w > 0.0) { return vec4f(mix(frame.ground.rgb, colour, cover), 1.0); }

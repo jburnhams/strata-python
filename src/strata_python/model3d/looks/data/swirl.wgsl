@@ -47,5 +47,5 @@ var<private> at_now: vec2f;
   let uv = on.xy / frame.size;
   at_now = on.xy; swirl = swirlUniforms(center_, radius_, angle_);
   let c = swirl_sampleColor(one, smooth_, points(), uv);
-  return vec4f(clamp(c.rgb, vec3f(0.0), vec3f(1.0)), textureLoad(three, vec2i(on.xy), 0).a);
+  return vec4f(clamp(c.rgb, vec3f(0.0), vec3f(1.0)), c.a);
 }

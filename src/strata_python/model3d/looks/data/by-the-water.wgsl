@@ -63,7 +63,8 @@ fn mainFragment(
   var x: f32 = uv.x + cos(v * 6.28 / waveLength - uTime) * amplitude;
   x = clamp(x, gfu.uInputClamp.x, gfu.uInputClamp.z);
   
-  return seen_at(one, smooth_, select(vec2<f32>(x, y), uv, returnColorOnly)) * alpha;
+  let seen = seen_at(one, smooth_, select(vec2<f32>(x, y), uv, returnColorOnly));
+  return vec4<f32>(seen.rgb * alpha, seen.a); // darker under the water, not clearer
 }
 
 fn rand(co: vec2<f32>) -> f32 
@@ -76,5 +77,5 @@ fn rand(co: vec2<f32>) -> f32
   gfu = GlobalFilterUniforms(vec4f(s, 1.0 / s), vec4f(s, 1.0 / s), vec4f(0.0, 0.0, 1.0, 1.0), all, all, vec4f(s, 1.0, 1.0));
   reflectionUniforms = ReflectionUniforms(1.0, boundary, vec2f(0.0, 14.0), vec2f(24.0, 80.0), vec2f(1.0, 0.75), frame.time * 1.5, points());
   let c = mainFragment(there, uv);
-  return vec4f(clamp(c.rgb, vec3f(0.0), vec3f(1.0)), textureLoad(three, vec2i(on.xy), 0).a);
+  return vec4f(clamp(c.rgb, vec3f(0.0), vec3f(1.0)), c.a);
 }

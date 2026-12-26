@@ -21,7 +21,14 @@
     "empty_glass": [0.55, 0.6, 0.65]
   },
   "passes": [
-    {"name": "shadow", "draws": "solid", "vertex": "shadow_vs", "size": 1024, "depth": true},
+    {
+      "name": "shadow",
+      "draws": "solid",
+      "vertex": "shadow_vs",
+      "fragment": "shadow_fs",
+      "size": 1024,
+      "depth": true
+    },
     {
       "name": "solid",
       "draws": "solid",

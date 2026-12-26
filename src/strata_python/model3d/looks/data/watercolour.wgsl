@@ -25,7 +25,7 @@ fn lines(on: vec2f, width: f32) -> f32 { return max(outline(on, width), smoothst
   let p = on.xy / scale; let shake = (vec2f(cloud(vec3f(p / 38.0, 1.0), 3u, 5u), cloud(vec3f(p / 38.0, 7.0), 3u, 9u)) - 0.5) * 22.0 * scale;
   let q = vec2i(on.xy + shake); let wet = second(q).r; var sum = vec4f(0.0); let r = max(1, i32(3.0 * scale));
   for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) { let o = q + vec2i(x, y) * r; sum += vec4f(first(o).rgb, 1.0) * second(o).r; } }
-  let grain_ = cloud(vec3f(p / 3.2, 2.0), 3u, 21u); let sheet = paper * (0.965 + 0.07 * grain_);
+  let grain_ = cloud(vec3f(p / 3.2, 2.0), 3u, 21u); let sheet = sheet_of(paper, step(0.5, wet)) * (0.965 + 0.07 * grain_);
   if (wet < 0.5) { return laid(sheet, frame.ground.w); }
   var wash = sum.rgb / max(sum.a, 1e-4); let g = dot(wash, GREY); wash = clamp(g + (wash - g) * 1.35, vec3f(0.0), vec3f(1.0));
   let levels = floor(g * 4.0 + cloud(vec3f(p / 60.0, 4.0), 3u, 33u)) / 4.0; wash = mix(wash, wash * (0.72 + 0.5 * levels), 0.7);

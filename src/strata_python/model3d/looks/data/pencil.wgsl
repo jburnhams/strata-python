@@ -22,7 +22,7 @@ fn seam(at: vec2i, r: i32) -> f32 {
 fn lines(on: vec2f, width: f32) -> f32 { return max(outline(on, width), smoothstep(0.15, 0.6, crossing(vec2i(on), i32(width * 0.4)))) ; }
 @fragment fn finish_fs(@builtin(position) on: vec4f) -> @location(0) vec4f {
   let at = vec2i(on.xy); let c = first(at); let here = second(at).r; let scale = stroke();
-  let p = on.xy / scale; let tooth = cloud(vec3f(p / 1.8, 2.0), 2u, 21u); let sheet = paper * (0.97 + 0.06 * tooth);
+  let p = on.xy / scale; let tooth = cloud(vec3f(p / 1.8, 2.0), 2u, 21u); let sheet = sheet_of(paper, here) * (0.97 + 0.06 * tooth);
   let shake = (cloud(vec3f(p / 26.0, 1.0), 2u, 5u) - 0.5) * 7.0; var lead = 0.0;
   if (here > 0.0) {
     let s = textureLoad(three, at, 0) / max(textureLoad(three, at, 0).w, 1e-6); let g = dot(c.rgb, GREY);

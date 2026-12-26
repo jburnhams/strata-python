@@ -28,14 +28,12 @@ fn mainFragment(
 
   if (sample_.a > 0.0) 
   {
-    sample_ = vec4<f32>(sample_.rgb / sample_.a, sample_.a);
     var rgb: vec3<f32> = pow(sample_.rgb, vec3<f32>(1. / adjustmentUniforms.uGamma));
     rgb = mix(vec3<f32>(.5), mix(vec3<f32>(dot(vec3<f32>(.2125, .7154, .0721), rgb)), rgb, adjustmentUniforms.uSaturation), adjustmentUniforms.uContrast);
     rgb.r *= color.r;
     rgb.g *= color.g;
     rgb.b *= color.b;
     sample_ = vec4<f32>(rgb.rgb * adjustmentUniforms.uBrightness, sample_.a);
-    sample_ = vec4<f32>(sample_.rgb * sample_.a, sample_.a);
   }
 
   return sample_ * color.a;

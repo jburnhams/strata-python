@@ -35,7 +35,7 @@ class _Pass:
     reads: tuple[str, ...]  # the full names of the pictures it reads
     layout: Any
     pipe: Any
-    culled: Any  # the same, leaving out what faces away
+    culled: Any  # the same, leaving out what faces away (but not from a shadow, which has no picture)
 
 
 class Renderer:
@@ -134,7 +134,7 @@ class Renderer:
                 fragment={
                     "module": code,
                     "entry_point": p["fragment"],
-                    "targets": [{"format": f} for f in p["targets"]],
+                    "targets": [{"format": f} for f in p.get("targets", [])],
                 }
                 if "fragment" in p
                 else None,
@@ -149,7 +149,7 @@ class Renderer:
 
         plain = pipe("none")
         return _Pass(
-            look.name, p, tuple(map(full, reads)), layout, plain, pipe("back") if model and "fragment" in p else plain
+            look.name, p, tuple(map(full, reads)), layout, plain, pipe("back") if model and "targets" in p else plain
         )
 
     # ---- one picture
