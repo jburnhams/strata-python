@@ -1,0 +1,22 @@
+{
+  "name": "typewriter",
+  "version": 1,
+  "title": "Typewriter",
+  "about": "Drawn with letters and signs on a green screen.",
+  "collection": "Mosaic and pixels",
+  "credit": {"by": "PixiJS contributors", "licence": "MIT", "from": "pixi-filters 6.1.5"},
+  "ground": "#c9cdd0",
+  "over": "standard",
+  "shader": ["common.wgsl", "typewriter.wgsl"],
+  "numbers": {"letter": 9, "screen_green": [0.55, 1, 0.62]},
+  "passes": [
+    {
+      "name": "step0",
+      "draws": "picture",
+      "vertex": "picture_vs",
+      "fragment": "step0_fs",
+      "targets": ["rgba8unorm"],
+      "reads": ["under.0", "under.shape", "under.0"]
+    }
+  ]
+}

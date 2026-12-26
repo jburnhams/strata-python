@@ -1,0 +1,22 @@
+{
+  "name": "pixels",
+  "version": 1,
+  "title": "Pixels",
+  "about": "Big square pixels, like an early computer game.",
+  "collection": "Mosaic and pixels",
+  "credit": {"by": "PixiJS contributors", "licence": "MIT", "from": "pixi-filters 6.1.5"},
+  "ground": "#c9cdd0",
+  "over": "standard",
+  "shader": ["common.wgsl", "pixels.wgsl"],
+  "numbers": {"block": 9},
+  "passes": [
+    {
+      "name": "step0",
+      "draws": "picture",
+      "vertex": "picture_vs",
+      "fragment": "step0_fs",
+      "targets": ["rgba8unorm"],
+      "reads": ["under.0", "under.shape", "under.0"]
+    }
+  ]
+}

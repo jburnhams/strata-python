@@ -1,0 +1,90 @@
+{
+  "name": "lamplit",
+  "version": 1,
+  "title": "Lamplit",
+  "about": "A hand-painted thing in a dark wooden room: a warm lamp, a line of moonlight, brush marks and ink.",
+  "collection": "Ours",
+  "ground": "#4a321e",
+  "shader": ["common.wgsl", "lit.wgsl", "lamplit.wgsl"],
+  "numbers": {
+    "lamp_way": [-0.8, 0.8, 0.55],
+    "lamp_light": [4.3, 3.096, 1.806],
+    "lamp_softness": 0.014,
+    "moon_way": [0.95, 0.25, -0.75],
+    "moon_light": [0.9, 1.65, 3.0],
+    "room_light": [0.1296, 0.1069, 0.1166],
+    "darkest_corner": 0.38,
+    "corner_reach": 0.35,
+    "least_rough": 0.45,
+    "dab_size": [9, 9, 3],
+    "dab_turn": [0.5, 0.7, 0.4],
+    "dab_tones": [0.62, 1.28],
+    "ridge": 0.0042,
+    "streak_size": [55, 55, 7],
+    "streak_turn": [0.3, 0.2, 0.1],
+    "streak_tones": [0.68, 1.3],
+    "brush": 4,
+    "lamp_fall": [1.22, 0.5],
+    "contrast": 0.45,
+    "richness": 1.12,
+    "toning": 0.3,
+    "umber": [0.075, 0.05, 0.04],
+    "ochre": [0.47, 0.33, 0.19],
+    "cream": [0.96, 0.84, 0.66],
+    "ink": [0.07, 0.045, 0.035],
+    "ink_strength": 0.88,
+    "line_width": 3,
+    "rim": [0.36, 0.58, 0.92],
+    "rim_width": 3.2,
+    "rim_strength": 0.85,
+    "glass_bend": 0.22,
+    "empty_glass": [0.07, 0.05, 0.04]
+  },
+  "passes": [
+    {
+      "name": "shadow",
+      "draws": "solid",
+      "vertex": "shadow_vs",
+      "fragment": "shadow_fs",
+      "size": 1024,
+      "depth": true
+    },
+    {
+      "name": "solid",
+      "draws": "solid",
+      "vertex": "lit_vs",
+      "fragment": "lit_fs",
+      "samples": 4,
+      "depth": true,
+      "targets": ["rgba16float", "rgba16float"],
+      "reads": ["shadow"]
+    },
+    {
+      "name": "glass",
+      "draws": "glass",
+      "vertex": "lit_vs",
+      "fragment": "lit_fs",
+      "samples": 4,
+      "depth": true,
+      "targets": ["rgba16float", "rgba16float"],
+      "reads": ["shadow"]
+    },
+    {
+      "name": "shaded",
+      "draws": "picture",
+      "vertex": "picture_vs",
+      "fragment": "shade_fs",
+      "targets": ["rgba16float", "rgba16float"],
+      "reads": ["solid.0", "solid.1", "glass.0", "glass.1"]
+    },
+    {
+      "name": "painted",
+      "draws": "picture",
+      "vertex": "picture_vs",
+      "fragment": "paint_fs",
+      "targets": ["rgba8unorm"],
+      "reads": ["shaded.0", "shaded.1"]
+    }
+  ],
+  "gives": {"shape": "solid.1"}
+}

@@ -1,0 +1,373 @@
+"""The looks, drawn for real on whatever WebGPU the machine has. CI's Linux jobs install Mesa's software driver (lavapipe)
+and set STRATA_TEST_WEBGPU=1, so a missing driver fails there; elsewhere the drawing tests skip and say why."""
+
+import io
+import json
+import os
+import subprocess
+import sys
+import tracemalloc
+
+import numpy as np
+import pytest
+from PIL import Image
+from shapes3d import box
+
+from strata_python.model3d import gltf, looks
+from strata_python.model3d.looks import draw, scene
+
+
+def glb(change=lambda doc: None, colour=(200, 40, 40)) -> bytes:
+    files = box(colour=colour)
+    doc, binary = gltf.split_glb(gltf.pack(files["box.gltf"], files.__getitem__))
+    change(doc)
+    return gltf.join_glb(doc, binary)
+
+
+@pytest.fixture(scope="module")
+def renderer() -> draw.Renderer:
+    try:
+        return draw.Renderer()
+    except draw.CannotDraw:
+        if os.environ.get("STRATA_TEST_WEBGPU"):
+            raise
+        pytest.skip("there is no WebGPU driver here (CI installs lavapipe and sets STRATA_TEST_WEBGPU=1)")
+
+
+# ---- the looks as data
+
+
+def test_every_look_is_whole_and_credited():
+    assert looks.names()[0] == "standard"
+    for name in looks.names():
+        look = looks.load(name)
+        assert (look.name, bool(look.title and look.about)) == (name, True)
+        assert look.collection in looks.COLLECTIONS
+        assert (look.credit is None) == (look.collection == "Ours")
+        assert look.over is None or looks.load(look.over).shape
+    notices = (looks.DATA / "LICENCES.txt").read_text(encoding="utf-8")
+    for name in looks.names():
+        credit = looks.load(name).credit
+        assert credit is None or credit.source in notices
+
+
+def test_only_the_looks_own_files_are_handed_out():
+    assert json.loads(looks.text("lamplit.json"))["title"] == "Lamplit"
+    for file in ("nothing.json", "../__init__.py", "LICENCES.txt"):
+        with pytest.raises(KeyError):
+            looks.text(file)
+
+
+def test_a_look_takes_other_numbers_but_only_ones_it_has():
+    look = looks.load("lamplit").having({"brush": 7, "ink": (0, 0, 1)})
+    assert "const brush = 7.0;\nconst" in look.code()
+    assert "const ink = vec3f(0.0, 0.0, 1.0);" in look.code()
+    assert "const brush = 7.0;" in look.having({"brush": (7.0,)}).code()  # WGSL has no list of one
+    assert looks.load("lamplit").numbers["brush"] != 7
+    with pytest.raises(ValueError, match="no number called sparkle"):
+        look.having({"sparkle": 1})
+    with pytest.raises(ValueError, match="ink of Lamplit takes 3"):
+        look.having({"ink": 1})
+
+
+# ---- a scene
+
+
+def test_a_scene_fits_the_ball_and_says_where_everything_is():
+    s = scene.prepare([scene.Thing(glb(), at=(5, 0, 0), tall=2, turn=30), scene.Thing(glb(), at=(0, 1, 0), tall=1)])
+    f = s.facts
+    assert [p["count"] for p in f["parts"]] == [36, 36]
+    assert len(f["images"]) == 1  # one model's skin is kept once
+    points = np.frombuffer(s.data[: f["points"] * 56], "<f4").reshape(-1, scene.STRIDE)
+    assert np.linalg.norm(points[:, :3], axis=1).max() == pytest.approx(1, abs=1e-6)
+    order = np.frombuffer(s.data[f["points"] * 56 :][: f["corners"] * 4], "<u4")
+    assert order.max() == f["points"] - 1
+    skin = f["images"]["0"]
+    assert skin["at"] + 4 * skin["width"] * skin["height"] == len(s.data)
+    assert json.loads(s.json()) == f
+
+
+def test_slabs_are_left_out_of_the_frame_unless_asked():
+    floor = scene.Slab((-9, -1, -9), (9, 0, 9), (0.2, 0.1, 0.05))
+    near = scene.prepare([scene.Thing(glb(), tall=1)], [floor])
+    far = scene.prepare([scene.Thing(glb(), tall=1)], [floor], fit_slabs=True)
+    assert near.facts["high"][1] > 0.4 > 0.1 > far.facts["high"][1]
+    assert near.facts["parts"][1]["colour"] == [0.2, 0.1, 0.05, 1]
+
+
+def test_things_that_are_left_room_for_are_not_drawn():
+    small, big = scene.Thing(glb(), tall=1), scene.Thing(glb(), tall=3)
+    alone, roomy = scene.prepare([small]), scene.prepare([small], fit=[big, small])
+    assert roomy.facts["corners"] == alone.facts["corners"]
+    assert len(roomy.facts["images"]) == 1
+
+    def height(s):
+        points = np.frombuffer(s.data[: s.facts["points"] * 56], "<f4").reshape(-1, scene.STRIDE)
+        return np.ptp(points[:, 1])
+
+    assert height(roomy) == pytest.approx(height(alone) / 3)
+
+
+def test_a_crease_stays_sharp_and_a_curve_is_smoothed():
+    def fold(degrees):
+        a = np.radians(degrees)
+        flat = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
+        return np.array([flat, [[0, 0, 0], [0, 1, 0], [-np.cos(a), 0, -np.sin(a)]]])
+
+    shallow, sharp = scene.creased(fold(30)), scene.creased(fold(80))
+    assert shallow[0, 0] == pytest.approx(shallow[1, 0])
+    assert shallow[0, 1] == pytest.approx([0, 0, 1])  # only its own triangle meets there
+    assert sharp[0, 0] == pytest.approx([0, 0, 1])
+
+
+def test_where_a_thing_stands_does_not_change_which_corners_are_smoothed():
+    a = np.radians(30)
+    apart = np.array(
+        [[[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[0, 0, 0.1], [0, 1, 0.1], [-np.cos(a), 0, 0.1 - np.sin(a)]]], float
+    )
+    assert scene.creased(apart)[0, 0] == pytest.approx([0, 0, 1])
+    assert scene.creased(apart + np.array([1e6, 0, 0])) == pytest.approx(scene.creased(apart), abs=1e-6)
+
+
+def test_a_fan_of_thousands_round_one_point_does_not_fill_the_memory():
+    round_ = np.linspace(0, 2 * np.pi, 6001)
+    rim = np.stack([np.cos(round_), np.sin(round_), np.zeros(6001)], axis=1)
+    fan = np.stack([np.zeros((6000, 3)), rim[:-1], rim[1:]], axis=1)
+    tracemalloc.start()
+    try:
+        out = scene.creased(fan)
+        most = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert most < 150e6  # every pair at once is 288 MB, and grows with the square
+    assert out == pytest.approx(np.broadcast_to([0, 0, 1], out.shape))
+
+
+def test_a_texture_that_cannot_be_read_is_the_models_fault():
+    def lose(doc):
+        doc["images"][0].pop("bufferView")
+
+    with pytest.raises(gltf.ModelError, match="texture"):
+        scene.prepare([scene.Thing(glb(lose))])
+
+
+def test_what_cannot_be_put_in_a_scene_says_so():
+    with pytest.raises(ValueError, match="nothing to draw"):
+        scene.prepare([])
+    with pytest.raises(ValueError, match="no move called dance"):
+        scene.prepare([scene.Thing(glb(), clip="dance")])
+
+
+def test_materials_say_what_is_glass_what_glows_and_what_is_cut_out():
+    def change(doc):
+        doc["materials"][0] |= {
+            "alphaMode": "MASK",
+            "alphaCutoff": 0.3,
+            "emissiveFactor": [1, 0.5, 0],
+            "extensions": {
+                "KHR_materials_transmission": {"transmissionFactor": 0.9},
+                "KHR_materials_emissive_strength": {"emissiveStrength": 2},
+            },
+        }
+
+    part = scene.prepare([scene.Thing(glb(change))]).facts["parts"][0]
+    assert (part["glass"], part["transmission"], part["cutoff"], part["glow"]) == (True, 0.9, 0.3, [2, 1, 0])
+
+
+def painted(alpha, mode, base=1.0, across=(0, 1), wrap=10497) -> bytes:
+    """The box in a skin of one alpha, or of several from left to right; each face shows the skin `across` these."""
+    skin = np.full((8, 8, 4), 255, np.uint8)
+    skin[..., :3] = (200, 40, 40)
+    skin[..., 3] = np.repeat(np.atleast_1d(alpha), 8 // np.size(alpha))
+    png = io.BytesIO()
+    Image.fromarray(skin).save(png, "PNG")
+    files = box()
+    files["paint.png"] = png.getvalue()
+    head = json.loads(files["box.gltf"])
+    head["materials"][0] |= {"alphaMode": mode, "doubleSided": True}
+    head["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] = [1, 1, 1, base]
+    head["textures"][0]["sampler"] = 0
+    head["samplers"] = [{"wrapS": wrap, "wrapT": wrap}]
+    files["box.gltf"] = json.dumps(head).encode()
+    left, right = across
+    uv = np.tile(np.array([[left, 1], [right, 1], [right, 0], [left, 0]], "<f4"), (6, 1)).tobytes()
+    files["box.bin"] = files["box.bin"][:288] + uv + files["box.bin"][288 + len(uv) :]
+    return gltf.pack(files["box.gltf"], files.__getitem__)
+
+
+def test_only_what_is_clear_somewhere_is_drawn_as_glass():
+    def part(alpha, mode, base=1.0):
+        p = scene.prepare([scene.Thing(painted(alpha, mode, base))]).facts["parts"][0]
+        return p["glass"], p["cutoff"]
+
+    assert part((255, 0), "BLEND") == (True, -1)
+    assert part(255, "BLEND", 0.5) == (True, -1)
+    assert part(255, "BLEND") == (False, 0)  # many packs mark everything BLEND
+    assert part((255, 0), "OPAQUE") == (False, 0)
+    assert part((255, 0), "MASK") == (False, 0.5)
+
+
+def test_what_is_mixed_in_at_the_edge_of_a_skins_part_counts_as_used():
+    def glass(across, wrap=10497, **how):
+        glb = painted((255, 0), "BLEND", across=across, wrap=wrap)
+        return scene.prepare([scene.Thing(glb)], **how).facts["parts"][0]["glass"]
+
+    # Eight across, the right half clear: a point at a half mixes the fourth and the fifth.
+    assert glass((0.1, 0.5))
+    assert not glass((0.1, 0.4))
+    assert glass((0.1, 0.4), skin_size=2)  # a smaller copy mixes over more of it
+    # At the left edge a skin that repeats mixes in its right edge; one that is held there does not.
+    assert glass((0, 0.4))
+    assert not glass((0, 0.4), wrap=33071)
+
+
+def test_changing_a_look_changes_no_one_elses():
+    mine = looks.load("lamplit")
+    mine.passes[0]["fragment"] = "nothing"
+    assert looks.load("lamplit").passes[0].get("fragment") != "nothing"
+
+
+# ---- drawing
+
+
+def test_clear_parts_of_a_skin_are_clear_only_where_the_material_says(renderer: draw.Renderer):
+    def cover(alpha, mode, base=1.0):
+        s = scene.prepare([scene.Thing(painted(alpha, mode, base))])
+        return (renderer.pixels(looks.load("standard"), s, 80, scene.Camera(yaw=180, pitch=0))[..., 3] > 128).mean()
+
+    whole = cover(255, "OPAQUE")
+    assert cover(0, "OPAQUE") == whole  # its alpha means nothing
+    assert cover(255, "OPAQUE", 0.2) == whole
+    assert cover(0, "BLEND") == cover(0, "MASK") == 0
+    assert cover(255, "BLEND", 0.5) == pytest.approx(whole, abs=0.02)
+
+
+def test_a_hole_in_a_skin_lets_the_lamp_through(renderer: draw.Renderer):
+    slab = scene.Slab((-3, -0.1, -3), (3, 0, 3), (0.6, 0.6, 0.6))
+
+    def floor(alpha, drawn=True):
+        card = scene.Thing(painted(alpha, "MASK"), at=(0, 0.5, 0), tall=1)
+        empty = scene.Thing(painted(0, "MASK"), at=(0, 0.5, 0), tall=1e-3)
+        s = scene.prepare([card if drawn else empty], [slab], fit=[card])
+        return renderer.pixels(looks.load("standard"), s, 120, scene.Camera(pitch=-60)).astype(int)
+
+    bare = floor(0, drawn=False)
+    assert abs(floor(0) - bare).max() <= 1
+    assert abs(floor(255) - bare).max() > 50
+
+
+def test_the_edge_of_glass_does_not_come_in_front_of_what_hides_it(renderer: draw.Renderer):
+    def clear(doc):
+        doc["materials"][0]["extensions"] = {"KHR_materials_transmission": {"transmissionFactor": 0.5}}
+
+    wall = scene.Thing(glb(), at=(0, 0, 0.6), tall=1)
+    behind = scene.Thing(glb(clear, colour=(20, 20, 250)), at=(0.1, 0.2, -0.6), tall=0.5, turn=20)
+    seen_from, look = scene.Camera(yaw=180, pitch=0), looks.load("standard")
+    alone = renderer.pixels(look, scene.prepare([wall], fit=[behind]), 160, seen_from).astype(int)
+    both = renderer.pixels(look, scene.prepare([wall, behind]), 160, seen_from).astype(int)
+    assert abs(both - alone).max() <= 2
+
+
+def test_a_soft_look_is_soft_at_its_edge_and_not_dark(renderer: draw.Renderer):
+    s = scene.prepare([scene.Thing(glb(colour=(250, 250, 250)))])
+    sharp = (renderer.pixels(looks.load("standard"), s, 200)[..., 3] % 255 != 0).sum()
+    for name in ("out-of-focus", "miniature", "zoom"):
+        im = renderer.pixels(looks.load(name), s, 200).astype(int)
+        edge = (im[..., 3] > 20) & (im[..., 3] < 235)
+        assert edge.sum() > 2 * sharp, name
+        assert im[edge][:, :3].min() > 40, name
+
+
+def test_a_bent_look_bends_the_outline_too(renderer: draw.Renderer):
+    s = scene.prepare([scene.Thing(glb(colour=(250, 250, 250)))])
+    for name in ("bulge", "swirl", "by-the-water"):
+        im = renderer.pixels(looks.load(name), s, 200).astype(int)
+        assert im[im[..., 3] == 255][:, :3].max(axis=1).min() > 40, name  # no black where the thing used to be
+
+
+def test_a_ground_shows_round_a_drawing_on_paper(renderer: draw.Renderer):
+    s = scene.prepare([scene.Thing(glb())])
+    for name in ("pencil", "woodcut", "watercolour", "blueprint"):
+        r, _, b, a = renderer.pixels(looks.load(name), s, 100, ground=(0, 0, 1))[2, 2].tolist()
+        assert (b > 200, r < 60, a) == (True, True, 255), name
+
+
+def test_hatching_is_as_dark_at_any_size(renderer: draw.Renderer):
+    s, look = scene.prepare([scene.Thing(glb())]), looks.load("crosshatch")
+
+    def tone(size):
+        im = renderer.pixels(look, s, size)
+        return im[im[..., 3] == 255][:, :3].mean()
+
+    small, middle, large = tone(90), tone(450), tone(900)
+    assert small == pytest.approx(large, abs=12)
+    assert middle == pytest.approx(large, abs=12)
+
+
+def test_every_look_draws_something_of_its_own(renderer: draw.Renderer):
+    s = scene.prepare([scene.Thing(glb())])
+    seen: dict[bytes, str] = {}
+    for name in looks.names():
+        look = looks.load(name)
+        im = renderer.pixels(look, s, 96, ground=look.ground)
+        assert im.shape == (96, 96, 4)
+        assert im[..., :3].std() > 1, name
+        assert seen.setdefault(im.tobytes(), name) == name
+
+
+def test_it_is_cut_out_unless_it_is_given_a_ground(renderer: draw.Renderer):
+    s = scene.prepare([scene.Thing(glb())])
+    with Image.open(io.BytesIO(renderer.draw(looks.load("lamplit"), s, 100))) as im:
+        assert (im.size, im.mode) == ((100, 100), "RGBA")
+        clear = np.asarray(im)
+    assert (clear[0, 0, 3], clear[50, 50, 3]) == (0, 255)
+    on_blue = renderer.pixels(looks.load("lamplit"), s, 100, ground=(0, 0, 1))
+    assert on_blue[0, 0].tolist() == [0, 0, 255, 255]
+    assert (on_blue[50, 50] == clear[50, 50]).all()
+
+
+def test_the_camera_and_the_numbers_change_the_picture_and_nothing_else_does(renderer: draw.Renderer):
+    s, look = scene.prepare([scene.Thing(glb())]), looks.load("lamplit")
+    plain = renderer.pixels(look, s, 80)
+    assert (renderer.pixels(look, s, 80) == plain).all()
+    assert (renderer.pixels(look, s, 80, scene.Camera(yaw=150)) != plain).any()
+    assert (renderer.pixels(look.having({"lamp_light": (0, 0, 0)}), s, 80) != plain).any()
+    assert (renderer.pixels(look, s, 80) == plain).all()  # the changed copy did not take its place
+
+
+def test_glass_shows_what_is_behind_it(renderer: draw.Renderer):
+    def clear(doc):
+        doc["materials"][0]["extensions"] = {"KHR_materials_transmission": {"transmissionFactor": 1}}
+
+    def picture(behind):
+        front = scene.Thing(glb(clear), at=(0, 0, 1), tall=1)
+        s = scene.prepare([front, scene.Thing(glb(colour=behind), at=(0, 0, -1), tall=1)])
+        return renderer.pixels(looks.load("standard"), s, 80, scene.Camera(yaw=180, pitch=0))[40, 40].astype(int)
+
+    red, blue = picture((220, 30, 30)), picture((30, 30, 220))
+    assert red[0] - blue[0] > 20
+    assert blue[2] - red[2] > 20
+
+
+def test_a_size_or_a_shader_it_cannot_draw_is_reported(renderer: draw.Renderer):
+    s, look = scene.prepare([scene.Thing(glb())]), looks.load("standard")
+    with pytest.raises(ValueError, match="16 to 4096"):
+        renderer.pixels(look, s, 5000)
+    broken = looks.replace(look, shader=("common.wgsl",))
+    with pytest.raises(draw.CannotDraw, match="Standard could not be drawn"):
+        renderer.pixels(broken, s, 64)
+    assert renderer.driver
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="only Vulkan can be told to find no driver")
+def test_a_machine_with_no_driver_says_so():
+    # In a process of its own: the drivers are found once a process.
+    code = "from strata_python.model3d.looks import draw\ntry:\n    draw.Renderer()\nexcept draw.CannotDraw as e:\n    print(e)"
+    env = {
+        **os.environ,
+        "VK_ICD_FILENAMES": "nowhere.json",
+        "VK_DRIVER_FILES": "nowhere.json",
+        "WGPU_BACKEND_TYPE": "Vulkan",
+    }
+    done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60, check=True)
+    assert "No graphics driver here can draw a look" in done.stdout

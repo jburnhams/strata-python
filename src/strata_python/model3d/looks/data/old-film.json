@@ -1,0 +1,22 @@
+{
+  "name": "old-film",
+  "version": 1,
+  "title": "Old film",
+  "about": "Brown, scratched and flickering.",
+  "collection": "Film and screen",
+  "credit": {"by": "PixiJS contributors", "licence": "MIT", "from": "pixi-filters 6.1.5"},
+  "ground": "#c9cdd0",
+  "over": "standard",
+  "shader": ["common.wgsl", "old-film.wgsl"],
+  "numbers": {"browned": 0.6, "speckle": 0.25, "scratched": 0.7},
+  "passes": [
+    {
+      "name": "step0",
+      "draws": "picture",
+      "vertex": "picture_vs",
+      "fragment": "step0_fs",
+      "targets": ["rgba8unorm"],
+      "reads": ["under.0", "under.shape", "under.0"]
+    }
+  ]
+}

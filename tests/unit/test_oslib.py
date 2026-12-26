@@ -57,11 +57,14 @@ def test_file_lock_excludes_another_process(tmp_path):
     probe = (
         "import sys,time; from strata_python import oslib\n"
         "f=open(sys.argv[1],'a+')\n"
-        "t=time.time()\n"
+        "t=time.time(); print('trying', flush=True)\n"
         "with oslib.file_lock(f): print(round(time.time()-t,2))\n"
     )
     with open(lock, "a+") as f, oslib.file_lock(f):
         child = subprocess.Popen([sys.executable, "-c", probe, str(lock)], stdout=subprocess.PIPE, text=True)
+        assert child.stdout is not None
+        # wait from here, not from Popen: Python can take most of 0.6 s to start on a busy Windows runner
+        assert child.stdout.readline() == "trying\n"
         time.sleep(0.6)
         assert child.poll() is None  # still waiting for us
     out, _ = child.communicate(timeout=10)

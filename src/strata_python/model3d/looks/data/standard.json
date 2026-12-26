@@ -1,0 +1,70 @@
+{
+  "name": "standard",
+  "version": 1,
+  "title": "Standard",
+  "about": "The thing as it is, in soft daylight. Looks that change a finished picture start from this one.",
+  "collection": "Ours",
+  "ground": "#c9cdd0",
+  "shader": ["common.wgsl", "lit.wgsl", "standard.wgsl"],
+  "numbers": {
+    "lamp_way": [-0.55, 0.8, 0.75],
+    "lamp_light": [3.0, 2.9, 2.75],
+    "lamp_softness": 0.02,
+    "moon_way": [0.9, 0.2, -0.5],
+    "moon_light": [0.5, 0.6, 0.75],
+    "room_light": [0.36, 0.38, 0.42],
+    "darkest_corner": 0.8,
+    "corner_reach": 0.25,
+    "least_rough": 0.35,
+    "ridge": 0,
+    "glass_bend": 0.22,
+    "empty_glass": [0.55, 0.6, 0.65]
+  },
+  "passes": [
+    {
+      "name": "shadow",
+      "draws": "solid",
+      "vertex": "shadow_vs",
+      "fragment": "shadow_fs",
+      "size": 1024,
+      "depth": true
+    },
+    {
+      "name": "solid",
+      "draws": "solid",
+      "vertex": "lit_vs",
+      "fragment": "lit_fs",
+      "samples": 4,
+      "depth": true,
+      "targets": ["rgba16float", "rgba16float"],
+      "reads": ["shadow"]
+    },
+    {
+      "name": "glass",
+      "draws": "glass",
+      "vertex": "lit_vs",
+      "fragment": "lit_fs",
+      "samples": 4,
+      "depth": true,
+      "targets": ["rgba16float", "rgba16float"],
+      "reads": ["shadow"]
+    },
+    {
+      "name": "shaded",
+      "draws": "picture",
+      "vertex": "picture_vs",
+      "fragment": "shade_fs",
+      "targets": ["rgba16float", "rgba16float"],
+      "reads": ["solid.0", "solid.1", "glass.0", "glass.1"]
+    },
+    {
+      "name": "painted",
+      "draws": "picture",
+      "vertex": "picture_vs",
+      "fragment": "finish_fs",
+      "targets": ["rgba8unorm"],
+      "reads": ["shaded.0", "shaded.1", "solid.1"]
+    }
+  ],
+  "gives": {"shape": "solid.1"}
+}

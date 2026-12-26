@@ -20,6 +20,7 @@ jobs:
     env:
       STRATA_TEST_PG: '1'
       STRATA_TEST_FFMPEG: '1'
+      STRATA_TEST_WEBGPU: '1'
     steps:
     - uses: actions/checkout@v7
     - uses: astral-sh/setup-uv@v7
@@ -52,6 +53,8 @@ jobs:
               cygpath -w "$RUNNER_TEMP/ffmpeg/ffmpeg-master-latest-win64-gpl/bin" >> "$GITHUB_PATH"
             fi ;;
         esac
+    - name: A WebGPU driver (strata_python.model3d.looks draws for real, on Mesa's software one)
+      run: sudo apt-get update && sudo apt-get install -y libvulkan1 mesa-vulkan-drivers
     - name: ffmpeg is installed
       shell: bash
       run: ffmpeg -version | head -1 && ffprobe -version | head -1

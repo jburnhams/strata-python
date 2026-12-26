@@ -79,6 +79,11 @@ model3d = [
     "numpy>=2,<3",
     "pillow>=13,<14",
 ]
+# strata_python.model3d.looks.draw: WebGPU without a browser, so a look's shader draws a server's still too. wgpu 0.x renames
+# things in minor releases, hence the cap. Add `model3d`, which reads the models.
+looks = [
+    "wgpu>=0.33,<0.34",
+]
 # strata_python.scan: scanner streak detection/repair, photo cropping, rotated-pass pairing and artifact-masked merging.
 vision = [
     "opencv-python-headless>=4.10,<6",
@@ -104,7 +109,7 @@ strata_python = "strata_python.pytest_plugin"
 strata_python_db = "strata_python.db.pytest_plugin"   # inert unless the db extra is installed and the project has [tool.strata-db]
 
 [dependency-groups]
-dev = ["strata-python[dev,db,pdf,images,vision,audio,svg,model3d]"]   # the same tools the apps get, and the extras so their tests run
+dev = ["strata-python[dev,db,pdf,images,vision,audio,svg,model3d,looks]"]   # the same tools the apps get, and the extras so their tests run
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/strata_python"]

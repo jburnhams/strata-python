@@ -1,0 +1,26 @@
+{
+  "name": "colour-halftone",
+  "version": 1,
+  "title": "Colour halftone",
+  "about": "Comic-book dots in the four printing inks.",
+  "collection": "Print and pen",
+  "credit": {
+    "by": "vis.gl contributors, after Evan Wallace's glfx.js",
+    "licence": "MIT",
+    "from": "@luma.gl/effects 9.4.2"
+  },
+  "ground": "#c9cdd0",
+  "over": "standard",
+  "shader": ["common.wgsl", "colour-halftone.wgsl"],
+  "numbers": {"center_": [0.5, 0.5], "angle_": 1.1, "size_": 5},
+  "passes": [
+    {
+      "name": "step0",
+      "draws": "picture",
+      "vertex": "picture_vs",
+      "fragment": "step0_fs",
+      "targets": ["rgba8unorm"],
+      "reads": ["under.0", "under.shape", "under.0"]
+    }
+  ]
+}

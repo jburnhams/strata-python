@@ -1,0 +1,22 @@
+{
+  "name": "faded",
+  "version": 1,
+  "title": "Faded",
+  "about": "A print left in the window.",
+  "collection": "Colour",
+  "credit": {"by": "PixiJS contributors", "licence": "MIT", "from": "pixi-filters 6.1.5"},
+  "ground": "#c9cdd0",
+  "over": "standard",
+  "shader": ["common.wgsl", "faded.wgsl"],
+  "numbers": {"gamma": 1.35, "contrast_": 0.8, "saturation": 0.55, "tint": [1, 0.95, 0.86]},
+  "passes": [
+    {
+      "name": "step0",
+      "draws": "picture",
+      "vertex": "picture_vs",
+      "fragment": "step0_fs",
+      "targets": ["rgba8unorm"],
+      "reads": ["under.0", "under.shape", "under.0"]
+    }
+  ]
+}
