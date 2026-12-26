@@ -295,7 +295,7 @@ def test_vertex_colours_are_found_by_a_materials_place_not_its_look() -> None:
         recolour_glb(glb, [PAINT], {"body": "#ff0000"})
 
 
-def _atlas_glb(materials: int = 1, **changes: Any) -> bytes:
+def _atlas_glb(count: int = 1, **changes: Any) -> bytes:
     """A GLB whose materials are painted from one atlas inside it: blue on the left half, orange on the right."""
     atlas = Image.new("RGB", (8, 4), "#538cc5")
     atlas.paste("#f79945", (4, 0, 8, 4))
@@ -306,7 +306,7 @@ def _atlas_glb(materials: int = 1, **changes: Any) -> bytes:
         "asset": {"version": "2.0"},
         "materials": [
             {"name": f"atlas{i or ''}", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}
-            for i in range(materials)
+            for i in range(count)
         ],
         "textures": [{"source": 0}],
         "images": [{"bufferView": 0, "mimeType": "image/png"}],
@@ -335,6 +335,22 @@ BODY = Part(id="body", default="#538cc5", main=True, any_colour=True, materials=
 CUSHIONS = Part(id="cushions", default="#f79945", any_colour=True, materials=["atlas"], swatches=[(0.5, 0, 1, 1)])
 
 
+@pytest.mark.parametrize(
+    "slot",
+    [
+        {"normalTexture": {"index": 0}},
+        {"emissiveTexture": {"index": 0}},
+        {"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicRoughnessTexture": {"index": 0}}},
+        {"extensions": {"KHR_materials_clearcoat": {"clearcoatTexture": {"index": 0}}}},
+    ],
+)
+def test_a_picture_that_is_also_another_map_is_not_repainted(slot: dict[str, Any]) -> None:
+    pbr = {"baseColorTexture": {"index": 0}}
+    materials = [{"name": "atlas", "pbrMetallicRoughness": pbr, **slot}]
+    with pytest.raises(ValueError, match="not a colour"):
+        recolour_glb(_atlas_glb(materials=materials), [BODY], {"body": "#d32f2f"})
+
+
 def test_patches_of_a_texture_are_repainted_apart() -> None:
     glb = _atlas_glb()
     one = _atlas_of(recolour_glb(glb, [BODY, CUSHIONS], {"body": "#d32f2f"}))
@@ -347,7 +363,7 @@ def test_patches_of_a_texture_are_repainted_apart() -> None:
 @pytest.mark.parametrize(
     ("glb", "problem"),
     [
-        (_atlas_glb(materials=2), "no part names"),
+        (_atlas_glb(count=2), "no part names"),
         (_atlas_glb(images=[{"uri": "atlas.png"}]), "not inside the file"),
         (_atlas_glb(textures=[]), "names no picture"),
         (_glb([{"name": "atlas"}]), "no texture"),

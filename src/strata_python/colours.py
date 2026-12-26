@@ -14,7 +14,7 @@ import json
 import math
 import re
 import struct
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from typing import Any, cast
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -393,12 +393,39 @@ def _image_of(document: dict[str, Any], part: Part, pbr: dict[str, Any]) -> int:
     return image
 
 
+def _slots(node: object, path: str = "") -> Iterator[tuple[str, int]]:
+    """Every texture a material uses, with where: any `...Texture` entry at any depth, so extensions count too."""
+    if isinstance(node, dict):
+        for key, value in cast("dict[str, Any]", node).items():
+            here = f"{path}.{key}" if path else key
+            if key.endswith("Texture") and isinstance(value, dict) and "index" in value:
+                yield here, cast("dict[str, Any]", value)["index"]
+            else:
+                yield from _slots(cast("object", value), here)
+
+
+def _images_of(document: dict[str, Any], texture: int) -> set[int]:
+    """The pictures a texture names, the alternatives an extension offers included."""
+    try:
+        held: dict[str, Any] = document["textures"][texture]
+        extensions: dict[str, Any] = held.get("extensions") or {}
+        return {int(t["source"]) for t in (held, *extensions.values()) if "source" in t}
+    except (LookupError, TypeError, ValueError) as error:
+        raise ValueError("A texture in this model names no picture.") from error
+
+
 def _claimed(document: dict[str, Any], image: int, painted: Sequence[tuple[Part, str]], parts: Sequence[Part]) -> None:
-    """Refuse to repaint a picture that a material nobody declared is also painted from: it would change too."""
+    """Refuse to repaint a picture that anything else reads: a material nobody declared, or any map other than a
+    declared material's base colour (roughness, normals and glow are often packed in the same picture)."""
     declared = {m for p in parts if p.swatches for m in p.materials}
-    for material in document.get("materials", []):
-        if _texture_image(document, material) == image and material.get("name") not in declared:
-            raise ValueError(f"{painted[0][0].id} shares its texture with a material that no part names.")
+    for material in cast("list[dict[str, Any]]", document.get("materials", [])):
+        for slot, texture in _slots(material):
+            if image not in _images_of(document, texture):
+                continue
+            if material.get("name") not in declared:
+                raise ValueError(f"{painted[0][0].id} shares its texture with a material that no part names.")
+            if slot != "pbrMetallicRoughness.baseColorTexture":
+                raise ValueError(f"{painted[0][0].id} shares its texture with a map that is not a colour ({slot}).")
 
 
 def _repaint_image(document: dict[str, Any], rest: bytes, index: int, painted: Sequence[tuple[Part, str]]) -> bytes:
