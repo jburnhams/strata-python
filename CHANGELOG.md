@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.6.3 (2026-12-26)
+
 ### Changed
 
 - `strata.maths.comparison_count@1`: the stimulus carries `direction`, so a board can ask "how many fewer" and not "more or fewer".
