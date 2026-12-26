@@ -1,0 +1,53 @@
+{
+ "name": "ribbed-glass",
+ "version": 1,
+ "title": "Ribbed glass",
+ "about": "Through the window of an old front door.",
+ "collection": "Glass",
+ "credit": {
+  "by": "Shader Effects Inc.",
+  "licence": "MIT",
+  "from": "shaders 5.2.1"
+ },
+ "ground": "#c9cdd0",
+ "over": "standard",
+ "shader": [
+  "common.wgsl",
+  "ribbed-glass.wgsl"
+ ],
+ "numbers": {
+  "angle_": 0.0,
+  "frequency_": 14.0,
+  "softness_": 0.5,
+  "wave_amplitude_": 0.06,
+  "wave_frequency_": 1.5,
+  "refraction_": 1.6,
+  "aberration_": 0.25,
+  "light_angle_": 30.0,
+  "highlight_": 0.2,
+  "highlight_softness_": 0.3,
+  "highlight_color_": [
+   1.0,
+   1.0,
+   1.0,
+   1.0
+  ],
+  "begin_": 0.0
+ },
+ "passes": [
+  {
+   "name": "step0",
+   "draws": "picture",
+   "vertex": "picture_vs",
+   "fragment": "step0_fs",
+   "targets": [
+    "rgba8unorm"
+   ],
+   "reads": [
+    "under.0",
+    "under.shape",
+    "under.0"
+   ]
+  }
+ ]
+}

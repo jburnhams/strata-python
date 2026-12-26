@@ -1,0 +1,44 @@
+{
+ "name": "speeding-past",
+ "version": 1,
+ "title": "Speeding past",
+ "about": "Blurred sideways, as from a car window.",
+ "collection": "Lens",
+ "credit": {
+  "by": "Shader Effects Inc.",
+  "licence": "MIT",
+  "from": "shaders 5.2.1"
+ },
+ "ground": "#c9cdd0",
+ "over": "standard",
+ "shader": [
+  "common.wgsl",
+  "speeding-past.wgsl"
+ ],
+ "numbers": {
+  "intensity_": 28.0,
+  "angle_": 0.0,
+  "dispersion_": 0.0,
+  "falloff_": 0.0,
+  "focus_": 0.0,
+  "bias_": 0.0,
+  "highlights_": 0.0,
+  "jitter_": 0.0
+ },
+ "passes": [
+  {
+   "name": "step0",
+   "draws": "picture",
+   "vertex": "picture_vs",
+   "fragment": "step0_fs",
+   "targets": [
+    "rgba8unorm"
+   ],
+   "reads": [
+    "under.0",
+    "under.shape",
+    "under.0"
+   ]
+  }
+ ]
+}

@@ -32,6 +32,8 @@ COLLECTIONS = (
     "Lens",
     "Colour",
     "Light",
+    "Glass",
+    "Made of",
     "Bent",
 )
 DATA = resources.files(__name__) / "data"

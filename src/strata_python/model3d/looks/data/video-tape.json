@@ -1,0 +1,41 @@
+{
+ "name": "video-tape",
+ "version": 1,
+ "title": "Video tape",
+ "about": "Copied from a tape that has been played too often.",
+ "collection": "Film and screen",
+ "credit": {
+  "by": "Shader Effects Inc.",
+  "licence": "MIT",
+  "from": "shaders 5.2.1"
+ },
+ "ground": "#c9cdd0",
+ "over": "standard",
+ "shader": [
+  "common.wgsl",
+  "video-tape.wgsl"
+ ],
+ "numbers": {
+  "wobble_": 3.0,
+  "scanline_noise_": 1.0,
+  "smear_": 1.0,
+  "speed_": 1.0,
+  "begin_": 3.1
+ },
+ "passes": [
+  {
+   "name": "step0",
+   "draws": "picture",
+   "vertex": "picture_vs",
+   "fragment": "step0_fs",
+   "targets": [
+    "rgba8unorm"
+   ],
+   "reads": [
+    "under.0",
+    "under.shape",
+    "under.0"
+   ]
+  }
+ ]
+}
