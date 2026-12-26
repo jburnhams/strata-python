@@ -10,7 +10,7 @@ import copy
 import json
 import struct
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 from pydantic import Field
 
@@ -139,10 +139,10 @@ def _painted_by(document: dict[str, Any], buffer: "_Buffer | None", part: Part) 
     if not part.materials or set(wanted.values()) != set(part.materials):
         raise ValueError(f"The parts of this model do not fit it: {part.id} names no material, or one not in the file.")
     found: list[tuple[dict[str, Any], int]] = []
-    for mesh in document.get("meshes", []):
-        for primitive in list(mesh.get("primitives", [])):
-            index = primitive.get("material")
-            if index not in wanted:
+    for mesh in cast("list[dict[str, Any]]", document.get("meshes", [])):
+        for primitive in list(cast("list[dict[str, Any]]", mesh.get("primitives", []))):
+            index: int | None = primitive.get("material")
+            if index is None or index not in wanted:
                 continue
             if not part.swatches:
                 found.append((primitive, index))
