@@ -127,6 +127,41 @@ def test_every_shot_is_asked_for_in_one_run_and_painted(monkeypatch: pytest.Monk
     assert np.allclose(job["forward"], still.camera(180, 0)[2])
 
 
+def test_layers_number_the_bones_and_leave_no_soft_edge_without_one(monkeypatch: pytest.MonkeyPatch):
+    light, facing, distance = pictures()
+    middle = SIDE // 2
+    bone = np.zeros_like(light)
+    bone[light[..., 3] > 0] = (2 / 255, 2 / 255, 2 / 255, 1)
+    edge = int(np.argmax(light[middle, :, 3] > 0)) - 1
+    light[middle - 5 : middle + 5, edge] = (0.5, 0.5, 0.5, 0.2)  # a soft point just past where the bones stop
+
+    def blender(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        job = json.loads(Path(command[2]).read_text(encoding="utf-8"))
+        assert job["bones"]
+        for name, picture in {"light": light, "facing": facing, "distance": distance, "bone": bone}.items():
+            sixteen = (picture * 65535 + 0.5).astype(np.uint16)
+            cv2.imwrite(f"{job['folder']}/0-{name}.png", cv2.cvtColor(sixteen, cv2.COLOR_RGBA2BGRA))
+        Path(job["folder"], "bones.json").write_text('["hips", "ear"]', encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", blender)
+    made = painted.layers("goat.glb", "python", SIDE)
+    assert made.bones == ["hips", "ear"]
+    (shot,) = made.shots
+    with Image.open(io.BytesIO(shot.bones)) as im:
+        assert im.mode == "L"
+        numbers = np.asarray(im)
+    assert numbers[middle, edge - 1 : edge + 2].tolist() == [0, 2, 2]
+    assert set(np.unique(numbers)) == {0, 2}
+    with Image.open(io.BytesIO(shot.facing)) as im:
+        assert im.getpixel((middle, middle)) == (128, 128, 255)
+        assert im.getpixel((0, 0)) == (0, 0, 0)
+
+
+def test_layers_of_no_shots_need_no_blender_run():
+    assert painted.layers("goat.glb", "no-such-python", shots=[]) == painted.Drawn([], [])
+
+
 def test_a_blender_that_takes_too_long_is_reported(monkeypatch: pytest.MonkeyPatch):
     def stuck(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
         raise subprocess.TimeoutExpired(command, 720)
@@ -170,3 +205,37 @@ def test_blender_draws_two_things_made_of_one_mesh(tmp_path: Path):
     with Image.open(io.BytesIO(made)) as im:
         row = np.asarray(im)[32, :, 3] > 200
     assert np.count_nonzero(np.diff(row.astype(int)) == 1) == 2  # two boxes with a gap between
+
+
+@pytest.mark.skipif(not os.environ.get("BLENDER_PYTHON"), reason="needs Blender; set BLENDER_PYTHON to run it")
+def test_blender_numbers_each_point_by_the_bone_it_follows(tmp_path: Path):
+    # The box again, on two bones: its lower corners follow the first and its upper ones the second.
+    doc, binary = gltf.split_glb(Path(boxed(tmp_path)).read_bytes())
+    primitive = doc["meshes"][0]["primitives"][0]
+    where = doc["accessors"][primitive["attributes"]["POSITION"]]
+    view = doc["bufferViews"][where["bufferView"]]
+    start = view.get("byteOffset", 0) + where.get("byteOffset", 0)
+    corners = np.frombuffer(binary, np.float32, where["count"] * 3, start).reshape(-1, 3)
+    upper = corners[:, 1] > corners[:, 1].mean()
+    joints = np.zeros((len(corners), 4), np.uint8)
+    joints[:, 0] = upper
+    weights = np.tile(np.array([1, 0, 0, 0], np.float32), (len(corners), 1))
+    for name, values, kind in (("JOINTS_0", joints, 5121), ("WEIGHTS_0", weights, 5126)):
+        binary += b"\0" * (-len(binary) % 4)
+        doc["bufferViews"].append({"buffer": 0, "byteOffset": len(binary), "byteLength": values.nbytes})
+        doc["accessors"].append(
+            {"bufferView": len(doc["bufferViews"]) - 1, "componentType": kind, "count": len(corners), "type": "VEC4"}
+        )
+        primitive["attributes"][name] = len(doc["accessors"]) - 1
+        binary += values.tobytes()
+    doc["nodes"] = [{"mesh": 0, "skin": 0}, {"name": "low", "children": [2]}, {"name": "high"}]
+    doc["skins"] = [{"joints": [1, 2]}]
+    doc["scenes"][0]["nodes"] = [0, 1]
+    path = tmp_path / "rigged.glb"
+    path.write_bytes(gltf.join_glb(doc, binary))
+    made = painted.layers(str(path), os.environ["BLENDER_PYTHON"], 64, still.camera(180, -30))
+    assert made.bones == ["low", "high"]
+    with Image.open(io.BytesIO(made.shots[0].bones)) as im:
+        numbers = np.asarray(im)
+    assert set(np.unique(numbers)) == {0, 1, 2}
+    assert np.argwhere(numbers == 2)[:, 0].mean() < np.argwhere(numbers == 1)[:, 0].mean()  # high is drawn higher

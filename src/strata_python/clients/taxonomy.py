@@ -329,6 +329,29 @@ class Colouring:
 
 
 @dataclass(frozen=True)
+class Material:
+    """A material strata-taxonomy knows; its `concept_id` is what an app stores."""
+
+    concept_id: int
+    name: str
+    family: str
+    density_kg_m3: float | None = None
+
+    @classmethod
+    def from_json(cls, d: Json) -> Material:
+        density = d.get("density_kg_m3")
+        return cls(int(d["concept_id"]), str(d["name"]), str(d["family"]), None if density is None else float(density))
+
+
+@dataclass(frozen=True)
+class PlausibleMaterials:
+    """What a thing can believably be made of: its main material, and each named part's."""
+
+    main: tuple[Material, ...] = ()
+    parts: tuple[tuple[str, tuple[Material, ...]], ...] = ()
+
+
+@dataclass(frozen=True)
 class PartFact:
     """One typical structural part of a concept (`whole` has `part` in `role`, optional `count`)."""
 
@@ -684,6 +707,20 @@ class TaxonomyClient:
             rows = cast("list[Json]", self._http.get(f"/api/v1/colouring?{query}"))
             found += [Colouring(int(r["concept_id"]), bool(r["any_colour"]), _strings(r, "usual")) for r in rows]
         return tuple(found)
+
+    def materials(self, family: str = "") -> tuple[Material, ...]:
+        """Every material, or those of one family ("wood")."""
+        query = f"?{urlencode({'family': family})}" if family else ""
+        rows = cast("list[Json]", self._http.get(f"/api/v1/materials{query}"))
+        return tuple(Material.from_json(r) for r in rows)
+
+    def plausible_materials(self, concept_id: int) -> PlausibleMaterials:
+        """What `concept_id` can believably be made of; empty when nothing is recorded."""
+        d = cast("Json", self._http.get(f"/api/v1/concepts/{concept_id}/materials"))
+        return PlausibleMaterials(
+            main=tuple(Material.from_json(m) for m in d.get("main", [])),
+            parts=tuple((str(k), tuple(Material.from_json(m) for m in v)) for k, v in d.get("parts", {}).items()),
+        )
 
     def world(self, concept_id: int) -> tuple[WorldFacts, ...]:
         """All world-fact records for a concept (default `variant=''` plus any variant overrides)."""

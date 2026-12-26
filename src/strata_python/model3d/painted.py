@@ -43,6 +43,23 @@ class Shot:
     at: float = 0.0
 
 
+@dataclass(frozen=True)
+class Layers:
+    """A shot's picture with what a game needs to light it again: three PNGs of one size that lie over each other."""
+
+    picture: bytes
+    facing: bytes  # RGB: which way each point faces, right, up and towards the viewer, from -1 (0) to 1 (255)
+    bones: bytes  # greys: 0 where no bone reaches, else the place in `Drawn.bones`, counted from 1
+
+
+@dataclass(frozen=True)
+class Drawn:
+    """What `layers` made: the shots in order, and the names of the bones their pictures number."""
+
+    shots: list[Layers]
+    bones: list[str]
+
+
 def draw(
     glb: str,
     python: str,
@@ -57,39 +74,88 @@ def draw(
     shots line up, so a character's moves can be drawn one at a time.
 
     `view` is `still.camera(yaw, pitch)`'s, by default the standard one. ValueError, saying why, when it cannot be drawn."""
+    with tempfile.TemporaryDirectory() as folder:
+        _render(folder, glb, python, size, view, shots, fit, bones=False)
+        return [paint(*_passes(folder, n)) for n in range(len(shots))]
+
+
+def layers(
+    glb: str,
+    python: str,
+    size: int = SIZE,
+    view: tuple[Floats, Floats, Floats] | None = None,
+    shots: Sequence[Shot] = (Shot(),),
+    fit: Sequence[Shot] = (),
+) -> Drawn:
+    """`draw`, with two more pictures of each shot, so a game can light one ear or run stripes round an arm. A model with
+    no skeleton has no bones to name, and its pictures of them are all 0. The arguments are `draw`'s."""
+    with tempfile.TemporaryDirectory() as folder:
+        _render(folder, glb, python, size, view, shots, fit, bones=True)
+        made: list[Layers] = []
+        for n in range(len(shots)):
+            light, facing, distance = _passes(folder, n)
+            bone = _read(os.path.join(folder, f"{n}-bone.png"))
+            # The edges of the picture are soft and those of the bones are not: each soft point takes a neighbour's.
+            numbers = (bone[..., 0] * (bone[..., 3] > 0.5) * 255 + 0.5).astype(np.uint8)
+            spread = np.asarray(cv2.dilate(numbers, np.ones((3, 3), np.uint8)))
+            numbers = np.where((bone[..., 3] <= 0.5) & (light[..., 3] > 0), spread, numbers)
+            turned = facing[..., :3] * (light[..., 3:] > 0)
+            made.append(Layers(paint(light, facing, distance), _png(turned), _png(numbers / 255)))
+        names: list[str] = []
+        if shots:
+            with open(os.path.join(folder, "bones.json"), encoding="utf-8") as f:
+                names = json.load(f)
+        return Drawn(made, names)
+
+
+def _render(
+    folder: str,
+    glb: str,
+    python: str,
+    size: int,
+    view: tuple[Floats, Floats, Floats] | None,
+    shots: Sequence[Shot],
+    fit: Sequence[Shot],
+    *,
+    bones: bool,
+) -> None:
+    """Has Blender write each shot's pictures into `folder`."""
     if not python:
         raise ValueError("Painted pictures need Blender: a Python that has bpy.")
     if not shots:
-        return []
-    with tempfile.TemporaryDirectory() as folder:
-        job = {
-            "model": os.path.abspath(glb),
-            "folder": folder,
-            "size": size,
-            "forward": [float(n) for n in (view or still.camera())[2]],
-            "margin": still.MARGIN,
-            "fov": still.FOV,
-            "shots": [{"action": s.action, "at": s.at} for s in shots],
-            "fit": [{"action": s.action, "at": s.at} for s in fit],
-        }
-        path = os.path.join(folder, "job.json")
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(job, f)
-        limit = 600 + 120 * len(shots)
-        try:
-            ran = subprocess.run(  # noqa: S603 - our own script, run by the Python the owner named
-                [python, SCRIPT, path], capture_output=True, text=True, timeout=limit, check=False
-            )
-        except subprocess.TimeoutExpired as late:
-            raise ValueError(f"Blender did not draw the pictures within {limit // 60} minutes.") from late
-        written = [os.path.join(folder, f"{n}-distance.png") for n in range(len(shots))]
-        if ran.returncode or not all(os.path.isfile(p) for p in written):
-            last = (ran.stderr.strip() or ran.stdout.strip() or "no message").splitlines()[-1]
-            raise ValueError(f"Blender did not draw the pictures: {last}")
-        return [
-            paint(*(_read(os.path.join(folder, f"{n}-{name}.png")) for name in ("light", "facing", "distance")))
-            for n in range(len(shots))
-        ]
+        return
+    job = {
+        "model": os.path.abspath(glb),
+        "folder": folder,
+        "size": size,
+        "forward": [float(n) for n in (view or still.camera())[2]],
+        "margin": still.MARGIN,
+        "fov": still.FOV,
+        "shots": [{"action": s.action, "at": s.at} for s in shots],
+        "fit": [{"action": s.action, "at": s.at} for s in fit],
+        "bones": bones,
+    }
+    path = os.path.join(folder, "job.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(job, f)
+    limit = 600 + 120 * len(shots)
+    try:
+        ran = subprocess.run(  # noqa: S603 - our own script, run by the Python the owner named
+            [python, SCRIPT, path], capture_output=True, text=True, timeout=limit, check=False
+        )
+    except subprocess.TimeoutExpired as late:
+        raise ValueError(f"Blender did not draw the pictures within {limit // 60} minutes.") from late
+    written = [os.path.join(folder, f"{n}-{'bone' if bones else 'distance'}.png") for n in range(len(shots))]
+    if ran.returncode or not all(os.path.isfile(p) for p in written):
+        last = (ran.stderr.strip() or ran.stdout.strip() or "no message").splitlines()[-1]
+        raise ValueError(f"Blender did not draw the pictures: {last}")
+
+
+def _passes(folder: str, shot: int) -> tuple[Picture, Picture, Picture]:
+    light, facing, distance = (
+        _read(os.path.join(folder, f"{shot}-{name}.png")) for name in ("light", "facing", "distance")
+    )
+    return light, facing, distance
 
 
 def _read(path: str) -> Picture:
@@ -117,9 +183,12 @@ def paint(light: Picture, facing: Picture, distance: Picture) -> bytes:
     colour = colour * (1 - ink) + np.array(INK, np.float32) * ink
     rim = _moonlight(inside, solid, line, scale)[..., None]
     colour = colour * (1 - rim) + (colour * 0.35 + np.array(MOON, np.float32) * 0.72) * rim
+    return _png(np.dstack([np.where(cover[..., None] > 0, colour, 0), cover]))
+
+
+def _png(pixels: NDArray[np.floating]) -> bytes:
     out = io.BytesIO()
-    whole = np.dstack([np.where(cover[..., None] > 0, colour, 0), cover])
-    Image.fromarray((np.clip(whole, 0, 1) * 255 + 0.5).astype(np.uint8), "RGBA").save(out, "PNG")
+    Image.fromarray((np.clip(pixels, 0, 1) * 255 + 0.5).astype(np.uint8)).save(out, "PNG")
     return out.getvalue()
 
 

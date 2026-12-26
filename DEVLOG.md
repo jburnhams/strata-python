@@ -10,6 +10,15 @@ Why each change was made and which files it touched, newest day first. For what 
 - An image model painting over each render looked good too, but gave a different thing every time, which neither a library nor the frames of a move can use.
 - From review: things that share one mesh each get a copy before their brush marks are written, since the second would have failed the drawing; a Blender test draws two. `draw` also takes `fit`, shots to leave room for, so a character's moves can be drawn in separate runs and still line up.
 - **new** `tests/unit/test_model3d_painted.py`; `pyproject.toml` leaves the Blender script out of coverage, as it does `blender_render.py`.
+- `painted.layers`: the normals Blender already drew are kept, and a fourth pass numbers each face by the bone it follows most, one sample a pixel so that two numbers are never averaged.
+
+## 2026-12-26 (materials for parts)
+
+**Another material for a model's part.** The first piece of the materials library: the glTF work, before Etch stores any material.
+- **new** `src/strata_python/materials.py`, `tests/unit/test_materials.py`.
+- `src/strata_python/colours.py`: `read_glb` (was private).
+- `src/strata_python/clients/taxonomy.py`: `materials`, `plausible_materials`; `tests/unit/test_taxonomy_client.py`.
+- `README.md`.
 
 ## 2026-12-26
 

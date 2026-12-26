@@ -5,7 +5,8 @@ which way each surface faces and one of how far off it is. Run by a Python that 
     python painted_render.py JOB.json
 
 The job names the model, the folder to write to, the picture's size, the view (as `realistic`'s) and the shots: a list of
-{"action": name or null, "at": seconds}. All shots share one camera, which takes in those and the shots in "fit" too."""
+{"action": name or null, "at": seconds}. All shots share one camera, which takes in those and the shots in "fit" too.
+With "bones" it also draws which bone each point follows, as a number out of 255, and lists the bones in bones.json."""
 
 import json
 import math
@@ -101,6 +102,23 @@ for o in meshes:
     o.data.polygons.foreach_set("use_smooth", [True] * len(o.data.polygons))
     bpy.ops.object.shade_smooth_by_angle(angle=math.radians(50))
     o.select_set(False)
+
+if job["bones"]:
+    names = [b.name for o in bones for b in o.pose.bones]
+    if len(names) > 255:
+        raise SystemExit(f"the model has {len(names)} bones, and a picture of them has room for 255")
+    with open(f"{job['folder']}/bones.json", "w", encoding="utf-8") as f:
+        json.dump(names, f)
+    number = {name: n + 1 for n, name in enumerate(names)}
+    for o in meshes:
+        groups = {g.index: number[g.name] for g in o.vertex_groups if g.name in number}
+        follows = []
+        for v in o.data.vertices:
+            pull = max(((g.weight, groups[g.group]) for g in v.groups if g.group in groups), default=(0, 0))
+            follows.append(pull[1])
+        # A number for each face: one shaded across a face would pass through other bones' numbers on the way.
+        each = [sorted(follows[i] for i in face.vertices)[len(face.vertices) // 2] / 255 for face in o.data.polygons]
+        o.data.attributes.new("bone", "FLOAT", "FACE").data.foreach_set("value", each)
 
 
 def node(tree, kind, inputs, **settings):
@@ -226,7 +244,13 @@ def distance(tree):
     ]
 
 
+def bone(tree):
+    return node(tree, "ShaderNodeAttribute", {}, attribute_name="bone").outputs["Fac"]
+
+
 passes = {"light": None, "facing": plain("facing", facing), "distance": plain("distance", distance)}
+if job["bones"]:
+    passes["bone"] = plain("bone", bone)
 render = scene.render
 render.engine = "CYCLES"
 scene.cycles.device = "CPU"  # as in blender_render.py
@@ -242,7 +266,8 @@ for number, shot in enumerate(job["shots"]):
         lit = override is None
         bpy.context.view_layer.material_override = override
         scene.world = world if lit else None
-        scene.cycles.samples = 32 if lit else 4
+        scene.cycles.samples = 32 if lit else 1 if name == "bone" else 4
+        scene.cycles.filter_width = 0.01 if name == "bone" else 1.5  # two numbers must not be averaged at an edge
         scene.cycles.use_denoising = lit
         scene.view_settings.view_transform = "Standard" if lit else "Raw"
         render.image_settings.color_depth = "8" if lit else "16"
