@@ -11,6 +11,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 - `looks.draw.Renderer().draw(look, scene, size)` (the new `[looks]` extra: wgpu): a PNG up to 4096 across, with no browser or Blender. It needs a Vulkan, Metal or Direct3D 12 driver; Mesa's software one will do. `CannotDraw` says what is missing.
 - `gltf.Surface.material`: the glTF material as the file has it.
 
+### Fixed
+
+- `strata.maths.position_ordinal@1`: a left, right, above or below question that wants only the nearest one now asks who is "just" there.
+
 ## 1.6.5 (2026-12-26)
 
 ### Added

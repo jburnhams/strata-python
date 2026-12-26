@@ -14,6 +14,12 @@ Why each change was made and which files it touched, newest day first. For what 
 - From review: a skin's own alpha now counts for BLEND, and is ignored for OPAQUE. A BLEND part is drawn as glass only if it is clear somewhere in the part of the skin it uses (what mixes in at its edge included), because many packs mark everything BLEND. Shadows have the skin's holes. Glass is measured by its cover at its edges, so it no longer shows in front of what hides it. Blurs keep their soft edge when cut out, and are not dark there; the bent looks bend their outline (they had black patches; found while fixing the blurs). Drawings on paper show the scene's ground round them. Crosshatch is as dark at any size. A fan of thousands of triangles no longer needs gigabytes, and where a thing stands no longer changes its smoothing. `load` gives each caller its own copy of a look.
 - `tests/unit/test_oslib.py`: the file lock test times the wait from when the second process says it has started. On a slow Windows runner Python's own start took a quarter of a second of the 0.6, and a lock that worked failed the test.
 
+## 2026-12-26
+
+**"Just to the left of" for nearest-only questions.** A round review found that "Who is on the left of Dee?" was marked wrong for a learner who tapped everyone on the left.
+- `src/strata_python/maths/position_ordinal.py`: the prompt says "just" when only the nearest counts.
+- `tests/unit/test_position_ordinal_words.py`: **new**.
+
 ## 2026-12-26 (the lamplit look)
 
 **A look that makes any model fit a painted game scene.** The owner liked a hand-painted backdrop made for a game and asked for a named style that draws any of Etch's objects to match its palette and lighting.

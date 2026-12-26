@@ -556,7 +556,13 @@ def _question_text(q: PositionOrdinalParams) -> str:
             if ask.answer == "side":
                 return f"Is {refs[0]} on the left or the right of {refs[1]}?{own}"
             way = {"left": "on the left of", "right": "on the right of", "above": "above", "below": "below"}
-            return f"{how} {way[cast('str', ask.direction)]} {refs[0]}?{own}"
+            words = way[cast("str", ask.direction)]
+            if not (ask.all or ask.answer == "count"):
+                # Only the nearest one is the answer, so the words must say so.
+                words = {"left": "just to the left of", "right": "just to the right of"}.get(
+                    cast("str", ask.direction), f"just {words}"
+                )
+            return f"{how} {words} {refs[0]}?{own}"
         case "region":
             if q.refs[0] in REGIONS:
                 return f"What is in the {refs[0]} of the picture?"
