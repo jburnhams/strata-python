@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-26 (the lamplit look)
+
+**A look that makes any model fit a painted game scene.** The owner liked a hand-painted backdrop made for a game and asked for a named style that draws any of Etch's objects to match its palette and lighting.
+- **new** `src/strata_python/model3d/painted_render.py`: Blender's part. Lamp and moon lights fixed to the camera, brush dabs looked up by the resting position (so they stay on a moving limb), facets joined and smoothed, and three pictures a shot: lit, normals, distances.
+- **new** `src/strata_python/model3d/painted.py`: paints over those with a Kuwahara filter, the room's colours, ink lines and a brushed moonlit edge. OpenCV does the filtering; it is the `vision` extra's already, so `model3d` did not grow.
+- An image model painting over each render looked good too, but gave a different thing every time, which neither a library nor the frames of a move can use.
+- **new** `tests/unit/test_model3d_painted.py`; `pyproject.toml` leaves the Blender script out of coverage, as it does `blender_render.py`.
+
 ## 2026-12-26
 
 **Fixes from reviews of the first MEP rounds.** Asked to fix in the generators what model reviews of the rounds found.
