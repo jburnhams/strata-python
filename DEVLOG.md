@@ -2,6 +2,12 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-26 (usual colours)
+
+**The client for what may be repainted.** So Etch can propose paintable parts from taxonomy's facts.
+- `src/strata_python/clients/taxonomy.py`: `Colouring`, `colouring()`, `WorldFacts.usual_colours` (without it `set_world` would clear the fact).
+- `tests/unit/test_taxonomy_client.py`.
+
 ## 2026-12-26
 
 **Review fix for texture swatches (PR 388).** strata-agent found the shared-picture guard only read base colour.
