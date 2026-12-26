@@ -3,13 +3,14 @@ shapes strata-taxonomy's own tests hold it to."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 
 from strata_python.clients import taxonomy
 from strata_python.clients.taxonomy import (
+    Colouring,
     Concept,
     ConceptName,
     Near,
@@ -265,3 +266,17 @@ def test_world_facts_round_trip(live_app) -> None:
         bare = Concept.from_json({"id": 2, "name": "leg"})
         assert bare.world is None
         assert dict(bare.world_variants) == {}
+
+
+def test_colouring_is_asked_in_batches(live_app) -> None:
+    app = FastAPI()
+
+    @app.get("/api/v1/colouring")
+    def colouring(concept: Annotated[list[int], Query()]) -> list[dict[str, Any]]:
+        assert len(concept) <= 100
+        return [{"concept_id": i, "any_colour": i != 1, "usual": ["gold"] if i == 1 else []} for i in concept]
+
+    with live_app(app) as url:
+        found = TaxonomyClient(url).colouring(list(range(150)))
+    assert [c.concept_id for c in found] == list(range(150))
+    assert found[1] == Colouring(1, False, ("gold",))

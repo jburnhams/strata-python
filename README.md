@@ -81,8 +81,13 @@ Each entry is laid over the step's other params (`{**generator.params, **step.pa
 ```python
 from strata_python import colours
 
-coin = colours.Part(id="metal", default="#f2bc1a", main=True, shades=["#d68f30", "#fff176"],
-                    colours=[colours.Colour(name="silver", value="#b8bec6")])
+coin = colours.Part(
+    id="metal",
+    default="#f2bc1a",
+    main=True,
+    shades=["#d68f30", "#fff176"],
+    colours=[colours.Colour(name="silver", value="#b8bec6")],
+)
 chosen = colours.resolve([coin], {None: "silver"}, names={"red": "#d32f2f"})  # None: the main part
 svg = colours.recolour_svg(original, [coin], chosen)
 colours.key([coin], chosen)  # "metal=#b8bec6", for a cache beside the file's hash

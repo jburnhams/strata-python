@@ -30,6 +30,7 @@ import urllib.parse
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any, Protocol, cast
+from urllib.parse import urlencode
 
 from strata_python.client import Json, Rejected, ServiceClient, Unavailable, env_url
 
@@ -39,6 +40,7 @@ ENV_URL = env_url("STRATA_TAXONOMY_URL", DEFAULT_URL)
 __all__ = [
     "DEFAULT_URL",
     "ENV_URL",
+    "Colouring",
     "Concept",
     "ConceptBook",
     "ConceptName",
@@ -318,6 +320,15 @@ class ConceptName:
 
 
 @dataclass(frozen=True)
+class Colouring:
+    """Which colours a thing may be repainted: any, or only `usual`, which empty means none."""
+
+    concept_id: int
+    any_colour: bool
+    usual: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class PartFact:
     """One typical structural part of a concept (`whole` has `part` in `role`, optional `count`)."""
 
@@ -348,6 +359,7 @@ class WorldFacts:
     restitution: float | None = None
     friction: float | None = None
     typical_materials: tuple[str, ...] = ()
+    usual_colours: tuple[str, ...] = ()  # empty: not recorded; see `Colouring` for what may be repainted
     affordances: tuple[str, ...] = ()
     sound_actions: Mapping[str, str] = field(default_factory=dict[str, str])
     parts: tuple[PartFact, ...] = ()
@@ -366,6 +378,7 @@ class WorldFacts:
             restitution=None if d.get("restitution") is None else float(d["restitution"]),
             friction=None if d.get("friction") is None else float(d["friction"]),
             typical_materials=_strings(d, "typical_materials"),
+            usual_colours=_strings(d, "usual_colours"),
             affordances=_strings(d, "affordances"),
             sound_actions={str(k): str(v) for k, v in sounds.items()},
             parts=tuple(PartFact.from_json(p) for p in _rows(d, "parts")),
@@ -383,6 +396,7 @@ class WorldFacts:
             "restitution": self.restitution,
             "friction": self.friction,
             "typical_materials": list(self.typical_materials),
+            "usual_colours": list(self.usual_colours),
             "affordances": list(self.affordances),
             "sound_actions": dict(self.sound_actions),
             "basis": self.basis,
@@ -661,6 +675,15 @@ class TaxonomyClient:
     def merge_concepts(self, concept_id: int, other: int, tags: Sequence[str] = ()) -> Concept:
         body: Json = {"other": other, "tags": list(tags)}
         return Concept.from_json(cast("Json", self._http.post(f"/api/v1/concepts/{concept_id}/merge", body)))
+
+    def colouring(self, concept_ids: Sequence[int]) -> tuple[Colouring, ...]:
+        """What each thing may be repainted, in the order asked."""
+        found: list[Colouring] = []
+        for start in range(0, len(concept_ids), 100):  # an address has a length limit
+            query = urlencode([("concept", i) for i in concept_ids[start : start + 100]])
+            rows = cast("list[Json]", self._http.get(f"/api/v1/colouring?{query}"))
+            found += [Colouring(int(r["concept_id"]), bool(r["any_colour"]), _strings(r, "usual")) for r in rows]
+        return tuple(found)
 
     def world(self, concept_id: int) -> tuple[WorldFacts, ...]:
         """All world-fact records for a concept (default `variant=''` plus any variant overrides)."""
