@@ -344,7 +344,73 @@ def test_render_is_exact_and_a_label_needs_a_font_given_to_it():
 
 
 def test_the_package_exports_what_its_docstring_names():
-    assert {"Drawing", "Shape", "validate_and_measure_svg", "SvgValidationError"} <= set(svg.__all__)
+    assert {"Drawing", "Shape", "strip_svg_background", "validate_and_measure_svg", "SvgValidationError"} <= set(
+        svg.__all__
+    )
+
+
+def test_strip_svg_background_and_transparent_png_render():
+    with_flag = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">'
+        '<rect data-bg="1" width="64" height="64" fill="#ffffff"/>'
+        '<circle cx="32" cy="32" r="16" fill="#ff0000"/></svg>'
+    )
+    assert "data-bg" not in svg.strip_svg_background(with_flag)
+    assert "<circle" in svg.strip_svg_background(with_flag)
+
+    full_box = (
+        '<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">'
+        '<rect x="0" y="0" width="512" height="512" fill="#f1f8ff"></rect>'
+        '<circle cx="256" cy="256" r="80" fill="#00aa00"/></svg>'
+    )
+    assert "<rect" not in svg.strip_svg_background(full_box)
+
+    pct_box = '<svg xmlns="http://www.w3.org/2000/svg" width="100px" height="100px"><rect width="100%" height="100%" fill="#fff"/><path d="M0 0"/></svg>'
+    assert "<rect" not in svg.strip_svg_background(pct_box)
+
+    shifted_vb = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-32 -32 64 64">'
+        '<rect x="-32" y="-32" width="64" height="64" fill="#fff"/><circle r="10"/></svg>'
+    )
+    assert "<rect" not in svg.strip_svg_background(shifted_vb)
+
+    for kept in (
+        "not-an-svg",
+        '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><circle cx="32" cy="32" r="10"/></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect x="4" y="0" width="64" height="64" fill="#fff"/></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect x="25%" width="64" height="64" fill="#fff"/></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" rx="10%" fill="#fff"/></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" rx="8" fill="#fff"/></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" stroke="#000" fill="#fff"/></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" transform="scale(.5)" fill="#fff"/></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-32 -32 64 64"><rect x="0" y="0" width="64" height="64" fill="#fff"/></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="32" height="64" fill="#fff"/></svg>',
+    ):
+        assert svg.strip_svg_background(kept) == kept
+
+    assert (
+        svg.strip_svg_background('<svg viewBox="0 0 10 10"><rect width="bad" height="10" fill="#fff"/></svg>').count(
+            "<rect"
+        )
+        == 1
+    )
+
+    opaque = render_svg_to_png(with_flag, width=64, height=64)
+    with Image.open(io.BytesIO(opaque)) as im:
+        assert im.mode == "RGB"
+        assert im.getpixel((0, 0)) == (255, 255, 255)
+
+    for bg in (None, "transparent"):
+        transp = render_svg_to_png(with_flag, width=64, height=64, background=bg, strip_background=True)
+        with Image.open(io.BytesIO(transp)) as im:
+            assert im.mode == "RGBA"
+            assert im.getpixel((0, 0)) == (0, 0, 0, 0)
+            assert im.getpixel((32, 32)) == (255, 0, 0, 255)
+
+    resized = render_svg_to_png(with_flag, width=48, height=48, background=None, strip_background=True)
+    with Image.open(io.BytesIO(resized)) as im:
+        assert im.mode == "RGBA"
+        assert im.size == (48, 48)
 
 
 def test_a_non_string_motif_colour_is_refused_with_value_error():
