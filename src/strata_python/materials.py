@@ -200,6 +200,26 @@ def with_materials(glb: bytes, parts: Sequence[Part], chosen: Mapping[str, Look]
     return _write(document, buffer.rest() if buffer else rest)
 
 
+def with_material(glb: bytes, look: Look) -> bytes:
+    """`glb` with everything in it made of `look`: for a model with no parts to name, such as one painted from a colour
+    atlas. One material draws it all, so a baker finds one name to replace. Painted corner colours are left out, since
+    glTF would multiply them into the new one."""
+    document, rest = read_glb(glb)
+    meshes = cast("list[dict[str, Any]]", document.get("meshes", []))
+    primitives = [p for mesh in meshes for p in cast("list[dict[str, Any]]", mesh.get("primitives", []))]
+    if not primitives:
+        raise ValueError("There is nothing in this model to draw.")
+    materials: list[dict[str, Any]] = document.setdefault("materials", [])
+    # Shape maps belong to one material's unwrap, so they are only kept when there is only one.
+    materials.append(_made(materials[0] if len(materials) == 1 else {}, look))
+    if any(m.get("doubleSided") for m in materials):
+        materials[-1]["doubleSided"] = True
+    for primitive in primitives:
+        primitive["material"] = len(materials) - 1
+        primitive.get("attributes", {}).pop("COLOR_0", None)
+    return _write(document, rest)
+
+
 def with_variants(glb: bytes, part: Part, looks: Sequence[Look]) -> bytes:
     """`glb` offering `looks` for one part as `KHR_materials_variants`, one variant per look, drawn as before until a
     viewer picks one. The extension selects one variant for the whole file, so parts cannot be chosen independently."""

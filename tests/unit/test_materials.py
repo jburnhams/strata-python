@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 
 from strata_python.colours import Part, read_glb
-from strata_python.materials import VARIANTS, Look, with_materials, with_variants
+from strata_python.materials import VARIANTS, Look, with_material, with_materials, with_variants
 
 SEAT = Part(id="seat", default="#ffffff", main=True, materials=["cloth"])
 LEATHER = Look(name="leather", colour="#8b5a2b", roughness=0.5)
@@ -122,3 +122,13 @@ def test_a_patch_of_an_atlas_is_drawn_in_its_look_and_the_rest_keeps_the_atlas()
 def test_patches_that_cannot_be_divided_are_refused(glb: bytes, part: Part, why: str) -> None:
     with pytest.raises(ValueError, match=why):
         with_materials(glb, [part], {"seat": LEATHER})
+
+
+def test_the_whole_of_an_atlas_painted_model_can_be_one_material() -> None:
+    document, _ = read_glb(with_material(_atlas(), STEEL))
+    used = {p["material"] for mesh in document["meshes"] for p in mesh["primitives"]}
+    assert len(used) == 1
+    made = document["materials"][used.pop()]
+    assert made["name"] == STEEL.name
+    assert "baseColorTexture" not in made["pbrMetallicRoughness"]
+    assert all("COLOR_0" not in p["attributes"] for mesh in document["meshes"] for p in mesh["primitives"])
