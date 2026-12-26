@@ -2,6 +2,12 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-26 (materials for parts of a colour atlas)
+
+**Try splitting atlas-painted models so a part can take a material.** The sofas colour their cushions and body from one shared texture, so neither could be leather or wood.
+- `src/strata_python/materials.py`: a swatch part's triangles (by where their middle is painted from) get their own primitive; vertices are shared, only corner lists are appended. Corrects the entry below, which said such parts are refused.
+- `tests/unit/test_materials.py`, `README.md`.
+
 ## 2026-12-26 (the lamplit look)
 
 **A look that makes any model fit a painted game scene.** The owner liked a hand-painted backdrop made for a game and asked for a named style that draws any of Etch's objects to match its palette and lighting.

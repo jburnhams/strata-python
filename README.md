@@ -76,7 +76,7 @@ Each entry is laid over the step's other params (`{**generator.params, **step.pa
 
 ## Materials for a model's parts
 
-`strata_python.materials`: `with_materials(glb, parts, {"seat": Look(name="leather", colour="#8b5a2b", roughness=0.5)})` draws a part in another material, and `with_variants(glb, part, looks)` offers them in the file as `KHR_materials_variants`. Factors only, so no texture coordinates are needed; a part made of `swatches` is refused.
+`strata_python.materials`: `with_materials(glb, parts, {"seat": Look(name="leather", colour="#8b5a2b", roughness=0.5)})` draws a part in another material, and `with_variants(glb, part, looks)` offers them in the file as `KHR_materials_variants`. Factors only, so no texture coordinates are needed; a part made of `swatches` (patches of a colour atlas) has its triangles split off the atlas first.
 
 ## Customisable colours
 

@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- A part defined by `swatches` (patches of a colour atlas) can now take another material: `with_materials` and `with_variants` move its triangles into a primitive of their own, leaving the rest on the atlas. Before, they raised a ValueError.
+
 ## 1.6.5 (2026-12-26)
 
 ### Added

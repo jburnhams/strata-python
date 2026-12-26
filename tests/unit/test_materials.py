@@ -50,9 +50,6 @@ def test_variants_leave_the_model_as_drawn_and_offer_each_look() -> None:
 
 
 def test_what_cannot_be_done_is_refused() -> None:
-    patch = Part(id="seat", default="#ffffff", materials=["cloth"], swatches=[(0, 0, 0.5, 0.5)])
-    with pytest.raises(ValueError, match="shared texture"):
-        with_materials(_glb(), [patch], {"seat": LEATHER})
     with pytest.raises(ValueError, match="no part arm"):
         with_materials(_glb(), [SEAT], {"arm": LEATHER})
     with pytest.raises(ValueError, match="do not fit"):
@@ -61,3 +58,67 @@ def test_what_cannot_be_done_is_refused() -> None:
         with_variants(_glb(), SEAT, [LEATHER, LEATHER])
     with pytest.raises(ValueError, match="already offers"):
         with_variants(with_variants(_glb(), SEAT, [LEATHER]), SEAT, [STEEL])
+
+
+def _atlas(uv_set: str = "TEXCOORD_0", **extra: Any) -> bytes:
+    """Three triangles of one material, painted from the left, right and left of its texture."""
+    places = struct.pack("<18f", *(n for u in (0.1, 0.6, 0.2) for n in (u, 0.1, u + 0.05, 0.1, u, 0.2)))
+    corners = struct.pack("<9H", *range(9)) + b"\0\0"
+    data = places + corners
+    document: dict[str, Any] = {
+        "asset": {"version": "2.0"},
+        "materials": [{"name": "atlas", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
+        "meshes": [{"primitives": [{"attributes": {uv_set: 0}, "indices": 1, "material": 0, **extra}]}],
+        "buffers": [{"byteLength": len(data)}],
+        "bufferViews": [{"buffer": 0, "byteLength": 72}, {"buffer": 0, "byteOffset": 72, "byteLength": 18}],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 9, "type": "VEC2"},
+            {"bufferView": 1, "componentType": 5123, "count": 9, "type": "SCALAR"},
+        ],
+    }
+    body = json.dumps(document).encode()
+    body += b" " * (-len(body) % 4)
+    tail = struct.pack("<I4s", len(data), b"BIN\0") + data
+    return struct.pack("<4sIII4s", b"glTF", 2, 20 + len(body) + len(tail), len(body), b"JSON") + body + tail
+
+
+def _patch(name: str, left: float, right: float, default: str = "#ffffff") -> Part:
+    return Part(id=name, default=default, materials=["atlas"], swatches=[(left, 0, right, 1)])
+
+
+def _corners(glb: bytes) -> dict[str, list[int]]:
+    document, rest = read_glb(glb)
+    out: dict[str, list[int]] = {}
+    for primitive in document["meshes"][0]["primitives"]:
+        accessor = document["accessors"][primitive["indices"]]
+        start = 8 + document["bufferViews"][accessor["bufferView"]].get("byteOffset", 0)
+        letter = "H" if accessor["componentType"] == 5123 else "I"
+        name = document["materials"][primitive["material"]]["name"]
+        out[name] = list(struct.unpack_from(f"<{accessor['count']}{letter}", rest, start))
+    assert document["buffers"][0]["byteLength"] == len(rest) - 8
+    return out
+
+
+def test_a_patch_of_an_atlas_is_drawn_in_its_look_and_the_rest_keeps_the_atlas() -> None:
+    seat, legs = _patch("seat", 0, 0.5), _patch("legs", 0.5, 1, "#000000")
+    one = with_materials(_atlas(), [seat, legs], {"seat": LEATHER})
+    assert _corners(one) == {"atlas": [3, 4, 5], "leather": [0, 1, 2, 6, 7, 8]}
+    both = with_materials(_atlas(), [seat, legs], {"seat": LEATHER, "legs": STEEL})
+    assert _corners(both) == {"leather": [0, 1, 2, 6, 7, 8], "steel": [3, 4, 5]}
+    every = with_materials(_atlas(), [_patch("all", 0, 1)], {"all": STEEL})
+    assert _corners(every) == {"steel": list(range(9))}
+    offered, _ = read_glb(with_variants(_atlas(), seat, [LEATHER]))
+    assert len(offered["meshes"][0]["primitives"]) == 2
+
+
+@pytest.mark.parametrize(
+    ("glb", "part", "why"),
+    [
+        (_atlas(), _patch("seat", 0.8, 0.9), "nothing is painted"),
+        (_atlas("TEXCOORD_1"), _patch("seat", 0, 0.5), "told apart"),
+        (_atlas(mode=5), _patch("seat", 0, 0.5), "told apart"),
+    ],
+)
+def test_patches_that_cannot_be_divided_are_refused(glb: bytes, part: Part, why: str) -> None:
+    with pytest.raises(ValueError, match=why):
+        with_materials(glb, [part], {"seat": LEATHER})
