@@ -11,6 +11,7 @@ Why each change was made and which files it touched, newest day first. For what 
 - Checked against the browser program: with one graphics driver under both, all 34 looks came out the same to within 1 level of 255. With different drivers a few points on edges differ.
 - `src/strata_python/model3d/gltf.py`: `Surface.material`.
 - `pyproject.toml`: the `looks` extra (wgpu, BSD). `ci.yml`, `pypi-publish.yml`: Mesa's software Vulkan driver, so the tests draw for real. **new** `tests/unit/test_model3d_looks.py`.
+- `tests/unit/test_oslib.py`: the file lock test times the wait from when the second process says it has started. On a slow Windows runner Python's own start took a quarter of a second of the 0.6, and a lock that worked failed the test.
 
 ## 2026-12-26 (the lamplit look)
 
