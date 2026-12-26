@@ -8,6 +8,12 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 - `strata_python.colours`: `Part.swatches` repaints patches of a GLB's embedded texture (needs the `model3d` extra), so models coloured from a texture atlas can be recoloured, parts apart.
 
+## 1.6.0 (2026-12-26)
+
+### Added
+
+- `strata_python.svg`: added stdlib-only `strip_svg_background(svg)` (also re-exported from `strata_python.svg.render`) to strip a leading full-canvas background `<rect>` (`data-bg="1"` or unstroked, unrounded full-viewport fill), and extended `render_svg_to_png` with `background=None | "transparent"` (preserving RGBA alpha) and `strip_background=True`.
+
 ## 1.5.0 (2026-12-26)
 
 ### Added

@@ -13,6 +13,14 @@ Why each change was made and which files it touched, newest day first. For what 
 - `src/strata_python/colours.py`: `Part.swatches`, patch repainting and the new texture appended to the binary chunk.
 - `tests/unit/test_colours.py`, `README.md`, `CHANGELOG.md`.
 
+## 2026-12-26 (transparent SVG background stripping and RGBA PNG rendering)
+
+**`svg`: `strip_svg_background` and transparent `render_svg_to_png`** (`feat/svg-transparent-png`). Asked: support transparent PNG sprites and SVG UI images without opaque white backgrounds or full-canvas `<rect>` backdrops.
+
+- **new** `src/strata_python/svg/bg.py`: stdlib-only `strip_svg_background(svg)` removing a leading `data-bg="1"` or unstroked, unrounded full-viewport `<rect>`.
+- `src/strata_python/svg/__init__.py`, `src/strata_python/svg/render.py`: exported `strip_svg_background`; added `background=None | "transparent"` (RGBA output) and `strip_background=True` to `render_svg_to_png` while preserving default opaque white RGB output.
+- `tests/unit/test_svg.py`, `CHANGELOG.md`: unit tests covering background stripping rules, opaque default, transparent RGBA rendering, and resize.
+
 ## 2026-12-25
 
 **`versus`: racing on pairwise votes**
