@@ -2,6 +2,16 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-25
+
+**`versus`: racing on pairwise votes**
+Asked: the stills arena should choose pairs as it goes and reach a conclusion as soon as possible; `search.race` needs machine scores per item.
+
+- **new** `src/strata_python/versus.py`: anytime-valid elimination (mixture likelihood ratios), "no difference" from confidence sequences, pair order with the leader favoured, picture choice over scenes.
+- **new** `tests/unit/test_versus.py`.
+- "Same" answers are left out of elimination and count toward "no difference" through a betting test, which sees that they do not vary.
+- Simulated, 4 candidates, alpha 0.05: equal candidates never got a winner, and one was put out in 2 to 4 % of runs, with or without a side lean; one preferred 70 % of the time wins in a median 262 votes (684 with a uniform draw over all pairs; 464 against 1206 with 40 % "same"), 80 % in 103 (290), 60 % in about 1100, and only 3 in 4 within 1500.
+
 ## 2026-12-25 (customisable colours)
 
 **Parts an asset lets a caller colour** (`claude/project-thread-5t0w79`). Asked: elements that can be recoloured within set colours or ranges, requested by name or value, with a useful error otherwise. Shared so Etch and threedee read requests alike; Repainting a texture atlas (the KayKit packs) is not done yet.

@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.versus`: race candidates on a person's left/right/same votes: what to show next (only where the two visibly differ), who is out and why, and when there is a winner or no difference that matters, safe to look at after every vote.
+
 ## 1.3.4 (2026-12-25)
 
 ## 1.3.3 (2026-12-25)
