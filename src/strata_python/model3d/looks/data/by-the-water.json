@@ -1,0 +1,22 @@
+{
+  "name": "by-the-water",
+  "version": 1,
+  "title": "By the water",
+  "about": "The lower part lost in ripples.",
+  "collection": "Bent",
+  "credit": {"by": "PixiJS contributors", "licence": "MIT", "from": "pixi-filters 6.1.5"},
+  "ground": "#c9cdd0",
+  "over": "standard",
+  "shader": ["common.wgsl", "by-the-water.wgsl"],
+  "numbers": {"boundary": 0.66},
+  "passes": [
+    {
+      "name": "step0",
+      "draws": "picture",
+      "vertex": "picture_vs",
+      "fragment": "step0_fs",
+      "targets": ["rgba8unorm"],
+      "reads": ["under.0", "under.shape", "under.0"]
+    }
+  ]
+}

@@ -108,6 +108,20 @@ A part takes its set `colours`, anything inside its `ranges` (OKLCh bands), or a
 
 `strata_python.model3d` (the `[model3d]` extra: numpy, Pillow and manifold3d) reads glTF, writes other formats, draws a model as PNG or SVG (`still`, `realistic`, and `painted`: any model as a lamplit, hand-painted thing, moves included, with its normals and bones as pictures from `painted.layers`) and makes lighter copies (`detail`).
 
+`model3d.looks` has ways of drawing any model that are data, so a server's still and a browser's live view are the same picture:
+
+```python
+from strata_python.model3d import looks
+from strata_python.model3d.looks.draw import Renderer  # the [looks] extra: WebGPU without a browser
+from strata_python.model3d.looks.scene import Thing, prepare
+
+scene = prepare([Thing(glb, clip="walk", time=0.5)])  # or several things and slabs, for a scene
+png = Renderer().draw(looks.load("lamplit"), scene, size=4096)
+looks.names(), looks.text("lamplit.json")  # every look; a file to serve to the browser, with scene.json() and scene.data
+```
+
+One `Renderer` compiles a look once and draws many pictures. It takes graphics memory: about 2 GB at 4096 across. The looks read a part's colour, its colour picture, glow, metal, roughness, glass and cut-outs, and no normal maps or other pictures.
+
 ```python
 from strata_python.model3d import gltf, pcx
 from strata_python.model3d.export import FORMATS, Options, export

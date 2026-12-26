@@ -15,7 +15,7 @@ import math
 import struct
 import urllib.parse
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
 import numpy as np
@@ -161,6 +161,7 @@ class Surface:
     texture: int | None  # an index into `images`
     double_sided: bool
     wrap: tuple[int, int] = (REPEAT, REPEAT)  # the texture sampler's, across and down
+    material: Json = field(default_factory=dict[str, Any])  # as the file has it
 
 
 class Glb:
@@ -319,6 +320,7 @@ class Glb:
             texture=texture,
             double_sided=bool(material.get("doubleSided")),
             wrap=(sampler.get("wrapS", REPEAT), sampler.get("wrapT", REPEAT)),
+            material=material,
         )
 
     @property

@@ -1,0 +1,22 @@
+{
+  "name": "sunbeams",
+  "version": 1,
+  "title": "Sunbeams",
+  "about": "Light slanting in through dust.",
+  "collection": "Light",
+  "credit": {"by": "PixiJS contributors", "licence": "MIT", "from": "pixi-filters 6.1.5"},
+  "ground": "#c9cdd0",
+  "over": "standard",
+  "shader": ["common.wgsl", "sunbeams.wgsl"],
+  "numbers": {"gain": 0.5, "strength": 0.9},
+  "passes": [
+    {
+      "name": "step0",
+      "draws": "picture",
+      "vertex": "picture_vs",
+      "fragment": "step0_fs",
+      "targets": ["rgba8unorm"],
+      "reads": ["under.0", "under.shape", "under.0"]
+    }
+  ]
+}

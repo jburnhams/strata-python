@@ -28,6 +28,7 @@ jobs:
       contents: read
     env:
       STRATA_TEST_FFMPEG: "1"   # as in ci.yml: media's and derive's tests run the real ffmpeg, and fail if it is missing
+      STRATA_TEST_WEBGPU: "1"   # and the looks' tests a real WebGPU driver
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,7 +40,7 @@ jobs:
       # Without it media's and derive's tests skip, coverage falls under the floor and the gate refuses the upload
       # (v0.2.11 was refused that way).
       - name: ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg libvulkan1 mesa-vulkan-drivers
       # The runner's Postgres is found by the db tests (strata_python.db.testserver), so db.vectors' Postgres tests run
       # here too and need pgvector for that server, as in ci.yml (v0.2.20 was refused without it).
       - name: pgvector

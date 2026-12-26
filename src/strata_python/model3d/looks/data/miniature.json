@@ -1,0 +1,34 @@
+{
+  "name": "miniature",
+  "version": 1,
+  "title": "Miniature",
+  "about": "Sharp in the middle and soft above and below, like a photograph of a tiny model.",
+  "collection": "Lens",
+  "credit": {
+    "by": "vis.gl contributors, after Evan Wallace's glfx.js",
+    "licence": "MIT",
+    "from": "@luma.gl/effects 9.4.2"
+  },
+  "ground": "#c9cdd0",
+  "over": "standard",
+  "shader": ["common.wgsl", "miniature.wgsl"],
+  "numbers": {"blurRadius_": 16, "gradientRadius_": 420, "start_": [0, 0.52], "end_": [1, 0.52]},
+  "passes": [
+    {
+      "name": "step0",
+      "draws": "picture",
+      "vertex": "picture_vs",
+      "fragment": "step0_fs",
+      "targets": ["rgba16float"],
+      "reads": ["under.0", "under.shape", "under.0"]
+    },
+    {
+      "name": "step1",
+      "draws": "picture",
+      "vertex": "picture_vs",
+      "fragment": "step1_fs",
+      "targets": ["rgba8unorm"],
+      "reads": ["step0.0", "under.shape", "under.0"]
+    }
+  ]
+}

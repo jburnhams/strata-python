@@ -1,0 +1,26 @@
+{
+  "name": "vignette",
+  "version": 1,
+  "title": "Vignette",
+  "about": "Dark at the corners, like an old lens.",
+  "collection": "Lens",
+  "credit": {
+    "by": "vis.gl contributors, after Evan Wallace's glfx.js",
+    "licence": "MIT",
+    "from": "@luma.gl/effects 9.4.2"
+  },
+  "ground": "#c9cdd0",
+  "over": "standard",
+  "shader": ["common.wgsl", "vignette.wgsl"],
+  "numbers": {"radius_": 0.35, "amount_": 0.6},
+  "passes": [
+    {
+      "name": "step0",
+      "draws": "picture",
+      "vertex": "picture_vs",
+      "fragment": "step0_fs",
+      "targets": ["rgba8unorm"],
+      "reads": ["under.0", "under.shape", "under.0"]
+    }
+  ]
+}
