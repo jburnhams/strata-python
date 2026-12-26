@@ -2,13 +2,21 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-26 (25 more looks)
+
+**59 looks.** The owner asked for lots to be found and brought in. These were made with the first 34 and split off, because a pull request of over 100 files is not reviewed.
+- `src/strata_python/model3d/looks/data/`: **new** looks from `shaders` 5.2.1 (MIT; `LICENCES.txt`). That package builds its WGSL as it runs, so they were taken from what it handed a browser, with its numbers put back as named constants.
+- The ones that move the picture move its outline too, so they can be cut out.
+- Checked against the browser program: with one graphics driver under both, all 59 came out the same over three scenes to within 1 level of 255.
+- `CHANGELOG.md`: the first 34 looks are in 1.6.8, not 1.6.7 as it said; a merge had put them under the release before.
+
 ## 2026-12-26 (looks as data)
 
 **The same look on a server and in a browser, from the same files.** The owner liked the lamplit look in strata-react's viewer and asked whether a look could be data that both sides run, then for many more looks and a large render on request.
 - **new** `src/strata_python/model3d/looks/`: `data/` (the looks), `__init__.py` (reads them), `scene.py` (models to arrays), `draw.py` (runs them on wgpu). Blender cannot run WGSL, so a look's still is drawn without it; `painted` stays for pictures with traced light.
 - Why arrays and not the GLB: two readers would smooth, pose and place a model in two ways, and the pictures would differ before a look was run.
-- The brought-in looks are from `@luma.gl/effects` 9.4.2 and `pixi-filters` 6.1.5 and `shaders` 5.2.1 (all MIT; `data/LICENCES.txt`), translated by a script. `shaders` builds its WGSL as it runs, so its 25 were taken from what it handed a browser, with its numbers put back as named constants. Their sizes are in points of a picture 900 high, so a large render is the same picture, only finer.
-- Checked against the browser program: with one graphics driver under both, all 59 looks came out the same to within 1 level of 255. With different drivers a few points on edges differ.
+- The brought-in looks are from `@luma.gl/effects` 9.4.2 and `pixi-filters` 6.1.5 (both MIT; `data/LICENCES.txt`), translated by a script. Their sizes are in points of a picture 900 high, so a large render is the same picture, only finer.
+- Checked against the browser program: with one graphics driver under both, all 34 looks came out the same to within 1 level of 255. With different drivers a few points on edges differ.
 - `src/strata_python/model3d/gltf.py`: `Surface.material`.
 - `pyproject.toml`: the `looks` extra (wgpu, BSD). `ci.yml`, `pypi-publish.yml`: Mesa's software Vulkan driver, so the tests draw for real. **new** `tests/unit/test_model3d_looks.py`.
 - From review: a skin's own alpha now counts for BLEND, and is ignored for OPAQUE. A BLEND part is drawn as glass only if it is clear somewhere in the part of the skin it uses (what mixes in at its edge included), because many packs mark everything BLEND. Shadows have the skin's holes. Glass is measured by its cover at its edges, so it no longer shows in front of what hides it. Blurs keep their soft edge when cut out, and are not dark there; the bent looks bend their outline (they had black patches; found while fixing the blurs). Drawings on paper show the scene's ground round them. Crosshatch is as dark at any size. A fan of thousands of triangles no longer needs gigabytes, and where a thing stands no longer changes its smoothing. `load` gives each caller its own copy of a look.
