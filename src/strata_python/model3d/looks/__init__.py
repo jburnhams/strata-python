@@ -12,6 +12,7 @@ run. `draw.Renderer` runs any of them here, on WebGPU without a browser; a web a
 A new look is a JSON file in `data/`, with WGSL of its own or another look's under other numbers. Nothing in the
 programs is about any one look."""
 
+import copy
 import functools
 import json
 import re
@@ -102,9 +103,14 @@ def text(file: str) -> str:
     return (DATA / file).read_text(encoding="utf-8")
 
 
-@functools.cache
 def load(name: str) -> Look:
-    """The look called `name`. KeyError when there is none."""
+    """The look called `name`. KeyError when there is none. Each caller gets its own copy, so changing one changes no other."""
+    look = _read(name)
+    return replace(look, numbers=dict(look.numbers), passes=copy.deepcopy(look.passes))
+
+
+@functools.cache
+def _read(name: str) -> Look:
     j: Json = json.loads(text(f"{name}.json"))
     credit = j.get("credit")
     ground: str = j["ground"]

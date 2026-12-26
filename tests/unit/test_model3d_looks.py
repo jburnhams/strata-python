@@ -174,8 +174,8 @@ def test_materials_say_what_is_glass_what_glows_and_what_is_cut_out():
     assert (part["glass"], part["transmission"], part["cutoff"], part["glow"]) == (True, 0.9, 0.3, [2, 1, 0])
 
 
-def painted(alpha, mode, base=1.0) -> bytes:
-    """The box in a skin of one alpha, or of several from left to right; each face shows the whole skin."""
+def painted(alpha, mode, base=1.0, across=(0, 1), wrap=10497) -> bytes:
+    """The box in a skin of one alpha, or of several from left to right; each face shows the skin `across` these."""
     skin = np.full((8, 8, 4), 255, np.uint8)
     skin[..., :3] = (200, 40, 40)
     skin[..., 3] = np.repeat(np.atleast_1d(alpha), 8 // np.size(alpha))
@@ -186,8 +186,11 @@ def painted(alpha, mode, base=1.0) -> bytes:
     head = json.loads(files["box.gltf"])
     head["materials"][0] |= {"alphaMode": mode, "doubleSided": True}
     head["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] = [1, 1, 1, base]
+    head["textures"][0]["sampler"] = 0
+    head["samplers"] = [{"wrapS": wrap, "wrapT": wrap}]
     files["box.gltf"] = json.dumps(head).encode()
-    uv = np.tile(np.array([[0, 1], [1, 1], [1, 0], [0, 0]], "<f4"), (6, 1)).tobytes()
+    left, right = across
+    uv = np.tile(np.array([[left, 1], [right, 1], [right, 0], [left, 0]], "<f4"), (6, 1)).tobytes()
     files["box.bin"] = files["box.bin"][:288] + uv + files["box.bin"][288 + len(uv) :]
     return gltf.pack(files["box.gltf"], files.__getitem__)
 
@@ -202,6 +205,26 @@ def test_only_what_is_clear_somewhere_is_drawn_as_glass():
     assert part(255, "BLEND") == (False, 0)  # many packs mark everything BLEND
     assert part((255, 0), "OPAQUE") == (False, 0)
     assert part((255, 0), "MASK") == (False, 0.5)
+
+
+def test_what_is_mixed_in_at_the_edge_of_a_skins_part_counts_as_used():
+    def glass(across, wrap=10497, **how):
+        glb = painted((255, 0), "BLEND", across=across, wrap=wrap)
+        return scene.prepare([scene.Thing(glb)], **how).facts["parts"][0]["glass"]
+
+    # Eight across, the right half clear: a point at a half mixes the fourth and the fifth.
+    assert glass((0.1, 0.5))
+    assert not glass((0.1, 0.4))
+    assert glass((0.1, 0.4), skin_size=2)  # a smaller copy mixes over more of it
+    # At the left edge a skin that repeats mixes in its right edge; one that is held there does not.
+    assert glass((0, 0.4))
+    assert not glass((0, 0.4), wrap=33071)
+
+
+def test_changing_a_look_changes_no_one_elses():
+    mine = looks.load("lamplit")
+    mine.passes[0]["fragment"] = "nothing"
+    assert looks.load("lamplit").passes[0].get("fragment") != "nothing"
 
 
 # ---- drawing

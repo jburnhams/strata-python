@@ -96,14 +96,14 @@ def prepare(
     pieces: list[_Piece] = []
     seen: dict[tuple[bytes, int], int] = {}
     for thing in things:
-        pieces += _stand(thing, marks, skins, seen)
+        pieces += _stand(thing, marks, skin_size, skins, seen)
     framed = len(pieces)
     pieces += [_block(s) for s in slabs]
     fitted = pieces if fit_slabs or not framed else pieces[:framed]
     if not fitted:
         raise ValueError("There is nothing to draw.")
     for thing in fit:
-        fitted = [*fitted, *_stand(thing, marks, [], {})]
+        fitted = [*fitted, *_stand(thing, marks, skin_size, [], {})]
     points = np.vstack([p.corners.reshape(-1, 3) for p in fitted])
     low, high = points.min(axis=0), points.max(axis=0)
     middle = (low + high) / 2
@@ -123,7 +123,6 @@ def prepare(
     data = every[at].tobytes() + order.ravel().astype("<u4").tobytes()
     images: dict[str, dict[str, int]] = {}
     for i, picture in enumerate(skins):
-        picture.thumbnail((skin_size, skin_size))
         images[str(i)] = {"at": len(data), "width": picture.width, "height": picture.height}
         data += picture.tobytes()
     seen_from = camera or Camera()
@@ -139,7 +138,9 @@ def prepare(
     return Scene(facts, data)
 
 
-def _stand(t: Thing, marks: float, skins: list[Image.Image], seen: dict[tuple[bytes, int], int]) -> list[_Piece]:
+def _stand(
+    t: Thing, marks: float, skin_size: int, skins: list[Image.Image], seen: dict[tuple[bytes, int], int]
+) -> list[_Piece]:
     model = gltf.Glb(t.glb)
     rest = model.surfaces
     used = [s.points[np.unique(s.faces)] for s in rest if len(s.faces)]
@@ -169,9 +170,11 @@ def _stand(t: Thing, marks: float, skins: list[Image.Image], seen: dict[tuple[by
             if key not in seen:
                 try:
                     with Image.open(io.BytesIO(model.image(s.texture))) as im:
-                        skins.append(im.convert("RGBA"))
+                        picture = im.convert("RGBA")
+                    picture.thumbnail((skin_size, skin_size))
                 except (OSError, ValueError, KeyError, IndexError) as e:
                     raise gltf.ModelError("A texture of the model cannot be read.") from e
+                skins.append(picture)
                 seen[key] = len(skins) - 1
             skin = seen[key]
         made.append(
@@ -211,6 +214,13 @@ def _block(b: Slab) -> _Piece:
     )
 
 
+def _mixed(low: float, high: float, size: int, wrap: int) -> NDArray[np.int64]:
+    """The points of one side of a skin that are read for places from `low` to `high`. A place between two points is a mix
+    of both, so the ones just outside count too: round the other side of a skin that repeats."""
+    at = np.arange(math.floor(low * size - 0.5), math.floor(high * size - 0.5) + 2)
+    return at % size if wrap == gltf.REPEAT else np.clip(at, 0, size - 1)
+
+
 def _clear(s: gltf.Surface, skin: Image.Image | None) -> bool:
     """Whether a surface marked BLEND really is clear anywhere. Many packs mark everything BLEND, and what is drawn as glass
     casts no shadow and has no dark corners, so the part of the skin it uses is looked at too."""
@@ -224,10 +234,8 @@ def _clear(s: gltf.Surface, skin: Image.Image | None) -> bool:
     low, high = used.min(axis=0), used.max(axis=0)
     if low.min() < 0 or high.max() > 1:  # it repeats, so any of it may be used
         low, high = np.zeros(2), np.ones(2)
-    size = np.array(skin.size)
-    left, top = np.minimum(np.floor(low * size), size - 1).astype(int)
-    right, bottom = np.maximum(np.ceil(high * size).astype(int), (left + 1, top + 1))
-    least = np.asarray(skin.getchannel("A").crop((int(left), int(top), int(right), int(bottom)))).min()
+    columns, rows = (_mixed(low[i], high[i], skin.size[i], s.wrap[i]) for i in (0, 1))
+    least = np.asarray(skin.getchannel("A"))[np.ix_(rows, columns)].min()
     return float(least) * s.base[3] < 0.95 * 255
 
 
