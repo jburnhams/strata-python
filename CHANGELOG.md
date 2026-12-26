@@ -9,6 +9,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 - `materials.with_material(glb, look)` draws the whole of a model in one material, for a model with no parts declared.
 - A part defined by `swatches` (patches of a colour atlas) can now take another material: `with_materials` and `with_variants` move its triangles into a primitive of their own, leaving the rest on the atlas. Before, they raised a ValueError.
 
+### Fixed
+
+- `strata.maths.position_ordinal@1`: a left, right, above or below question that wants only the nearest one now asks who is "just" there.
+
 ## 1.6.5 (2026-12-26)
 
 ### Added

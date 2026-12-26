@@ -12,6 +12,12 @@ Why each change was made and which files it touched, newest day first. For what 
 - `src/strata_python/materials.py`: a swatch part's triangles (by where their middle is painted from) get their own primitive; vertices are shared, only corner lists are appended. Corrects the module docstring and README, which said such parts were refused.
 - `tests/unit/test_materials.py`, `README.md`.
 
+## 2026-12-26
+
+**"Just to the left of" for nearest-only questions.** A round review found that "Who is on the left of Dee?" was marked wrong for a learner who tapped everyone on the left.
+- `src/strata_python/maths/position_ordinal.py`: the prompt says "just" when only the nearest counts.
+- `tests/unit/test_position_ordinal_words.py`: **new**.
+
 ## 2026-12-26 (the lamplit look)
 
 **A look that makes any model fit a painted game scene.** The owner liked a hand-painted backdrop made for a game and asked for a named style that draws any of Etch's objects to match its palette and lighting.
