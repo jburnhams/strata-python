@@ -115,6 +115,8 @@ def _split(buffer: _Buffer, primitive: dict[str, Any], uv_set: int, part: Part) 
     )
     inside: list[int] = []
     outside: list[int] = []
+    if numbers and max(numbers) >= len(places):
+        raise ValueError("This model's shape is damaged.")
     for i in range(0, len(numbers) - 2, 3):
         triangle = numbers[i : i + 3]
         u, v = (sum(places[n][axis] for n in triangle) / 3 % 1 for axis in (0, 1))

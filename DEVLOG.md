@@ -9,7 +9,7 @@ Why each change was made and which files it touched, newest day first. For what 
 - `tests/unit/test_materials.py`, CHANGELOG.md, README.md to match.
 
 **Try splitting atlas-painted models so a part can take a material.** The sofas colour their cushions and body from one shared texture, so neither could be leather or wood.
-- `src/strata_python/materials.py`: a swatch part's triangles (by where their middle is painted from) get their own primitive; vertices are shared, only corner lists are appended. Corrects the entry below, which said such parts are refused.
+- `src/strata_python/materials.py`: a swatch part's triangles (by where their middle is painted from) get their own primitive; vertices are shared, only corner lists are appended. Corrects the module docstring and README, which said such parts were refused.
 - `tests/unit/test_materials.py`, `README.md`.
 
 ## 2026-12-26 (the lamplit look)

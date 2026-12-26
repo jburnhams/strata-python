@@ -1,5 +1,6 @@
 import json
 import struct
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -107,8 +108,51 @@ def test_a_patch_of_an_atlas_is_drawn_in_its_look_and_the_rest_keeps_the_atlas()
     assert _corners(both) == {"leather": [0, 1, 2, 6, 7, 8], "steel": [3, 4, 5]}
     every = with_materials(_atlas(), [_patch("all", 0, 1)], {"all": STEEL})
     assert _corners(every) == {"steel": list(range(9))}
-    offered, _ = read_glb(with_variants(_atlas(), seat, [LEATHER]))
-    assert len(offered["meshes"][0]["primitives"]) == 2
+    offered_glb = with_variants(_atlas(), seat, [LEATHER])
+    offered, _ = read_glb(offered_glb)
+    kept, taken = offered["meshes"][0]["primitives"]
+    assert VARIANTS not in kept.get("extensions", {})
+    (mapping,) = taken["extensions"][VARIANTS]["mappings"]
+    assert offered["materials"][mapping["material"]]["name"] == "leather"
+    # Both still draw from the atlas until a viewer picks: the corners say which is which.
+    assert offered["accessors"][kept["indices"]]["count"] == 3
+    assert offered["accessors"][taken["indices"]]["count"] == 6
+
+
+def _edited(glb: bytes, change: Callable[[dict[str, Any]], object]) -> bytes:
+    document, rest = read_glb(glb)
+    change(document)
+    body = json.dumps(document).encode()
+    body += b" " * (-len(body) % 4)
+    return struct.pack("<4sIII4s", b"glTF", 2, 20 + len(body) + len(rest), len(body), b"JSON") + body + rest
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        (lambda d: d["accessors"][0].update(count=4), "damaged"),
+        (lambda d: d["accessors"][0].update(sparse={}), "cannot be read"),
+        (lambda d: d["materials"][0]["pbrMetallicRoughness"].pop("baseColorTexture"), "no texture"),
+        (
+            lambda d: d["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"].update(
+                extensions={"KHR_texture_transform": {}}
+            ),
+            "moved texture",
+        ),
+        (
+            lambda d: d["meshes"][0]["primitives"][0].update(extensions={"KHR_draco_mesh_compression": {}}),
+            "told apart",
+        ),
+    ],
+)
+def test_a_shape_that_cannot_be_read_is_refused(change: Callable[[dict[str, Any]], object], why: str) -> None:
+    with pytest.raises(ValueError, match=why):
+        with_materials(_edited(_atlas(), change), [_patch("seat", 0, 0.5)], {"seat": LEATHER})
+
+
+def test_a_primitive_without_indices_is_split_too() -> None:
+    bare = _edited(_atlas(), lambda d: d["meshes"][0]["primitives"][0].pop("indices"))
+    assert _corners(with_materials(bare, [_patch("seat", 0, 0.5)], {"seat": LEATHER}))["leather"] == [0, 1, 2, 6, 7, 8]
 
 
 @pytest.mark.parametrize(
