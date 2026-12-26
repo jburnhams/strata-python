@@ -10,7 +10,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
-- `strata_python.model3d.looks`: 34 looks as data (a JSON file and WGSL each), nine of ours and 25 brought in from openly licensed libraries with their credits. `looks.names()` and `looks.load(name)` list them by collection, `looks.text(file)` hands their files to a browser, and `Look.having({...})` changes a look's numbers.
+- `strata_python.model3d.looks`: 59 looks as data (a JSON file and WGSL each), nine of ours and 50 brought in from openly licensed libraries with their credits. `looks.names()` and `looks.load(name)` list them by collection, `looks.text(file)` hands their files to a browser, and `Look.having({...})` changes a look's numbers.
 - `looks.scene.prepare([Thing(glb, ...)], slabs, camera)`: one model or several, posed and placed, as arrays that the server and a browser both draw. `fit=` names things to leave room for, so the frames of a move line up.
 - `looks.draw.Renderer().draw(look, scene, size)` (the new `[looks]` extra: wgpu): a PNG up to 4096 across, with no browser or Blender. It needs a Vulkan, Metal or Direct3D 12 driver; Mesa's software one will do. `CannotDraw` says what is missing.
 - `gltf.Surface.material`: the glTF material as the file has it.

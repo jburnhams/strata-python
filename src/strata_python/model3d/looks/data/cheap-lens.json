@@ -1,0 +1,58 @@
+{
+ "name": "cheap-lens",
+ "version": 1,
+ "title": "Cheap lens",
+ "about": "Clear in the middle, bent and rainbowed towards the edge.",
+ "collection": "Lens",
+ "credit": {
+  "by": "Shader Effects Inc.",
+  "licence": "MIT",
+  "from": "shaders 5.2.1"
+ },
+ "ground": "#c9cdd0",
+ "over": "standard",
+ "shader": [
+  "common.wgsl",
+  "cheap-lens.wgsl"
+ ],
+ "numbers": {
+  "center_": [
+   0.5,
+   0.5
+  ],
+  "spread_": 0.4,
+  "angle_": 0.0,
+  "perspective_": 0.1,
+  "bias_": 1.0,
+  "count_": 35.0,
+  "dispersion_": 1.0,
+  "dispersion_shift_": 0.0,
+  "dispersion_color_": 0.6,
+  "focus_center_": 0.8,
+  "focus_edges_": 1.0,
+  "lens_bulge_": 0.0,
+  "lens_circle_": 0.0,
+  "swirl_": 0.15,
+  "noise_": 0.0,
+  "noise_frequency_": 0.25,
+  "noise_offset_": 0.0,
+  "grain_mixer_": 0.0,
+  "grain_overlay_": 0.0
+ },
+ "passes": [
+  {
+   "name": "step0",
+   "draws": "picture",
+   "vertex": "picture_vs",
+   "fragment": "step0_fs",
+   "targets": [
+    "rgba8unorm"
+   ],
+   "reads": [
+    "under.0",
+    "under.shape",
+    "under.0"
+   ]
+  }
+ ]
+}

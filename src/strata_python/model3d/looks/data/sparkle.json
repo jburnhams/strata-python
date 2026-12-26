@@ -1,0 +1,43 @@
+{
+ "name": "sparkle",
+ "version": 1,
+ "title": "Sparkle",
+ "about": "Stars of light on the bright parts.",
+ "collection": "Light",
+ "credit": {
+  "by": "Shader Effects Inc.",
+  "licence": "MIT",
+  "from": "shaders 5.2.1"
+ },
+ "ground": "#c9cdd0",
+ "over": "standard",
+ "shader": [
+  "common.wgsl",
+  "sparkle.wgsl"
+ ],
+ "numbers": {
+  "size_": 110.0,
+  "intensity_": 14.0,
+  "threshold_": 0.35,
+  "ray_length_": 8.0,
+  "colorize_": 0.45,
+  "seed_": 0.0,
+  "begin_": 0.0
+ },
+ "passes": [
+  {
+   "name": "step0",
+   "draws": "picture",
+   "vertex": "picture_vs",
+   "fragment": "step0_fs",
+   "targets": [
+    "rgba8unorm"
+   ],
+   "reads": [
+    "under.0",
+    "under.shape",
+    "under.0"
+   ]
+  }
+ ]
+}
