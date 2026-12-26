@@ -8,10 +8,12 @@ story's scene) and a task that redraws from a picture share one drawing model. N
   `Drawing.to_svg()` writes the SVG; no value a caller passes can put markup into it.
 - `validate_and_measure_svg`: the safety check for an untrusted SVG string (no scripts, event handlers, external
   references or runaway nesting) with its complexity measures.
+- `strip_svg_background`: removes a leading full-canvas background `<rect>` without needing Pillow or `resvg-py`.
 - `render_svg_to_png` (the `svg` extra: resvg-py and Pillow): the same pixels on every machine, system fonts never used.
 
 Standard library and pydantic only, except `render`, which is imported by name."""
 
+from strata_python.svg.bg import strip_svg_background
 from strata_python.svg.drawing import (
     MAX_SHAPES,
     MAX_TEXT_SIZE,
@@ -31,6 +33,7 @@ __all__ = [
     "ShapeKind",
     "SvgComplexity",
     "SvgValidationError",
+    "strip_svg_background",
     "validate_and_measure_svg",
     "validate_geometry",
     "validate_shape",

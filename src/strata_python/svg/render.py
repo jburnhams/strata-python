@@ -9,21 +9,31 @@ from typing import Any
 import resvg_py
 from PIL import Image
 
+from strata_python.svg.bg import strip_svg_background
+
+__all__ = ["render_svg_to_png", "render_svg_with_rsvg", "rsvg_convert_available", "strip_svg_background"]
+
 
 def render_svg_to_png(
     svg: str,
     *,
     width: int | None = None,
     height: int | None = None,
-    background: str = "#ffffff",
+    background: str | None = "#ffffff",
+    strip_background: bool = False,
     font_files: Sequence[str] = (),
 ) -> bytes:
-    """Render `svg` deterministically to an RGB PNG using `resvg-py` over an opaque `background`.
+    """Render `svg` deterministically to a PNG using `resvg-py`.
 
-    System fonts are never loaded (a render must not depend on the machine), so a `<text>` is drawn only in a font named
-    in `font_files` (paths to `.ttf` or `.otf` files) and chosen by the SVG's `font-family`; with none given, text draws
-    nothing. A caller that draws labels passes the font the picture's `Drawing.font_family` names."""
-    kwargs: dict[str, Any] = {"svg_string": svg, "background": background, "skip_system_fonts": True}
+    Pass `background=None` or `background="transparent"` to preserve alpha (RGBA PNG). Pass `strip_background=True`
+    to remove a leading full-canvas background `<rect>` before rasterizing. System fonts are never loaded (a render
+    must not depend on the machine), so a `<text>` is drawn only in a font named in `font_files` (paths to `.ttf` or
+    `.otf` files) and chosen by the SVG's `font-family`; with none given, text draws nothing."""
+    source = strip_svg_background(svg) if strip_background else svg
+    transparent = background is None or background.strip().lower() == "transparent"
+    kwargs: dict[str, Any] = {"svg_string": source, "skip_system_fonts": True}
+    if not transparent:
+        kwargs["background"] = background
     if font_files:
         kwargs["font_files"] = [str(f) for f in font_files]
     if width is not None:
@@ -31,13 +41,13 @@ def render_svg_to_png(
     if height is not None:
         kwargs["height"] = int(height)
     raw = resvg_py.svg_to_bytes(**kwargs)
-    # Normalise through Pillow into RGB (flattening any residual alpha on white) so metrics see uniform 3-channel PNGs.
+    mode = "RGBA" if transparent else "RGB"
     with Image.open(io.BytesIO(raw)) as im:
-        rgb = im.convert("RGB")
-        if width is not None and height is not None and rgb.size != (width, height):
-            rgb = rgb.resize((width, height), Image.Resampling.LANCZOS)
+        converted = im.convert(mode)
+        if width is not None and height is not None and converted.size != (width, height):
+            converted = converted.resize((width, height), Image.Resampling.LANCZOS)
         out = io.BytesIO()
-        rgb.save(out, format="PNG", optimize=True)
+        converted.save(out, format="PNG", optimize=True)
         return out.getvalue()
 
 
