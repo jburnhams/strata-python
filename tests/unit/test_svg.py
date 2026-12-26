@@ -365,7 +365,7 @@ def test_strip_svg_background_and_transparent_png_render():
     )
     assert "<rect" not in svg.strip_svg_background(full_box)
 
-    pct_box = '<svg xmlns="http://www.w3.org/2000/svg" width="100px" height="100px"><rect width="100%" height="100%" fill="#fff"/><path d="M0 0"/></svg>'
+    pct_box = '<svg xmlns="http://www.w3.org/2000/svg" width="100px" height="100px"><rect width="100%" height="100%" style="fill:#fff;stroke:none;"/><path d="M0 0"/></svg>'
     assert "<rect" not in svg.strip_svg_background(pct_box)
 
     shifted_vb = (
@@ -383,6 +383,8 @@ def test_strip_svg_background_and_transparent_png_render():
         '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" rx="8" fill="#fff"/></svg>',
         '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" stroke="#000" fill="#fff"/></svg>',
         '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" transform="scale(.5)" fill="#fff"/></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" style="stroke:#000;fill:#fff"/></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" style="transform:scale(.5);fill:#fff"/></svg>',
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-32 -32 64 64"><rect x="0" y="0" width="64" height="64" fill="#fff"/></svg>',
         '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="32" height="64" fill="#fff"/></svg>',
     ):

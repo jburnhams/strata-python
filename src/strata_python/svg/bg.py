@@ -39,12 +39,28 @@ def _is_zero_or_absent(attrs: dict[str, str], name: str) -> bool:
     return parsed is not None and parsed == 0
 
 
+def _has_inline_stroke_or_transform(style: str) -> bool:
+    for decl in style.split(";"):
+        if ":" not in decl:
+            continue
+        prop, val = decl.split(":", 1)
+        key = prop.strip().lower()
+        clean_val = val.strip().lower()
+        if key == "transform" and clean_val and clean_val != "none":
+            return True
+        if key == "stroke" and clean_val and clean_val != "none":
+            return True
+    return False
+
+
 def _is_full_canvas_bg_rect(
     attrs: dict[str, str], origin_x: float, origin_y: float, canvas_w: float | None, canvas_h: float | None
 ) -> bool:
     if attrs.get("data-bg") == "1":
         return True
     if attrs.get("transform", "").strip():
+        return False
+    if _has_inline_stroke_or_transform(attrs.get("style", "")):
         return False
     if not _is_zero_or_absent(attrs, "rx") or not _is_zero_or_absent(attrs, "ry"):
         return False
