@@ -14,6 +14,16 @@ Why each change was made and which files it touched, newest day first. For what 
 - From review: a skin's own alpha now counts for BLEND, and is ignored for OPAQUE. A BLEND part is drawn as glass only if it is clear somewhere in the part of the skin it uses (what mixes in at its edge included), because many packs mark everything BLEND. Shadows have the skin's holes. Glass is measured by its cover at its edges, so it no longer shows in front of what hides it. Blurs keep their soft edge when cut out, and are not dark there; the bent looks bend their outline (they had black patches; found while fixing the blurs). Drawings on paper show the scene's ground round them. Crosshatch is as dark at any size. A fan of thousands of triangles no longer needs gigabytes, and where a thing stands no longer changes its smoothing. `load` gives each caller its own copy of a look.
 - `tests/unit/test_oslib.py`: the file lock test times the wait from when the second process says it has started. On a slow Windows runner Python's own start took a quarter of a second of the 0.6, and a lock that worked failed the test.
 
+## 2026-12-26 (materials for parts of a colour atlas)
+
+**A material for a whole model.** Asked: models with no parts should still take a material.
+- `src/strata_python/materials.py`: `with_material`, one material over every primitive, corner colours dropped.
+- `tests/unit/test_materials.py`, CHANGELOG.md, README.md to match.
+
+**Try splitting atlas-painted models so a part can take a material.** The sofas colour their cushions and body from one shared texture, so neither could be leather or wood.
+- `src/strata_python/materials.py`: a swatch part's triangles (by where their middle is painted from) get their own primitive; vertices are shared, only corner lists are appended. Corrects the module docstring and README, which said such parts were refused.
+- `tests/unit/test_materials.py`, `README.md`.
+
 ## 2026-12-26
 
 **"Just to the left of" for nearest-only questions.** A round review found that "Who is on the left of Dee?" was marked wrong for a learner who tapped everyone on the left.

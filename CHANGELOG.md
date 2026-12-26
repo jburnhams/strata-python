@@ -10,6 +10,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 - `looks.scene.prepare([Thing(glb, ...)], slabs, camera)`: one model or several, posed and placed, as arrays that the server and a browser both draw. `fit=` names things to leave room for, so the frames of a move line up.
 - `looks.draw.Renderer().draw(look, scene, size)` (the new `[looks]` extra: wgpu): a PNG up to 4096 across, with no browser or Blender. It needs a Vulkan, Metal or Direct3D 12 driver; Mesa's software one will do. `CannotDraw` says what is missing.
 - `gltf.Surface.material`: the glTF material as the file has it.
+- `materials.with_material(glb, look)` draws the whole of a model in one material, for a model with no parts declared.
+- A part defined by `swatches` (patches of a colour atlas) can now take another material: `with_materials` and `with_variants` move its triangles into a primitive of their own, leaving the rest on the atlas. Before, they raised a ValueError.
 
 ## 1.6.6 (2026-12-26)
 
