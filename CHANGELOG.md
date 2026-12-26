@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.clients.taxonomy`: added `PartFact`, `WorldFacts`, optional `Concept.world` / `Concept.world_variants`, and `TaxonomyClient.world()` / `set_world()` / `delete_world()` for concept-level physical and behavioural world facts.
+
 ## 1.4.0 (2026-12-26)
 
 ### Added

@@ -52,12 +52,14 @@ __all__ = [
     "MeaningDetail",
     "Named",
     "Near",
+    "PartFact",
     "Place",
     "Rejected",
     "TaxonomyClient",
     "Unavailable",
     "Understood",
     "WordList",
+    "WorldFacts",
     "available",
     "find",
     "lists",
@@ -316,6 +318,82 @@ class ConceptName:
 
 
 @dataclass(frozen=True)
+class PartFact:
+    """One typical structural part of a concept (`whole` has `part` in `role`, optional `count`)."""
+
+    concept_id: int
+    name: str
+    role: str = ""
+    count: int | None = None
+
+    @classmethod
+    def from_json(cls, d: Json) -> PartFact:
+        return cls(
+            concept_id=int(d["concept_id"]),
+            name=str(d.get("name") or ""),
+            role=str(d.get("role") or ""),
+            count=None if d.get("count") is None else int(d["count"]),
+        )
+
+
+@dataclass(frozen=True)
+class WorldFacts:
+    """Concept-level physical and behavioural world facts served on `/api/v1/concepts` and `.../world`."""
+
+    variant: str = ""
+    measure: str | None = None
+    size_m: float | None = None
+    mass_kg: float | None = None
+    shape_hint: str | None = None
+    restitution: float | None = None
+    friction: float | None = None
+    typical_materials: tuple[str, ...] = ()
+    affordances: tuple[str, ...] = ()
+    sound_actions: Mapping[str, str] = field(default_factory=dict[str, str])
+    parts: tuple[PartFact, ...] = ()
+    basis: str = "typical"
+    source: str = ""
+
+    @classmethod
+    def from_json(cls, d: Json) -> WorldFacts:
+        sounds = cast("Json", d.get("sound_actions") or {})
+        return cls(
+            variant=str(d.get("variant") or ""),
+            measure=_opt(d, "measure"),
+            size_m=None if d.get("size_m") is None else float(d["size_m"]),
+            mass_kg=None if d.get("mass_kg") is None else float(d["mass_kg"]),
+            shape_hint=_opt(d, "shape_hint"),
+            restitution=None if d.get("restitution") is None else float(d["restitution"]),
+            friction=None if d.get("friction") is None else float(d["friction"]),
+            typical_materials=_strings(d, "typical_materials"),
+            affordances=_strings(d, "affordances"),
+            sound_actions={str(k): str(v) for k, v in sounds.items()},
+            parts=tuple(PartFact.from_json(p) for p in _rows(d, "parts")),
+            basis=str(d.get("basis") or "typical"),
+            source=str(d.get("source") or ""),
+        )
+
+    def to_json(self, *, parts: Sequence[tuple[int, str, int | None]] | None = None) -> Json:
+        """Payload for `PUT /api/v1/concepts/{id}/world`. Pass `parts=None` to keep existing parts on the server."""
+        body: Json = {
+            "measure": self.measure,
+            "size_m": self.size_m,
+            "mass_kg": self.mass_kg,
+            "shape_hint": self.shape_hint,
+            "restitution": self.restitution,
+            "friction": self.friction,
+            "typical_materials": list(self.typical_materials),
+            "affordances": list(self.affordances),
+            "sound_actions": dict(self.sound_actions),
+            "basis": self.basis,
+            "source": self.source,
+        }
+        if parts is not None:
+            body["parts"] = [{"part_id": pid, "role": role, "count": count} for pid, role, count in parts]
+        return body
+
+
+@dataclass(frozen=True)
 class Concept:
     """A thing apps have assets of. An app keeps `id` beside its asset and reads the rest from here. `merged` are older
     ids that are now this one, each with the tags of the assets it meant."""
@@ -332,10 +410,14 @@ class Concept:
     variants: str = ""
     names: tuple[ConceptName, ...] = ()
     merged: Mapping[int, str] = field(default_factory=dict[int, str])
+    world: WorldFacts | None = None
+    world_variants: Mapping[str, WorldFacts] = field(default_factory=dict[str, WorldFacts])
 
     @classmethod
     def from_json(cls, d: Json) -> Concept:
         texts = ("heading", "plural", "category", "subject_group", "meaning", "description", "variants")
+        raw_world = d.get("world")
+        raw_variants = cast("dict[str, Json]", d.get("world_variants") or {})
         return cls(
             id=int(d["id"]),
             name=str(d["name"]),
@@ -345,6 +427,8 @@ class Concept:
                 for n in _rows(d, "names")
             ),
             merged={int(k): str(v) for k, v in cast("Json", d.get("merged") or {}).items()},
+            world=None if raw_world is None else WorldFacts.from_json(cast("Json", raw_world)),
+            world_variants={str(k): WorldFacts.from_json(v) for k, v in raw_variants.items()},
             **{k: str(d.get(k) or "") for k in texts},
         )
 
@@ -577,6 +661,30 @@ class TaxonomyClient:
     def merge_concepts(self, concept_id: int, other: int, tags: Sequence[str] = ()) -> Concept:
         body: Json = {"other": other, "tags": list(tags)}
         return Concept.from_json(cast("Json", self._http.post(f"/api/v1/concepts/{concept_id}/merge", body)))
+
+    def world(self, concept_id: int) -> tuple[WorldFacts, ...]:
+        """All world-fact records for a concept (default `variant=''` plus any variant overrides)."""
+        return tuple(
+            WorldFacts.from_json(w) for w in cast("list[Json]", self._http.get(f"/api/v1/concepts/{concept_id}/world"))
+        )
+
+    def set_world(
+        self,
+        concept_id: int,
+        facts: WorldFacts,
+        *,
+        variant: str = "",
+        parts: Sequence[tuple[int, str, int | None]] | None = None,
+    ) -> WorldFacts:
+        """Create or replace world facts for `(concept_id, variant)`. Leave `parts=None` to keep existing parts."""
+        params = {"variant": variant} if variant else None
+        d = self._http.call("PUT", f"/api/v1/concepts/{concept_id}/world", facts.to_json(parts=parts), params=params)
+        return WorldFacts.from_json(cast("Json", d))
+
+    def delete_world(self, concept_id: int, *, variant: str = "") -> None:
+        """Delete world facts for `(concept_id, variant)`."""
+        params = {"variant": variant} if variant else None
+        self._http.call("DELETE", f"/api/v1/concepts/{concept_id}/world", params=params)
 
     def find(self, name: str) -> Found:
         return Found.from_json(cast("Json", self._http.get("/api/v1/find", params={"name": name})))

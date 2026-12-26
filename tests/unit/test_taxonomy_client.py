@@ -9,7 +9,17 @@ import pytest
 from fastapi import FastAPI, HTTPException
 
 from strata_python.clients import taxonomy
-from strata_python.clients.taxonomy import Concept, ConceptName, Near, Place, TaxonomyClient, Understood, name_table
+from strata_python.clients.taxonomy import (
+    Concept,
+    ConceptName,
+    Near,
+    PartFact,
+    Place,
+    TaxonomyClient,
+    Understood,
+    WorldFacts,
+    name_table,
+)
 from strata_python.clients.taxonomy_memory import MemoryTaxonomy
 
 PIG = {
@@ -176,3 +186,82 @@ def test_a_name_table_reads_headings_first_and_never_search_words() -> None:
 def test_a_plural_that_is_the_name_is_not_read_as_a_variant() -> None:
     sheep = Concept(1, "sheep", plural="sheep", names=(ConceptName("sheep", "farm"),))
     assert name_table([sheep]) == {"sheep": (1, "")}
+
+
+def test_world_facts_round_trip(live_app) -> None:
+    stored: dict[tuple[int, str], dict[str, Any]] = {}
+    app = FastAPI()
+
+    @app.get("/api/v1/concepts/{concept_id}/world")
+    def get_world(concept_id: int):
+        return [v for (cid, _), v in sorted(stored.items()) if cid == concept_id]
+
+    @app.put("/api/v1/concepts/{concept_id}/world")
+    def put_world(concept_id: int, body: dict[str, Any], variant: str = ""):
+        parts = [
+            {"concept_id": p["part_id"], "name": "leg", "role": p["role"], "count": p["count"]}
+            for p in body.get("parts") or []
+        ]
+        prev = stored.get((concept_id, variant), {}).get("parts", [])
+        row = {
+            "variant": variant,
+            "measure": body.get("measure"),
+            "size_m": body.get("size_m"),
+            "mass_kg": body.get("mass_kg"),
+            "shape_hint": body.get("shape_hint"),
+            "restitution": body.get("restitution"),
+            "friction": body.get("friction"),
+            "typical_materials": body.get("typical_materials", []),
+            "affordances": body.get("affordances", []),
+            "sound_actions": body.get("sound_actions", {}),
+            "parts": parts if "parts" in body else prev,
+            "basis": body.get("basis", "typical"),
+            "source": body.get("source", ""),
+        }
+        stored[(concept_id, variant)] = row
+        return row
+
+    @app.delete("/api/v1/concepts/{concept_id}/world", status_code=204)
+    def delete_world(concept_id: int, variant: str = ""):
+        if (concept_id, variant) not in stored:
+            raise HTTPException(404, "not found")
+        del stored[(concept_id, variant)]
+
+    with live_app(app) as url:
+        client = TaxonomyClient(url)
+        assert client.world(1) == ()
+        facts = WorldFacts(
+            measure="h",
+            size_m=0.75,
+            mass_kg=18.0,
+            shape_hint="compound",
+            restitution=0.1,
+            friction=0.6,
+            typical_materials=("wood",),
+            affordances=("support_surface",),
+            sound_actions={"impact": "knock"},
+            basis="measured",
+            source="tape",
+        )
+        saved = client.set_world(1, facts, parts=[(2, "support", 4)])
+        assert saved.parts == (PartFact(2, "leg", "support", 4),)
+        # Leaving parts=None preserves existing parts.
+        updated = client.set_world(1, WorldFacts(measure="h", size_m=0.76, mass_kg=18.0))
+        assert updated.parts == (PartFact(2, "leg", "support", 4),)
+        coffee = client.set_world(1, WorldFacts(measure="h", size_m=0.45, mass_kg=6.0), variant="coffee")
+        assert coffee.variant == "coffee"
+        assert [w.variant for w in client.world(1)] == ["", "coffee"]
+        parsed = Concept.from_json(
+            {"id": 1, "name": "table", "world": stored[(1, "")], "world_variants": {"coffee": stored[(1, "coffee")]}}
+        )
+        assert parsed.world is not None
+        assert parsed.world.size_m == 0.76
+        assert parsed.world_variants["coffee"].size_m == 0.45
+        client.delete_world(1, variant="coffee")
+        assert [w.variant for w in client.world(1)] == [""]
+        with pytest.raises(taxonomy.Rejected):
+            client.delete_world(1, variant="missing")
+        # Older server responses without world fields still parse cleanly.
+        bare = Concept.from_json({"id": 2, "name": "leg"})
+        assert bare.world is None
+        assert dict(bare.world_variants) == {}
