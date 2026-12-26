@@ -2,6 +2,17 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-26 (the lamplit look)
+
+**A look that makes any model fit a painted game scene.** The owner liked a hand-painted backdrop made for a game and asked for a named style that draws any of Etch's objects to match its palette and lighting.
+- **new** `src/strata_python/model3d/painted_render.py`: Blender's part. Lamp and moon lights fixed to the camera, brush dabs looked up by the resting position (so they stay on a moving limb), facets joined and smoothed, and three pictures a shot: lit, normals, distances.
+- **new** `src/strata_python/model3d/painted.py`: paints over those with a Kuwahara filter, the room's colours, ink lines and a brushed moonlit edge. OpenCV does the filtering; it is the `vision` extra's already, so `model3d` did not grow.
+- An image model painting over each render looked good too, but gave a different thing every time, which neither a library nor the frames of a move can use.
+- From review: things that share one mesh each get a copy before their brush marks are written, since the second would have failed the drawing; a Blender test draws two. `draw` also takes `fit`, shots to leave room for, so a character's moves can be drawn in separate runs and still line up.
+- **new** `tests/unit/test_model3d_painted.py`; `pyproject.toml` leaves the Blender script out of coverage, as it does `blender_render.py`.
+- A model with moves was drawn "at rest" in the first moment of its first move, where Blender's importer leaves it. Its rest is now read from a copy without the moves. Found by laying the picture beside strata-react's viewer.
+- `painted.layers`: the normals Blender already drew are kept, and a fourth pass numbers each face by the bone it follows most, one sample a pixel so that two numbers are never averaged.
+
 ## 2026-12-26 (materials for parts)
 
 **Another material for a model's part.** The first piece of the materials library: the glTF work, before Etch stores any material.

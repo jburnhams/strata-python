@@ -125,8 +125,8 @@ markers = ["integration: runs a real server or subprocess end-to-end (tests/inte
 
 [tool.coverage.run]
 source = ["src/strata_python"]
-# `__main__`: two lines that call main(), run by tests/integration as `python -m`. blender_render runs only inside Blender.
-omit = ["*/__main__.py", "*/model3d/blender_render.py"]
+# `__main__`: two lines that call main(), run by tests/integration as `python -m`. blender_render and painted_render run only inside Blender.
+omit = ["*/__main__.py", "*/model3d/blender_render.py", "*/model3d/painted_render.py"]
 branch = true
 
 [tool.coverage.report]

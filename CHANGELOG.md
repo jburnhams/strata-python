@@ -4,6 +4,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.model3d.painted`: the lamplit look. `painted.draw(glb, python, size, view, shots)` gives any GLB as a transparent PNG painted by hand to the eye: a warm lamp from the upper left, moonlight down the right side, umber shadows and brush marks, so models from anywhere fit one scene. `Shot("walk", 0.5)` draws a moment of an animation, and all shots of a call share one camera (`fit` names shots to leave room for, so moves drawn in separate calls line up). Needs the `model3d` and `vision` extras and a Python that has `bpy`, as `realistic` does.
+- `painted.layers(...)`: the same pictures, each with two more that lie over it, which way every point faces and which bone it follows, so a game can light or colour one part of a drawn character.
+
 ## 1.6.4 (2026-12-26)
 
 ### Added
