@@ -7,6 +7,7 @@ Why each change was made and which files it touched, newest day first. For what 
 **Another material for a model's part.** The first piece of the materials library: the glTF work, before Etch stores any material.
 - **new** `src/strata_python/materials.py`, `tests/unit/test_materials.py`.
 - `src/strata_python/colours.py`: `read_glb` (was private).
+- `src/strata_python/clients/taxonomy.py`: `materials`, `plausible_materials`; `tests/unit/test_taxonomy_client.py`.
 - `README.md`.
 
 ## 2026-12-26
