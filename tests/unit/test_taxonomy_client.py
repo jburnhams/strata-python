@@ -13,9 +13,11 @@ from strata_python.clients.taxonomy import (
     Colouring,
     Concept,
     ConceptName,
+    Material,
     Near,
     PartFact,
     Place,
+    PlausibleMaterials,
     TaxonomyClient,
     Understood,
     WorldFacts,
@@ -280,3 +282,25 @@ def test_colouring_is_asked_in_batches(live_app) -> None:
         found = TaxonomyClient(url).colouring(list(range(150)))
     assert [c.concept_id for c in found] == list(range(150))
     assert found[1] == Colouring(1, False, ("gold",))
+
+
+def test_materials_and_what_a_thing_is_plausibly_made_of(live_app) -> None:
+    app = FastAPI()
+    oak = {"concept_id": 1, "name": "oak", "family": "wood", "density_kg_m3": 700}
+
+    @app.get("/api/v1/materials")
+    def materials(family: str = "") -> list[dict[str, Any]]:
+        return [oak] if family in ("", "wood") else []
+
+    @app.get("/api/v1/concepts/{id}/materials")
+    def plausible(id: int) -> dict[str, Any]:
+        return {"main": [oak], "parts": {"legs": [oak]}}
+
+    with live_app(app) as url:
+        client = TaxonomyClient(url)
+        assert client.materials() == (Material(1, "oak", "wood", 700.0),)
+        assert client.materials("metal") == ()
+        found = client.plausible_materials(5)
+    assert found == PlausibleMaterials(
+        (Material(1, "oak", "wood", 700.0),), (("legs", (Material(1, "oak", "wood", 700.0),)),)
+    )

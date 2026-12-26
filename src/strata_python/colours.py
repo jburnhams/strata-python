@@ -355,7 +355,7 @@ def recolour_svg(svg: str, parts: Sequence[Part], chosen: Mapping[str, str]) -> 
     return out
 
 
-def _read_glb(glb: bytes) -> tuple[dict[str, Any], bytes]:
+def read_glb(glb: bytes) -> tuple[dict[str, Any], bytes]:
     """A GLB's JSON document and everything after it; a ValueError for anything that is not a whole GLB."""
     bad = "This is not a GLB file."
     if len(glb) < 20:
@@ -491,7 +491,7 @@ def recolour_glb(glb: bytes, parts: Sequence[Part], chosen: Mapping[str, str]) -
     changing = {p.id: hex_value(chosen[p.id]) for p in parts if p.id in chosen and hex_value(chosen[p.id]) != p.default}
     if not changing:
         return glb
-    document, rest = _read_glb(glb)
+    document, rest = read_glb(glb)
     materials: list[dict[str, Any]] = document.get("materials", [])
     # Which materials a mesh also colours corner by corner.
     vertex_coloured = {
