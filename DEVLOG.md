@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-26 (materials for parts)
+
+**Another material for a model's part.** The first piece of the materials library: the glTF work, before Etch stores any material.
+- **new** `src/strata_python/materials.py`, `tests/unit/test_materials.py`.
+- `src/strata_python/colours.py`: `read_glb` (was private).
+- `README.md`.
+
 ## 2026-12-26
 
 **Fixes from reviews of the first MEP rounds.** Asked to fix in the generators what model reviews of the rounds found.

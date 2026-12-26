@@ -74,6 +74,10 @@ A template step whose question is authored plays the same thing every time. Give
 
 Each entry is laid over the step's other params (`{**generator.params, **step.params}`), key by key, so shared params stay outside the list: `{"task": "path", "one_of": [{"spec": {...}}, {"spec": {...}}]}`. The entry's key is whatever authored field the generator has (`spec`, `item`, `compose`, `times`, `stated`, `question`, `game`, `authored`, `rubric`), and one pool may mix them. A step's own `one_of` replaces the template's. Marking, feedback and replay use the key of the drawn question only. A generator of your own takes pools by subclassing `PooledParams` for its `ParamsModel` and starting `generate` with `params = drawn(params, rng)`.
 
+## Materials for a model's parts
+
+`strata_python.materials`: `with_materials(glb, parts, {"seat": Look(name="leather", colour="#8b5a2b", roughness=0.5)})` draws a part in another material, and `with_variants(glb, part, looks)` offers them in the file as `KHR_materials_variants`. Factors only, so no texture coordinates are needed; a part made of `swatches` is refused.
+
 ## Customisable colours
 
 `strata_python.colours`: an asset declares parts, and a caller colours them by name or value.

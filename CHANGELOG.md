@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.materials`: `Look`, `with_materials` and `with_variants` give a model's part another material, baked in or as `KHR_materials_variants`. `colours.read_glb` is public.
+
 ## 1.6.3 (2026-12-26)
 
 ### Changed
