@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.6.2 (2026-12-26)
+
 ### Added
 
 - `strata_python.clients.taxonomy`: `TaxonomyClient.colouring(ids)` says which colours each thing may be repainted, and `WorldFacts.usual_colours` (needs a strata-taxonomy that serves them).
