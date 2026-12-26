@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.6.6 (2026-12-26)
+
 ### Fixed
 
 - `strata.maths.position_ordinal@1`: a left, right, above or below question that wants only the nearest one now asks who is "just" there.
