@@ -5,7 +5,7 @@ which way each surface faces and one of how far off it is. Run by a Python that 
     python painted_render.py JOB.json
 
 The job names the model, the folder to write to, the picture's size, the view (as `realistic`'s) and the shots: a list of
-{"action": name or null, "at": seconds}. All shots share one camera that fits them all, so the frames of a move line up."""
+{"action": name or null, "at": seconds}. All shots share one camera, which takes in those and the shots in "fit" too."""
 
 import json
 import math
@@ -70,7 +70,7 @@ show({"action": None, "at": 0})
 resting = points()
 low, high = (Vector(tuple(pick(p[i] for p in resting) for i in range(3))) for pick in (min, max))
 size = max((p - (low + high) / 2).length for p in resting) or 1.0  # how big the thing is, for brushes and bevels
-for shot in job["shots"]:
+for shot in [*job["shots"], *job["fit"]]:
     if shot["action"] is not None:
         show(shot)
         moved = points()
@@ -81,7 +81,10 @@ middle = (low + high) / 2
 radius = max((p - middle).length for p in resting) or 1.0
 show({"action": None, "at": 0})
 
-for mesh in {o.data for o in meshes}:
+for o in meshes:
+    if o.data.users > 1:  # two things made of one mesh: each needs brush marks of its own
+        o.data = o.data.copy()
+    mesh = o.data
     # glTF gives each facet corners of its own: join them, or there is nothing to smooth across.
     whole = bmesh.new()
     whole.from_mesh(mesh)
@@ -89,7 +92,6 @@ for mesh in {o.data for o in meshes}:
     bmesh.ops.remove_doubles(whole, verts=whole.verts, dist=reach * 1e-5)
     whole.to_mesh(mesh)
     whole.free()
-for o in meshes:
     # Brushwork is looked up by where the paint is on the thing at rest, so it moves with a limb and does not swim.
     paint = o.data.attributes.new("rest", "FLOAT_VECTOR", "POINT")
     paint.data.foreach_set("vector", [c / size for v in o.data.vertices for c in o.matrix_world @ v.co])

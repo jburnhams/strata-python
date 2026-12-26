@@ -8,6 +8,7 @@ Why each change was made and which files it touched, newest day first. For what 
 - **new** `src/strata_python/model3d/painted_render.py`: Blender's part. Lamp and moon lights fixed to the camera, brush dabs looked up by the resting position (so they stay on a moving limb), facets joined and smoothed, and three pictures a shot: lit, normals, distances.
 - **new** `src/strata_python/model3d/painted.py`: paints over those with a Kuwahara filter, the room's colours, ink lines and a brushed moonlit edge. OpenCV does the filtering; it is the `vision` extra's already, so `model3d` did not grow.
 - An image model painting over each render looked good too, but gave a different thing every time, which neither a library nor the frames of a move can use.
+- From review: things that share one mesh each get a copy before their brush marks are written, since the second would have failed the drawing; a Blender test draws two. `draw` also takes `fit`, shots to leave room for, so a character's moves can be drawn in separate runs and still line up.
 - **new** `tests/unit/test_model3d_painted.py`; `pyproject.toml` leaves the Blender script out of coverage, as it does `blender_render.py`.
 
 ## 2026-12-26

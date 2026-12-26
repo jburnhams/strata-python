@@ -114,12 +114,15 @@ def test_every_shot_is_asked_for_in_one_run_and_painted(monkeypatch: pytest.Monk
         return subprocess.CompletedProcess(command, 0, "", "")
 
     monkeypatch.setattr(subprocess, "run", blender)
-    made = painted.draw("goat.glb", "python", SIDE, still.camera(180, 0), [Shot(), Shot("walk", 0.5)])
+    made = painted.draw(
+        "goat.glb", "python", SIDE, still.camera(180, 0), [Shot(), Shot("walk", 0.5)], [Shot("jump", 1)]
+    )
     assert len(made) == 2
     with Image.open(io.BytesIO(made[1])) as im:
         assert np.abs(np.asarray(im).astype(int) - painting()).max() <= 2  # red is still red, through the files
     (job,) = asked
     assert job["shots"] == [{"action": None, "at": 0.0}, {"action": "walk", "at": 0.5}]
+    assert job["fit"] == [{"action": "jump", "at": 1}]
     assert job["size"] == SIDE
     assert np.allclose(job["forward"], still.camera(180, 0)[2])
 
@@ -154,3 +157,16 @@ def test_blender_draws_it_and_says_which_moves_there_are(tmp_path: Path):
         assert im.getchannel("A").getextrema() == (0, 255)
     with pytest.raises(ValueError, match="no move called 'dance'"):
         painted.draw(model, python, 64, shots=[Shot("dance")])
+
+
+@pytest.mark.skipif(not os.environ.get("BLENDER_PYTHON"), reason="needs Blender; set BLENDER_PYTHON to run it")
+def test_blender_draws_two_things_made_of_one_mesh(tmp_path: Path):
+    doc, binary = gltf.split_glb(Path(boxed(tmp_path)).read_bytes())
+    doc["nodes"] = [{"mesh": 0, "translation": [x, 0, 0]} for x in (-1.5, 1.5)]
+    doc["scenes"][0]["nodes"] = [0, 1]
+    path = tmp_path / "two.glb"
+    path.write_bytes(gltf.join_glb(doc, binary))
+    (made,) = painted.draw(str(path), os.environ["BLENDER_PYTHON"], 64, still.camera(180, 0))
+    with Image.open(io.BytesIO(made)) as im:
+        row = np.asarray(im)[32, :, 3] > 200
+    assert np.count_nonzero(np.diff(row.astype(int)) == 1) == 2  # two boxes with a gap between

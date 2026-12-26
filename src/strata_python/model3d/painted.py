@@ -49,8 +49,12 @@ def draw(
     size: int = SIZE,
     view: tuple[Floats, Floats, Floats] | None = None,
     shots: Sequence[Shot] = (Shot(),),
+    fit: Sequence[Shot] = (),
 ) -> list[bytes]:
     """The model in the file `glb` as square PNGs on a transparent ground, one for each shot, all framed alike.
+
+    The frame has room for every shot and for those in `fit`, which are not drawn: calls that between them name the same
+    shots line up, so a character's moves can be drawn one at a time.
 
     `view` is `still.camera(yaw, pitch)`'s, by default the standard one. ValueError, saying why, when it cannot be drawn."""
     if not python:
@@ -66,6 +70,7 @@ def draw(
             "margin": still.MARGIN,
             "fov": still.FOV,
             "shots": [{"action": s.action, "at": s.at} for s in shots],
+            "fit": [{"action": s.action, "at": s.at} for s in fit],
         }
         path = os.path.join(folder, "job.json")
         with open(path, "w", encoding="utf-8") as f:
