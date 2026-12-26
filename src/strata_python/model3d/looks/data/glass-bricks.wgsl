@@ -1,7 +1,7 @@
 // Glass bricks. Shader Effects Inc., MIT, from shaders 5.2.1. Brought in by a script: this is the WGSL the package builds
 // for its GlassTiles, with its numbers made constants and its reads of the picture passed through raw_at.
 
-fn raw_at(t: texture_2d<f32>, s: sampler, uv: vec2f) -> vec4f { return vec4f(textureSampleLevel(t, s, uv, 0.0).rgb, 1.0); }
+fn raw_at(t: texture_2d<f32>, s: sampler, uv: vec2f) -> vec4f { return textureSampleLevel(t, s, uv, 0.0); }
 
 fn edgeClampUV(uv: vec2f) -> vec2f {
   return clamp(uv, vec2f(), vec2f(1));
@@ -70,6 +70,5 @@ fn linearToSrgb(color: vec3f) -> vec3f {
   let mediaSampleUV_s0 = mediaSampleUV(foldUV_0, scaleFill());
   var composed_1 = mediaAlphaCut(raw_at(one, smooth_, mediaSampleUV_s0), mediaSampleUV_s0);
   // Where it leaves a hole, the ground shows.
-  let mine = laid(clamp(linearToSrgb(composed_1.rgb), vec3f(0.0), vec3f(1.0)), clamp(composed_1.a, 0.0, 1.0));
-  return vec4f(mine.rgb, mine.a * textureLoad(three, vec2i(on.xy), 0).a);
+  return laid(clamp(linearToSrgb(composed_1.rgb), vec3f(0.0), vec3f(1.0)), clamp(composed_1.a, 0.0, 1.0));
 }

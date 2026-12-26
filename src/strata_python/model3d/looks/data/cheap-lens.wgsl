@@ -1,10 +1,11 @@
 // Cheap lens. Shader Effects Inc., MIT, from shaders 5.2.1. Brought in by a script: this is the WGSL the package builds
 // for its LensDistortion, with its numbers made constants and its reads of the picture passed through light_at.
 
-/** The picture under this look, in linear light, as the package reads it. */
+/** The picture under this look, in linear light, as the package reads it: multiplied by its
+ *  cover, so that empty ground moves with the thing and darkens nothing. */
 fn light_at(t: texture_2d<f32>, s: sampler, uv: vec2f) -> vec4f {
-  let c = textureSampleLevel(t, s, uv, 0.0).rgb;
-  return vec4f(select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045)), 1.0);
+  let seen = textureSampleLevel(t, s, uv, 0.0); let c = seen.rgb;
+  return vec4f(select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045)) * seen.a, seen.a);
 }
 
 fn unpremultiplyAlpha(color: vec4f) -> vec4f {
@@ -227,6 +228,5 @@ fn linearToSrgb(color: vec3f) -> vec3f {
   }
   var composed_1 = unpremultiplyAlpha(lens_0_out);
   // Where it leaves a hole, the ground shows.
-  let mine = laid(clamp(linearToSrgb(composed_1.rgb), vec3f(0.0), vec3f(1.0)), clamp(composed_1.a, 0.0, 1.0));
-  return vec4f(mine.rgb, mine.a * textureLoad(three, vec2i(on.xy), 0).a);
+  return laid(clamp(linearToSrgb(composed_1.rgb), vec3f(0.0), vec3f(1.0)), clamp(composed_1.a, 0.0, 1.0));
 }

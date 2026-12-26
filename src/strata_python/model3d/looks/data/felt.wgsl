@@ -1,10 +1,11 @@
 // Felt. Shader Effects Inc., MIT, from shaders 5.2.1. Brought in by a script: this is the WGSL the package builds
 // for its Wool, with its numbers made constants and its reads of the picture passed through light_at.
 
-/** The picture under this look, in linear light, as the package reads it. */
+/** The picture under this look, in linear light, as the package reads it: multiplied by its
+ *  cover, so that empty ground moves with the thing and darkens nothing. */
 fn light_at(t: texture_2d<f32>, s: sampler, uv: vec2f) -> vec4f {
-  let c = textureSampleLevel(t, s, uv, 0.0).rgb;
-  return vec4f(select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045)), 1.0);
+  let seen = textureSampleLevel(t, s, uv, 0.0); let c = seen.rgb;
+  return vec4f(select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045)) * seen.a, seen.a);
 }
 
 fn reliefPos(uv: vec2f, aspect: f32, scale: f32, seed: f32) -> vec2f {
@@ -112,6 +113,5 @@ fn linearToSrgb(color: vec3f) -> vec3f {
   let unpremultiplyAlpha_s1 = unpremultiplyAlpha(light_at(one, smooth_, reliefDisplacedUV(uv, reliefPos_s0, distortion_)));
   var composed_0 = vec4f((unpremultiplyAlpha_s1.rgb * reliefBrightness(wool12(reliefPos_s0), contrast_, intensity_)), unpremultiplyAlpha_s1.a);
   // Where it leaves a hole, the ground shows.
-  let mine = laid(clamp(linearToSrgb(composed_0.rgb), vec3f(0.0), vec3f(1.0)), clamp(composed_0.a, 0.0, 1.0));
-  return vec4f(mine.rgb, mine.a * textureLoad(three, vec2i(on.xy), 0).a);
+  return laid(clamp(linearToSrgb(composed_0.rgb), vec3f(0.0), vec3f(1.0)), clamp(composed_0.a, 0.0, 1.0));
 }

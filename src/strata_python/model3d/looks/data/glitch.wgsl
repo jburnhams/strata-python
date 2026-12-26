@@ -1,10 +1,11 @@
 // Glitch. Shader Effects Inc., MIT, from shaders 5.2.1. Brought in by a script: this is the WGSL the package builds
 // for its Glitch, with its numbers made constants and its reads of the picture passed through light_at.
 
-/** The picture under this look, in linear light, as the package reads it. */
+/** The picture under this look, in linear light, as the package reads it: multiplied by its
+ *  cover, so that empty ground moves with the thing and darkens nothing. */
 fn light_at(t: texture_2d<f32>, s: sampler, uv: vec2f) -> vec4f {
-  let c = textureSampleLevel(t, s, uv, 0.0).rgb;
-  return vec4f(select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045)), 1.0);
+  let seen = textureSampleLevel(t, s, uv, 0.0); let c = seen.rgb;
+  return vec4f(select(pow((c + 0.055) / 1.055, vec3f(2.4)), c / 12.92, c <= vec3f(0.04045)) * seen.a, seen.a);
 }
 /** Its sizes are in points of a picture 900 high, so a large render is the same picture, only finer. */
 fn points() -> vec2f { return frame.size * 900.0 / frame.size.y; }
@@ -144,6 +145,5 @@ fn linearToSrgb(color: vec3f) -> vec3f {
   let tap_s0 = light_at(one, smooth_, glitch_1.mirroredUV);
   var composed_2 = unpremultiplyAlpha(distortScanShade(fillBarsShade(vec4f((light_at(one, smooth_, splitUVs_0.xy)).r, tap_s0.g, (light_at(one, smooth_, splitUVs_0.zw)).b, tap_s0.a), uv, glitch_1.bandY1, glitch_1.slowFrame, color_bar_intensity_, glitch_1.strength, glitch_1.bandGate, glitch_1.blockGate), uv.y, points().y, scanline_intensity_, glitch_1.distortion));
   // Where it leaves a hole, the ground shows.
-  let mine = laid(clamp(linearToSrgb(composed_2.rgb), vec3f(0.0), vec3f(1.0)), clamp(composed_2.a, 0.0, 1.0));
-  return vec4f(mine.rgb, mine.a * textureLoad(three, vec2i(on.xy), 0).a);
+  return laid(clamp(linearToSrgb(composed_2.rgb), vec3f(0.0), vec3f(1.0)), clamp(composed_2.a, 0.0, 1.0));
 }

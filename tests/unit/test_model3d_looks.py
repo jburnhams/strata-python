@@ -280,7 +280,7 @@ def test_a_soft_look_is_soft_at_its_edge_and_not_dark(renderer: draw.Renderer):
 
 def test_a_bent_look_bends_the_outline_too(renderer: draw.Renderer):
     s = scene.prepare([scene.Thing(glb(colour=(250, 250, 250)))])
-    for name in ("bulge", "swirl", "by-the-water"):
+    for name in ("bulge", "swirl", "by-the-water", "glass-ball", "glass-bricks", "ribbed-glass", "speeding-past"):
         im = renderer.pixels(looks.load(name), s, 200).astype(int)
         assert im[im[..., 3] == 255][:, :3].max(axis=1).min() > 40, name  # no black where the thing used to be
 
