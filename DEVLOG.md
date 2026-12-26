@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-26
+
+**Recolour patches of a model's texture.** The pack models are painted from one atlas, so a tint could not reach them; each colour is its own patch of it.
+
+- `src/strata_python/colours.py`: `Part.swatches`, patch repainting and the new texture appended to the binary chunk.
+- `tests/unit/test_colours.py`, `README.md`, `CHANGELOG.md`.
+
 ## 2026-12-25
 
 **`versus`: racing on pairwise votes**

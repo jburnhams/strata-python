@@ -1,7 +1,10 @@
+import io
 import json
 import struct
+from typing import Any
 
 import pytest
+from PIL import Image
 
 from strata_python.colours import (
     Colour,
@@ -290,3 +293,88 @@ def test_vertex_colours_are_found_by_a_materials_place_not_its_look() -> None:
     glb = struct.pack("<4sIII4s", b"glTF", 2, 20 + len(body), len(body), b"JSON") + body
     with pytest.raises(ValueError, match="vertex colours"):
         recolour_glb(glb, [PAINT], {"body": "#ff0000"})
+
+
+def _atlas_glb(materials: int = 1, **changes: Any) -> bytes:
+    """A GLB whose materials are painted from one atlas inside it: blue on the left half, orange on the right."""
+    atlas = Image.new("RGB", (8, 4), "#538cc5")
+    atlas.paste("#f79945", (4, 0, 8, 4))
+    held = io.BytesIO()
+    atlas.save(held, "PNG")
+    data = held.getvalue() + b"\0" * (-len(held.getvalue()) % 4)
+    document: dict[str, Any] = {
+        "asset": {"version": "2.0"},
+        "materials": [
+            {"name": f"atlas{i or ''}", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}
+            for i in range(materials)
+        ],
+        "textures": [{"source": 0}],
+        "images": [{"bufferView": 0, "mimeType": "image/png"}],
+        "bufferViews": [{"buffer": 0, "byteLength": len(held.getvalue())}],
+        "buffers": [{"byteLength": len(data)}],
+        **changes,
+    }
+    body = json.dumps(document).encode()
+    body += b" " * (-len(body) % 4)
+    tail = struct.pack("<I4s", len(data), b"BIN\0") + data
+    head = struct.pack("<4sII", b"glTF", 2, 20 + len(body) + len(tail))
+    return head + struct.pack("<I4s", len(body), b"JSON") + body + tail
+
+
+def _atlas_of(glb: bytes) -> Image.Image:
+    length = struct.unpack_from("<I", glb, 12)[0]
+    document = json.loads(glb[20 : 20 + length])
+    data = glb[28 + length :]
+    view = document["bufferViews"][document["images"][0]["bufferView"]]
+    assert document["buffers"][0]["byteLength"] == len(data)
+    start = view.get("byteOffset", 0)
+    return Image.open(io.BytesIO(data[start : start + view["byteLength"]])).convert("RGB")
+
+
+BODY = Part(id="body", default="#538cc5", main=True, any_colour=True, materials=["atlas"], swatches=[(0, 0, 0.5, 1)])
+CUSHIONS = Part(id="cushions", default="#f79945", any_colour=True, materials=["atlas"], swatches=[(0.5, 0, 1, 1)])
+
+
+def test_patches_of_a_texture_are_repainted_apart() -> None:
+    glb = _atlas_glb()
+    one = _atlas_of(recolour_glb(glb, [BODY, CUSHIONS], {"body": "#d32f2f"}))
+    assert (one.getpixel((0, 0)), one.getpixel((7, 0))) == ((211, 47, 47), (247, 153, 69))
+    both = _atlas_of(recolour_glb(glb, [BODY, CUSHIONS], {"body": "#d32f2f", "cushions": "#388e3c"}))
+    assert (both.getpixel((0, 0)), both.getpixel((7, 0))) == ((211, 47, 47), (56, 142, 60))
+    assert recolour_glb(glb, [BODY], {}) == glb
+
+
+@pytest.mark.parametrize(
+    ("glb", "problem"),
+    [
+        (_atlas_glb(materials=2), "no part names"),
+        (_atlas_glb(images=[{"uri": "atlas.png"}]), "not inside the file"),
+        (_atlas_glb(textures=[]), "names no picture"),
+        (_glb([{"name": "atlas"}]), "no texture"),
+        (
+            _glb(
+                [
+                    {
+                        "name": "atlas",
+                        "pbrMetallicRoughness": {"baseColorFactor": [0.5, 0.5, 0.5, 1], "baseColorTexture": {}},
+                    }
+                ]
+            ),
+            "names no picture",
+        ),
+    ],
+)
+def test_a_texture_that_cannot_be_repainted_says_why(glb: bytes, problem: str) -> None:
+    with pytest.raises(ValueError, match=problem):
+        recolour_glb(glb, [BODY], {"body": "#d32f2f"})
+
+
+def test_swatches_must_be_apart_and_inside_the_texture() -> None:
+    with pytest.raises(ValueError, match="from 0 to 1"):
+        Part(id="x", default="#000000", materials=["m"], swatches=[(0.5, 0, 0.5, 1)])
+    with pytest.raises(ValueError, match="need the materials"):
+        Part(id="x", default="#000000", swatches=[(0, 0, 1, 1)])
+    with pytest.raises(ValueError, match="same patch"):
+        check_parts([BODY, CUSHIONS.model_copy(update={"swatches": [(0.25, 0, 1, 1)]})])
+    with pytest.raises(ValueError, match="same material"):
+        check_parts([BODY, CUSHIONS.model_copy(update={"swatches": []})])
