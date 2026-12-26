@@ -4,8 +4,8 @@ which way each surface faces and one of how far off it is. Run by a Python that 
 
     python painted_render.py JOB.json
 
-The job names the model, the folder to write to, the picture's size, the view (as `realistic`'s) and the shots: a list of
-{"action": name or null, "at": seconds}. All shots share one camera, which takes in those and the shots in "fit" too.
+The job names the model, a copy of it without its moves if it has any ("rest"), the folder to write to, the picture's
+size, the view (as `realistic`'s) and the shots: a list of {"action": name or null, "at": seconds}. All shots share one camera, which takes in those and the shots in "fit" too.
 With "bones" it also draws which bone each point follows, as a number out of 255, and lists the bones in bones.json."""
 
 import json
@@ -24,8 +24,20 @@ with open(sys.argv[1], encoding="utf-8") as f:
 fx, fy, fz = job["forward"]
 fov = math.radians(job["fov"])
 
-bpy.ops.wm.read_factory_settings(use_empty=True)
-bpy.ops.import_scene.gltf(filepath=job["model"], disable_bone_shape=True)  # else a rig comes with a ball to draw
+
+def read(model):
+    """Reads the model into an empty scene, and says how each thing and each bone in it stands."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.gltf(filepath=model, disable_bone_shape=True)  # else a rig comes with a ball to draw
+    stands = {o.name: o.matrix_basis.copy() for o in bpy.context.scene.objects}
+    rigs = [o for o in bpy.context.scene.objects if o.type == "ARMATURE"]
+    return stands, {o.name: [b.matrix_basis.copy() for b in o.pose.bones] for o in rigs}
+
+
+# The importer leaves a model with moves in the first of them, so how it stands at rest is read from a copy without any.
+resting_copy = read(job["rest"]) if job["rest"] else None
+as_read = read(job["model"])
+standing, bent = resting_copy or as_read
 scene = bpy.context.scene
 meshes = [o for o in scene.objects if o.type == "MESH"]
 if not meshes:
@@ -36,8 +48,8 @@ for o in scene.objects:
         for track in o.animation_data.nla_tracks:
             for strip in track.strips:
                 moves.setdefault(track.name, []).append((o, strip.action, getattr(strip, "action_slot", None)))
-at_rest = {o: o.matrix_basis.copy() for o in scene.objects}
-bones = {o: [b.matrix_basis.copy() for b in o.pose.bones] for o in scene.objects if o.type == "ARMATURE"}
+at_rest = {o: standing.get(o.name, o.matrix_basis).copy() for o in scene.objects}
+bones = {o: bent.get(o.name, as_read[1][o.name]) for o in scene.objects if o.type == "ARMATURE"}
 
 
 def show(shot):

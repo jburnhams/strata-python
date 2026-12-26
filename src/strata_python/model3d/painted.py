@@ -21,7 +21,7 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 
-from strata_python.model3d import still
+from strata_python.model3d import gltf, still
 from strata_python.model3d.gltf import Floats
 
 Picture = NDArray[np.float32]
@@ -126,6 +126,7 @@ def _render(
         return
     job = {
         "model": os.path.abspath(glb),
+        "rest": _still_copy(glb, folder),
         "folder": folder,
         "size": size,
         "forward": [float(n) for n in (view or still.camera())[2]],
@@ -149,6 +150,21 @@ def _render(
     if ran.returncode or not all(os.path.isfile(p) for p in written):
         last = (ran.stderr.strip() or ran.stdout.strip() or "no message").splitlines()[-1]
         raise ValueError(f"Blender did not draw the pictures: {last}")
+
+
+def _still_copy(glb: str, folder: str) -> str | None:
+    """The path of the model without its moves, or None when it has none (or is no GLB: Blender says what is wrong)."""
+    try:
+        with open(glb, "rb") as f:
+            doc, binary = gltf.split_glb(f.read())
+    except (OSError, ValueError):
+        return None
+    if not doc.pop("animations", None):
+        return None
+    path = os.path.join(folder, "rest.glb")
+    with open(path, "wb") as f:
+        f.write(gltf.join_glb(doc, binary))
+    return path
 
 
 def _passes(folder: str, shot: int) -> tuple[Picture, Picture, Picture]:

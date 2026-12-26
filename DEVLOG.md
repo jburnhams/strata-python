@@ -10,6 +10,7 @@ Why each change was made and which files it touched, newest day first. For what 
 - An image model painting over each render looked good too, but gave a different thing every time, which neither a library nor the frames of a move can use.
 - From review: things that share one mesh each get a copy before their brush marks are written, since the second would have failed the drawing; a Blender test draws two. `draw` also takes `fit`, shots to leave room for, so a character's moves can be drawn in separate runs and still line up.
 - **new** `tests/unit/test_model3d_painted.py`; `pyproject.toml` leaves the Blender script out of coverage, as it does `blender_render.py`.
+- A model with moves was drawn "at rest" in the first moment of its first move, where Blender's importer leaves it. Its rest is now read from a copy without the moves. Found by laying the picture beside strata-react's viewer.
 - `painted.layers`: the normals Blender already drew are kept, and a fourth pass numbers each face by the bone it follows most, one sample a pixel so that two numbers are never averaged.
 
 ## 2026-12-26 (materials for parts)

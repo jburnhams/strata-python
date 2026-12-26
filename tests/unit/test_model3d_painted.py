@@ -43,6 +43,45 @@ def boxed(tmp_path: Path) -> str:
     return str(path)
 
 
+def rigged(tmp_path: Path, *, moving: bool = False) -> str:
+    """The box on two bones: its lower corners follow the first and its upper ones the second, which `moving` flings away
+    from the first moment of a move."""
+    doc, binary = gltf.split_glb(Path(boxed(tmp_path)).read_bytes())
+    primitive = doc["meshes"][0]["primitives"][0]
+    where = doc["accessors"][primitive["attributes"]["POSITION"]]
+    view = doc["bufferViews"][where["bufferView"]]
+    start = view.get("byteOffset", 0) + where.get("byteOffset", 0)
+    corners = np.frombuffer(binary, np.float32, where["count"] * 3, start).reshape(-1, 3)
+    upper = corners[:, 1] > corners[:, 1].mean()
+    joints = np.zeros((len(corners), 4), np.uint8)
+    joints[:, 0] = upper
+    weights = np.tile(np.array([1, 0, 0, 0], np.float32), (len(corners), 1))
+    for name, values, kind in (("JOINTS_0", joints, 5121), ("WEIGHTS_0", weights, 5126)):
+        binary += b"\0" * (-len(binary) % 4)
+        doc["bufferViews"].append({"buffer": 0, "byteOffset": len(binary), "byteLength": values.nbytes})
+        doc["accessors"].append(
+            {"bufferView": len(doc["bufferViews"]) - 1, "componentType": kind, "count": len(corners), "type": "VEC4"}
+        )
+        primitive["attributes"][name] = len(doc["accessors"]) - 1
+        binary += values.tobytes()
+    doc["nodes"] = [{"mesh": 0, "skin": 0}, {"name": "low", "children": [2]}, {"name": "high"}]
+    doc["skins"] = [{"joints": [1, 2]}]
+    doc["scenes"][0]["nodes"] = [0, 1]
+    if moving:
+        for values, kind in ((np.array([0, 1], np.float32), "SCALAR"), (np.full((2, 3), 3, np.float32), "VEC3")):
+            binary += b"\0" * (-len(binary) % 4)
+            doc["bufferViews"].append({"buffer": 0, "byteOffset": len(binary), "byteLength": values.nbytes})
+            view = {"bufferView": len(doc["bufferViews"]) - 1, "componentType": 5126, "count": 2, "type": kind}
+            doc["accessors"].append({**view, "min": [0], "max": [1]} if kind == "SCALAR" else view)
+            binary += values.tobytes()
+        last = len(doc["accessors"]) - 1
+        channel = {"sampler": 0, "target": {"node": 2, "path": "translation"}}
+        doc["animations"] = [{"name": "leap", "channels": [channel], "samplers": [{"input": last - 1, "output": last}]}]
+    path = tmp_path / f"rigged-{moving}.glb"
+    path.write_bytes(gltf.join_glb(doc, binary))
+    return str(path)
+
+
 def test_the_ground_stays_clear_and_the_outline_is_dark():
     im = painting()
     assert im[2, 2].tolist() == [0, 0, 0, 0]
@@ -209,33 +248,28 @@ def test_blender_draws_two_things_made_of_one_mesh(tmp_path: Path):
 
 @pytest.mark.skipif(not os.environ.get("BLENDER_PYTHON"), reason="needs Blender; set BLENDER_PYTHON to run it")
 def test_blender_numbers_each_point_by_the_bone_it_follows(tmp_path: Path):
-    # The box again, on two bones: its lower corners follow the first and its upper ones the second.
-    doc, binary = gltf.split_glb(Path(boxed(tmp_path)).read_bytes())
-    primitive = doc["meshes"][0]["primitives"][0]
-    where = doc["accessors"][primitive["attributes"]["POSITION"]]
-    view = doc["bufferViews"][where["bufferView"]]
-    start = view.get("byteOffset", 0) + where.get("byteOffset", 0)
-    corners = np.frombuffer(binary, np.float32, where["count"] * 3, start).reshape(-1, 3)
-    upper = corners[:, 1] > corners[:, 1].mean()
-    joints = np.zeros((len(corners), 4), np.uint8)
-    joints[:, 0] = upper
-    weights = np.tile(np.array([1, 0, 0, 0], np.float32), (len(corners), 1))
-    for name, values, kind in (("JOINTS_0", joints, 5121), ("WEIGHTS_0", weights, 5126)):
-        binary += b"\0" * (-len(binary) % 4)
-        doc["bufferViews"].append({"buffer": 0, "byteOffset": len(binary), "byteLength": values.nbytes})
-        doc["accessors"].append(
-            {"bufferView": len(doc["bufferViews"]) - 1, "componentType": kind, "count": len(corners), "type": "VEC4"}
-        )
-        primitive["attributes"][name] = len(doc["accessors"]) - 1
-        binary += values.tobytes()
-    doc["nodes"] = [{"mesh": 0, "skin": 0}, {"name": "low", "children": [2]}, {"name": "high"}]
-    doc["skins"] = [{"joints": [1, 2]}]
-    doc["scenes"][0]["nodes"] = [0, 1]
-    path = tmp_path / "rigged.glb"
-    path.write_bytes(gltf.join_glb(doc, binary))
-    made = painted.layers(str(path), os.environ["BLENDER_PYTHON"], 64, still.camera(180, -30))
+    made = painted.layers(rigged(tmp_path), os.environ["BLENDER_PYTHON"], 64, still.camera(180, -30))
     assert made.bones == ["low", "high"]
     with Image.open(io.BytesIO(made.shots[0].bones)) as im:
         numbers = np.asarray(im)
     assert set(np.unique(numbers)) == {0, 1, 2}
     assert np.argwhere(numbers == 2)[:, 0].mean() < np.argwhere(numbers == 1)[:, 0].mean()  # high is drawn higher
+
+
+@pytest.mark.skipif(not os.environ.get("BLENDER_PYTHON"), reason="needs Blender; set BLENDER_PYTHON to run it")
+def test_blender_draws_a_model_with_moves_at_rest_as_if_it_had_none(tmp_path: Path):
+    view = still.camera(180, -30)
+    still_one, moving = (
+        painted.layers(rigged(tmp_path, moving=moves), os.environ["BLENDER_PYTHON"], 64, view)
+        for moves in (False, True)
+    )
+    with Image.open(io.BytesIO(still_one.shots[0].bones)) as a, Image.open(io.BytesIO(moving.shots[0].bones)) as b:
+        assert np.array_equal(np.asarray(a), np.asarray(b))
+
+
+def test_a_model_without_moves_or_that_is_no_model_needs_no_copy(tmp_path: Path):
+    assert painted._still_copy(boxed(tmp_path), str(tmp_path)) is None
+    assert painted._still_copy("gone.glb", str(tmp_path)) is None
+    copy = painted._still_copy(rigged(tmp_path, moving=True), str(tmp_path))
+    assert copy is not None
+    assert "animations" not in gltf.split_glb(Path(copy).read_bytes())[0]
