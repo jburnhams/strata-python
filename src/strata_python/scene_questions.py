@@ -12,6 +12,12 @@ others do not.
     telling.problem(Question(ask="which", kind="table", about="material", value="wood"))  # "every table is wood"
     asked, refused = telling.questions()
 
+Also supports:
+- Spatial relations (`inside`, `on_top`, `touching`, `on_floor`) and container occlusion (`closed`/`locked` containers
+  hide visual facts of things inside them unless previously seen or explicitly told).
+- Concept-level world-fact grounding (`world`: mapping of kind -> `strata_python.clients.taxonomy.WorldFacts`) for
+  comparative `size`/`mass` questions, `affordance` questions, and locked-state preconditions (`can_open`).
+
 Why it is shaped this way:
 
 - **Not known is not false.** "Which table is made of wood?" has no answer when one table is wood and nothing says what
@@ -34,32 +40,37 @@ from typing import Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from strata_python.clients.taxonomy import WorldFacts
 from strata_python.scene import Node, Scene
 
-__all__ = ["About", "Moment", "Question", "Refusal", "Telling", "Told"]
+__all__ = ["About", "Moment", "Question", "Refusal", "RelationKind", "SpatialRelation", "Telling", "Told"]
 
-About = Literal["colour", "state", "part", "material", "doing"]  # `part` is the broken part of a broken thing
-_ABOUT: tuple[About, ...] = get_args(About)
+BaseAbout = Literal["colour", "state", "part", "material", "doing"]
+About = Literal["colour", "state", "part", "material", "doing", "size", "mass", "affordance", "relation"]
+RelationKind = Literal["inside", "on_top", "touching", "on_floor"]
+
+_BASE_ABOUT: tuple[BaseAbout, ...] = get_args(BaseAbout)
 _UNSEEN = frozenset({"material"})
+_OCCLUDED_STATES = frozenset({"closed", "locked"})
 # What stays true in a later moment that does not say otherwise. A broken thing may have been mended since.
 _LASTING = frozenset({"colour", "material"})
 _NONE = ""  # known to have none: a whole table has no broken part
 
-# How each fact is said of a thing, and asked for. `state` has no "what" question a child would be asked.
-_IS: dict[About, str] = {
+_IS: dict[str, str] = {
     "colour": "is {}",
     "state": "is {}",
     "part": "has a broken {}",
     "material": "is made of {}",
     "doing": "is {}",
+    "affordance": "is {}",
+    "relation": "is {}",
 }
-_WHAT: dict[About, str] = {
+_WHAT: dict[str, str] = {
     "colour": "What colour is {}?",
     "part": "Which part of {} is broken?",
     "material": "What is {} made of?",
     "doing": "What is {} doing?",
 }
-# The changes that have a verb: the word whose meaning is needed, and how it is said.
 _CHANGE: dict[tuple[str, str], tuple[str, str]] = {
     ("broken", "whole"): ("mend", "was mended"),
     ("whole", "broken"): ("break", "got broken"),
@@ -74,16 +85,36 @@ class Told(_Frozen):
     """Something said or read to the learner about one thing in the scene."""
 
     thing: str
-    about: About
+    about: BaseAbout
     value: str = Field(min_length=1, max_length=40)
+
+
+class SpatialRelation(_Frozen):
+    """A spatial relation observed in one moment (`inside`, `on_top`, `touching`, or `on_floor`)."""
+
+    subject: str
+    relation: RelationKind
+    target: str | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> SpatialRelation:
+        if self.relation == "on_floor":
+            if self.target is not None:
+                raise ValueError("on_floor takes no target")
+        elif not self.target:
+            raise ValueError(f"{self.relation} requires a target")
+        elif self.target == self.subject:
+            raise ValueError(f"{self.subject} cannot be {self.relation} itself")
+        return self
 
 
 class Moment(_Frozen):
     """One picture and what is told with it. A thing keeps its node id from one moment to the next."""
 
     scene: Scene
-    shows: Mapping[str, Mapping[About, str]] = Field(default_factory=dict)  # node id: what the app's own picture shows
+    shows: Mapping[str, Mapping[BaseAbout, str]] = Field(default_factory=dict)
     told: tuple[Told, ...] = ()
+    relations: tuple[SpatialRelation, ...] = ()
 
     def things(self) -> dict[str, Node]:
         return {n.id: n for n in self.scene.nodes if n.type == "object"}
@@ -103,18 +134,23 @@ class Moment(_Frozen):
         for t in self.told:
             if t.thing not in things:
                 raise ValueError(f"{t.thing} is told of and not in the scene")
-        self.facts()  # raises where the telling and the picture disagree
+        for rel in self.relations:
+            if rel.subject not in things:
+                raise ValueError(f"{rel.subject} is in a relation and not in the scene")
+            if rel.target is not None and rel.target not in things:
+                raise ValueError(f"{rel.target} is in a relation and not in the scene")
+        self.facts()
         return self
 
-    def facts(self) -> dict[str, dict[About, str]]:
+    def facts(self) -> dict[str, dict[BaseAbout, str]]:
         """What this moment alone says of each thing. What is missing is not known."""
-        out: dict[str, dict[About, str]] = {}
+        out: dict[str, dict[BaseAbout, str]] = {}
         for ident, node in self.things().items():
-            known: dict[About, str] = {}
+            known: dict[BaseAbout, str] = {}
             if "art" in node.props:
                 known |= self.shows.get(ident, {})
             else:
-                known["state"] = node.props.get("state") or "whole"  # drawn with nothing wrong unless it says so
+                known["state"] = node.props.get("state") or "whole"
                 if "colour" in node.props:
                     known["colour"] = node.props["colour"]
                 if "doing" in node.props:
@@ -131,23 +167,40 @@ class Moment(_Frozen):
             out[ident] = known
         return out
 
+    def told_facts(self) -> dict[str, dict[BaseAbout, str]]:
+        """Explicitly told facts in this moment alone (remain known even when a thing is occluded)."""
+        out: dict[str, dict[BaseAbout, str]] = {}
+        for t in self.told:
+            out.setdefault(t.thing, {})[t.about] = t.value
+        return out
+
 
 class Question(_Frozen):
-    """`which` asks for the thing of a `kind` that a fact is true of, `what` for a fact of one `thing`, and `changed` for
-    the thing of a `kind` whose fact became `value` since the moment before."""
+    """`which` asks for the thing of a `kind` that a fact is true of, `what` for a fact of one `thing`, `changed` for
+    the thing of a `kind` whose fact became `value` since the moment before, and `compare` compares world `size` or
+    `mass` across `things` (or all things of `kind`)."""
 
-    ask: Literal["which", "what", "changed"]
+    ask: Literal["which", "what", "changed", "compare"]
     about: About
     kind: str | None = None
     thing: str | None = None
+    things: tuple[str, ...] | None = None
     value: str | None = None
-    moment: int = Field(default=-1, ge=-1)  # the picture in front of the learner; -1 is the last
+    moment: int = Field(default=-1, ge=-1)
 
     @model_validator(mode="after")
     def _check(self) -> Question:
-        given = {k for k in ("kind", "thing", "value") if getattr(self, k) is not None}
-        if given != ({"thing"} if self.ask == "what" else {"kind", "value"}):
-            raise ValueError("`what` takes a thing; `which` and `changed` take a kind and a value")
+        if self.ask == "what":
+            if self.thing is None or self.kind is not None or self.value is not None or self.things is not None:
+                raise ValueError("`what` takes a thing; `which` and `changed` take a kind and a value")
+        elif self.ask == "compare":
+            if self.value is None or self.thing is not None or (self.kind is None and self.things is None):
+                raise ValueError("`compare` takes a value and either kind or things")
+            if self.about not in ("size", "mass"):
+                raise ValueError("`compare` supports only about='size' or about='mass'")
+        else:
+            if self.kind is None or self.value is None or self.thing is not None or self.things is not None:
+                raise ValueError("`what` takes a thing; `which` and `changed` take a kind and a value")
         return self
 
 
@@ -163,6 +216,8 @@ class Telling(_Frozen):
 
     moments: tuple[Moment, ...] = Field(min_length=1)
     meanings: Mapping[str, str]
+    world: Mapping[str, WorldFacts] = Field(default_factory=dict)
+    min_ratio: float = Field(default=2.0, gt=1.0)
 
     @model_validator(mode="after")
     def _check(self) -> Telling:
@@ -188,12 +243,57 @@ class Telling(_Frozen):
                     out.add(_CHANGE[change][0])
         return out
 
-    def known(self, moment: int) -> dict[str, dict[About, str]]:
-        """What the learner knows of each thing in this picture, with what they learnt before and still holds."""
-        lasting: dict[str, dict[About, str]] = {}
-        facts: dict[str, dict[About, str]] = {}
+    def _occluded_in(self, moment: Moment, state_by_thing: Mapping[str, Mapping[BaseAbout, str]]) -> set[str]:
+        occluded: set[str] = set()
+        for rel in moment.relations:
+            if rel.relation == "inside" and rel.target is not None:
+                container_state = state_by_thing.get(rel.target, {}).get("state", "")
+                if container_state in _OCCLUDED_STATES:
+                    occluded.add(rel.subject)
+        return occluded
+
+    def is_visible(self, moment: int, thing: str) -> bool:
+        """Whether `thing` is visually observable in `moment` (not inside a closed or locked container)."""
+        at = self._index(moment)
+        m = self.moments[at]
+        if thing not in m.things():
+            raise ValueError(f"{thing} is not in the picture")
+        return thing not in self._occluded_in(m, m.facts())
+
+    def can_open(self, moment: int, thing: str) -> tuple[bool, str | None]:
+        """Whether `thing` can be opened right now, accounting for `openable` affordance and `locked`/`open` state."""
+        at = self._index(moment)
+        m = self.moments[at]
+        things = m.things()
+        if thing not in things:
+            return False, f"{thing} is not in the picture"
+        kind = things[thing].props["kind"]
+        facts = self.world.get(kind)
+        if facts is None:
+            return False, f"no world facts are known for {kind}"
+        if "openable" not in facts.affordances:
+            return False, f"{thing} is not openable"
+        state = self.known(at).get(thing, {}).get("state", "")
+        if state == "locked":
+            return False, f"{thing} is locked"
+        if state == "open":
+            return False, f"{thing} is already open"
+        return True, None
+
+    def known(self, moment: int) -> dict[str, dict[BaseAbout, str]]:
+        """What the learner knows of each thing in this picture, with lasting facts recalled from earlier moments and
+        visual facts suppressed for things occluded inside closed/locked containers."""
+        lasting: dict[str, dict[BaseAbout, str]] = {}
+        facts: dict[str, dict[BaseAbout, str]] = {}
         for m in self.moments[: self._index(moment) + 1]:
-            facts = {ident: lasting.get(ident, {}) | known for ident, known in m.facts().items()}
+            raw = m.facts()
+            told = m.told_facts()
+            occluded = self._occluded_in(m, raw)
+            next_facts: dict[str, dict[BaseAbout, str]] = {}
+            for ident, cur in raw.items():
+                visible = told.get(ident, {}) if ident in occluded else cur
+                next_facts[ident] = lasting.get(ident, {}) | visible
+            facts = next_facts
             lasting |= {i: {a: v for a, v in known.items() if a in _LASTING} for i, known in facts.items()}
         return facts
 
@@ -209,6 +309,8 @@ class Telling(_Frozen):
         """The answer: a thing's id, or for `what` the word. `ValueError` says why there is none, or more than one."""
         at = self._index(q.moment)
         known = self.known(at)
+        if q.ask == "compare":
+            return self._compare(q, at)
         if q.ask == "what":
             return self._what(q, known, at)
         things = self._of_kind(str(q.kind), at)
@@ -216,6 +318,10 @@ class Telling(_Frozen):
             raise ValueError(f"there is no {q.kind}")
         if len(things) == 1:
             raise ValueError(f"there is only one {q.kind}, so there is nothing to choose")
+        if q.about == "affordance":
+            return self._which_affordance(q, things, known, at)
+        if q.about == "relation":
+            return self._which_relation(q, things, at)
         true = self._true(q, things, known, _IS[q.about].format(q.value))
         if q.ask == "changed":
             if at == 0:
@@ -235,6 +341,9 @@ class Telling(_Frozen):
     def text(self, q: Question) -> str:
         """The question in plain words. Ask `problem` first: this raises where that has something to say."""
         self.answer(q)
+        if q.ask == "compare":
+            target = q.kind if q.kind is not None else "thing"
+            return f"Which {target} is {q.value}?"
         if q.ask != "what":
             return f"Which {q.kind} {self._said(q)}?"
         at = self._index(q.moment)
@@ -254,11 +363,89 @@ class Telling(_Frozen):
 
     # ------------------------------------------------------------ parts
 
+    def _compare(self, q: Question, at: int) -> str:
+        scene_things = self.moments[at].things()
+        ids = list(q.things) if q.things is not None else self._of_kind(str(q.kind), at)
+        if len(ids) < 2:
+            raise ValueError("need at least two things to compare")
+        values: list[tuple[str, float]] = []
+        measures: set[str] = set()
+        for ident in ids:
+            if ident not in scene_things:
+                raise ValueError(f"{ident} is not in the picture")
+            kind = scene_things[ident].props["kind"]
+            facts = self.world.get(kind)
+            if facts is None:
+                raise ValueError(f"no world facts are known for {ident}")
+            if q.about == "size":
+                if facts.size_m is None or facts.size_m <= 0:
+                    raise ValueError(f"the size of {ident} is not known")
+                measures.add(facts.measure or "size")
+                values.append((ident, facts.size_m))
+            else:
+                if facts.mass_kg is None or facts.mass_kg <= 0:
+                    raise ValueError(f"the movable mass of {ident} is not known")
+                values.append((ident, facts.mass_kg))
+        if q.about == "size" and len(measures) > 1:
+            raise ValueError("cannot compare sizes with different measures")
+        want_max = (q.about == "size" and q.value == "bigger") or (q.about == "mass" and q.value == "heavier")
+        want_min = (q.about == "size" and q.value == "smaller") or (q.about == "mass" and q.value == "lighter")
+        if not (want_max or want_min):
+            raise ValueError(f"{q.value!r} is not a valid {q.about} comparison")
+        ordered = sorted(values, key=lambda pair: pair[1], reverse=want_max)
+        best_id, best_val = ordered[0]
+        second_val = ordered[1][1]
+        ratio = best_val / second_val if want_max else second_val / best_val
+        if ratio < self.min_ratio:
+            raise ValueError(f"{q.about}s are too close to compare")
+        return best_id
+
+    def _which_affordance(self, q: Question, things: list[str], known: dict[str, dict[BaseAbout, str]], at: int) -> str:
+        scene_things = self.moments[at].things()
+        value = str(q.value)
+        matched: list[str] = []
+        for ident in things:
+            kind = scene_things[ident].props["kind"]
+            facts = self.world.get(kind)
+            if facts is None:
+                raise ValueError(f"nothing says whether {ident} is {value}")
+            has = value in facts.affordances
+            if has and value == "openable" and known.get(ident, {}).get("state") == "locked":
+                has = False
+            if has:
+                matched.append(ident)
+        if not matched:
+            raise ValueError(f"no {q.kind} {self._said(q)}")
+        if len(matched) == len(things):
+            raise ValueError(f"every {q.kind} {self._said(q)}")
+        if len(matched) > 1:
+            raise ValueError(f"more than one {q.kind} {self._said(q)}")
+        return matched[0]
+
+    def _which_relation(self, q: Question, things: list[str], at: int) -> str:
+        m = self.moments[at]
+        rel_name, sep, target = str(q.value).partition(":")
+        matched: list[str] = []
+        for rel in m.relations:
+            if rel.subject not in things or rel.relation != rel_name:
+                continue
+            if sep and rel.target != target:
+                continue
+            if rel.subject not in matched:
+                matched.append(rel.subject)
+        if not matched:
+            raise ValueError(f"no {q.kind} {self._said(q)}")
+        if len(matched) == len(things):
+            raise ValueError(f"every {q.kind} {self._said(q)}")
+        if len(matched) > 1:
+            raise ValueError(f"more than one {q.kind} {self._said(q)}")
+        return matched[0]
+
     def _possible(self) -> Iterator[Question]:
         said = [known for i in range(len(self.moments)) for known in self.known(i).values()]
         for i, m in enumerate(self.moments):
             kinds = dict.fromkeys(n.props["kind"] for n in m.things().values())
-            for about in _ABOUT:
+            for about in _BASE_ABOUT:
                 for value in dict.fromkeys(k[about] for k in said if k.get(about)):
                     for kind in kinds:
                         yield Question(ask="which", kind=kind, about=about, value=value, moment=i)
@@ -274,22 +461,34 @@ class Telling(_Frozen):
         return len(self.moments) - 1 if moment < 0 else moment
 
     def _means(self, word: str) -> str:
-        # A word the telling does not use has no meaning here, so it matches only itself.
         return self.meanings.get(word, word)
 
     def _of_kind(self, kind: str, at: int) -> list[str]:
         things = self.moments[at].things()
         return [i for i, n in things.items() if self._means(n.props["kind"]) == self._means(kind)]
 
-    def _true(self, q: Question, things: list[str], known: dict[str, dict[About, str]], said: str) -> list[str]:
-        """The things the fact is true of; refuses when it is not known for one of them."""
+    def _true(self, q: Question, things: list[str], known: dict[str, dict[BaseAbout, str]], said: str) -> list[str]:
+        if q.about not in _BASE_ABOUT:
+            raise ValueError(f"cannot ask which {q.kind} by {q.about}")
+        about = q.about
         for t in things:
-            if q.about not in known[t]:
+            if about not in known[t]:
                 raise ValueError(f"nothing shows or says whether {t} {said}")
-        return [t for t in things if self._means(known[t][q.about]) == self._means(str(q.value))]
+        return [t for t in things if self._means(known[t][about]) == self._means(str(q.value))]
 
     def _said(self, q: Question) -> str:
         if q.ask == "which":
+            if q.about == "relation":
+                rel_name, sep, target = str(q.value).partition(":")
+                if sep:
+                    prep = "of" if rel_name == "on_top" else ""
+                    phrase = (
+                        f"{rel_name.replace('_', ' ')} {prep} {target}"
+                        if prep
+                        else f"{rel_name.replace('_', ' ')} {target}"
+                    )
+                    return f"is {phrase}"
+                return f"is {rel_name.replace('_', ' ')}"
             return _IS[q.about].format(q.value)
         if q.about == "state":
             for (_, after), (_, said) in _CHANGE.items():
@@ -297,7 +496,7 @@ class Telling(_Frozen):
                     return said
         return f"{_IS[q.about].format(q.value)} now and was not before"
 
-    def _what(self, q: Question, known: dict[str, dict[About, str]], at: int) -> str:
+    def _what(self, q: Question, known: dict[str, dict[BaseAbout, str]], at: int) -> str:
         thing = str(q.thing)
         if thing not in known:
             raise ValueError(f"{thing} is not in the picture")
@@ -310,8 +509,7 @@ class Telling(_Frozen):
         self._name(thing, q.about, known, at)
         return known[thing][q.about]
 
-    def _name(self, thing: str, asked: About, known: dict[str, dict[About, str]], at: int) -> str:
-        """Words that can only mean this thing and do not give the answer: "the child", "the broken table"."""
+    def _name(self, thing: str, asked: About, known: dict[str, dict[BaseAbout, str]], at: int) -> str:
         kind = self.moments[at].things()[thing].props["kind"]
         others = [t for t in self._of_kind(kind, at) if t != thing]
         if not others:
