@@ -4,6 +4,10 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-26
 
+**Review fix for texture swatches (PR 388).** strata-agent found the shared-picture guard only read base colour.
+- `src/strata_python/colours.py`: a repaint is refused when any other texture slot, extensions included, reads the picture.
+- `tests/unit/test_colours.py`: a test for each kind of slot.
+
 **Recolour patches of a model's texture.** The pack models are painted from one atlas, so a tint could not reach them; each colour is its own patch of it.
 
 - `src/strata_python/colours.py`: `Part.swatches`, patch repainting and the new texture appended to the binary chunk.
