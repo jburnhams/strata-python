@@ -89,7 +89,7 @@ colours.key([coin], chosen)  # "metal=#b8bec6", for a cache beside the file's ha
 colours.offers([coin], "silver")  # Offer(part="metal", ...): for "all silver things", including what could be silver
 ```
 
-`colours.recolour_glb(glb, parts, chosen)` does the same for a model, by the `materials` each part names (not yet for materials painted from a picture).
+`colours.recolour_glb(glb, parts, chosen)` does the same for a model, by the `materials` each part names (a whole material painted from a picture is refused). A part with `swatches` repaints only those patches of the texture, keeping their shading, which is how a model coloured from one atlas is recoloured (needs the `model3d` extra).
 
 A service takes a structured `ColourRequest(main=..., parts={...})` (reading words into one is strata-taxonomy's job) and passes `request.asked()` to `resolve`.
 

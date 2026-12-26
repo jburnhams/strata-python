@@ -6,16 +6,18 @@ family is moved in OKLCh, so shadows and highlights follow the new colour. Group
 coat's buttons can share a shade with its shadows), so a part may also claim shapes by their position in the file.
 
 Which words mean which colours ("navy", "gray") is the caller's, passed as `names`: the vocabulary belongs to
-strata-taxonomy, not to this library. Standard library and pydantic only."""
+strata-taxonomy, not to this library. Standard library and pydantic only, except that repainting a patch of a model's
+texture (`Part.swatches`) needs Pillow, which the `model3d` extra brings."""
 
+import io
 import json
 import math
 import re
 import struct
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from typing import Any, cast
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from strata_python.contracts import ApiModel
 from strata_python.film_looks import linear_to_srgb, oklab_to_srgb, srgb_to_linear, srgb_to_oklab
@@ -105,10 +107,15 @@ class Range(ApiModel):
         return f"{self.name} ({text})" if self.name else text
 
 
+# A patch of a texture, as (left, top, right, bottom) fractions of its width and height: glTF's UV space.
+Swatch = tuple[float, float, float, float]
+
+
 class Part(ApiModel):
     """One colourable part. `default` is the base shade as drawn and `shades` the others that move with it. `shapes`
-    are positions (from 0, over the file's drawn elements) that belong to this part whatever their shade; in a GLB, a part is its `materials`, by name. What it may
-    be: any of `colours`, anything inside one of `ranges`, or, with `any_colour`, anything."""
+    are positions (from 0, over the file's drawn elements) that belong to this part whatever their shade; in a GLB, a part is its `materials`, by name, or,
+    with `swatches`, only those patches of the textures they are painted from (packs often colour a whole model from
+    one atlas, a patch for each colour). What it may be: any of `colours`, anything inside one of `ranges`, or, with `any_colour`, anything."""
 
     id: str
     default: str
@@ -119,6 +126,15 @@ class Part(ApiModel):
     shades: list[str] = Field(default_factory=list[str])
     shapes: list[int] = Field(default_factory=list[int])
     materials: list[str] = Field(default_factory=list[str])
+    swatches: list[Swatch] = Field(default_factory=list[Swatch])
+
+    @model_validator(mode="after")
+    def _patches(self) -> "Part":
+        if any(not (0 <= u0 < u1 <= 1 and 0 <= v0 < v1 <= 1) for u0, v0, u1, v1 in self.swatches):
+            raise ValueError("A swatch is (left, top, right, bottom), each from 0 to 1.")
+        if self.swatches and not self.materials:
+            raise ValueError("Swatches need the materials whose textures they are in.")
+        return self
 
     @field_validator("default")
     @classmethod
@@ -192,9 +208,20 @@ def check_parts(parts: Sequence[Part]) -> None:
     shapes = [s for p in parts for s in set(p.shapes)]
     if len(set(shapes)) != len(shapes):
         raise ValueError("Two parts claim the same shape.")
-    materials = [m for p in parts for m in set(p.materials)]
-    if len(set(materials)) != len(materials):
-        raise ValueError("Two parts claim the same material.")
+    # Parts may share a material only by each taking its own patches of the texture.
+    claims = [(m, p) for p in parts for m in set(p.materials)]
+    for i, (material, one) in enumerate(claims):
+        for other_material, other in claims[i + 1 :]:
+            if material != other_material:
+                continue
+            if not one.swatches or not other.swatches:
+                raise ValueError("Two parts claim the same material.")
+            if any(_overlap(a, b) for a in one.swatches for b in other.swatches):
+                raise ValueError("Two parts claim the same patch of a texture.")
+
+
+def _overlap(a: Swatch, b: Swatch) -> bool:
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
 def _value_for(part: Part, asked: str, names: Mapping[str, str]) -> str | None:
@@ -345,10 +372,121 @@ def _read_glb(glb: bytes) -> tuple[dict[str, Any], bytes]:
     return cast("dict[str, Any]", document), glb[20 + length : total]
 
 
+def _texture_image(document: dict[str, Any], material: dict[str, Any]) -> int | None:
+    """Which image a material's base colour is painted from, if any."""
+    pbr: dict[str, Any] = material.get("pbrMetallicRoughness") or {}
+    texture: dict[str, Any] | None = pbr.get("baseColorTexture")
+    if texture is None:
+        return None
+    try:
+        return int(document["textures"][texture["index"]]["source"])
+    except (LookupError, TypeError, ValueError) as error:
+        raise ValueError("A texture in this model names no picture.") from error
+
+
+def _image_of(document: dict[str, Any], part: Part, pbr: dict[str, Any]) -> int:
+    image = _texture_image(document, {"pbrMetallicRoughness": pbr})
+    if image is None:
+        raise ValueError(f"The parts of this model do not fit it: {part.id} has swatches but no texture.")
+    if pbr.get("baseColorFactor", [1, 1, 1, 1])[:3] != [1, 1, 1]:
+        raise ValueError(f"{part.id} has a tinted texture, so its colour cannot be changed yet.")
+    return image
+
+
+def _slots(node: object, path: str = "") -> Iterator[tuple[str, int]]:
+    """Every texture a material uses, with where: any `...Texture` entry at any depth, so extensions count too."""
+    if isinstance(node, dict):
+        for key, value in cast("dict[str, Any]", node).items():
+            here = f"{path}.{key}" if path else key
+            if key.endswith("Texture") and isinstance(value, dict) and "index" in value:
+                yield here, cast("dict[str, Any]", value)["index"]
+            else:
+                yield from _slots(cast("object", value), here)
+
+
+def _images_of(document: dict[str, Any], texture: int) -> set[int]:
+    """The pictures a texture names, the alternatives an extension offers included."""
+    try:
+        held: dict[str, Any] = document["textures"][texture]
+        extensions: dict[str, Any] = held.get("extensions") or {}
+        return {int(t["source"]) for t in (held, *extensions.values()) if "source" in t}
+    except (LookupError, TypeError, ValueError) as error:
+        raise ValueError("A texture in this model names no picture.") from error
+
+
+def _claimed(document: dict[str, Any], image: int, painted: Sequence[tuple[Part, str]], parts: Sequence[Part]) -> None:
+    """Refuse to repaint a picture that anything else reads: a material nobody declared, or any map other than a
+    declared material's base colour (roughness, normals and glow are often packed in the same picture)."""
+    declared = {m for p in parts if p.swatches for m in p.materials}
+    for material in cast("list[dict[str, Any]]", document.get("materials", [])):
+        for slot, texture in _slots(material):
+            if image not in _images_of(document, texture):
+                continue
+            if material.get("name") not in declared:
+                raise ValueError(f"{painted[0][0].id} shares its texture with a material that no part names.")
+            if slot != "pbrMetallicRoughness.baseColorTexture":
+                raise ValueError(f"{painted[0][0].id} shares its texture with a map that is not a colour ({slot}).")
+
+
+def _repaint_image(document: dict[str, Any], rest: bytes, index: int, painted: Sequence[tuple[Part, str]]) -> bytes:
+    """The binary chunk with image `index` repainted and appended, the document pointed at the new copy."""
+    try:
+        from PIL import Image
+    except ImportError as error:  # pragma: no cover - the model3d extra brings it
+        raise ValueError("Repainting a texture needs Pillow (strata-python[model3d]).") from error
+    outside = "A texture of this model is not inside the file, so it cannot be repainted."
+    try:
+        view = document["bufferViews"][document["images"][index]["bufferView"]]
+        start, length = view.get("byteOffset", 0), view["byteLength"]
+        size, kind = struct.unpack_from("<I4s", rest)
+        data = rest[8 : 8 + size]
+        if kind != b"BIN\0" or view["buffer"] != 0 or start + length > len(data):
+            raise ValueError(outside)
+        with Image.open(io.BytesIO(data[start : start + length])) as held:
+            picture = held.convert("RGBA")
+    except (LookupError, TypeError, struct.error, OSError, Image.DecompressionBombError) as error:
+        raise ValueError(outside) from error
+    for part, target in painted:
+        # A texture holds far fewer colours than pixels, so each is moved once.
+        moved: dict[bytes, bytes] = {}
+        for u0, v0, u1, v1 in part.swatches:
+            box = (
+                round(u0 * picture.width),
+                round(v0 * picture.height),
+                round(u1 * picture.width),
+                round(v1 * picture.height),
+            )
+            patch = picture.crop(box)
+            pixels = patch.tobytes()
+            out = bytearray()
+            for i in range(0, len(pixels), 4):
+                pixel = pixels[i : i + 4]
+                if pixel not in moved:
+                    to = shift("#" + pixel[:3].hex(), part.default, target)
+                    moved[pixel] = bytes.fromhex(to[1:]) + pixel[3:]
+                out += moved[pixel]
+            picture.paste(Image.frombytes("RGBA", patch.size, bytes(out)), box[:2])
+    written = io.BytesIO()
+    picture.save(written, "PNG")
+    png = written.getvalue()
+    data += b"\0" * (-len(data) % 4)
+    document["images"][index] = {
+        **document["images"][index],
+        "bufferView": len(document["bufferViews"]),
+        "mimeType": "image/png",
+    }
+    document["bufferViews"].append({"buffer": 0, "byteOffset": len(data), "byteLength": len(png)})
+    data += png + b"\0" * (-len(png) % 4)
+    document["buffers"][0]["byteLength"] = len(data)
+    return struct.pack("<I4s", len(data), b"BIN\0") + data + rest[8 + size :]
+
+
 def recolour_glb(glb: bytes, parts: Sequence[Part], chosen: Mapping[str, str]) -> bytes:
-    """`glb` with the materials of each chosen part given a new base colour; geometry and everything else is kept byte
-    for byte. A material painted from a picture or by vertex colours is refused: both multiply the base colour, so
-    tinting over them would not give the colour asked for. A ValueError when a named material is not in the file or the file is not a GLB."""
+    """`glb` with each chosen part repainted: a new base colour for its materials, or, for a part with `swatches`,
+    those patches of their textures moved to it, shading kept. Geometry and everything else is kept byte for byte; a
+    repainted texture is appended. A whole material painted from a picture, or by vertex colours, is refused: both
+    multiply the base colour, so tinting over them would not give the colour asked for. A ValueError when the parts no
+    longer fit the file or it is not a GLB."""
     check_parts(parts)
     changing = {p.id: hex_value(chosen[p.id]) for p in parts if p.id in chosen and hex_value(chosen[p.id]) != p.default}
     if not changing:
@@ -362,6 +500,8 @@ def recolour_glb(glb: bytes, parts: Sequence[Part], chosen: Mapping[str, str]) -
         for primitive in mesh.get("primitives", [])
         if "COLOR_0" in primitive.get("attributes", {})
     }
+    # Patches to repaint, by the image they are in: parts that share a texture are painted into one copy.
+    patches: dict[int, list[tuple[Part, str]]] = {}
     for part in parts:
         if part.id not in changing:
             continue
@@ -373,14 +513,22 @@ def recolour_glb(glb: bytes, parts: Sequence[Part], chosen: Mapping[str, str]) -
         for index, material in found:
             pbr: dict[str, Any] = material.get("pbrMetallicRoughness") or {}
             material["pbrMetallicRoughness"] = pbr
-            if "baseColorTexture" in pbr:
-                raise ValueError(f"{part.id} is painted from a picture, so its colour cannot be changed yet.")
             if index in vertex_coloured:
                 raise ValueError(f"{part.id} has vertex colours, so its colour cannot be changed yet.")
+            if part.swatches:
+                image = _image_of(document, part, pbr)
+                if (part, changing[part.id]) not in patches.setdefault(image, []):
+                    patches[image].append((part, changing[part.id]))
+                continue
+            if "baseColorTexture" in pbr:
+                raise ValueError(f"{part.id} is painted from a picture, so its colour cannot be changed yet.")
             factor: list[float] = pbr.get("baseColorFactor", [1.0, 1.0, 1.0, 1.0])
             shade = "#" + "".join(f"{round(linear_to_srgb(c) * 255):02x}" for c in factor[:3])
             to = shift(shade, part.default, changing[part.id])
             pbr["baseColorFactor"] = [*(srgb_to_linear(int(to[i : i + 2], 16) / 255) for i in (1, 3, 5)), factor[3]]
+    for image, painted in patches.items():
+        _claimed(document, image, painted, parts)
+        rest = _repaint_image(document, rest, image, painted)
     body = json.dumps(document, separators=(",", ":")).encode()
     body += b" " * (-len(body) % 4)
     return struct.pack("<4sIII4s", b"glTF", 2, 20 + len(body) + len(rest), len(body), b"JSON") + body + rest

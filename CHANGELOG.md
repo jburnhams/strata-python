@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.colours`: `Part.swatches` repaints patches of a GLB's embedded texture (needs the `model3d` extra), so models coloured from a texture atlas can be recoloured, parts apart.
+
 ## 1.6.0 (2026-12-26)
 
 ### Added

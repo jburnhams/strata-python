@@ -2,6 +2,17 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-26
+
+**Review fix for texture swatches (PR 388).** strata-agent found the shared-picture guard only read base colour.
+- `src/strata_python/colours.py`: a repaint is refused when any other texture slot, extensions included, reads the picture.
+- `tests/unit/test_colours.py`: a test for each kind of slot.
+
+**Recolour patches of a model's texture.** The pack models are painted from one atlas, so a tint could not reach them; each colour is its own patch of it.
+
+- `src/strata_python/colours.py`: `Part.swatches`, patch repainting and the new texture appended to the binary chunk.
+- `tests/unit/test_colours.py`, `README.md`, `CHANGELOG.md`.
+
 ## 2026-12-26 (transparent SVG background stripping and RGBA PNG rendering)
 
 **`svg`: `strip_svg_background` and transparent `render_svg_to_png`** (`feat/svg-transparent-png`). Asked: support transparent PNG sprites and SVG UI images without opaque white backgrounds or full-canvas `<rect>` backdrops.
