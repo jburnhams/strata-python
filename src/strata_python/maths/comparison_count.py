@@ -538,6 +538,7 @@ class ComparisonCountGenerator(PictureFamily[ComparisonCountParams]):
         return {
             "kind": "comparison_count",
             "op": ask.op,
+            "direction": ask.direction,
             "scene": [],
             "prompt": q.prompt,
             "dimension": "count",
@@ -556,6 +557,7 @@ class ComparisonCountGenerator(PictureFamily[ComparisonCountParams]):
         return {
             "kind": "comparison_count",
             "op": ask.op,
+            "direction": ask.direction,
             "scene": [
                 {
                     "id": i.id,

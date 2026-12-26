@@ -364,6 +364,9 @@ def example(p: EquationPictureParams) -> dict[str, list[list[str]]]:
     want = required(p)
     worked = _worked(p)
     pool = [s for k, s in sorted(all_sentences(p).items()) if k not in worked]
+    if p.mode == "change":  # the model answer takes away what is crossed out, not what is left
+        gone = next(g.count for g in p.scene if g.id == p.removed)
+        pool.sort(key=lambda s: not (s.subtracts and _tokens(s)[2] == str(gone)))
     options: list[list[tuple[Sentence, list[str]]]] = []
     for slot in p.slots:
         fitting: list[tuple[Sentence, list[str]]] = []
@@ -429,14 +432,17 @@ def _false_response(p: EquationPictureParams, good: list[list[str]]) -> dict[str
 
 
 def _draw(p: EquationPictureParams) -> scenes.Scene:
-    """One row per group (two when over ten); removed items are struck through."""
+    """One row per group (two when over ten); removed items are struck through. A take-away is one set counted on in
+    the same rows, so the crossed-out things read as part of what there was, not as a second set beside it."""
     nodes: list[dict[str, Any]] = []
     line = 0
+    placed = 0
+    joined = p.mode == "change"
     for g, group in enumerate(p.scene):
         attrs = group.attrs or {}
         for i in range(group.count):
-            row, col = divmod(i, 10)
-            at = (68 + 96 * col, 68 + 96 * (line + row) + 24 * g)
+            row, col = divmod(placed + i if joined else i, 10)
+            at = (68 + 96 * col, 68 + 96 * (line + row) + (0 if joined else 24 * g))
             node: dict[str, Any] = {"id": f"{group.id}-{i + 1}", "at": at, "size": 80}
             if "pence" in attrs:
                 node |= {"type": "coin", "props": {"pence": attrs["pence"]}}
@@ -455,8 +461,13 @@ def _draw(p: EquationPictureParams) -> scenes.Scene:
                         "props": {"from": [at[0] - 40, at[1] + 40], "to": [at[0] + 40, at[1] - 40]},
                     }
                 )
-        line += max(1, -(-group.count // 10))
-    height = max(240, 40 + 96 * line + 24 * len(p.scene))
+        if joined:
+            placed += group.count
+        else:
+            line += max(1, -(-group.count // 10))
+    if joined:
+        line = max(1, -(-placed // 10))
+    height = max(240, 40 + 96 * line + (0 if joined else 24 * len(p.scene)))
     return scenes.Scene.model_validate({"viewBox": (1000, height), "nodes": nodes})
 
 
