@@ -281,3 +281,19 @@ def test_false_trap_keeps_printed_tiles() -> None:
     traps = gen.sample_responses(None, key).traps  # type: ignore[arg-type]
     assert [gen.check(key, t.response).reason for t in traps] == [t.misconception for t in traps]
     assert len(traps) == 2
+
+
+def test_a_take_away_is_one_set_and_its_model_answer_takes_the_crossed_out_things() -> None:
+    from strata_python.maths import equation_from_picture as e
+
+    p = e.EquationPictureParams.model_validate(
+        {
+            "mode": "change",
+            "scene": [{"id": "left", "kind": "leaf", "count": 1}, {"id": "gone", "kind": "leaf", "count": 5}],
+            "removed": "gone",
+            "slots": [{"template": ["_", e.MINUS, "_", "=", "_"]}],
+        }
+    )
+    assert e.example(p) == {"sentences": [["6", e.MINUS, "5", "=", "1"]]}
+    nodes = e._draw(p).model_dump()["nodes"]
+    assert len({n["at"][1] for n in nodes}) == 1

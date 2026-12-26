@@ -4,6 +4,14 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Changed
+
+- `strata.maths.comparison_count@1`: the stimulus carries `direction`, so a board can ask "how many fewer" and not "more or fewer".
+
+### Fixed
+
+- `strata.maths.equation_from_picture@1`: a take-away draws the kept and crossed-out things as one set, and its model answer subtracts the crossed-out number (6 leaves with 5 crossed out answers 6 − 5 = 1, not 6 − 1 = 5).
+
 ## 1.6.2 (2026-12-26)
 
 ### Added

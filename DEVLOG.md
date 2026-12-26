@@ -2,6 +2,12 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-26
+
+**Fixes from reviews of the first MEP rounds.** Asked to fix in the generators what model reviews of the rounds found.
+- `src/strata_python/maths/equation_from_picture.py`: a take-away is drawn as one set; `example` subtracts what is crossed out.
+- `src/strata_python/maths/comparison_count.py`: `direction` in the stimulus.
+
 ## 2026-12-26 (usual colours)
 
 **The client for what may be repainted.** So Etch can propose paintable parts from taxonomy's facts.
