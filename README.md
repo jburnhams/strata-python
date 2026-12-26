@@ -117,7 +117,10 @@ from strata_python.model3d.looks.scene import Thing, prepare
 
 scene = prepare([Thing(glb, clip="walk", time=0.5)])  # or several things and slabs, for a scene
 png = Renderer().draw(looks.load("lamplit"), scene, size=4096)
-looks.names(), looks.text("lamplit.json")  # every look; a file to serve to the browser, with scene.json() and scene.data
+(
+    looks.names(),
+    looks.text("lamplit.json"),
+)  # every look; a file to serve to the browser, with scene.json() and scene.data
 ```
 
 One `Renderer` compiles a look once and draws many pictures. It takes graphics memory: about 2 GB at 4096 across. The looks read a part's colour, its colour picture, glow, metal, roughness, glass and cut-outs, and no normal maps or other pictures.

@@ -82,11 +82,13 @@ def prepare(
     slabs: Sequence[Slab] = (),
     camera: Camera | None = None,
     *,
+    fit: Sequence[Thing] = (),
     fit_slabs: bool = False,
     marks: float = 1.0,
     skin_size: int = SKIN,
 ) -> Scene:
-    """The things and slabs as one scene. The frame fits the things, and the slabs too with `fit_slabs`. `marks` sets how
+    """The things and slabs as one scene. The frame fits the things, and the slabs too with `fit_slabs`. Those in `fit` are
+    left room for and not drawn: name every moment of a move there and its frames line up. `marks` sets how
     close a look's brush marks lie: below 1 for a scene, whose things are smaller in the picture than one model alone.
     ModelError for a model that cannot be read, ValueError for a move it has not got or a scene of nothing."""
     skins: list[Image.Image] = []
@@ -99,6 +101,8 @@ def prepare(
     fitted = pieces if fit_slabs or not framed else pieces[:framed]
     if not fitted:
         raise ValueError("There is nothing to draw.")
+    for thing in fit:
+        fitted = [*fitted, *_stand(thing, marks, [], {})]
     points = np.vstack([p.corners.reshape(-1, 3) for p in fitted])
     low, high = points.min(axis=0), points.max(axis=0)
     middle = (low + high) / 2

@@ -93,6 +93,19 @@ def test_slabs_are_left_out_of_the_frame_unless_asked():
     assert near.facts["parts"][1]["colour"] == [0.2, 0.1, 0.05, 1]
 
 
+def test_things_that_are_left_room_for_are_not_drawn():
+    small, big = scene.Thing(glb(), tall=1), scene.Thing(glb(), tall=3)
+    alone, roomy = scene.prepare([small]), scene.prepare([small], fit=[big, small])
+    assert roomy.facts["corners"] == alone.facts["corners"]
+    assert len(roomy.facts["images"]) == 1
+
+    def height(s):
+        points = np.frombuffer(s.data[: s.facts["points"] * 56], "<f4").reshape(-1, scene.STRIDE)
+        return np.ptp(points[:, 1])
+
+    assert height(roomy) == pytest.approx(height(alone) / 3)
+
+
 def test_a_crease_stays_sharp_and_a_curve_is_smoothed():
     def fold(degrees):
         a = np.radians(degrees)
