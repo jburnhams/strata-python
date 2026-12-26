@@ -351,6 +351,14 @@ def test_a_picture_that_is_also_another_map_is_not_repainted(slot: dict[str, Any
         recolour_glb(_atlas_glb(materials=materials), [BODY], {"body": "#d32f2f"})
 
 
+def test_a_picture_an_extension_of_another_texture_offers_is_not_repainted() -> None:
+    textures = [{"source": 0}, {"extensions": {"KHR_texture_basisu": {"source": 0}}}]
+    pbr = {"baseColorTexture": {"index": 0}}
+    materials = [{"name": "atlas", "pbrMetallicRoughness": pbr, "normalTexture": {"index": 1}}]
+    with pytest.raises(ValueError, match="not a colour"):
+        recolour_glb(_atlas_glb(textures=textures, materials=materials), [BODY], {"body": "#d32f2f"})
+
+
 def test_patches_of_a_texture_are_repainted_apart() -> None:
     glb = _atlas_glb()
     one = _atlas_of(recolour_glb(glb, [BODY, CUSHIONS], {"body": "#d32f2f"}))
