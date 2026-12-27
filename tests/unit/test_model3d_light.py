@@ -120,6 +120,34 @@ def test_a_lighter_scene_still_moves(move: str):
     assert len(still.data) < len(light.data)
 
 
+def held(s: Scene) -> set[bytes]:
+    """Each point's place with how it is held: everything a move needs of it."""
+    count = s.facts["points"]
+    points = np.frombuffer(s.data, "<f4", count * 14).reshape(-1, 14)
+    holds = np.frombuffer(s.data, "<f4", count * 12, s.facts["moves"]["held"]).reshape(-1, 12)
+    return {a.tobytes() + b[:3].tobytes() + b[6:].tobytes() for a, b in zip(points[:, :3], holds, strict=True)}
+
+
+def test_things_that_touch_keep_their_own_bones():
+    files = box()
+    plain = gltf.pack(files["box.gltf"], files.__getitem__)
+    whole = prepare([Thing(bending()), Thing(plain), Thing(bending(), at=(1, 0, 0))], moves=True)
+    at = [p[:12] for p in held(whole)]
+    assert len(set(at)) < len(at)  # some do share a corner
+    for grain in (0.001, 0.3):
+        assert held(lighter(whole, grain)) <= held(whole)
+
+
+def test_a_speck_is_kept_as_it_is():
+    speck = Thing(tube(5, 6, lambda u: 0.0005, 0.0005), at=(0, 3, 0))
+    whole, alone = prepare([Thing(ball()), speck]), prepare([Thing(ball())])
+    light = lighter(whole, 0.05)
+    high = light.facts["high"][1] - 0.01
+    top = [np.sort(c[(c[..., 1] > high).all(axis=1)].reshape(-1, 14), axis=0) for c in map(corners, (whole, light))]
+    assert len(top[0]) == (whole.facts["corners"] - alone.facts["corners"])
+    assert top[1] == pytest.approx(top[0])
+
+
 def test_skins_are_made_to_fit_and_the_colours_stay():
     picture = io.BytesIO()
     Image.new("RGB", (600, 300), (20, 160, 60)).save(picture, "PNG")

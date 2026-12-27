@@ -40,7 +40,7 @@ def lighter(scene: Scene, grain: float = GRAIN, *, skin_size: int = SKIN, moves:
     if moving:
         held = np.frombuffer(scene.data, "<f4", count * HELD, moving["held"]).reshape(count, HELD)
 
-    where, near = _places(points[:, :3], faces, grain)
+    where, near = _places(points[:, :3], held, faces, grain)
     part_of = np.zeros(count, np.int64)
     for i, part in enumerate(facts["parts"]):
         part_of[faces[part["first"] // 3 : (part["first"] + part["count"]) // 3]] = i
@@ -81,11 +81,16 @@ def lighter(scene: Scene, grain: float = GRAIN, *, skin_size: int = SKIN, moves:
     return Scene(facts, data)
 
 
-def _places(at: Floats, faces: Ints, grain: float) -> tuple[Ints, Ints]:
+def _places(at: Floats, held: Floats, faces: Ints, grain: float) -> tuple[Ints, Ints]:
     """For each point, the point whose place it takes, and a number for that place (its own for one kept whole)."""
     count = len(at)
     # Points in one spot are one place already: they differ in how they face or where on the skin they are.
-    _, spot = np.unique(np.round(at, 5), axis=0, return_inverse=True)
+    # But not where different bones hold them: a foot on a floor only touches it, and must be free to leave.
+    same = [np.round(at, 5) + 0.0]
+    if held.shape[1]:
+        bones = np.ascontiguousarray(held[:, 6:8]).view("<u2")  # four numbers in two words that are no numbers
+        same += [np.round(held[:, :3], 5) + 0.0, bones, np.round(held[:, 8:], 4)]
+    _, spot = np.unique(np.column_stack(same), axis=0, return_inverse=True)
     spot = spot.ravel()
     spots = int(spot.max()) + 1 if count else 0
     place = np.zeros((spots, 3))
