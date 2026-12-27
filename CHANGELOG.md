@@ -4,6 +4,14 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `model3d.looks.light` `detailed(scene, "light" | "medium" | "full")` and `DETAILS`: the named levels of detail. Send a browser `medium`, and `light` for small pictures or to show first; `full` is for drawing on the server.
+
+### Changed
+
+- `lighter` says what is left in shorter numbers and keeps a move at 15 moments a second, in the same layout, so its scenes zip to about half the size they did. `light.VERSION` is 2: make kept copies again.
+
 ## 1.7.6 (2026-12-27)
 
 ### Added

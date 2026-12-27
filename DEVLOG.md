@@ -4,6 +4,10 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-27
 
+**Medium detail for the web, full for the server.** Asked: 13 MB for a scene is too much to send a browser, so medium should be the default there.
+- `src/strata_python/model3d/looks/light.py`: `DETAILS` and `detailed`, so every app means the same by a level's name. Fewer points alone took ten moving animals from 13.3 MB to 7 MB zipped, because the moves were most of what was left: a move is now kept at 15 moments a second, not 30 (what plays it already goes smoothly between them), and every number is rounded to what a picture 1,000 points across can show, which leaves noughts that zip away. No reader changes, since the numbers are the same kind in the same places. At `medium` those ten animals are 2.8 MB with every move and 55,000 triangles, not 232,000; one animal is 0.73 MB, not 1.45. Drawn 800 across in `realistic`, at rest and in three moves, about 1 point in 100 at most differs noticeably.
+- `tests/unit/test_model3d_light.py`: the levels, the moments of a move, and the touching test now compares places as a lighter scene says them. README.md, CHANGELOG.md to match.
+
 **A lighter copy of any scene.** Asked: a client could ask for less detail, and a very light version could show at once while the rest loads. `model3d.detail` refuses skins and skeletons, so none of the animals had one.
 - **new** `src/strata_python/model3d/looks/light.py`: made from the finished scene, so every model has one and nothing is posed or smoothed twice. Points joined within a cell of a grid become one. A piece that would fold flat (a whisker, an eyelid) is tried again at half the grain, up to five times: keeping such pieces whole left a scene of ten small animals at half its size, and halving takes it from 232,000 triangles to 15,000. Ten animals with their moves are 13.3 MB zipped, and 0.6 MB lighter and standing still; one is 1.4 MB and 0.36 MB. Drawn 130 across, the two are hard to tell apart.
 - **new** `tests/unit/test_model3d_light.py`; README.md, CHANGELOG.md, AGENTS.md to match.

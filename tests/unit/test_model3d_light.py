@@ -1,6 +1,8 @@
 """Lighter copies of a scene, on real shapes and drawn by the real looks."""
 
+import gzip
 import io
+import math
 import os
 from collections import Counter
 
@@ -11,7 +13,7 @@ from shapes3d import bending, box
 
 from strata_python.model3d import gltf, looks
 from strata_python.model3d.looks import draw
-from strata_python.model3d.looks.light import lighter
+from strata_python.model3d.looks.light import DETAILS, RATE, detailed, lighter
 from strata_python.model3d.looks.scene import Scene, Thing, prepare
 
 
@@ -113,28 +115,51 @@ def test_a_lighter_scene_still_moves(move: str):
     light = lighter(whole, 0.05)
     assert light.moves == whole.moves
     assert len(light.data) < len(whole.data) / 2
-    assert light.bones(move, 0.3) == pytest.approx(whole.bones(move, 0.3))
+    assert light.bones(move, 0.3) == pytest.approx(whole.bones(move, 0.3), abs=2e-3)
     assert np.abs(seen(light, move=move, time=0.5) - seen(whole, move=move, time=0.5)).mean() < 2
     still = lighter(whole, 0.05, moves=False)
     assert still.moves == ()
     assert len(still.data) < len(light.data)
 
 
-def held(s: Scene) -> set[bytes]:
-    """Each point's place with how it is held: everything a move needs of it."""
+def held(s: Scene) -> dict[tuple[bytes, bytes], np.ndarray]:
+    """Where each point rests in its own model, by its place and the bones that hold it."""
     count = s.facts["points"]
     points = np.frombuffer(s.data, "<f4", count * 14).reshape(-1, 14)
     holds = np.frombuffer(s.data, "<f4", count * 12, s.facts["moves"]["held"]).reshape(-1, 12)
-    return {a.tobytes() + b[:3].tobytes() + b[6:].tobytes() for a, b in zip(points[:, :3], holds, strict=True)}
+    places = (np.round(points[:, :3] * 2**13) / 2**13 + 0.0).astype("<f4")  # as a lighter scene says them
+    return {(a.tobytes(), b[6:].tobytes()): b[:3] for a, b in zip(places, holds, strict=True)}
 
 
 def test_things_that_touch_keep_their_own_bones():
     files = box()
     plain = gltf.pack(files["box.gltf"], files.__getitem__)
     whole = prepare([Thing(bending()), Thing(plain), Thing(bending(), at=(1, 0, 0))], moves=True)
-    at = [p[:12] for p in held(whole)]
-    assert len(set(at)) < len(at)  # some do share a corner
-    assert held(lighter(whole, 0.001)) == held(whole)  # nothing is that near but what touches
+    before, after = held(whole), held(lighter(whole, 0.001))  # nothing is that near but what touches
+    assert len({place for place, _ in before}) < len(before)  # some do share a corner
+    assert before.keys() == after.keys()
+    for key, rest in before.items():
+        assert after[key] == pytest.approx(rest, abs=1e-3)
+
+
+def test_the_web_gets_medium_and_the_server_has_it_all():
+    whole = prepare([Thing(bending()), Thing(ball(), at=(3, 0, 0))], moves=True)
+    assert detailed(whole, "full") is whole
+    medium, light = detailed(whole, "medium"), detailed(whole, "light")
+    assert len(light.data) < len(medium.data) < len(whole.data)
+    assert (medium.moves, light.moves) == (whole.moves, ())
+    assert len(gzip.compress(medium.data)) < len(gzip.compress(whole.data)) * 0.65
+    assert np.abs(seen(medium) - seen(whole)).mean() < 0.5
+    assert list(DETAILS) == ["light", "medium", "full"]
+
+
+def test_a_lighter_move_has_fewer_moments_and_ends_where_it_did():
+    whole = prepare([Thing(bending())], moves=True)
+    for before, after in zip(
+        whole.facts["moves"]["clips"], detailed(whole, "medium").facts["moves"]["clips"], strict=True
+    ):
+        assert after["frames"] == math.ceil(before["seconds"] * RATE) + 1 < before["frames"]
+        assert after["seconds"] == before["seconds"]
 
 
 def test_a_speck_is_kept_as_it_is():
@@ -144,7 +169,7 @@ def test_a_speck_is_kept_as_it_is():
     high = light.facts["high"][1] - 0.01
     top = [np.sort(c[(c[..., 1] > high).all(axis=1)].reshape(-1, 14), axis=0) for c in map(corners, (whole, light))]
     assert len(top[0]) == (whole.facts["corners"] - alone.facts["corners"])
-    assert top[1] == pytest.approx(top[0])
+    assert top[1] == pytest.approx(top[0], abs=2**-8)
 
 
 def test_skins_are_made_to_fit_and_the_colours_stay():
@@ -154,4 +179,4 @@ def test_skins_are_made_to_fit_and_the_colours_stay():
     whole = prepare([Thing(gltf.pack(files["box.gltf"], files.__getitem__))])
     light = lighter(whole, skin_size=64)
     assert [(i["width"], i["height"]) for i in light.facts["images"].values()] == [(64, 32)]
-    assert np.abs(seen(light) - seen(whole)).max() <= 2
+    assert (np.abs(seen(light) - seen(whole)).max(axis=-1) > 2).mean() < 0.01  # its edges may move by part of a point

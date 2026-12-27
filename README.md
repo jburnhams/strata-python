@@ -126,7 +126,7 @@ png = Renderer().draw(looks.load("lamplit"), scene, size=4096)
 
 `prepare([Thing(glb)], moves=True)` keeps the model's moves as well, and any look draws them: `Renderer().draw(look, scene, move="walk", time=0.5)`, or strata-react's `LookViewer`, which plays them from the same arrays. `looks.text("move.wgsl")` is the shader both use to pose the points, so serve it with the looks' files. `looks.bundle()` is all of those files in one JSON object, for a page of many looks: serve it under a URL with its hash in it and let browsers keep it for good.
 
-`looks.light.lighter(scene)` is the same scene with far fewer points, for small pictures or to show while the whole one is on its way: it keeps the frame, so one can take the other's place. It works on anything `prepare` reads, skins and skeletons included, and `moves=False` leaves the moves out.
+`looks.light.detailed(scene, "medium")` is what to send a browser: `medium` keeps the moves and looks the same at the size of a page, `light` is for small pictures or to show first, and `full` is for drawing on the server. Under it, `looks.light.lighter(scene)` is the same scene with far fewer points, for small pictures or to show while the whole one is on its way: it keeps the frame, so one can take the other's place. It works on anything `prepare` reads, skins and skeletons included, and `moves=False` leaves the moves out.
 
 One `Renderer` compiles a look once and draws many pictures. It takes graphics memory: about 2 GB at 4096 across. The looks read a part's colour, its colour picture, glow, metal, roughness, glass and cut-outs, and no normal maps or other pictures.
 
