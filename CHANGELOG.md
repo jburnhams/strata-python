@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.7.6 (2026-12-27)
+
 ### Added
 
 - `strata_python.model3d.builder`: pure-Python + numpy procedural glTF 2.0 mesh and scene builder (`MaterialSpec`, `Opening`, `RoofGeometry`, `PhysicsJoint`, `PartMeta`, `MeshBuilder`, `SceneBuilder`, `wall_frame`, `wall_point`, `wall_box`) with world-space metre UVs, named hierarchical nodes, flat PBR materials compatible with `colours.recolour_glb` and `materials.with_materials`, full architectural/prop primitives (`add_box`, `add_beveled_box`, `add_prism`, `add_extruded_xy`, `add_extruded_zy`, `add_cylinder`, `add_cone`, `add_sphere`, `add_dome`, `add_lathe`, `add_torus`, `add_capsule`, `add_tube`, `add_arch`, `add_stairs`, `add_wall_with_openings`, `add_roof`), `volume_estimate()`, per-part rigid-body physics, `KHR_physics_rigid_bodies` joints (`fixed`, `hinge`, `slide`, `spin`), structural `breakForce` metadata, `part_manifest()`, and `"move"` animation clips.
