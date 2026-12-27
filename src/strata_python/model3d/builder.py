@@ -1643,6 +1643,29 @@ class SceneBuilder:
             self._nodes[parent].children.append(name)
         return name
 
+    def remove_part(self, name: str) -> list[str]:
+        """Remove `name`, all of its descendants, and any physics joints attached to them."""
+        if name not in self._nodes:
+            return []
+        removed: list[str] = []
+        stack = [name]
+        while stack:
+            cur = stack.pop()
+            if cur not in self._nodes:
+                continue
+            removed.append(cur)
+            stack.extend(self._nodes[cur].children)
+        removed_set = set(removed)
+        parent = self._nodes[name].parent
+        if parent is not None and parent in self._nodes:
+            self._nodes[parent].children = [c for c in self._nodes[parent].children if c not in removed_set]
+        for rname in removed:
+            self._nodes.pop(rname, None)
+        self._order = [n for n in self._order if n not in removed_set]
+        for jname in [k for k, j in self._joints.items() if j.parent in removed_set or j.child in removed_set]:
+            self._joints.pop(jname, None)
+        return removed
+
     def set_part_mass(self, name: str, mass_kg: float) -> None:
         if mass_kg < 0.0:
             raise ValueError(f"Part {name!r} mass must be >= 0, not {mass_kg}.")
