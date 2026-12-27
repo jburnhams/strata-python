@@ -1523,13 +1523,29 @@ def add_kerb_run(
     gm = scene.mesh(name, gutter_mat) if gutter_mat is not None else None
     gap = 0.015 if detail >= 3 else 0.0
     if corner_radius > 0.2:
+        dx, dy, dz = end[0] - start[0], end[1] - start[1], end[2] - start[2]
+        chord = math.hypot(dx, dz)
+        if chord <= 1e-4 or chord > 2.0 * corner_radius + 1e-6:
+            raise ValueError(
+                f"corner_radius={corner_radius} cannot connect start={start} to end={end} "
+                f"(horizontal distance {chord:.3f})."
+            )
+        mx, mz = (start[0] + end[0]) * 0.5, (start[2] + end[2]) * 0.5
+        perp_dist = math.sqrt(max(0.0, corner_radius * corner_radius - (chord * 0.5) ** 2))
+        cx = mx - (dz / chord) * perp_dist
+        cz = mz + (dx / chord) * perp_dist
+        start_a = math.atan2(start[2] - cz, start[0] - cx)
+        end_a = math.atan2(end[2] - cz, end[0] - cx)
+        sweep = (end_a - start_a + math.pi) % (2.0 * math.pi) - math.pi
         segs = 8 if detail >= 3 else 5
-        cx, cy, cz = start
+        step_a = abs(sweep) / segs
         for i in range(segs):
-            a0 = (math.pi * 0.5) * (i / segs)
-            a1 = (math.pi * 0.5) * ((i + 1) / segs)
-            am = 0.5 * (a0 + a1)
-            arc_len = max(0.18, corner_radius * (a1 - a0) - gap)
+            t0 = i / segs
+            t1 = (i + 1) / segs
+            tm = 0.5 * (t0 + t1)
+            am = start_a + sweep * tm
+            cy = start[1] + dy * tm
+            arc_len = max(0.18, corner_radius * step_a - gap)
             px = cx + math.cos(am) * corner_radius
             pz = cz + math.sin(am) * corner_radius
             local = km.__class__()
@@ -1600,18 +1616,21 @@ def add_pavement_slab(
     else:
         scene.add_node(name, parent=parent)
     cx, by, cz = center
-    if grout_mat is not None or detail < 3:
+    has_bed = grout_mat is not None or detail < 3
+    if has_bed:
         scene.mesh(name, grout_mat or slab_mat).add_box((cx, by + height * 0.44, cz), (width, height * 0.88, depth))
     if detail >= 3:
         nx = max(1, round(width / max(0.35, slab_size)))
         nz = max(1, round(depth / max(0.35, slab_size)))
         sw, sd = width / nx, depth / nz
         sm = scene.mesh(name, slab_mat)
+        stone_cy = by + height * 0.90 if has_bed else by + height * 0.50
+        stone_h = height * 0.20 if has_bed else height
         for ix in range(nx):
             for iz in range(nz):
                 px = cx - width * 0.5 + (ix + 0.5) * sw
                 pz = cz - depth * 0.5 + (iz + 0.5) * sd
-                sm.add_beveled_box((px, by + height * 0.90, pz), (sw - 0.025, height * 0.20, sd - 0.025), 0.012)
+                sm.add_beveled_box((px, stone_cy, pz), (sw - 0.025, stone_h, sd - 0.025), 0.012)
     else:
         scene.mesh(name, slab_mat).add_box((cx, by + height * 0.92, cz), (width, height * 0.16, depth))
     if parent_m is not None:
@@ -2037,7 +2056,12 @@ def add_noticeboard(
     fm = scene.mesh(name, frame_mat)
     for sx in (-0.72, 0.72):
         wall_box(fm, base_center, facing, sx - 0.055, sx + 0.055, 0.0, 2.02, -0.055, 0.055)
-    wall_box(fm, base_center, facing, -0.78, 0.78, 1.04, 1.98, -0.08, 0.07, bevel=0.01)
+    # Solid backing behind the board plus perimeter frame bars so flyers remain visible through the glass.
+    wall_box(fm, base_center, facing, -0.78, 0.78, 1.04, 1.98, -0.08, -0.02, bevel=0.01)
+    wall_box(fm, base_center, facing, -0.78, -0.66, 1.04, 1.98, -0.02, 0.075, bevel=0.01)
+    wall_box(fm, base_center, facing, 0.66, 0.78, 1.04, 1.98, -0.02, 0.075, bevel=0.01)
+    wall_box(fm, base_center, facing, -0.66, 0.66, 1.04, 1.12, -0.02, 0.075, bevel=0.01)
+    wall_box(fm, base_center, facing, -0.66, 0.66, 1.90, 1.98, -0.02, 0.075, bevel=0.01)
     wall_box(scene.mesh(name, board_mat), base_center, facing, -0.66, 0.66, 1.12, 1.90, -0.02, 0.04)
     for i, fm_name in enumerate(flyer_mats[:6]):
         col = i % 3
@@ -2085,7 +2109,6 @@ def add_a_frame_sign(
     """Folding wooden pavement A-frame chalkboard with hinged back panel."""
     parent_m = scene.authoring_to_world_matrix(parent) if physics else None
     u_dir, v_dir, n_dir = wall_frame(base_center, facing)
-    cx, by, cz = base_center
     ry = {"pz": 0.0, "nz": math.pi, "px": -math.pi * 0.5, "nx": math.pi * 0.5}[facing]
     if physics:
         scene.add_part(
@@ -2118,8 +2141,8 @@ def add_a_frame_sign(
     scene.mesh(back_node, board_mat).merge(back_b, offset=apex, rotate_x=tilt, rotate_y=ry)
     if trim_mat is not None:
         scene.mesh(name, trim_mat).add_capsule(
-            (cx - u_dir[0] * 0.28, by + 0.22, cz - u_dir[2] * 0.28 - n_dir[2] * 0.14),
-            (cx - u_dir[0] * 0.28, by + 0.22, cz - u_dir[2] * 0.28 + n_dir[2] * 0.14),
+            wall_point(base_center, u_dir, v_dir, n_dir, -0.28, 0.22, -0.14),
+            wall_point(base_center, u_dir, v_dir, n_dir, -0.28, 0.22, 0.14),
             0.012,
             segments=6,
             rings=1,
@@ -2411,16 +2434,17 @@ def add_fence_section(
 ) -> str:
     """Linear fence, railing, stone wall, or trimmed hedge section from `start` to `end`."""
     parent_m = scene.authoring_to_world_matrix(parent) if physics else None
-    mid: Vec3 = ((start[0] + end[0]) * 0.5, min(start[1], end[1]), (start[2] + end[2]) * 0.5)
+    mid: Vec3 = ((start[0] + end[0]) * 0.5, (start[1] + end[1]) * 0.5, (start[2] + end[2]) * 0.5)
     if physics:
         scene.add_part(name, parent=parent, mass=45.0, origin=mid, role="fence", breakable=True, break_force=1500.0)
         scene.add_joint(PhysicsJoint(f"{name}.joint", "fixed", parent, name, origin=mid, break_force=1500.0))
     else:
         scene.add_node(name, parent=parent)
-    dx, dz = end[0] - start[0], end[2] - start[2]
-    length = max(0.3, math.hypot(dx, dz))
+    dx, dy, dz = end[0] - start[0], end[1] - start[1], end[2] - start[2]
+    horiz = math.hypot(dx, dz)
+    length = max(0.3, math.hypot(horiz, dy))
     yaw = math.atan2(dx, dz)
-    by = start[1]
+    pitch = -math.atan2(dy, horiz) if horiz > 1e-6 else 0.0
     bm = scene.mesh(name, mat)
     pm = scene.mesh(name, post_mat or mat)
     local_b = bm.__class__()
@@ -2460,8 +2484,8 @@ def add_fence_section(
             local_b.add_box((0.0, height * 0.48, tz), (0.025, height * 0.90, 0.085))
             if detail >= 3:
                 local_b.add_cone((0.0, height * 0.97, tz), 0.042, 0.10, segments=4)
-    bm.merge(local_b, offset=(mid[0], by, mid[2]), rotate_y=yaw)
-    pm.merge(local_p, offset=(mid[0], by, mid[2]), rotate_y=yaw)
+    bm.merge(local_b, offset=mid, rotate_x=pitch, rotate_y=yaw)
+    pm.merge(local_p, offset=mid, rotate_x=pitch, rotate_y=yaw)
     if parent_m is not None:
         scene.transform_part_subtree(name, parent_m)
     return name
@@ -3085,14 +3109,16 @@ def add_railway_track(
 ) -> str:
     """Straight railway track segment with gravel ballast bed, timber sleepers, and steel rails."""
     parent_m = scene.authoring_to_world_matrix(parent) if physics else None
-    mid: Vec3 = ((start[0] + end[0]) * 0.5, min(start[1], end[1]), (start[2] + end[2]) * 0.5)
+    mid: Vec3 = ((start[0] + end[0]) * 0.5, (start[1] + end[1]) * 0.5, (start[2] + end[2]) * 0.5)
     if physics:
         scene.add_part(name, parent=parent, mass=0.0, origin=mid, role="rail")
     else:
         scene.add_node(name, parent=parent)
-    dx, dz = end[0] - start[0], end[2] - start[2]
-    length = max(0.8, math.hypot(dx, dz))
+    dx, dy, dz = end[0] - start[0], end[1] - start[1], end[2] - start[2]
+    horiz = math.hypot(dx, dz)
+    length = max(0.8, math.hypot(horiz, dy))
     yaw = math.atan2(dx, dz)
+    pitch = -math.atan2(dy, horiz) if horiz > 1e-6 else 0.0
     bm = scene.mesh(name, ballast_mat)
     sm = scene.mesh(name, sleeper_mat)
     rm = scene.mesh(name, rail_mat)
@@ -3110,9 +3136,9 @@ def add_railway_track(
         lr.add_box((sx, 0.28, 0.0), (0.09, 0.12, length))
         if detail >= 3:
             lr.add_box((sx, 0.34, 0.0), (0.12, 0.035, length))
-    bm.merge(lb, offset=mid, rotate_y=yaw)
-    sm.merge(ls, offset=mid, rotate_y=yaw)
-    rm.merge(lr, offset=mid, rotate_y=yaw)
+    bm.merge(lb, offset=mid, rotate_x=pitch, rotate_y=yaw)
+    sm.merge(ls, offset=mid, rotate_x=pitch, rotate_y=yaw)
+    rm.merge(lr, offset=mid, rotate_x=pitch, rotate_y=yaw)
     if parent_m is not None:
         scene.transform_part_subtree(name, parent_m)
     return name

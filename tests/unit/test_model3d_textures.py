@@ -100,3 +100,55 @@ def test_apply_pbr_textures_and_swatch_glb_render_cleanly() -> None:
     png_c = still.draw(gltf.Glb(swatch_c), size=64, look="standard")
     assert png_s[:8] == b"\x89PNG\r\n\x1a\n"
     assert png_c[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_apply_pbr_textures_rejects_external_buffer_uri() -> None:
+    brick = textures.generate_pbr("brick", size=32, seed=1)
+    sc = SceneBuilder()
+    sc.define_material(MaterialSpec("brick", "#a4503a"))
+    n = sc.add_node("wall")
+    sc.mesh(n, "brick").add_box((0.0, 0.5, 0.0), (1.0, 1.0, 0.2))
+    doc, raw_bin = gltf.split_glb(sc.to_glb())
+    doc["buffers"][0]["uri"] = "external.bin"
+    unpacked = gltf.join_glb(doc, raw_bin)
+    with pytest.raises(ValueError, match="no external URI"):
+        textures.apply_pbr_textures(unpacked, {"brick": brick})
+
+
+@pytest.mark.parametrize("indexed", [True, False])
+def test_apply_pbr_textures_no_normal_uv_fallback_uses_triangle_normal(indexed: bool) -> None:
+    brick = textures.generate_pbr("brick", size=32, seed=2)
+    positions = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype="<f4")
+    pos_bytes = positions.tobytes()
+    binary = bytearray(pos_bytes)
+    views = [{"buffer": 0, "byteOffset": 0, "byteLength": len(pos_bytes), "target": 34962}]
+    accessors = [
+        {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]}
+    ]
+    prim: dict[str, object] = {"attributes": {"POSITION": 0}, "material": 0}
+    if indexed:
+        binary.extend(b"\x00" * (-len(binary) % 4))
+        idx_off = len(binary)
+        idx_bytes = np.array([0, 1, 2], dtype="<u2").tobytes()
+        binary.extend(idx_bytes)
+        views.append({"buffer": 0, "byteOffset": idx_off, "byteLength": len(idx_bytes), "target": 34963})
+        accessors.append({"bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR"})
+        prim["indices"] = 1
+    binary.extend(b"\x00" * (-len(binary) % 4))
+    doc = {
+        "asset": {"version": "2.0"},
+        "buffers": [{"byteLength": len(binary)}],
+        "bufferViews": views,
+        "accessors": accessors,
+        "materials": [{"name": "brick", "pbrMetallicRoughness": {"baseColorFactor": [1, 1, 1, 1]}}],
+        "meshes": [{"primitives": [prim]}],
+        "nodes": [{"mesh": 0}],
+        "scenes": [{"nodes": [0]}],
+        "scene": 0,
+    }
+    raw = gltf.join_glb(doc, bytes(binary))
+    out = textures.apply_pbr_textures(raw, {"brick": brick})
+    parsed = gltf.Glb(out)
+    uv_acc = parsed.doc["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"]
+    uvs = parsed.numbers(uv_acc)
+    assert np.allclose(uvs, [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])

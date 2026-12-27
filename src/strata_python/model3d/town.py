@@ -16,7 +16,7 @@ import math
 from collections.abc import Sequence
 from typing import Any, Literal
 
-from pydantic import Field, model_validator
+from pydantic import ConfigDict, Field, model_validator
 
 from strata_python.contracts import ApiModel
 
@@ -28,7 +28,13 @@ NetworkEdgeKind = Literal["road", "footpath", "rail", "water", "bridge"]
 Vec3 = tuple[float, float, float]
 
 
-class TerrainPatch(ApiModel):
+class _TownModel(ApiModel):
+    """Base for town schema models, rejecting NaN and infinity without altering shared `ApiModel`."""
+
+    model_config = ConfigDict(allow_inf_nan=False)
+
+
+class TerrainPatch(_TownModel):
     """Rectangular terrain surface patch on layer 0."""
 
     name: str
@@ -42,7 +48,7 @@ class TerrainPatch(ApiModel):
     tags: tuple[str, ...] = ()
 
 
-class TownGrid(ApiModel):
+class TownGrid(_TownModel):
     """Layer 0: world tile grid, optional chunk size for large cities, and terrain patches."""
 
     tile_m: float = Field(default=4.0, gt=0.0)
@@ -65,7 +71,7 @@ class TownGrid(ApiModel):
         return (tx // self.chunk_size, tz // self.chunk_size)
 
 
-class NetworkNode(ApiModel):
+class NetworkNode(_TownModel):
     """One waypoint/intersection on layer 1."""
 
     id: str
@@ -76,7 +82,7 @@ class NetworkNode(ApiModel):
     tags: tuple[str, ...] = ()
 
 
-class NetworkEdge(ApiModel):
+class NetworkEdge(_TownModel):
     """One navigable or infrastructure edge connecting two `NetworkNode`s."""
 
     id: str
@@ -89,7 +95,7 @@ class NetworkEdge(ApiModel):
     tags: tuple[str, ...] = ()
 
 
-class TownNetwork(ApiModel):
+class TownNetwork(_TownModel):
     """Layer 1: graph of footpaths, roads, railway tracks, rivers, and bridges."""
 
     nodes: list[NetworkNode] = Field(default_factory=list[NetworkNode])
@@ -171,7 +177,7 @@ class TownNetwork(ApiModel):
         return []
 
 
-class TownLot(ApiModel):
+class TownLot(_TownModel):
     """Layer 2: buildable or assigned parcel on the town map."""
 
     id: str
@@ -186,7 +192,7 @@ class TownLot(ApiModel):
     tags: tuple[str, ...] = ()
 
 
-class AssetRef(ApiModel):
+class AssetRef(_TownModel):
     """Reference to an Etch library model and/or deterministic generator specification (never embedded geometry)."""
 
     etch_name: str | None = None
@@ -197,7 +203,7 @@ class AssetRef(ApiModel):
     params: dict[str, Any] = Field(default_factory=dict[str, Any])
 
 
-class PlacedBuilding(ApiModel):
+class PlacedBuilding(_TownModel):
     """Layer 3a: one building placed in town coordinates (metres, Y up)."""
 
     id: str
@@ -219,7 +225,7 @@ class PlacedBuilding(ApiModel):
     state: dict[str, Any] = Field(default_factory=dict[str, Any])
 
 
-class PlacedProp(ApiModel):
+class PlacedProp(_TownModel):
     """Layer 3b: one street-furniture, signage, park, rail, or riverside prop."""
 
     id: str
@@ -236,7 +242,7 @@ class PlacedProp(ApiModel):
     state: dict[str, Any] = Field(default_factory=dict[str, Any])
 
 
-class TownPlace(ApiModel):
+class TownPlace(_TownModel):
     """Layer 4: semantic location referenced by games (`bakery`, `landing`, `owl_tree`, ...)."""
 
     id: str
@@ -252,7 +258,7 @@ class TownPlace(ApiModel):
     game: str | None = None
 
 
-class TownEnvironment(ApiModel):
+class TownEnvironment(_TownModel):
     """Layer 5: default look, framing camera, sun arc offset, and river flow direction."""
 
     default_look: str = "lamplit"
@@ -262,7 +268,7 @@ class TownEnvironment(ApiModel):
     river_flow_dir: tuple[float, float] = (1.0, 0.0)
 
 
-class TownDocument(ApiModel):
+class TownDocument(_TownModel):
     """Complete serializable 6-layer town description shared by `strata-etch` and `strata-game`."""
 
     schema_version: int = 1
@@ -335,7 +341,8 @@ class TownDocument(ApiModel):
         return [p for p in self.places.values() if job in p.jobs]
 
     def to_json(self, *, indent: int | None = 1) -> str:
-        return self.model_dump_json(indent=indent)
+        validated = type(self).model_validate(self.model_dump(mode="python"))
+        return validated.model_dump_json(indent=indent)
 
     @classmethod
     def from_json(cls, text: str) -> TownDocument:

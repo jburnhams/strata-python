@@ -10,6 +10,7 @@ from strata_python.model3d.town import (
     PlacedProp,
     TerrainPatch,
     TownDocument,
+    TownEnvironment,
     TownGrid,
     TownLot,
     TownNetwork,
@@ -179,3 +180,41 @@ def test_town_document_validation_errors() -> None:
             lots=base.lots,
             places={"bakery": base.places["bakery"].model_copy(update={"approach_node_id": "nope"})},
         )
+
+
+@pytest.mark.parametrize("bad", [float("inf"), float("-inf"), float("nan")])
+def test_town_models_reject_non_finite_values(bad: float) -> None:
+    with pytest.raises(ValueError, match="finite"):
+        TownGrid(tile_m=bad)
+    with pytest.raises(ValueError, match="finite"):
+        TerrainPatch(name="p", surface="grass", x=bad, z=0.0, width_m=4.0, depth_m=4.0)
+    with pytest.raises(ValueError, match="finite"):
+        TerrainPatch(name="p", surface="grass", x=0.0, z=0.0, width_m=bad, depth_m=4.0)
+    with pytest.raises(ValueError, match="finite"):
+        NetworkNode(id="n", x=0.0, y=bad, z=0.0)
+    with pytest.raises(ValueError, match="finite"):
+        PlacedProp(id="pr", label="P", prop_type="bollard", x=0.0, z=0.0, size_m=(1.0, bad, 1.0))
+    with pytest.raises(ValueError, match="finite"):
+        TownEnvironment(overview_camera_pos=(0.0, bad, 10.0))
+    with pytest.raises(ValueError, match="finite"):
+        TownEnvironment(river_flow_dir=(bad, 0.0))
+    with pytest.raises(ValueError, match="finite"):
+        PlacedBuilding(
+            id="b",
+            label="B",
+            building_type="house",
+            x=bad,
+            z=0.0,
+            size_m=(4.0, 4.0, 4.0),
+            asset=AssetRef(),
+            door_world=(0.0, 0.0, 2.0),
+            stand_spot=(0.0, 0.0, 3.0),
+            camera_spot=(0.0, 4.0, 8.0),
+        )
+
+
+def test_town_document_to_json_enforces_integrity_after_mutation() -> None:
+    doc = _sample_doc()
+    doc.lots.clear()
+    with pytest.raises(ValueError, match="unknown lot"):
+        doc.to_json()

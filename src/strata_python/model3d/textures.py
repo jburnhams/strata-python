@@ -873,13 +873,50 @@ def _encode_image(img: Image.Image, fmt: Literal["png", "jpeg"], quality: int) -
     return buf.getvalue(), "image/png"
 
 
+def _read_indices_accessor(doc: dict[str, Any], binary: bytearray, acc_idx: int) -> NDArray[np.int64]:
+    acc = doc["accessors"][acc_idx]
+    bv = doc["bufferViews"][acc["bufferView"]]
+    start = int(bv.get("byteOffset", 0)) + int(acc.get("byteOffset", 0))
+    count = int(acc["count"])
+    comp = int(acc["componentType"])
+    dtype_map = {5121: "<u1", 5123: "<u2", 5125: "<u4"}
+    if comp not in dtype_map:
+        raise ValueError(f"Unsupported glTF index componentType: {comp}")
+    return np.frombuffer(binary, dtype=dtype_map[comp], count=count, offset=start).astype(np.int64)
+
+
+def _triangle_vertex_normals(positions: NDArray[np.float32], indices: NDArray[np.int64] | None) -> NDArray[np.float32]:
+    out = np.zeros_like(positions, dtype=np.float32)
+    if indices is None:
+        tri_count = len(positions) // 3
+        tris = np.arange(tri_count * 3, dtype=np.int64).reshape(tri_count, 3)
+    else:
+        tri_count = len(indices) // 3
+        tris = indices[: tri_count * 3].reshape(tri_count, 3)
+    if tri_count > 0:
+        p0 = positions[tris[:, 0]]
+        p1 = positions[tris[:, 1]]
+        p2 = positions[tris[:, 2]]
+        fn = np.cross(p1 - p0, p2 - p0)
+        np.add.at(out, tris[:, 0], fn)
+        np.add.at(out, tris[:, 1], fn)
+        np.add.at(out, tris[:, 2], fn)
+    mag = np.linalg.norm(out, axis=1)
+    degenerate = mag <= 1e-12
+    out[degenerate] = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+    return out
+
+
 def _box_uv_from_positions(
-    positions: NDArray[np.float32], normals: NDArray[np.float32] | None, uv_scale: float
+    positions: NDArray[np.float32],
+    normals: NDArray[np.float32] | None,
+    uv_scale: float,
+    indices: NDArray[np.int64] | None = None,
 ) -> NDArray[np.float32]:
     if normals is not None and len(normals) == len(positions):
         an = np.abs(normals)
     else:
-        an = np.tile(np.array([[0.0, 1.0, 0.0]], dtype=np.float32), (len(positions), 1))
+        an = np.abs(_triangle_vertex_normals(positions, indices))
     use_x = (an[:, 0] >= an[:, 1]) & (an[:, 0] >= an[:, 2])
     use_y = (~use_x) & (an[:, 1] >= an[:, 2])
     u = np.where(use_x, positions[:, 2], np.where(use_y, positions[:, 0], positions[:, 0]))
@@ -917,6 +954,9 @@ def apply_pbr_textures(
     matched_indices = {i: m["name"] for i, m in enumerate(materials) if m.get("name") in material_maps}
     if not matched_indices:
         return glb
+    buffers: list[dict[str, Any]] = doc.get("buffers", [])
+    if not buffers or "uri" in buffers[0]:
+        raise ValueError("apply_pbr_textures requires a packed GLB whose buffer 0 has no external URI.")
 
     binary = bytearray(raw_bin)
     views: list[dict[str, Any]] = doc.setdefault("bufferViews", [])
@@ -964,7 +1004,10 @@ def apply_pbr_textures(
                 continue
             pos = _read_vec3_accessor(doc, binary, int(attrs["POSITION"]))
             nrm = _read_vec3_accessor(doc, binary, int(attrs["NORMAL"])) if "NORMAL" in attrs else None
-            uvs = _box_uv_from_positions(pos, nrm, uv_scale)
+            idx = (
+                _read_indices_accessor(doc, binary, int(prim["indices"])) if nrm is None and "indices" in prim else None
+            )
+            uvs = _box_uv_from_positions(pos, nrm, uv_scale, indices=idx)
             bv_idx = append_chunk(uvs.astype("<f4").tobytes(), target=34962)
             acc_idx = len(accessors)
             accessors.append({"bufferView": bv_idx, "componentType": 5126, "count": len(uvs), "type": "VEC2"})
