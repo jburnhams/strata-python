@@ -575,7 +575,7 @@ def solvable(p: CoinModelParams) -> bool:
 
 
 _INSTRUCTIONS: dict[str, str] = {
-    "group": "Make groups of coins that are worth {target}p each.",
+    "group": "Make groups of coins that are worth {target}p each. Some coins may be left over.",
     "pair": "Write each total, then join two that make {target}p.",
     "match": "Join the amounts that are worth the same.",
     "add": "Add coins to make each row up to its amount.",
@@ -687,7 +687,7 @@ def _make(task: Task, rng: random.Random) -> CoinModelParams:
         for i in range(2):
             have = rng.randint(2, 9)
             rows.append({"id": f"r{i + 1}", "coins": purse.make(have), "target": have + rng.randint(1, 6)})
-        data |= {"rows": rows, "addable": [1]}
+        data |= {"rows": rows, "addable": [1, 2, 5]}
     elif task in ("move", "left"):
         total = rng.randint(8, 20)
         # `move` must leave something to put in After; `left` may spend it all.

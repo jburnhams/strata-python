@@ -677,10 +677,13 @@ def _random_params(rng: random.Random, task: Task | None) -> PathCountParams:
     start = "n0_0"
     others = [n.id for n in nodes if n.id != start]
     if task == "crossings":
-        marked = set(rng.sample(others, len(others) // 2))
-        nodes = [n.model_copy(update={"crossing": n.id in marked}) for n in nodes]
         goal = f"n{w}_{h}"
-        return PathCountParams(task=task, nodes=tuple(nodes), edges=tuple(edges), starts=(start,), goals=(goal,))
+        # The question has one answer: on a full grid every shortest way passes the same number of crossings only when
+        # they lie along diagonals, each of which such a way meets once.
+        diagonals = set(rng.sample(range(1, w + h), rng.randint(1, max(1, w + h - 2))))
+        marked = {f"n{x}_{y}" for x in range(w + 1) for y in range(h + 1) if x + y in diagonals}
+        drawn_nodes = tuple(n.model_copy(update={"crossing": n.id in marked}) for n in nodes)
+        return PathCountParams(task=task, nodes=drawn_nodes, edges=tuple(edges), starts=(start,), goals=(goal,))
     goals = rng.sample(others, 3)
     return PathCountParams(
         task="rank", nodes=tuple(nodes), edges=tuple(edges), starts=(start,), goals=tuple(goals),

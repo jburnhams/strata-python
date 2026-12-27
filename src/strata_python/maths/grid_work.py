@@ -706,9 +706,15 @@ def _made(rng: random.Random, p: GridWorkGeneratorParams) -> GridWorkParams:
         places = rng.sample([f"{c}{r}" for c in "ABCD" for r in range(1, 5)], p.pieces or 6)
         pieces = [{"id": f"p{i + 1}", "art": f"piece-{i + 1}", "answer": a} for i, a in enumerate(places)]
         return GridWorkParams.model_validate({"task": task, "cols": 4, "rows": 4, "pieces": pieces})
-    grid = ["".join(str(rng.randint(1, p.digit_max or 5)) for _ in range(4)) for _ in range(4)]
-    cells = rng.choice(([(0, 0), (1, 0), (0, 1), (1, 1)], [(0, 0), (1, 0), (2, 0), (3, 0)]))
-    total = sum(int(grid[r][c]) for c, r in cells)
+    # One place only makes the total, so finding a block is finding the block.
+    while True:
+        grid = ["".join(str(rng.randint(1, p.digit_max or 5)) for _ in range(4)) for _ in range(4)]
+        cells = rng.choice(([(0, 0), (1, 0), (0, 1), (1, 1)], [(0, 0), (1, 0), (2, 0), (3, 0)]))
+        total = sum(int(grid[r][c]) for c, r in cells)
+        width, height = 1 + max(c for c, _ in cells), 1 + max(r for _, r in cells)
+        places = [(x, y) for x in range(5 - width) for y in range(5 - height)]
+        if sum(sum(int(grid[y + r][x + c]) for c, r in cells) == total for x, y in places) == 1:
+            break
     return GridWorkParams.model_validate(
         {"task": task, "grid": grid, "templates": [{"id": "a", "cells": cells}], "total": total, "need": 1}
     )

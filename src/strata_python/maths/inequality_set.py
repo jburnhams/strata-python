@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, model_serializer, model_validator
 
 from strata_python.exercises import Verdict
 from strata_python.maths._common import format_text, is_strict_int
@@ -43,6 +43,7 @@ Op = Literal["<", ">", "=", "<=", ">=", "!="]
 Expr = "int | str | dict[str, list[Expr]]"
 
 _SIGNS: tuple[str, ...] = ("<", ">", "=", "<=", ">=", "!=")
+_FIRST_SIGNS = ("<", ">", "=")
 _MAX_ITEMS = 200
 _NODE_BUDGET = 200_000  # search nodes before params are refused as too hard
 
@@ -89,6 +90,17 @@ class Stack(_Model):
     left: int = Field(ge=0, le=100)
     right: int = Field(ge=0, le=100)
     boxes: int = Field(default=1, ge=1, le=3)
+    signs: tuple[str, ...] | None = Field(default=None, min_length=2, max_length=6)
+    """The signs offered; all six when not said."""
+
+    @property
+    def offered(self) -> tuple[str, ...]:
+        return self.signs or _SIGNS
+
+    @model_serializer(mode="wrap")
+    def _leave_out_unsaid(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        # An older release forbids fields it does not know.
+        return {k: v for k, v in cast("dict[str, Any]", handler(self)).items() if v is not None}
 
 
 def _names(expr: object, depth: int = 0) -> set[str]:
@@ -450,7 +462,7 @@ def _grade_signs(p: InequalitySetParams, response: Mapping[str, object]) -> Ineq
         chosen = [s for s in signs if s is not None and s != ""]
         if any(s not in _SIGNS for s in chosen):
             return _fail("invalid_value")
-        good = true_signs(stack.left, stack.right)
+        good = [s for s in true_signs(stack.left, stack.right) if s in stack.offered]
         ok = True
         if len(chosen) != len(set(map(str, chosen))):
             ok, reason = False, reason or "repeated_sign"
@@ -519,7 +531,7 @@ def grade_inequality(p: InequalitySetParams, response: object) -> InequalityGrad
 def example_response(p: InequalitySetParams) -> dict[str, Any]:
     """The smallest correct response in variable order."""
     if p.mode == "signs":
-        return {"signs": [true_signs(s.left, s.right)[: s.boxes] for s in p.stacks]}
+        return {"signs": [[x for x in true_signs(s.left, s.right) if x in s.offered][: s.boxes] for s in p.stacks]}
     if p.mode == "pairs":
         total = cast("int", p.sum_to)
         return {"pairs": [[a, total - a] for a in range(total + 1)]}
@@ -577,7 +589,8 @@ def _random_params(mode: str | None, rng: random.Random) -> InequalitySetParams:
     if mode == "signs":
         a = rng.randint(0, 10)
         b = a if rng.random() < 0.25 else rng.randint(0, 10)
-        return InequalitySetParams(mode="signs", stacks=(Stack(left=a, right=b, boxes=rng.randint(1, 3)),))
+        # Of <, > and = exactly one is true, and they are the signs a first lesson has taught.
+        return InequalitySetParams(mode="signs", stacks=(Stack(left=a, right=b, boxes=1, signs=_FIRST_SIGNS),))
     return InequalitySetParams(mode="pairs", sum_to=rng.randint(3, 10))
 
 
@@ -697,7 +710,7 @@ class InequalitySetGenerator:
             traps.append(TrapResponse(response={"set": sets}, misconception=cast("str", reason)))
         elif p.mode == "signs":
             wrong = [
-                [next(s for s in _SIGNS if s not in true_signs(st.left, st.right)), *row[1:]]
+                [next(s for s in st.offered if s not in true_signs(st.left, st.right)), *row[1:]]
                 for st, row in zip(p.stacks, cast("list[list[str]]", good["signs"]), strict=True)
             ]
             traps.append(TrapResponse(response={"signs": wrong}, misconception="wrong_sign"))
