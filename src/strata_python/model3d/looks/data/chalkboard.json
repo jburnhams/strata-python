@@ -1,0 +1,53 @@
+{
+ "name": "chalkboard",
+ "version": 1,
+ "title": "Chalkboard",
+ "about": "Drawn in chalk, with the dark parts hatched.",
+ "collection": "Print and pen",
+ "credit": {
+  "by": "Shader Effects Inc.",
+  "licence": "MIT",
+  "from": "shaders 5.2.1"
+ },
+ "ground": "#c9cdd0",
+ "over": "standard",
+ "shader": [
+  "common.wgsl",
+  "chalkboard.wgsl"
+ ],
+ "numbers": {
+  "board_color_": [
+   0.02039,
+   0.03259,
+   0.02563,
+   1.0
+  ],
+  "chalk_color_": [
+   0.89185,
+   0.87219,
+   0.7848,
+   1.0
+  ],
+  "edge_sensitivity_": 0.65,
+  "edge_thickness_": 1.8,
+  "shading_": 0.2,
+  "hatch_scale_": 16.0,
+  "grain_": 0.45
+ },
+ "passes": [
+  {
+   "name": "step0",
+   "draws": "picture",
+   "vertex": "picture_vs",
+   "fragment": "step0_fs",
+   "targets": [
+    "rgba8unorm"
+   ],
+   "reads": [
+    "under.0",
+    "under.shape",
+    "under.0"
+   ]
+  }
+ ]
+}

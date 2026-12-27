@@ -1,0 +1,58 @@
+{
+ "name": "heat-camera",
+ "version": 1,
+ "title": "Heat camera",
+ "about": "Dark parts cold and light parts hot, as if seen by their warmth.",
+ "collection": "Colour",
+ "credit": {
+  "by": "Shader Effects Inc.",
+  "licence": "MIT",
+  "from": "shaders 5.2.1"
+ },
+ "ground": "#c9cdd0",
+ "over": "standard",
+ "shader": [
+  "common.wgsl",
+  "heat-camera.wgsl"
+ ],
+ "numbers": {
+  "color_low_": [
+   0.00667,
+   0.00524,
+   0.06285,
+   1.0
+  ],
+  "color_mid_": [
+   0.61985,
+   0.06168,
+   0.10859,
+   1.0
+  ],
+  "color_high_": [
+   0.9801,
+   0.89164,
+   0.31278,
+   1.0
+  ],
+  "contrast_": 1.2,
+  "black_point_": 0.0,
+  "white_point_": 1.0,
+  "strength_": 1.0
+ },
+ "passes": [
+  {
+   "name": "step0",
+   "draws": "picture",
+   "vertex": "picture_vs",
+   "fragment": "step0_fs",
+   "targets": [
+    "rgba8unorm"
+   ],
+   "reads": [
+    "under.0",
+    "under.shape",
+    "under.0"
+   ]
+  }
+ ]
+}

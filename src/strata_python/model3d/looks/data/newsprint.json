@@ -1,0 +1,73 @@
+{
+ "name": "newsprint",
+ "version": 1,
+ "title": "Newsprint",
+ "about": "Four coloured inks in dots, not quite lined up.",
+ "collection": "Print and pen",
+ "credit": {
+  "by": "Shader Effects Inc.",
+  "licence": "MIT",
+  "from": "shaders 5.2.1"
+ },
+ "ground": "#c9cdd0",
+ "over": "standard",
+ "shader": [
+  "common.wgsl",
+  "newsprint.wgsl"
+ ],
+ "numbers": {
+  "frequency_": 95.0,
+  "cyan_angle_": 15.0,
+  "magenta_angle_": 75.0,
+  "yellow_angle_": 0.0,
+  "black_angle_": 45.0,
+  "misprint_": 0.003,
+  "misprint_angle_": 0.0,
+  "paper_color_": [
+   0.89297,
+   0.84099,
+   0.70142,
+   1.0
+  ],
+  "cyan_color_": [
+   0.0771,
+   0.37395,
+   0.64043,
+   1.0
+  ],
+  "magenta_color_": [
+   0.61831,
+   0.05332,
+   0.19208,
+   1.0
+  ],
+  "yellow_color_": [
+   0.88311,
+   0.67417,
+   0.07525,
+   1.0
+  ],
+  "black_color_": [
+   0.01546,
+   0.01308,
+   0.01179,
+   1.0
+  ]
+ },
+ "passes": [
+  {
+   "name": "step0",
+   "draws": "picture",
+   "vertex": "picture_vs",
+   "fragment": "step0_fs",
+   "targets": [
+    "rgba8unorm"
+   ],
+   "reads": [
+    "under.0",
+    "under.shape",
+    "under.0"
+   ]
+  }
+ ]
+}

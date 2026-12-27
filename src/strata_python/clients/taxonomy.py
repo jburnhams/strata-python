@@ -33,6 +33,7 @@ from typing import Any, Protocol, cast
 from urllib.parse import urlencode
 
 from strata_python.client import Json, Rejected, ServiceClient, Unavailable, env_url
+from strata_python.clients import _taxonomy_types as _types
 
 DEFAULT_URL = "http://127.0.0.1:8378"
 ENV_URL = env_url("STRATA_TAXONOMY_URL", DEFAULT_URL)
@@ -40,6 +41,9 @@ ENV_URL = env_url("STRATA_TAXONOMY_URL", DEFAULT_URL)
 __all__ = [
     "DEFAULT_URL",
     "ENV_URL",
+    "TAXONOMY_SCHEMA_MODELS",
+    "TAXONOMY_V1_ROUTES",
+    "ColourEntry",
     "Colouring",
     "Concept",
     "ConceptBook",
@@ -50,18 +54,29 @@ __all__ = [
     "ListItem",
     "ListSummary",
     "ListedWord",
+    "Material",
     "Meaning",
     "MeaningDetail",
     "Named",
     "Near",
     "PartFact",
     "Place",
+    "PlausibleMaterials",
+    "Pronunciation",
+    "PronunciationVariant",
     "Rejected",
     "TaxonomyClient",
     "Unavailable",
     "Understood",
+    "WordLinks",
     "WordList",
+    "WordListEntry",
+    "WordPage",
+    "WordPronunciation",
+    "WordRecord",
     "WorldFacts",
+    "WorldGap",
+    "WorldGapsReport",
     "available",
     "find",
     "lists",
@@ -130,11 +145,17 @@ class ListSummary:
     items: int
     version: str
     raw: Json = field(default_factory=_empty_json, repr=False)
+    path: str = ""
 
     @classmethod
     def from_json(cls, d: Json) -> ListSummary:
         return cls(
-            name=str(d["name"]), domain=str(d["domain"]), items=int(d["items"]), version=str(d["version"]), raw=d
+            name=str(d["name"]),
+            domain=str(d["domain"]),
+            items=int(d["items"]),
+            version=str(d["version"]),
+            path=str(d.get("path") or ""),
+            raw=d,
         )
 
 
@@ -152,6 +173,7 @@ class ListItem:
     relation: str | None = None
     also: tuple[str, ...] = ()
     raw: Json = field(default_factory=_empty_json, repr=False)
+    pronunciation: str | None = None
 
     def named(self, kind: str) -> tuple[str, ...]:
         return tuple(text for k, text in self.names if k == kind)
@@ -167,6 +189,7 @@ class ListItem:
             meaning=_opt(d, "meaning"),
             relation=_opt(d, "relation"),
             also=_strings(d, "also"),
+            pronunciation=_opt(d, "pronunciation"),
             raw=d,
         )
 
@@ -180,6 +203,8 @@ class WordList:
     items: tuple[ListItem, ...]
     meanings: Mapping[str, Meaning]
     raw: Json = field(default_factory=_empty_json, repr=False)
+    domain: str = ""
+    path: str = ""
 
     @classmethod
     def from_json(cls, d: Json) -> WordList:
@@ -189,6 +214,8 @@ class WordList:
             version=str(d["version"]),
             items=tuple(ListItem.from_json(i) for i in _rows(d, "items")),
             meanings={k: Meaning.from_json(m) for k, m in meanings.items()},
+            domain=str(d.get("domain") or ""),
+            path=str(d.get("path") or ""),
             raw=d,
         )
 
@@ -320,6 +347,25 @@ class ConceptName:
 
 
 @dataclass(frozen=True)
+class ColourEntry:
+    """A canonical colour word served by `GET /api/v1/colours`."""
+
+    name: str
+    hex: str
+    aliases: tuple[str, ...] = ()
+    basic: bool = True
+
+    @classmethod
+    def from_json(cls, d: Json) -> ColourEntry:
+        return cls(
+            name=str(d["name"]),
+            hex=str(d["hex"]),
+            aliases=_strings(d, "aliases"),
+            basic=bool(d.get("basic", True)),
+        )
+
+
+@dataclass(frozen=True)
 class Colouring:
     """Which colours a thing may be repainted: any, or only `usual`, which empty means none."""
 
@@ -336,11 +382,26 @@ class Material:
     name: str
     family: str
     density_kg_m3: float | None = None
+    friction: float | None = None
+    restitution: float | None = None
+    basis: str = "typical"
+    source: str = ""
 
     @classmethod
     def from_json(cls, d: Json) -> Material:
         density = d.get("density_kg_m3")
-        return cls(int(d["concept_id"]), str(d["name"]), str(d["family"]), None if density is None else float(density))
+        friction = d.get("friction")
+        restitution = d.get("restitution")
+        return cls(
+            int(d["concept_id"]),
+            str(d["name"]),
+            str(d["family"]),
+            None if density is None else float(density),
+            None if friction is None else float(friction),
+            None if restitution is None else float(restitution),
+            str(d.get("basis") or "typical"),
+            str(d.get("source") or ""),
+        )
 
 
 @dataclass(frozen=True)
@@ -353,12 +414,13 @@ class PlausibleMaterials:
 
 @dataclass(frozen=True)
 class PartFact:
-    """One typical structural part of a concept (`whole` has `part` in `role`, optional `count`)."""
+    """One typical structural part of a concept (`whole` has `part` in `role`, optional `count` and `joint`)."""
 
     concept_id: int
     name: str
     role: str = ""
     count: int | None = None
+    joint: str | None = None
 
     @classmethod
     def from_json(cls, d: Json) -> PartFact:
@@ -367,7 +429,11 @@ class PartFact:
             name=str(d.get("name") or ""),
             role=str(d.get("role") or ""),
             count=None if d.get("count") is None else int(d["count"]),
+            joint=_opt(d, "joint"),
         )
+
+
+PartInput = tuple[int, str, int | None] | tuple[int, str, int | None, str | None]
 
 
 @dataclass(frozen=True)
@@ -388,6 +454,11 @@ class WorldFacts:
     parts: tuple[PartFact, ...] = ()
     basis: str = "typical"
     source: str = ""
+    material_family: str | None = None
+    density_kg_m3: float | None = None
+    wear_slot: str | None = None
+    actions: tuple[str, ...] = ()
+    states: tuple[str, ...] = ()
 
     @classmethod
     def from_json(cls, d: Json) -> WorldFacts:
@@ -400,34 +471,216 @@ class WorldFacts:
             shape_hint=_opt(d, "shape_hint"),
             restitution=None if d.get("restitution") is None else float(d["restitution"]),
             friction=None if d.get("friction") is None else float(d["friction"]),
+            material_family=_opt(d, "material_family"),
+            density_kg_m3=None if d.get("density_kg_m3") is None else float(d["density_kg_m3"]),
             typical_materials=_strings(d, "typical_materials"),
             usual_colours=_strings(d, "usual_colours"),
             affordances=_strings(d, "affordances"),
+            wear_slot=_opt(d, "wear_slot"),
+            actions=_strings(d, "actions"),
+            states=_strings(d, "states"),
             sound_actions={str(k): str(v) for k, v in sounds.items()},
             parts=tuple(PartFact.from_json(p) for p in _rows(d, "parts")),
             basis=str(d.get("basis") or "typical"),
             source=str(d.get("source") or ""),
         )
 
-    def to_json(self, *, parts: Sequence[tuple[int, str, int | None]] | None = None) -> Json:
+    def to_json(self, *, parts: Sequence[PartInput] | None = None) -> _types.WorldFactsIn:
         """Payload for `PUT /api/v1/concepts/{id}/world`. Pass `parts=None` to keep existing parts on the server."""
-        body: Json = {
+        body: _types.WorldFactsIn = {
             "measure": self.measure,
             "size_m": self.size_m,
             "mass_kg": self.mass_kg,
             "shape_hint": self.shape_hint,
             "restitution": self.restitution,
             "friction": self.friction,
+            "material_family": self.material_family,
+            "density_kg_m3": self.density_kg_m3,
             "typical_materials": list(self.typical_materials),
             "usual_colours": list(self.usual_colours),
             "affordances": list(self.affordances),
+            "wear_slot": self.wear_slot,
+            "actions": list(self.actions),
+            "states": list(self.states),
             "sound_actions": dict(self.sound_actions),
             "basis": self.basis,
             "source": self.source,
         }
         if parts is not None:
-            body["parts"] = [{"part_id": pid, "role": role, "count": count} for pid, role, count in parts]
+            formatted: list[_types.PartIn] = []
+            for p in parts:
+                if len(p) == 4:
+                    pid, role, count, joint = p
+                else:
+                    pid, role, count = p
+                    joint = None
+                formatted.append({"part_id": pid, "role": role, "count": count, "joint": joint})
+            body["parts"] = formatted
         return body
+
+
+@dataclass(frozen=True)
+class WorldGap:
+    """One concept or word-list item missing requested world-model fields."""
+
+    concept_id: int
+    name: str
+    missing: tuple[str, ...] = ()
+
+    @classmethod
+    def from_json(cls, d: Json) -> WorldGap:
+        return cls(concept_id=int(d["concept_id"]), name=str(d["name"]), missing=_strings(d, "missing"))
+
+
+@dataclass(frozen=True)
+class WorldGapsReport:
+    """Completeness report returned by `GET /api/v1/world/gaps`."""
+
+    word_list: str | None
+    required: tuple[str, ...]
+    checked: int
+    complete: int
+    with_world: int
+    gaps: tuple[WorldGap, ...] = ()
+
+    @classmethod
+    def from_json(cls, d: Json) -> WorldGapsReport:
+        return cls(
+            word_list=_opt(d, "word_list"),
+            required=_strings(d, "required"),
+            checked=int(d["checked"]),
+            complete=int(d["complete"]),
+            with_world=int(d["with_world"]),
+            gaps=tuple(WorldGap.from_json(g) for g in _rows(d, "gaps")),
+        )
+
+
+@dataclass(frozen=True)
+class WordListEntry:
+    """A word list membership entry on `WordRecord`."""
+
+    list: str
+    id: str
+    fields: Mapping[str, str] = field(default_factory=dict[str, str])
+
+    @classmethod
+    def from_json(cls, d: Json) -> WordListEntry:
+        return cls(list=str(d["list"]), id=str(d["id"]), fields=_fields(d))
+
+
+@dataclass(frozen=True)
+class WordRecord:
+    """One word returned by `GET /api/v1/words`."""
+
+    word: str
+    ipa: str | None = None
+    sounds: tuple[str, ...] = ()
+    rhyme: str | None = None
+    spellings: tuple[str, ...] = ()
+    syllables: int | None = None
+    pictured: bool = False
+    british: str | None = None
+    lists: tuple[WordListEntry, ...] = ()
+
+    @classmethod
+    def from_json(cls, d: Json) -> WordRecord:
+        syll = d.get("syllables")
+        return cls(
+            word=str(d["word"]),
+            ipa=_opt(d, "ipa"),
+            sounds=_strings(d, "sounds"),
+            rhyme=_opt(d, "rhyme"),
+            spellings=_strings(d, "spellings"),
+            syllables=None if syll is None else int(syll),
+            pictured=bool(d.get("pictured", False)),
+            british=_opt(d, "british"),
+            lists=tuple(WordListEntry.from_json(e) for e in _rows(d, "lists")),
+        )
+
+
+@dataclass(frozen=True)
+class WordPage:
+    """One page from `GET /api/v1/words`."""
+
+    items: tuple[WordRecord, ...]
+    next: str | None = None
+    total: int | None = None
+
+    @classmethod
+    def from_json(cls, d: Json) -> WordPage:
+        total = d.get("total")
+        return cls(
+            items=tuple(WordRecord.from_json(w) for w in _rows(d, "items")),
+            next=_opt(d, "next"),
+            total=None if total is None else int(total),
+        )
+
+
+@dataclass(frozen=True)
+class WordLinks:
+    """Phonetically linked words returned by `GET /api/v1/words/links`."""
+
+    word: str
+    sounds: tuple[str, ...] = ()
+    rhymes: tuple[str, ...] = ()
+    same_start: tuple[str, ...] = ()
+    same_end: tuple[str, ...] = ()
+
+    @classmethod
+    def from_json(cls, d: Json) -> WordLinks:
+        return cls(
+            word=str(d["word"]),
+            sounds=_strings(d, "sounds"),
+            rhymes=_strings(d, "rhymes"),
+            same_start=_strings(d, "same_start"),
+            same_end=_strings(d, "same_end"),
+        )
+
+
+@dataclass(frozen=True)
+class PronunciationVariant:
+    gloss: str
+    ipa: str
+
+    @classmethod
+    def from_json(cls, d: Json) -> PronunciationVariant:
+        return cls(gloss=str(d["gloss"]), ipa=str(d["ipa"]))
+
+
+@dataclass(frozen=True)
+class WordPronunciation:
+    word: str
+    ipa: str | None = None
+    source: str | None = None
+    variants: tuple[PronunciationVariant, ...] = ()
+
+    @classmethod
+    def from_json(cls, d: Json) -> WordPronunciation:
+        return cls(
+            word=str(d["word"]),
+            ipa=_opt(d, "ipa"),
+            source=_opt(d, "source"),
+            variants=tuple(PronunciationVariant.from_json(v) for v in _rows(d, "variants")),
+        )
+
+
+@dataclass(frozen=True)
+class Pronunciation:
+    """British pronunciation response returned by `GET /api/v1/pronunciations`."""
+
+    text: str
+    status: str
+    ipa: str | None = None
+    words: tuple[WordPronunciation, ...] = ()
+
+    @classmethod
+    def from_json(cls, d: Json) -> Pronunciation:
+        return cls(
+            text=str(d["text"]),
+            status=str(d["status"]),
+            ipa=_opt(d, "ipa"),
+            words=tuple(WordPronunciation.from_json(w) for w in _rows(d, "words")),
+        )
 
 
 @dataclass(frozen=True)
@@ -449,6 +702,8 @@ class Concept:
     merged: Mapping[int, str] = field(default_factory=dict[int, str])
     world: WorldFacts | None = None
     world_variants: Mapping[str, WorldFacts] = field(default_factory=dict[str, WorldFacts])
+    pronunciation: str | None = None
+    kind_of: tuple[str, ...] = ()
 
     @classmethod
     def from_json(cls, d: Json) -> Concept:
@@ -464,6 +719,8 @@ class Concept:
                 for n in _rows(d, "names")
             ),
             merged={int(k): str(v) for k, v in cast("Json", d.get("merged") or {}).items()},
+            pronunciation=_opt(d, "pronunciation"),
+            kind_of=_strings(d, "kind_of"),
             world=None if raw_world is None else WorldFacts.from_json(cast("Json", raw_world)),
             world_variants={str(k): WorldFacts.from_json(v) for k, v in raw_variants.items()},
             **{k: str(d.get(k) or "") for k in texts},
@@ -677,6 +934,9 @@ class TaxonomyClient:
     def concepts_version(self) -> int:
         return int(cast("Json", self._http.get("/api/v1/concepts/version"))["version"])
 
+    def concept(self, concept_id: int) -> Concept:
+        return Concept.from_json(cast("Json", self._http.get(f"/api/v1/concepts/{concept_id}")))
+
     def ensure_concept(
         self, name: str, *, names: Sequence[ConceptName] = (), strict: bool = False, **fields: str
     ) -> Ensured:
@@ -695,9 +955,18 @@ class TaxonomyClient:
     def add_concept_name(self, concept_id: int, name: ConceptName) -> Concept:
         return Concept.from_json(cast("Json", self._http.post(f"/api/v1/concepts/{concept_id}/names", asdict(name))))
 
+    def remove_concept_name(self, concept_id: int, text: str) -> Concept:
+        d = self._http.call("DELETE", f"/api/v1/concepts/{concept_id}/names", params={"text": text})
+        return Concept.from_json(cast("Json", d))
+
     def merge_concepts(self, concept_id: int, other: int, tags: Sequence[str] = ()) -> Concept:
         body: Json = {"other": other, "tags": list(tags)}
         return Concept.from_json(cast("Json", self._http.post(f"/api/v1/concepts/{concept_id}/merge", body)))
+
+    def colours(self) -> tuple[ColourEntry, ...]:
+        """The canonical colour vocabulary (names, hex codes, aliases)."""
+        rows = cast("list[Json]", self._http.get("/api/v1/colours"))
+        return tuple(ColourEntry.from_json(r) for r in rows)
 
     def colouring(self, concept_ids: Sequence[int]) -> tuple[Colouring, ...]:
         """What each thing may be repainted, in the order asked."""
@@ -734,11 +1003,12 @@ class TaxonomyClient:
         facts: WorldFacts,
         *,
         variant: str = "",
-        parts: Sequence[tuple[int, str, int | None]] | None = None,
+        parts: Sequence[PartInput] | None = None,
     ) -> WorldFacts:
         """Create or replace world facts for `(concept_id, variant)`. Leave `parts=None` to keep existing parts."""
         params = {"variant": variant} if variant else None
-        d = self._http.call("PUT", f"/api/v1/concepts/{concept_id}/world", facts.to_json(parts=parts), params=params)
+        payload = cast("Json", facts.to_json(parts=parts))
+        d = self._http.call("PUT", f"/api/v1/concepts/{concept_id}/world", payload, params=params)
         return WorldFacts.from_json(cast("Json", d))
 
     def delete_world(self, concept_id: int, *, variant: str = "") -> None:
@@ -746,12 +1016,151 @@ class TaxonomyClient:
         params = {"variant": variant} if variant else None
         self._http.call("DELETE", f"/api/v1/concepts/{concept_id}/world", params=params)
 
+    def world_gaps(
+        self,
+        *,
+        word_list: str | None = None,
+        require: Sequence[str] = (),
+    ) -> WorldGapsReport:
+        """Check which concepts or word-list items are missing requested world-model fields."""
+        params: list[tuple[str, str]] = []
+        if word_list:
+            params.append(("list", word_list))
+        for field_name in require:
+            params.append(("require", field_name))
+        query = f"?{urlencode(params)}" if params else ""
+        return WorldGapsReport.from_json(cast("Json", self._http.get(f"/api/v1/world/gaps{query}")))
+
+    def words(
+        self,
+        *,
+        sound: str = "",
+        where: str = "any",
+        rhymes_with: str = "",
+        starts_like: str = "",
+        ends_like: str = "",
+        spelling: str = "",
+        syllables: int | None = None,
+        word_list: str | None = None,
+        level: int | None = None,
+        phase: str | None = None,
+        max_age: float | None = None,
+        pictured: bool | None = None,
+        american: bool = False,
+        after: str | None = None,
+        limit: int = 50,
+    ) -> WordPage:
+        """Search learner words by sound, rhyme, spelling, syllables, list, phase, age or picture."""
+        query: dict[str, str | int | float] = {"where": where, "limit": limit}
+        if sound:
+            query["sound"] = sound
+        if rhymes_with:
+            query["rhymes_with"] = rhymes_with
+        if starts_like:
+            query["starts_like"] = starts_like
+        if ends_like:
+            query["ends_like"] = ends_like
+        if spelling:
+            query["spelling"] = spelling
+        if syllables is not None:
+            query["syllables"] = syllables
+        if word_list is not None:
+            query["list"] = word_list
+        if level is not None:
+            query["level"] = level
+        if phase is not None:
+            query["phase"] = phase
+        if max_age is not None:
+            query["max_age"] = max_age
+        if pictured is not None:
+            query["pictured"] = "true" if pictured else "false"
+        if american:
+            query["american"] = "true"
+        if after is not None:
+            query["after"] = after
+        return WordPage.from_json(cast("Json", self._http.get(f"/api/v1/words?{urlencode(query)}")))
+
+    def word_links(
+        self,
+        word: str,
+        *,
+        pictured: bool | None = None,
+        max_age: float | None = None,
+        limit: int = 20,
+    ) -> WordLinks:
+        query: dict[str, str | int | float] = {"word": word, "limit": limit}
+        if pictured is not None:
+            query["pictured"] = "true" if pictured else "false"
+        if max_age is not None:
+            query["max_age"] = max_age
+        return WordLinks.from_json(cast("Json", self._http.get(f"/api/v1/words/links?{urlencode(query)}")))
+
+    def pronunciation(self, text: str, *, meaning: str = "") -> Pronunciation:
+        params = {"text": text, **({"meaning": meaning} if meaning else {})}
+        return Pronunciation.from_json(cast("Json", self._http.get("/api/v1/pronunciations", params=params)))
+
     def find(self, name: str) -> Found:
         return Found.from_json(cast("Json", self._http.get("/api/v1/find", params={"name": name})))
 
     def meaning(self, meaning_id: str) -> MeaningDetail:
         path = f"/api/v1/meanings/{urllib.parse.quote(meaning_id, safe='')}"
         return MeaningDetail.from_json(cast("Json", self._http.get(path)))
+
+
+TAXONOMY_V1_ROUTES: dict[tuple[str, str], str] = {
+    ("GET", "/api/v1/colouring"): "colouring",
+    ("GET", "/api/v1/colours"): "colours",
+    ("GET", "/api/v1/concepts"): "concepts",
+    ("POST", "/api/v1/concepts"): "ensure_concept",
+    ("GET", "/api/v1/concepts/version"): "concepts_version",
+    ("GET", "/api/v1/concepts/{id}"): "concept",
+    ("PATCH", "/api/v1/concepts/{id}"): "change_concept",
+    ("GET", "/api/v1/concepts/{id}/materials"): "plausible_materials",
+    ("POST", "/api/v1/concepts/{id}/merge"): "merge_concepts",
+    ("POST", "/api/v1/concepts/{id}/names"): "add_concept_name",
+    ("DELETE", "/api/v1/concepts/{id}/names"): "remove_concept_name",
+    ("GET", "/api/v1/concepts/{id}/world"): "world",
+    ("PUT", "/api/v1/concepts/{id}/world"): "set_world",
+    ("DELETE", "/api/v1/concepts/{id}/world"): "delete_world",
+    ("GET", "/api/v1/find"): "find",
+    ("GET", "/api/v1/lists"): "lists",
+    ("GET", "/api/v1/lists/{name}"): "word_list",
+    ("GET", "/api/v1/materials"): "materials",
+    ("GET", "/api/v1/meanings/{id}"): "meaning",
+    ("GET", "/api/v1/places"): "places",
+    ("GET", "/api/v1/pronunciations"): "pronunciation",
+    ("POST", "/api/v1/understand"): "understand",
+    ("GET", "/api/v1/words"): "words",
+    ("GET", "/api/v1/words/links"): "word_links",
+    ("GET", "/api/v1/world/gaps"): "world_gaps",
+}
+
+TAXONOMY_SCHEMA_MODELS: dict[str, type] = {
+    "ColourEntry": ColourEntry,
+    "Colouring": Colouring,
+    "ConceptOut": Concept,
+    "Ensured": Ensured,
+    "Found": Found,
+    "FoundPicture": FoundPicture,
+    "ListItem": ListItem,
+    "ListSummary": ListSummary,
+    "ListedWord": ListedWord,
+    "Material": Material,
+    "Near": Near,
+    "Page_Word_": WordPage,
+    "PartOut": PartFact,
+    "Place": Place,
+    "Plausible": PlausibleMaterials,
+    "Said": Pronunciation,
+    "SaidWord": WordPronunciation,
+    "Understood": Understood,
+    "Variation": PronunciationVariant,
+    "Word": WordRecord,
+    "WordList": WordList,
+    "WorldFactsOut": WorldFacts,
+    "WorldGap": WorldGap,
+    "WorldGapsReport": WorldGapsReport,
+}
 
 
 def available(*, timeout: float = 2.0, app: str | None = None) -> bool:

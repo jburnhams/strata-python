@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "strata-python"
-version = "1.6.8"        # the single source of truth: `strata_python.__version__` reads it back with importlib.metadata
+version = "1.7.0"        # the single source of truth: `strata_python.__version__` reads it back with importlib.metadata
 description = "Common code for Python web server apps: OS helpers, settings, FastAPI serving, CLI commands, test fixtures and the strata-check gate"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -103,6 +103,7 @@ Changelog = "https://github.com/jburnhams/strata-python/blob/main/CHANGELOG.md"
 strata-check = "strata_python.check:main"
 strata-public-check = "strata_python.public_check:main"
 strata-db = "strata_python.db.cli:main"
+strata-py-types = "strata_python.openapi_types:main"
 
 [project.entry-points.pytest11]
 strata_python = "strata_python.pytest_plugin"

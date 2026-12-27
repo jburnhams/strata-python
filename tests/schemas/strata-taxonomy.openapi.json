@@ -1,0 +1,4592 @@
+{
+ "components": {
+  "schemas": {
+   "Ask": {
+    "properties": {
+     "among": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "integer"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Among"
+     },
+     "limit": {
+      "default": 5,
+      "maximum": 50.0,
+      "minimum": 1.0,
+      "title": "Limit",
+      "type": "integer"
+     },
+     "meaning": {
+      "default": true,
+      "title": "Meaning",
+      "type": "boolean"
+     },
+     "request": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Request",
+      "type": "string"
+     }
+    },
+    "required": [
+     "request"
+    ],
+    "title": "Ask",
+    "type": "object"
+   },
+   "Book": {
+    "properties": {
+     "called": {
+      "additionalProperties": {
+       "maxItems": 2,
+       "minItems": 2,
+       "prefixItems": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "string"
+        }
+       ],
+       "type": "array"
+      },
+      "title": "Called",
+      "type": "object"
+     },
+     "concepts": {
+      "items": {
+       "$ref": "#/components/schemas/ConceptOut"
+      },
+      "title": "Concepts",
+      "type": "array"
+     },
+     "version": {
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "version",
+     "concepts",
+     "called"
+    ],
+    "title": "Book",
+    "type": "object"
+   },
+   "Change": {
+    "description": "Only what is given is changed.",
+    "properties": {
+     "category": {
+      "anyOf": [
+       {
+        "maxLength": 60,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Category"
+     },
+     "description": {
+      "anyOf": [
+       {
+        "maxLength": 400,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Description"
+     },
+     "heading": {
+      "anyOf": [
+       {
+        "maxLength": 160,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Heading"
+     },
+     "kind": {
+      "anyOf": [
+       {
+        "enum": [
+         "illustration",
+         "diagram",
+         "map"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Kind"
+     },
+     "meaning": {
+      "anyOf": [
+       {
+        "maxLength": 40,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Meaning"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "plural": {
+      "anyOf": [
+       {
+        "maxLength": 120,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Plural"
+     },
+     "subject_group": {
+      "anyOf": [
+       {
+        "maxLength": 40,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Subject Group"
+     },
+     "variants": {
+      "anyOf": [
+       {
+        "maxLength": 400,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Variants"
+     }
+    },
+    "title": "Change",
+    "type": "object"
+   },
+   "ColourEntry": {
+    "description": "A canonical colour word, its display hex value, spelling aliases, and whether it is a basic colour term.",
+    "properties": {
+     "aliases": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Aliases",
+      "type": "array"
+     },
+     "basic": {
+      "default": true,
+      "title": "Basic",
+      "type": "boolean"
+     },
+     "hex": {
+      "title": "Hex",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "hex",
+     "aliases",
+     "basic"
+    ],
+    "title": "ColourEntry",
+    "type": "object"
+   },
+   "Colouring": {
+    "description": "`any_colour`: may be repainted freely. Otherwise only to one of `usual`, which empty means not at all.",
+    "properties": {
+     "any_colour": {
+      "title": "Any Colour",
+      "type": "boolean"
+     },
+     "concept_id": {
+      "title": "Concept Id",
+      "type": "integer"
+     },
+     "usual": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Usual",
+      "type": "array"
+     }
+    },
+    "required": [
+     "concept_id",
+     "any_colour",
+     "usual"
+    ],
+    "title": "Colouring",
+    "type": "object"
+   },
+   "ConceptOut": {
+    "description": "A concept as apps read it. `merged` are the ids of concepts found to be this one, each with the tags of the\nassets it meant, so an app holding an old id still finds the thing.",
+    "properties": {
+     "category": {
+      "title": "Category",
+      "type": "string"
+     },
+     "description": {
+      "title": "Description",
+      "type": "string"
+     },
+     "heading": {
+      "title": "Heading",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "kind_of": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Kind Of",
+      "type": "array"
+     },
+     "meaning": {
+      "title": "Meaning",
+      "type": "string"
+     },
+     "merged": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "title": "Merged",
+      "type": "object"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "names": {
+      "items": {
+       "$ref": "#/components/schemas/Name-Output"
+      },
+      "title": "Names",
+      "type": "array"
+     },
+     "plural": {
+      "title": "Plural",
+      "type": "string"
+     },
+     "pronunciation": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Pronunciation"
+     },
+     "subject_group": {
+      "title": "Subject Group",
+      "type": "string"
+     },
+     "variants": {
+      "title": "Variants",
+      "type": "string"
+     },
+     "world": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/WorldFactsOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "world_variants": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/WorldFactsOut"
+      },
+      "title": "World Variants",
+      "type": "object"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "heading",
+     "plural",
+     "kind",
+     "category",
+     "subject_group",
+     "meaning",
+     "description",
+     "variants",
+     "names",
+     "merged",
+     "pronunciation",
+     "kind_of",
+     "world",
+     "world_variants"
+    ],
+    "title": "ConceptOut",
+    "type": "object"
+   },
+   "DomainSummary": {
+    "properties": {
+     "approved": {
+      "title": "Approved",
+      "type": "integer"
+     },
+     "candidates": {
+      "title": "Candidates",
+      "type": "integer"
+     },
+     "facets": {
+      "title": "Facets",
+      "type": "integer"
+     },
+     "files": {
+      "items": {
+       "$ref": "#/components/schemas/FileSummary"
+      },
+      "title": "Files",
+      "type": "array"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "pictures": {
+      "title": "Pictures",
+      "type": "integer"
+     },
+     "purpose": {
+      "title": "Purpose",
+      "type": "string"
+     },
+     "terms": {
+      "title": "Terms",
+      "type": "integer"
+     },
+     "words": {
+      "title": "Words",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "name",
+     "purpose",
+     "terms",
+     "approved",
+     "candidates",
+     "facets",
+     "pictures",
+     "words",
+     "files"
+    ],
+    "title": "DomainSummary",
+    "type": "object"
+   },
+   "Ensured": {
+    "description": "`tags` are what the name asked for stands for (\"double bed\" answers bed, `double`).",
+    "properties": {
+     "concept": {
+      "$ref": "#/components/schemas/ConceptOut"
+     },
+     "created": {
+      "title": "Created",
+      "type": "boolean"
+     },
+     "tags": {
+      "title": "Tags",
+      "type": "string"
+     }
+    },
+    "required": [
+     "concept",
+     "tags",
+     "created"
+    ],
+    "title": "Ensured",
+    "type": "object"
+   },
+   "EntryDetail": {
+    "properties": {
+     "description": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Description"
+     },
+     "domain": {
+      "title": "Domain",
+      "type": "string"
+     },
+     "fields": {
+      "items": {
+       "$ref": "#/components/schemas/FieldValue"
+      },
+      "title": "Fields",
+      "type": "array"
+     },
+     "file": {
+      "title": "File",
+      "type": "string"
+     },
+     "key": {
+      "title": "Key",
+      "type": "string"
+     },
+     "kind": {
+      "enum": [
+       "term",
+       "facet",
+       "picture",
+       "word"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     },
+     "linked_from": {
+      "items": {
+       "$ref": "#/components/schemas/LinkTo"
+      },
+      "title": "Linked From",
+      "type": "array"
+     },
+     "links": {
+      "items": {
+       "$ref": "#/components/schemas/LinkTo"
+      },
+      "title": "Links",
+      "type": "array"
+     },
+     "names": {
+      "items": {
+       "$ref": "#/components/schemas/OtherName"
+      },
+      "title": "Names",
+      "type": "array"
+     },
+     "pronunciation": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Pronunciation"
+     },
+     "same_word": {
+      "items": {
+       "$ref": "#/components/schemas/EntrySummary"
+      },
+      "title": "Same Word",
+      "type": "array"
+     },
+     "status": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Status"
+     }
+    },
+    "required": [
+     "domain",
+     "file",
+     "key",
+     "kind",
+     "label",
+     "status",
+     "description",
+     "names",
+     "fields",
+     "links",
+     "linked_from",
+     "same_word",
+     "pronunciation"
+    ],
+    "title": "EntryDetail",
+    "type": "object"
+   },
+   "EntrySummary": {
+    "description": "An entry in a list. Its address is domain, file and key; `description` is its definition, or what stands in for\none.",
+    "properties": {
+     "description": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Description"
+     },
+     "domain": {
+      "title": "Domain",
+      "type": "string"
+     },
+     "file": {
+      "title": "File",
+      "type": "string"
+     },
+     "key": {
+      "title": "Key",
+      "type": "string"
+     },
+     "kind": {
+      "enum": [
+       "term",
+       "facet",
+       "picture",
+       "word"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     },
+     "status": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Status"
+     }
+    },
+    "required": [
+     "domain",
+     "file",
+     "key",
+     "kind",
+     "label",
+     "status",
+     "description"
+    ],
+    "title": "EntrySummary",
+    "type": "object"
+   },
+   "FieldValue": {
+    "properties": {
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "value": {
+      "title": "Value",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "value"
+    ],
+    "title": "FieldValue",
+    "type": "object"
+   },
+   "FileSummary": {
+    "properties": {
+     "changed": {
+      "format": "date-time",
+      "title": "Changed",
+      "type": "string"
+     },
+     "entries": {
+      "title": "Entries",
+      "type": "integer"
+     },
+     "exported": {
+      "title": "Exported",
+      "type": "boolean"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "slug": {
+      "title": "Slug",
+      "type": "string"
+     }
+    },
+    "required": [
+     "path",
+     "slug",
+     "entries",
+     "exported",
+     "changed"
+    ],
+    "title": "FileSummary",
+    "type": "object"
+   },
+   "Folder": {
+    "description": "A folder the app uses, and the disk it is on (None when the folder does not exist yet).",
+    "properties": {
+     "exists": {
+      "title": "Exists",
+      "type": "boolean"
+     },
+     "free_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Free Bytes"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "total_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Total Bytes"
+     }
+    },
+    "required": [
+     "name",
+     "path",
+     "exists",
+     "free_bytes",
+     "total_bytes"
+    ],
+    "title": "Folder",
+    "type": "object"
+   },
+   "Found": {
+    "properties": {
+     "meanings": {
+      "items": {
+       "$ref": "#/components/schemas/FoundMeaning"
+      },
+      "title": "Meanings",
+      "type": "array"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "pictures": {
+      "items": {
+       "$ref": "#/components/schemas/FoundPicture"
+      },
+      "title": "Pictures",
+      "type": "array"
+     },
+     "words": {
+      "items": {
+       "$ref": "#/components/schemas/ListedWord"
+      },
+      "title": "Words",
+      "type": "array"
+     }
+    },
+    "required": [
+     "name",
+     "pictures",
+     "words",
+     "meanings"
+    ],
+    "title": "Found",
+    "type": "object"
+   },
+   "FoundMeaning": {
+    "description": "`use` is `main` or `also` when a reader settled it for this word or its picture, and None when WordNet merely has the word there.",
+    "properties": {
+     "definition": {
+      "title": "Definition",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "kind_of": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Kind Of",
+      "type": "array"
+     },
+     "part_of_speech": {
+      "title": "Part Of Speech",
+      "type": "string"
+     },
+     "topic": {
+      "title": "Topic",
+      "type": "string"
+     },
+     "use": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Use"
+     },
+     "wikidata": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Wikidata"
+     },
+     "words": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Words",
+      "type": "array"
+     }
+    },
+    "required": [
+     "id",
+     "part_of_speech",
+     "words",
+     "definition",
+     "topic",
+     "kind_of",
+     "wikidata",
+     "use"
+    ],
+    "title": "FoundMeaning",
+    "type": "object"
+   },
+   "FoundPicture": {
+    "description": "A picture concept, by the name Etch knows it by. `by` is how it was found, surest first: `chosen` for this word on\na word list, called the same `name` (its heading, or its plural), or with the same `meaning`. A variant (\"cat face\")\nnames the concept it belongs to.",
+    "properties": {
+     "by": {
+      "enum": [
+       "chosen",
+       "name",
+       "meaning"
+      ],
+      "title": "By",
+      "type": "string"
+     },
+     "heading": {
+      "title": "Heading",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "relation": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Relation"
+     },
+     "variant": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Variant"
+     },
+     "variant_of": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Variant Of"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "heading",
+     "by",
+     "relation",
+     "variant_of",
+     "variant"
+    ],
+    "title": "FoundPicture",
+    "type": "object"
+   },
+   "HTTPValidationError": {
+    "properties": {
+     "detail": {
+      "items": {
+       "$ref": "#/components/schemas/ValidationError"
+      },
+      "title": "Detail",
+      "type": "array"
+     }
+    },
+    "title": "HTTPValidationError",
+    "type": "object"
+   },
+   "Hit": {
+    "description": "An entry a search found. `found_by` is the other name that matched, when the label itself did not. Its kind\nmatters: an alias means \"use this entry's label instead\", a picture's keyword only that the two go together.",
+    "properties": {
+     "description": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Description"
+     },
+     "domain": {
+      "title": "Domain",
+      "type": "string"
+     },
+     "file": {
+      "title": "File",
+      "type": "string"
+     },
+     "found_by": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/OtherName"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "key": {
+      "title": "Key",
+      "type": "string"
+     },
+     "kind": {
+      "enum": [
+       "term",
+       "facet",
+       "picture",
+       "word"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     },
+     "status": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Status"
+     }
+    },
+    "required": [
+     "domain",
+     "file",
+     "key",
+     "kind",
+     "label",
+     "status",
+     "description",
+     "id",
+     "found_by"
+    ],
+    "title": "Hit",
+    "type": "object"
+   },
+   "Labelled": {
+    "properties": {
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "label"
+    ],
+    "title": "Labelled",
+    "type": "object"
+   },
+   "LinkTo": {
+    "description": "A link to or from an entry. `label` is None when the target is not in the database.",
+    "properties": {
+     "domain": {
+      "title": "Domain",
+      "type": "string"
+     },
+     "file": {
+      "title": "File",
+      "type": "string"
+     },
+     "key": {
+      "title": "Key",
+      "type": "string"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "label": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Label"
+     }
+    },
+    "required": [
+     "kind",
+     "domain",
+     "file",
+     "key",
+     "label"
+    ],
+    "title": "LinkTo",
+    "type": "object"
+   },
+   "Links": {
+    "description": "The words that sound like one word, commonest first. `rhymes` is empty where its stress is not known.",
+    "properties": {
+     "rhymes": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Rhymes",
+      "type": "array"
+     },
+     "same_end": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Same End",
+      "type": "array"
+     },
+     "same_start": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Same Start",
+      "type": "array"
+     },
+     "sounds": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Sounds",
+      "type": "array"
+     },
+     "word": {
+      "title": "Word",
+      "type": "string"
+     }
+    },
+    "required": [
+     "word",
+     "sounds",
+     "rhymes",
+     "same_start",
+     "same_end"
+    ],
+    "title": "Links",
+    "type": "object"
+   },
+   "ListItem": {
+    "description": "`meaning` is the main one and `also` others that are common; `relation` says how well it fits: `exact`, `close`\nor `broad` (the item is one kind of it). `fields` is the item's row as the list has it, blank cells left out.",
+    "properties": {
+     "also": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Also",
+      "type": "array"
+     },
+     "fields": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "title": "Fields",
+      "type": "object"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     },
+     "meaning": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Meaning"
+     },
+     "names": {
+      "items": {
+       "$ref": "#/components/schemas/OtherName"
+      },
+      "title": "Names",
+      "type": "array"
+     },
+     "pronunciation": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Pronunciation"
+     },
+     "relation": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Relation"
+     },
+     "status": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Status"
+     }
+    },
+    "required": [
+     "id",
+     "label",
+     "status",
+     "names",
+     "fields",
+     "meaning",
+     "relation",
+     "also",
+     "pronunciation"
+    ],
+    "title": "ListItem",
+    "type": "object"
+   },
+   "ListSummary": {
+    "properties": {
+     "domain": {
+      "title": "Domain",
+      "type": "string"
+     },
+     "items": {
+      "title": "Items",
+      "type": "integer"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "version": {
+      "title": "Version",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "domain",
+     "path",
+     "items",
+     "version"
+    ],
+    "title": "ListSummary",
+    "type": "object"
+   },
+   "ListedWord": {
+    "properties": {
+     "fields": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "title": "Fields",
+      "type": "object"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     },
+     "list": {
+      "title": "List",
+      "type": "string"
+     }
+    },
+    "required": [
+     "list",
+     "id",
+     "label",
+     "fields"
+    ],
+    "title": "ListedWord",
+    "type": "object"
+   },
+   "Material": {
+    "properties": {
+     "basis": {
+      "default": "typical",
+      "title": "Basis",
+      "type": "string"
+     },
+     "concept_id": {
+      "title": "Concept Id",
+      "type": "integer"
+     },
+     "density_kg_m3": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Density Kg M3"
+     },
+     "family": {
+      "title": "Family",
+      "type": "string"
+     },
+     "friction": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Friction"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "restitution": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Restitution"
+     },
+     "source": {
+      "default": "",
+      "title": "Source",
+      "type": "string"
+     }
+    },
+    "required": [
+     "concept_id",
+     "name",
+     "family",
+     "density_kg_m3",
+     "friction",
+     "restitution",
+     "basis",
+     "source"
+    ],
+    "title": "Material",
+    "type": "object"
+   },
+   "MeaningDetail": {
+    "description": "`above` runs from the nearest kind to the most general. `kinds` are the meanings directly below it here: only\nthose our lists use or that stand above one, not all of WordNet's.",
+    "properties": {
+     "above": {
+      "items": {
+       "$ref": "#/components/schemas/MeaningText"
+      },
+      "title": "Above",
+      "type": "array"
+     },
+     "definition": {
+      "title": "Definition",
+      "type": "string"
+     },
+     "held_by_pictures": {
+      "items": {
+       "$ref": "#/components/schemas/Labelled"
+      },
+      "title": "Held By Pictures",
+      "type": "array"
+     },
+     "held_by_places": {
+      "items": {
+       "$ref": "#/components/schemas/Labelled"
+      },
+      "title": "Held By Places",
+      "type": "array"
+     },
+     "held_by_words": {
+      "items": {
+       "$ref": "#/components/schemas/Labelled"
+      },
+      "title": "Held By Words",
+      "type": "array"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "kind_of": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Kind Of",
+      "type": "array"
+     },
+     "kinds": {
+      "items": {
+       "$ref": "#/components/schemas/MeaningText"
+      },
+      "title": "Kinds",
+      "type": "array"
+     },
+     "part_of_speech": {
+      "title": "Part Of Speech",
+      "type": "string"
+     },
+     "topic": {
+      "title": "Topic",
+      "type": "string"
+     },
+     "wikidata": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Wikidata"
+     },
+     "words": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Words",
+      "type": "array"
+     }
+    },
+    "required": [
+     "id",
+     "part_of_speech",
+     "words",
+     "definition",
+     "topic",
+     "kind_of",
+     "wikidata",
+     "above",
+     "kinds",
+     "held_by_words",
+     "held_by_pictures",
+     "held_by_places"
+    ],
+    "title": "MeaningDetail",
+    "type": "object"
+   },
+   "MeaningText": {
+    "description": "A meaning in WordNet's words. `kind_of` are the ids of the meanings directly above it.",
+    "properties": {
+     "definition": {
+      "title": "Definition",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "kind_of": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Kind Of",
+      "type": "array"
+     },
+     "part_of_speech": {
+      "title": "Part Of Speech",
+      "type": "string"
+     },
+     "topic": {
+      "title": "Topic",
+      "type": "string"
+     },
+     "wikidata": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Wikidata"
+     },
+     "words": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Words",
+      "type": "array"
+     }
+    },
+    "required": [
+     "id",
+     "part_of_speech",
+     "words",
+     "definition",
+     "topic",
+     "kind_of",
+     "wikidata"
+    ],
+    "title": "MeaningText",
+    "type": "object"
+   },
+   "Merge": {
+    "properties": {
+     "other": {
+      "title": "Other",
+      "type": "integer"
+     },
+     "tags": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Tags",
+      "type": "array"
+     }
+    },
+    "required": [
+     "other"
+    ],
+    "title": "Merge",
+    "type": "object"
+   },
+   "Name-Input": {
+    "properties": {
+     "source": {
+      "default": "added",
+      "maxLength": 20,
+      "title": "Source",
+      "type": "string"
+     },
+     "tags": {
+      "default": "",
+      "maxLength": 400,
+      "title": "Tags",
+      "type": "string"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "title": "Name",
+    "type": "object"
+   },
+   "Name-Output": {
+    "properties": {
+     "source": {
+      "default": "added",
+      "maxLength": 20,
+      "title": "Source",
+      "type": "string"
+     },
+     "tags": {
+      "default": "",
+      "maxLength": 400,
+      "title": "Tags",
+      "type": "string"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "text",
+     "tags",
+     "source"
+    ],
+    "title": "Name",
+    "type": "object"
+   },
+   "Near": {
+    "description": "A concept near the request, by words and meaning together. `distance` is cosine distance in meaning (0 the same,\nup to 2), None when the model could not be asked; `close` says it is within `close_distance`; `words` that a word of\nthe request is among the concept's own.",
+    "properties": {
+     "close": {
+      "title": "Close",
+      "type": "boolean"
+     },
+     "concept_id": {
+      "title": "Concept Id",
+      "type": "integer"
+     },
+     "distance": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Distance"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "words": {
+      "title": "Words",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "concept_id",
+     "name",
+     "distance",
+     "close",
+     "words"
+    ],
+    "title": "Near",
+    "type": "object"
+   },
+   "NewConcept": {
+    "description": "What an app knows of a thing it has an asset of. `strict` matches an existing concept by its own name or heading\nonly, for an app handing over concepts it held itself, two of which may share a looser name.",
+    "properties": {
+     "category": {
+      "default": "",
+      "maxLength": 60,
+      "title": "Category",
+      "type": "string"
+     },
+     "description": {
+      "default": "",
+      "maxLength": 400,
+      "title": "Description",
+      "type": "string"
+     },
+     "heading": {
+      "default": "",
+      "maxLength": 160,
+      "title": "Heading",
+      "type": "string"
+     },
+     "kind": {
+      "default": "illustration",
+      "enum": [
+       "illustration",
+       "diagram",
+       "map"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "meaning": {
+      "default": "",
+      "maxLength": 40,
+      "title": "Meaning",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "names": {
+      "items": {
+       "$ref": "#/components/schemas/Name-Input"
+      },
+      "title": "Names",
+      "type": "array"
+     },
+     "plural": {
+      "default": "",
+      "maxLength": 120,
+      "title": "Plural",
+      "type": "string"
+     },
+     "strict": {
+      "default": false,
+      "title": "Strict",
+      "type": "boolean"
+     },
+     "subject_group": {
+      "default": "",
+      "maxLength": 40,
+      "title": "Subject Group",
+      "type": "string"
+     },
+     "variants": {
+      "default": "",
+      "maxLength": 400,
+      "title": "Variants",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "title": "NewConcept",
+    "type": "object"
+   },
+   "OnList": {
+    "description": "The word on one list: `fields` is its row there.",
+    "properties": {
+     "fields": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "title": "Fields",
+      "type": "object"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "list": {
+      "title": "List",
+      "type": "string"
+     }
+    },
+    "required": [
+     "list",
+     "id",
+     "fields"
+    ],
+    "title": "OnList",
+    "type": "object"
+   },
+   "OtherName": {
+    "properties": {
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "kind",
+     "text"
+    ],
+    "title": "OtherName",
+    "type": "object"
+   },
+   "Page_Hit_": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/Hit"
+      },
+      "title": "Items",
+      "type": "array"
+     },
+     "next": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Next"
+     },
+     "total": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Total"
+     }
+    },
+    "required": [
+     "items",
+     "next",
+     "total"
+    ],
+    "title": "Page[Hit]",
+    "type": "object"
+   },
+   "Page_Word_": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/Word"
+      },
+      "title": "Items",
+      "type": "array"
+     },
+     "next": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Next"
+     },
+     "total": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Total"
+     }
+    },
+    "required": [
+     "items",
+     "next",
+     "total"
+    ],
+    "title": "Page[Word]",
+    "type": "object"
+   },
+   "PartIn": {
+    "description": "A part relationship to attach to a concept's default world record.",
+    "properties": {
+     "count": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Count"
+     },
+     "joint": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Joint"
+     },
+     "part_id": {
+      "title": "Part Id",
+      "type": "integer"
+     },
+     "role": {
+      "default": "",
+      "maxLength": 40,
+      "title": "Role",
+      "type": "string"
+     }
+    },
+    "required": [
+     "part_id"
+    ],
+    "title": "PartIn",
+    "type": "object"
+   },
+   "PartOut": {
+    "description": "One typical structural part of a concept.",
+    "properties": {
+     "concept_id": {
+      "title": "Concept Id",
+      "type": "integer"
+     },
+     "count": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Count"
+     },
+     "joint": {
+      "anyOf": [
+       {
+        "enum": [
+         "fixed",
+         "slide",
+         "hinge",
+         "spin",
+         "detachable"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Joint"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "role": {
+      "default": "",
+      "title": "Role",
+      "type": "string"
+     }
+    },
+    "required": [
+     "concept_id",
+     "name",
+     "role",
+     "count",
+     "joint"
+    ],
+    "title": "PartOut",
+    "type": "object"
+   },
+   "Place": {
+    "description": "A country, continent or nation. `name` is what it is called first; `common` are the everyday words for it.",
+    "properties": {
+     "alias": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Alias",
+      "type": "array"
+     },
+     "common": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Common",
+      "type": "array"
+     },
+     "id": {
+      "default": "",
+      "title": "Id",
+      "type": "string"
+     },
+     "iso2": {
+      "default": "",
+      "title": "Iso2",
+      "type": "string"
+     },
+     "iso3": {
+      "default": "",
+      "title": "Iso3",
+      "type": "string"
+     },
+     "kind": {
+      "default": "country",
+      "title": "Kind",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "official": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Official",
+      "type": "array"
+     },
+     "preferred": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Preferred",
+      "type": "array"
+     },
+     "short": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Short",
+      "type": "array"
+     },
+     "status": {
+      "default": "",
+      "title": "Status",
+      "type": "string"
+     },
+     "type": {
+      "default": "",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "kind",
+     "id",
+     "iso2",
+     "iso3",
+     "type",
+     "status",
+     "preferred",
+     "official",
+     "short",
+     "alias",
+     "common"
+    ],
+    "title": "Place",
+    "type": "object"
+   },
+   "Plausible": {
+    "description": "What a thing can believably be made of: its main material, and each named part's.",
+    "properties": {
+     "main": {
+      "items": {
+       "$ref": "#/components/schemas/Material"
+      },
+      "title": "Main",
+      "type": "array"
+     },
+     "parts": {
+      "additionalProperties": {
+       "items": {
+        "$ref": "#/components/schemas/Material"
+       },
+       "type": "array"
+      },
+      "title": "Parts",
+      "type": "object"
+     }
+    },
+    "required": [
+     "main",
+     "parts"
+    ],
+    "title": "Plausible",
+    "type": "object"
+   },
+   "Said": {
+    "description": "`ipa` is there only when every word of the text has one.",
+    "properties": {
+     "ipa": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ipa"
+     },
+     "status": {
+      "enum": [
+       "said",
+       "ambiguous",
+       "missing"
+      ],
+      "title": "Status",
+      "type": "string"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     },
+     "words": {
+      "items": {
+       "$ref": "#/components/schemas/SaidWord"
+      },
+      "title": "Words",
+      "type": "array"
+     }
+    },
+    "required": [
+     "text",
+     "status",
+     "ipa",
+     "words"
+    ],
+    "title": "Said",
+    "type": "object"
+   },
+   "SaidWord": {
+    "description": "`source` is `ours`, `britfone` or `misaki`. An ambiguous word has no `ipa`, and `variants` says what it can be.",
+    "properties": {
+     "ipa": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ipa"
+     },
+     "source": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source"
+     },
+     "variants": {
+      "items": {
+       "$ref": "#/components/schemas/Variation"
+      },
+      "title": "Variants",
+      "type": "array"
+     },
+     "word": {
+      "title": "Word",
+      "type": "string"
+     }
+    },
+    "required": [
+     "word",
+     "ipa",
+     "source",
+     "variants"
+    ],
+    "title": "SaidWord",
+    "type": "object"
+   },
+   "ServiceStatus": {
+    "description": "Another strata service this app calls, as its health endpoint answered just now.",
+    "properties": {
+     "detail": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Detail"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "ok": {
+      "title": "Ok",
+      "type": "boolean"
+     },
+     "url": {
+      "title": "Url",
+      "type": "string"
+     },
+     "version": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Version"
+     }
+    },
+    "required": [
+     "name",
+     "url",
+     "ok",
+     "version",
+     "detail"
+    ],
+    "title": "ServiceStatus",
+    "type": "object"
+   },
+   "StrataTaxonomySystemInfo": {
+    "additionalProperties": true,
+    "properties": {
+     "commit": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Commit"
+     },
+     "entries": {
+      "title": "Entries",
+      "type": "integer"
+     },
+     "folders": {
+      "items": {
+       "$ref": "#/components/schemas/Folder"
+      },
+      "title": "Folders",
+      "type": "array"
+     },
+     "home_bytes": {
+      "title": "Home Bytes",
+      "type": "integer"
+     },
+     "platform": {
+      "title": "Platform",
+      "type": "string"
+     },
+     "python": {
+      "title": "Python",
+      "type": "string"
+     },
+     "services": {
+      "items": {
+       "$ref": "#/components/schemas/ServiceStatus"
+      },
+      "title": "Services",
+      "type": "array"
+     },
+     "started_at": {
+      "format": "date-time",
+      "title": "Started At",
+      "type": "string"
+     },
+     "version": {
+      "title": "Version",
+      "type": "string"
+     }
+    },
+    "required": [
+     "entries",
+     "home_bytes",
+     "version",
+     "commit",
+     "python",
+     "platform",
+     "started_at",
+     "folders",
+     "services"
+    ],
+    "title": "StrataTaxonomySystemInfo",
+    "type": "object"
+   },
+   "TaxonomySettings": {
+    "properties": {
+     "checkout": {
+      "title": "Checkout",
+      "type": "string"
+     },
+     "close_distance": {
+      "title": "Close Distance",
+      "type": "string"
+     }
+    },
+    "required": [
+     "checkout",
+     "close_distance"
+    ],
+    "title": "TaxonomySettings",
+    "type": "object"
+   },
+   "Understood": {
+    "description": "`how` is \"name\" when the request is one of the concept's names, \"variant\" when it is a name with words that say\nwhich one (\"sliced apple\"), and \"\" when no name reads it: `nearest` is then the next best thing.",
+    "properties": {
+     "concept_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Concept Id"
+     },
+     "how": {
+      "title": "How",
+      "type": "string"
+     },
+     "meaning_available": {
+      "title": "Meaning Available",
+      "type": "boolean"
+     },
+     "nearest": {
+      "items": {
+       "$ref": "#/components/schemas/Near"
+      },
+      "title": "Nearest",
+      "type": "array"
+     },
+     "place": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Place"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "request": {
+      "title": "Request",
+      "type": "string"
+     },
+     "tags": {
+      "title": "Tags",
+      "type": "string"
+     }
+    },
+    "required": [
+     "request",
+     "concept_id",
+     "tags",
+     "how",
+     "nearest",
+     "meaning_available",
+     "place"
+    ],
+    "title": "Understood",
+    "type": "object"
+   },
+   "ValidationError": {
+    "properties": {
+     "ctx": {
+      "title": "Context",
+      "type": "object"
+     },
+     "input": {
+      "title": "Input"
+     },
+     "loc": {
+      "items": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "integer"
+        }
+       ]
+      },
+      "title": "Location",
+      "type": "array"
+     },
+     "msg": {
+      "title": "Message",
+      "type": "string"
+     },
+     "type": {
+      "title": "Error Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "loc",
+     "msg",
+     "type"
+    ],
+    "title": "ValidationError",
+    "type": "object"
+   },
+   "Variation": {
+    "properties": {
+     "gloss": {
+      "title": "Gloss",
+      "type": "string"
+     },
+     "ipa": {
+      "title": "Ipa",
+      "type": "string"
+     }
+    },
+    "required": [
+     "ipa",
+     "gloss"
+    ],
+    "title": "Variation",
+    "type": "object"
+   },
+   "Version": {
+    "properties": {
+     "version": {
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "version"
+    ],
+    "title": "Version",
+    "type": "object"
+   },
+   "Word": {
+    "description": "`sounds` are IPA, one item a sound. `rhyme` is from the stressed vowel on, and None where no list says which\nsyllable is stressed. `spellings` are letters=sound pairs where a list gives them.",
+    "properties": {
+     "british": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "British"
+     },
+     "ipa": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ipa"
+     },
+     "lists": {
+      "items": {
+       "$ref": "#/components/schemas/OnList"
+      },
+      "title": "Lists",
+      "type": "array"
+     },
+     "pictured": {
+      "title": "Pictured",
+      "type": "boolean"
+     },
+     "rhyme": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Rhyme"
+     },
+     "sounds": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Sounds",
+      "type": "array"
+     },
+     "spellings": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Spellings",
+      "type": "array"
+     },
+     "syllables": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Syllables"
+     },
+     "word": {
+      "title": "Word",
+      "type": "string"
+     }
+    },
+    "required": [
+     "word",
+     "ipa",
+     "sounds",
+     "rhyme",
+     "syllables",
+     "spellings",
+     "british",
+     "pictured",
+     "lists"
+    ],
+    "title": "Word",
+    "type": "object"
+   },
+   "WordList": {
+    "description": "A whole list. `meanings` holds every meaning its items name, so a reader needs no second request.",
+    "properties": {
+     "domain": {
+      "title": "Domain",
+      "type": "string"
+     },
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/ListItem"
+      },
+      "title": "Items",
+      "type": "array"
+     },
+     "meanings": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/MeaningText"
+      },
+      "title": "Meanings",
+      "type": "object"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "version": {
+      "title": "Version",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "domain",
+     "path",
+     "version",
+     "items",
+     "meanings"
+    ],
+    "title": "WordList",
+    "type": "object"
+   },
+   "WorldFactsIn": {
+    "description": "Full replacement of one `(concept_id, variant)` world record. Leave `parts` as None to preserve existing parts.",
+    "properties": {
+     "actions": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Actions",
+      "type": "array"
+     },
+     "affordances": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Affordances",
+      "type": "array"
+     },
+     "basis": {
+      "default": "typical",
+      "title": "Basis",
+      "type": "string"
+     },
+     "density_kg_m3": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Density Kg M3"
+     },
+     "friction": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Friction"
+     },
+     "mass_kg": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Mass Kg"
+     },
+     "material_family": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Material Family"
+     },
+     "measure": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Measure"
+     },
+     "parts": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/PartIn"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Parts"
+     },
+     "restitution": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Restitution"
+     },
+     "shape_hint": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Shape Hint"
+     },
+     "size_m": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Size M"
+     },
+     "sound_actions": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "title": "Sound Actions",
+      "type": "object"
+     },
+     "source": {
+      "default": "",
+      "title": "Source",
+      "type": "string"
+     },
+     "states": {
+      "items": {
+       "type": "string"
+      },
+      "title": "States",
+      "type": "array"
+     },
+     "typical_materials": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Typical Materials",
+      "type": "array"
+     },
+     "usual_colours": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Usual Colours",
+      "type": "array"
+     },
+     "wear_slot": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Wear Slot"
+     }
+    },
+    "title": "WorldFactsIn",
+    "type": "object"
+   },
+   "WorldFactsOut": {
+    "description": "World facts for one concept (and optional variant).",
+    "properties": {
+     "actions": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Actions",
+      "type": "array"
+     },
+     "affordances": {
+      "items": {
+       "enum": [
+        "container",
+        "support_surface",
+        "openable",
+        "rollable",
+        "rideable",
+        "edible",
+        "living",
+        "wearable",
+        "holdable",
+        "tool",
+        "immovable"
+       ],
+       "type": "string"
+      },
+      "title": "Affordances",
+      "type": "array"
+     },
+     "basis": {
+      "default": "typical",
+      "enum": [
+       "measured",
+       "typical",
+       "estimate"
+      ],
+      "title": "Basis",
+      "type": "string"
+     },
+     "density_kg_m3": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Density Kg M3"
+     },
+     "friction": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Friction"
+     },
+     "mass_kg": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Mass Kg"
+     },
+     "material_family": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Material Family"
+     },
+     "measure": {
+      "anyOf": [
+       {
+        "enum": [
+         "h",
+         "l",
+         "d"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Measure"
+     },
+     "parts": {
+      "items": {
+       "$ref": "#/components/schemas/PartOut"
+      },
+      "title": "Parts",
+      "type": "array"
+     },
+     "restitution": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Restitution"
+     },
+     "shape_hint": {
+      "anyOf": [
+       {
+        "enum": [
+         "sphere",
+         "box",
+         "hull",
+         "compound"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Shape Hint"
+     },
+     "size_m": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Size M"
+     },
+     "sound_actions": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "title": "Sound Actions",
+      "type": "object"
+     },
+     "source": {
+      "default": "",
+      "title": "Source",
+      "type": "string"
+     },
+     "states": {
+      "items": {
+       "enum": [
+        "whole",
+        "broken",
+        "open",
+        "closed",
+        "locked",
+        "unlocked",
+        "lit",
+        "unlit",
+        "full",
+        "empty",
+        "wet",
+        "dry",
+        "on",
+        "off"
+       ],
+       "type": "string"
+      },
+      "title": "States",
+      "type": "array"
+     },
+     "typical_materials": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Typical Materials",
+      "type": "array"
+     },
+     "usual_colours": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Usual Colours",
+      "type": "array"
+     },
+     "variant": {
+      "default": "",
+      "title": "Variant",
+      "type": "string"
+     },
+     "wear_slot": {
+      "anyOf": [
+       {
+        "enum": [
+         "head",
+         "eyes",
+         "neck",
+         "body",
+         "hands",
+         "feet"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Wear Slot"
+     }
+    },
+    "required": [
+     "variant",
+     "measure",
+     "size_m",
+     "mass_kg",
+     "shape_hint",
+     "restitution",
+     "friction",
+     "material_family",
+     "density_kg_m3",
+     "typical_materials",
+     "usual_colours",
+     "affordances",
+     "wear_slot",
+     "actions",
+     "states",
+     "sound_actions",
+     "parts",
+     "basis",
+     "source"
+    ],
+    "title": "WorldFactsOut",
+    "type": "object"
+   },
+   "WorldGap": {
+    "description": "One concept or word-list item missing requested world-model fields.",
+    "properties": {
+     "concept_id": {
+      "title": "Concept Id",
+      "type": "integer"
+     },
+     "missing": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Missing",
+      "type": "array"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "concept_id",
+     "name",
+     "missing"
+    ],
+    "title": "WorldGap",
+    "type": "object"
+   },
+   "WorldGapsReport": {
+    "description": "Completeness report returned by `GET /api/v1/world/gaps` and `taxonomy world check`.",
+    "properties": {
+     "checked": {
+      "title": "Checked",
+      "type": "integer"
+     },
+     "complete": {
+      "title": "Complete",
+      "type": "integer"
+     },
+     "gaps": {
+      "items": {
+       "$ref": "#/components/schemas/WorldGap"
+      },
+      "title": "Gaps",
+      "type": "array"
+     },
+     "required": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Required",
+      "type": "array"
+     },
+     "with_world": {
+      "title": "With World",
+      "type": "integer"
+     },
+     "word_list": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Word List"
+     }
+    },
+    "required": [
+     "word_list",
+     "required",
+     "checked",
+     "complete",
+     "with_world",
+     "gaps"
+    ],
+    "title": "WorldGapsReport",
+    "type": "object"
+   }
+  }
+ },
+ "info": {
+  "title": "strata-taxonomy",
+  "version": "0.1.0"
+ },
+ "openapi": "3.1.0",
+ "paths": {
+  "/api/domains": {
+   "get": {
+    "operationId": "get_domains_api_domains_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/DomainSummary"
+         },
+         "title": "Response Get Domains Api Domains Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Domains"
+   }
+  },
+  "/api/entries": {
+   "get": {
+    "operationId": "get_entries_api_entries_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "q",
+      "required": false,
+      "schema": {
+       "default": "",
+       "maxLength": 200,
+       "title": "Q",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "domain",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Domain"
+      }
+     },
+     {
+      "in": "query",
+      "name": "kind",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "term",
+          "facet",
+          "picture",
+          "word"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Kind"
+      }
+     },
+     {
+      "in": "query",
+      "name": "status",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Status"
+      }
+     },
+     {
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "After"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "maximum": 200,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Page_Hit_"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Entries"
+   }
+  },
+  "/api/entries/{domain}/{file}/{key}": {
+   "get": {
+    "operationId": "get_entry_api_entries__domain___file___key__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "domain",
+      "required": true,
+      "schema": {
+       "title": "Domain",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "file",
+      "required": true,
+      "schema": {
+       "title": "File",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "key",
+      "required": true,
+      "schema": {
+       "title": "Key",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EntryDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Entry"
+   }
+  },
+  "/api/health": {
+   "get": {
+    "operationId": "get_health_api_health_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Get Health Api Health Get",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Health"
+   }
+  },
+  "/api/settings": {
+   "get": {
+    "operationId": "get_settings_api_settings_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TaxonomySettings"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Settings"
+   },
+   "put": {
+    "operationId": "put_settings_api_settings_put",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "additionalProperties": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "integer"
+          },
+          {
+           "type": "number"
+          },
+          {
+           "items": {
+            "type": "string"
+           },
+           "type": "array"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "title": "Changes",
+        "type": "object"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TaxonomySettings"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Put Settings"
+   }
+  },
+  "/api/system": {
+   "get": {
+    "operationId": "get_system_api_system_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StrataTaxonomySystemInfo"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get System"
+   }
+  },
+  "/api/v1/colouring": {
+   "get": {
+    "operationId": "get_colouring_api_v1_colouring_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "concept",
+      "required": true,
+      "schema": {
+       "items": {
+        "type": "integer"
+       },
+       "title": "Concept",
+       "type": "array"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/Colouring"
+         },
+         "title": "Response Get Colouring Api V1 Colouring Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Colouring"
+   }
+  },
+  "/api/v1/colours": {
+   "get": {
+    "operationId": "get_colours_api_v1_colours_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ColourEntry"
+         },
+         "title": "Response Get Colours Api V1 Colours Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Colours"
+   }
+  },
+  "/api/v1/concepts": {
+   "get": {
+    "operationId": "get_concepts_api_v1_concepts_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Book"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Concepts"
+   },
+   "post": {
+    "operationId": "post_concept_api_v1_concepts_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewConcept"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Ensured"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Concept"
+   }
+  },
+  "/api/v1/concepts/version": {
+   "get": {
+    "operationId": "get_concepts_version_api_v1_concepts_version_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Version"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Concepts Version"
+   }
+  },
+  "/api/v1/concepts/{id}": {
+   "get": {
+    "operationId": "get_concept_api_v1_concepts__id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "title": "Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConceptOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Concept"
+   },
+   "patch": {
+    "operationId": "patch_concept_api_v1_concepts__id__patch",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "title": "Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Change"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConceptOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Patch Concept"
+   }
+  },
+  "/api/v1/concepts/{id}/materials": {
+   "get": {
+    "operationId": "get_concept_materials_api_v1_concepts__id__materials_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "title": "Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Plausible"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Concept Materials"
+   }
+  },
+  "/api/v1/concepts/{id}/merge": {
+   "post": {
+    "operationId": "post_concept_merge_api_v1_concepts__id__merge_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "title": "Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Merge"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConceptOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Concept Merge"
+   }
+  },
+  "/api/v1/concepts/{id}/names": {
+   "delete": {
+    "operationId": "delete_concept_name_api_v1_concepts__id__names_delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "title": "Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "text",
+      "required": true,
+      "schema": {
+       "maxLength": 200,
+       "minLength": 1,
+       "title": "Text",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConceptOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Concept Name"
+   },
+   "post": {
+    "operationId": "post_concept_name_api_v1_concepts__id__names_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "title": "Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Name-Input"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConceptOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Concept Name"
+   }
+  },
+  "/api/v1/concepts/{id}/world": {
+   "delete": {
+    "operationId": "delete_concept_world_api_v1_concepts__id__world_delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "title": "Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "variant",
+      "required": false,
+      "schema": {
+       "default": "",
+       "maxLength": 60,
+       "title": "Variant",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Concept World"
+   },
+   "get": {
+    "operationId": "get_concept_world_api_v1_concepts__id__world_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "title": "Id",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/WorldFactsOut"
+         },
+         "title": "Response Get Concept World Api V1 Concepts  Id  World Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Concept World"
+   },
+   "put": {
+    "operationId": "put_concept_world_api_v1_concepts__id__world_put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "title": "Id",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "variant",
+      "required": false,
+      "schema": {
+       "default": "",
+       "maxLength": 60,
+       "title": "Variant",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/WorldFactsIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WorldFactsOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Put Concept World"
+   }
+  },
+  "/api/v1/find": {
+   "get": {
+    "operationId": "get_find_api_v1_find_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "name",
+      "required": true,
+      "schema": {
+       "maxLength": 200,
+       "minLength": 1,
+       "title": "Name",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Found"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Find"
+   }
+  },
+  "/api/v1/lists": {
+   "get": {
+    "operationId": "get_lists_api_v1_lists_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ListSummary"
+         },
+         "title": "Response Get Lists Api V1 Lists Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Lists"
+   }
+  },
+  "/api/v1/lists/{name}": {
+   "get": {
+    "operationId": "get_list_api_v1_lists__name__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "name",
+      "required": true,
+      "schema": {
+       "title": "Name",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WordList"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get List"
+   }
+  },
+  "/api/v1/materials": {
+   "get": {
+    "operationId": "get_materials_api_v1_materials_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "family",
+      "required": false,
+      "schema": {
+       "default": "",
+       "title": "Family",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/Material"
+         },
+         "title": "Response Get Materials Api V1 Materials Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Materials"
+   }
+  },
+  "/api/v1/meanings/{id}": {
+   "get": {
+    "operationId": "get_meaning_api_v1_meanings__id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "id",
+      "required": true,
+      "schema": {
+       "title": "Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MeaningDetail"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Meaning"
+   }
+  },
+  "/api/v1/places": {
+   "get": {
+    "operationId": "get_places_api_v1_places_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/Place"
+         },
+         "title": "Response Get Places Api V1 Places Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Places"
+   }
+  },
+  "/api/v1/pronunciations": {
+   "get": {
+    "operationId": "get_pronunciation_api_v1_pronunciations_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "text",
+      "required": true,
+      "schema": {
+       "maxLength": 200,
+       "minLength": 1,
+       "title": "Text",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "meaning",
+      "required": false,
+      "schema": {
+       "default": "",
+       "maxLength": 40,
+       "title": "Meaning",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Said"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Pronunciation"
+   }
+  },
+  "/api/v1/understand": {
+   "post": {
+    "operationId": "post_understand_api_v1_understand_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Ask"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Understood"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Understand"
+   }
+  },
+  "/api/v1/words": {
+   "get": {
+    "operationId": "get_words_api_v1_words_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "sound",
+      "required": false,
+      "schema": {
+       "default": "",
+       "maxLength": 40,
+       "title": "Sound",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "where",
+      "required": false,
+      "schema": {
+       "default": "any",
+       "title": "Where",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "rhymes_with",
+      "required": false,
+      "schema": {
+       "default": "",
+       "maxLength": 200,
+       "title": "Rhymes With",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "starts_like",
+      "required": false,
+      "schema": {
+       "default": "",
+       "maxLength": 200,
+       "title": "Starts Like",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "ends_like",
+      "required": false,
+      "schema": {
+       "default": "",
+       "maxLength": 200,
+       "title": "Ends Like",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "spelling",
+      "required": false,
+      "schema": {
+       "default": "",
+       "maxLength": 20,
+       "title": "Spelling",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "syllables",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "minimum": 1,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Syllables"
+      }
+     },
+     {
+      "in": "query",
+      "name": "list",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "List"
+      }
+     },
+     {
+      "in": "query",
+      "name": "level",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Level"
+      }
+     },
+     {
+      "in": "query",
+      "name": "phase",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Phase"
+      }
+     },
+     {
+      "in": "query",
+      "name": "max_age",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Max Age"
+      }
+     },
+     {
+      "in": "query",
+      "name": "pictured",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Pictured"
+      }
+     },
+     {
+      "in": "query",
+      "name": "american",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "American",
+       "type": "boolean"
+      }
+     },
+     {
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "After"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "maximum": 500,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Page_Word_"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Words"
+   }
+  },
+  "/api/v1/words/links": {
+   "get": {
+    "operationId": "get_word_links_api_v1_words_links_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "word",
+      "required": true,
+      "schema": {
+       "maxLength": 200,
+       "minLength": 1,
+       "title": "Word",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "pictured",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "boolean"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Pictured"
+      }
+     },
+     {
+      "in": "query",
+      "name": "max_age",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Max Age"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 20,
+       "maximum": 200,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Links"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Word Links"
+   }
+  },
+  "/api/v1/world/gaps": {
+   "get": {
+    "operationId": "get_world_gaps_api_v1_world_gaps_get",
+    "parameters": [
+     {
+      "in": "query",
+      "name": "list",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "maxLength": 120,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "List"
+      }
+     },
+     {
+      "in": "query",
+      "name": "require",
+      "required": false,
+      "schema": {
+       "default": [
+        "size_m",
+        "mass_kg"
+       ],
+       "items": {
+        "type": "string"
+       },
+       "title": "Require",
+       "type": "array"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WorldGapsReport"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get World Gaps"
+   }
+  },
+  "/mcp": {
+   "post": {
+    "operationId": "post_mcp_mcp_post",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Post Mcp"
+   }
+  },
+  "/mcp/blind": {
+   "post": {
+    "operationId": "post_mcp_mcp_blind_post",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Post Mcp"
+   }
+  }
+ }
+}

@@ -12,7 +12,7 @@ from collections.abc import Iterator
 
 import job_handlers
 import pytest
-from sqlalchemy import MetaData
+from sqlalchemy import MetaData, text
 
 import strata_python.db as db
 from strata_python import oslib
@@ -498,6 +498,25 @@ def test_job_processes_are_reused_and_replaced_only_when_killed(setup, tmp_path)
     finally:
         w.stop(timeout=20)
     assert slot.proc is None  # stopped with the worker
+
+
+def test_a_worker_outlives_a_database_it_cannot_read_for_a_while(setup, monkeypatch, caplog):
+    monkeypatch.setattr("strata_python.tasks.queue.CLAIM_RETRY_S", 0.05)
+    q, _, _ = setup
+    q.clock = time.time
+    name = q.t.fullname
+    w = Worker(q, {"quick": lambda job: "ran"}, poll_s=0.01, heartbeat_s=0.05, isolate=False).start()
+    try:
+        with q.engine.begin() as c:
+            c.execute(text(f"ALTER TABLE {name} RENAME TO away"))
+        wait_for(lambda: "no job could be claimed" in caplog.text, lambda: caplog.text)
+        away = f"{q.t.schema}.away" if q.t.schema else "away"
+        with q.engine.begin() as c:
+            c.execute(text(f"ALTER TABLE {away} RENAME TO {q.t.name}"))
+        job = q.enqueue("quick")
+        wait_for(lambda: q.get(job).state == "done", q.counts)
+    finally:
+        w.stop(timeout=20)
 
 
 def test_max_jobs_replaces_a_process_after_that_many(setup):

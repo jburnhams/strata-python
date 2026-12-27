@@ -1,0 +1,38 @@
+{
+ "name": "solarised",
+ "version": 1,
+ "title": "Solarised",
+ "about": "The bright parts turned inside out, a darkroom trick.",
+ "collection": "Colour",
+ "credit": {
+  "by": "Shader Effects Inc.",
+  "licence": "MIT",
+  "from": "shaders 5.2.1"
+ },
+ "ground": "#c9cdd0",
+ "over": "standard",
+ "shader": [
+  "common.wgsl",
+  "solarised.wgsl"
+ ],
+ "numbers": {
+  "threshold_": 0.45,
+  "strength_": 1.0
+ },
+ "passes": [
+  {
+   "name": "step0",
+   "draws": "picture",
+   "vertex": "picture_vs",
+   "fragment": "step0_fs",
+   "targets": [
+    "rgba8unorm"
+   ],
+   "reads": [
+    "under.0",
+    "under.shape",
+    "under.0"
+   ]
+  }
+ ]
+}

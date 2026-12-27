@@ -9,6 +9,19 @@ Why each change was made and which files it touched, newest day first. For what 
 - Only a wide-colour file's cache keys change, so apps do not rebuild their whole thumbnail store. The price is a header read when a cached picture is asked for, remembered per file version.
 - `tests/unit/test_images_colour.py` (new), with profiles made in the test so no picture or vendor profile is in the repository. CHANGELOG.md, README.md to match.
 
+## 2026-12-26 (25 more looks)
+
+**59 looks.** The owner asked for lots to be found and brought in. These were made with the first 34 and split off, because a pull request of over 100 files is not reviewed.
+- `src/strata_python/model3d/looks/data/`: **new** looks from `shaders` 5.2.1 (MIT; `LICENCES.txt`). That package builds its WGSL as it runs, so they were taken from what it handed a browser, with its numbers put back as named constants.
+- The ones that move the picture move its outline too, so they can be cut out.
+- After the review: `colour-fringes`, `glitch` and `ribbed-glass` see red and blue to either side of green, and are now there wherever any of the three is (green's outline cut the fringe off); a line of `contour-lines` that is half there is no longer darker too. Every number of every look was changed in turn to see whether the picture changed: `engraving`'s `center_`, `heat-camera`'s `speed_` and `ribbed-glass`'s two wave numbers did nothing and are gone. The rest that seem to do nothing wait on another number (a blur's `falloff_` on its `dispersion_`) or on glass in the scene.
+- `src/strata_python/model3d/looks/__init__.py`: the collections "Glass" and "Made of".
+- `tests/unit/test_model3d_looks.py`: outlines that move with the picture, soft edges that are not dark, fringes that are not cut off, the lamp straight overhead. `tests/unit/test_queue.py`: a worker whose claim fails logs it and claims again.
+- Checked against the browser program: with one graphics driver under both, all 59 came out the same over three scenes to within 1 level of 255.
+- `lit.wgsl`: the shadow map had no way across it with the lamp straight overhead (found in the review of strata-react 699, whose copy of the file has the same line).
+- `tasks/queue.py`: a worker thread outlives a failed claim. Found while Etch drew looks on a busy machine: SQLite was locked too long once, and that thread was gone.
+- `CHANGELOG.md`: the first 34 looks are in 1.6.8, not 1.6.7 as it said; a merge had put them under the release before.
+
 ## 2026-12-26 (looks as data)
 
 **The same look on a server and in a browser, from the same files.** The owner liked the lamplit look in strata-react's viewer and asked whether a look could be data that both sides run, then for many more looks and a large render on request.

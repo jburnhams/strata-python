@@ -93,6 +93,8 @@ Json = dict[str, Any]
 Handler = Callable[["Job"], Any]
 log = logging.getLogger(__name__)
 
+CLAIM_RETRY_S = 5.0  # how long a worker waits to ask again when the database would not say what is queued
+
 
 class WorkerLost(RuntimeError):
     """The worker running a job stopped without finishing it (crashed, killed, or the machine went down)."""
@@ -646,7 +648,12 @@ class Worker:
 
     def _claim_and_run(self, slot: child.JobProcess | None) -> None:
         while not self._stop.is_set():
-            job = self.queue.claim(list(self.handlers))
+            try:
+                job = self.queue.claim(list(self.handlers))
+            except Exception:  # a database locked too long, or away: outlive it, or its jobs wait for ever
+                log.exception("no job could be claimed; trying again")
+                self._stop.wait(max(self.poll_s, CLAIM_RETRY_S))
+                continue
             if job is None:
                 self._stop.wait(self.poll_s)
                 continue

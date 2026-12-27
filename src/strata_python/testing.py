@@ -37,7 +37,7 @@ import sys
 import urllib.error
 import urllib.request
 import wave
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from email.message import Message
 from pathlib import Path
@@ -388,6 +388,154 @@ def assert_openapi_current(create_app: Callable[[], Any], path: str | os.PathLik
     if current != openapi_text(create_app()):
         state = "missing" if current is None else "out of date"
         raise AssertionError(f"{file} is {state}: run the app's `openapi` command and commit the file")
+
+
+def assert_openapi_types_current(
+    openapi_path: str | os.PathLike[str],
+    generated_py_path: str | os.PathLike[str],
+    *,
+    prefix: str = "",
+) -> None:
+    """Fail when a generated Python types module does not match its OpenAPI schema file."""
+    from strata_python.openapi_types import generate_types, load_openapi
+
+    expected = generate_types(load_openapi(openapi_path), prefix=prefix)
+    out = Path(generated_py_path)
+    current = out.read_text(encoding="utf-8") if out.is_file() else None
+    if current != expected:
+        prefix_arg = f" --prefix {prefix}" if prefix else ""
+        state = "missing" if current is None else "out of date"
+        raise AssertionError(
+            f"{out} is {state}: run `strata-py-types {openapi_path} -o {out}{prefix_arg}` and commit the file"
+        )
+
+
+def _load_openapi_obj(app_or_schema: Any) -> Mapping[str, Any]:
+    if isinstance(app_or_schema, (str, os.PathLike)):
+        from strata_python.openapi_types import load_openapi
+
+        return load_openapi(cast("str | os.PathLike[str]", app_or_schema))
+    if isinstance(app_or_schema, Mapping):
+        return cast("Mapping[str, Any]", app_or_schema)
+    if hasattr(app_or_schema, "openapi"):
+        return cast("Mapping[str, Any]", app_or_schema.openapi())
+    app: Any = app_or_schema()
+    return cast("Mapping[str, Any]", app.openapi())
+
+
+def _model_field_names(model: Any) -> set[str]:
+    import dataclasses
+
+    if dataclasses.is_dataclass(model):
+        return {f.name for f in dataclasses.fields(model)}
+    pydantic_fields: object = getattr(model, "model_fields", None)
+    if isinstance(pydantic_fields, Mapping):
+        return {str(k) for k in cast("Mapping[str, Any]", pydantic_fields)}
+    raise TypeError(f"{model!r} is neither a dataclass nor a Pydantic model.")
+
+
+def assert_client_covers_openapi(
+    app_or_schema: Any,
+    *,
+    client_routes: Mapping[tuple[str, str], str],
+    model_fields: Mapping[str, type] = {},
+    client_cls: type | None = None,
+    path_prefix: str = "/api/v1",
+    ignore_routes: Collection[tuple[str, str]] = (),
+    ignore_fields: Mapping[str, Collection[str]] = {},
+) -> None:
+    """Fail when any OpenAPI route under `path_prefix` or any mapped schema property is missing from a Python client."""
+    doc = _load_openapi_obj(app_or_schema)
+    paths = cast("Mapping[str, Any]", doc.get("paths") or {})
+    http_methods = {"get", "post", "put", "patch", "delete", "head", "options"}
+    ignored_r = {(m.upper(), p) for m, p in ignore_routes}
+    declared: set[tuple[str, str]] = set()
+    for path, raw_ops in paths.items():
+        if not path.startswith(path_prefix) or not isinstance(raw_ops, Mapping):
+            continue
+        for method in cast("Mapping[str, Any]", raw_ops):
+            if method.lower() in http_methods:
+                declared.add((method.upper(), str(path)))
+
+    problems: list[str] = []
+    covered = {(m.upper(), p) for m, p in client_routes}
+    missing_routes = sorted(declared - covered - ignored_r)
+    if missing_routes:
+        problems.append("missing client routes: " + ", ".join(f"{m} {p}" for m, p in missing_routes))
+    extra_routes = sorted(covered - declared)
+    if extra_routes:
+        problems.append("client routes absent from OpenAPI: " + ", ".join(f"{m} {p}" for m, p in extra_routes))
+    if client_cls is not None:
+        for (method, path), attr in sorted(client_routes.items()):
+            if not callable(getattr(client_cls, attr, None)):
+                problems.append(f"{client_cls.__name__}.{attr} (for {method} {path}) is missing or not callable")
+
+    schemas = cast("Mapping[str, Any]", cast("Mapping[str, Any]", doc.get("components") or {}).get("schemas") or {})
+    for schema_name, model_cls in sorted(model_fields.items()):
+        schema_def = schemas.get(schema_name)
+        if not isinstance(schema_def, Mapping):
+            problems.append(f"schema {schema_name!r} not found in OpenAPI components.schemas")
+            continue
+        props = set(cast("Mapping[str, Any]", cast("Mapping[str, Any]", schema_def).get("properties") or {}))
+        skip = set(ignore_fields.get(schema_name, ()))
+        actual = _model_field_names(model_cls)
+        missing_f = sorted(props - actual - skip)
+        if missing_f:
+            problems.append(f"{model_cls.__name__} missing fields from {schema_name}: {', '.join(missing_f)}")
+
+    if problems:
+        raise AssertionError("OpenAPI client contract drift:\n- " + "\n- ".join(problems))
+
+
+def assert_test_double_matches_client(
+    client_cls: type,
+    double_cls: type,
+    *,
+    ignore: Collection[str] = (),
+) -> None:
+    """Fail when an in-memory test double omits a public method or diverges from its real client class signature."""
+    import inspect
+
+    skip = {"url", "available", *ignore}
+    problems: list[str] = []
+    client_methods: dict[str, Any] = {}
+    client_bases = {cls for cls in client_cls.__mro__ if cls is not object}
+    for base in client_cls.__mro__:
+        if base is object:
+            continue
+        for name, member in vars(base).items():
+            if name in client_methods or name.startswith("_") or name in skip or not callable(member):
+                continue
+            client_methods[name] = member
+
+    for name, member in sorted(client_methods.items()):
+        double_member = getattr(double_cls, name, None)
+        if double_member is None or not callable(double_member):
+            problems.append(f"{double_cls.__name__} is missing method {name!r} from {client_cls.__name__}")
+            continue
+        owner = next((cls for cls in double_cls.__mro__ if name in cls.__dict__), None)
+        if owner is None or owner in client_bases:
+            problems.append(
+                f"{double_cls.__name__} inherits {name!r} from {client_cls.__name__} instead of implementing it"
+            )
+            continue
+        expected_params = [
+            (p.name, p.kind, p.default is inspect.Parameter.empty)
+            for p in inspect.signature(member).parameters.values()
+            if p.name != "self"
+        ]
+        actual_params = [
+            (p.name, p.kind, p.default is inspect.Parameter.empty)
+            for p in inspect.signature(double_member).parameters.values()
+            if p.name != "self"
+        ]
+        if expected_params != actual_params:
+            problems.append(
+                f"{double_cls.__name__}.{name} parameters {actual_params} do not match "
+                f"{client_cls.__name__}.{name} parameters {expected_params}"
+            )
+    if problems:
+        raise AssertionError("Test double drift:\n- " + "\n- ".join(problems))
 
 
 class FakeModels:

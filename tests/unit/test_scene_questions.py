@@ -8,8 +8,9 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+from strata_python.clients.taxonomy import WorldFacts
 from strata_python.scene import Scene, build
-from strata_python.scene_questions import About, Moment, Question, Telling, Told
+from strata_python.scene_questions import About, Moment, Question, SpatialRelation, Telling, Told
 
 # Open English WordNet ids, as taxonomies' data/meanings/links.csv gives them. "leg" there is a limb first; this is its
 # other meaning, a support of a piece of furniture. The lists have "sit" for what the child is seen doing.
@@ -202,3 +203,172 @@ def test_a_thing_stays_what_it_is() -> None:
 def test_a_question_says_which_thing_or_which_kind() -> None:
     with pytest.raises(ValidationError, match="takes a thing"):
         Question(ask="which", thing="t1", about="colour")
+
+
+def test_spatial_relations_and_closed_container_occlusion() -> None:
+    box = {"id": "b1", "type": "object", "props": {"kind": "box", "art": "box"}}
+    ball = {"id": "ball1", "type": "object", "props": {"kind": "ball", "art": "ball"}}
+    scene = picture(box, ball)
+    m_open = Moment(
+        scene=scene,
+        shows={"b1": {"state": "open"}, "ball1": {"colour": "red", "state": "whole"}},
+        relations=(SpatialRelation(subject="ball1", relation="inside", target="b1"),),
+    )
+    m_closed = Moment(
+        scene=scene,
+        shows={"b1": {"state": "closed"}, "ball1": {"colour": "red", "state": "broken"}},
+        relations=(SpatialRelation(subject="ball1", relation="inside", target="b1"),),
+    )
+    m_closed_told = Moment(
+        scene=scene,
+        shows={"b1": {"state": "locked"}, "ball1": {"colour": "blue"}},
+        told=(Told(thing="ball1", about="state", value="whole"),),
+        relations=(SpatialRelation(subject="ball1", relation="inside", target="b1"),),
+    )
+    meanings = MEANINGS | {
+        "box": "oewn-box",
+        "ball": "oewn-ball",
+        "red": "oewn-red",
+        "open": "oewn-open",
+        "closed": "oewn-closed",
+        "locked": "oewn-locked",
+    }
+    t = Telling(moments=(m_open, m_closed, m_closed_told), meanings=meanings)
+    assert t.is_visible(0, "ball1") is True
+    assert t.is_visible(1, "ball1") is False
+    assert t.is_visible(2, "ball1") is False
+    # Colour recalled from moment 0 (lasting), while moment 1's broken state is hidden behind the closed lid.
+    assert t.known(1)["ball1"]["colour"] == "red"
+    assert "state" not in t.known(1)["ball1"]
+    # Explicit told fact in moment 2 still applies despite occlusion.
+    assert t.known(2)["ball1"]["state"] == "whole"
+    assert t.known(2)["ball1"]["colour"] == "red"  # visual change hidden while locked
+
+    with pytest.raises(ValidationError, match="on_floor takes no target"):
+        SpatialRelation(subject="ball1", relation="on_floor", target="b1")
+    with pytest.raises(ValidationError, match="requires a target"):
+        SpatialRelation(subject="ball1", relation="inside")
+    with pytest.raises(ValidationError, match="itself"):
+        SpatialRelation(subject="ball1", relation="touching", target="ball1")
+    with pytest.raises(ValidationError, match="not in the scene"):
+        Moment(scene=scene, relations=(SpatialRelation(subject="ghost", relation="on_floor"),))
+
+
+def test_world_fact_comparisons_affordances_relations_and_locked_precondition() -> None:
+    box = {"id": "b1", "type": "object", "props": {"kind": "box", "art": "box"}}
+    apple = {"id": "a1", "type": "object", "props": {"kind": "apple", "art": "apple"}}
+    elephant = {"id": "e1", "type": "object", "props": {"kind": "elephant", "art": "elephant"}}
+    table_a = {"id": "t1", "type": "object", "props": {"kind": "table", "art": "t1"}}
+    table_b = {"id": "t2", "type": "object", "props": {"kind": "box", "art": "b2"}}
+    scene = picture(box, table_b, apple, elephant, table_a)
+    m = Moment(
+        scene=scene,
+        shows={"b1": {"state": "locked"}, "t2": {"state": "closed"}},
+        relations=(
+            SpatialRelation(subject="a1", relation="on_top", target="t1"),
+            SpatialRelation(subject="e1", relation="on_floor"),
+        ),
+    )
+    world = {
+        "box": WorldFacts(measure="l", size_m=0.5, mass_kg=1.5, affordances=("container", "openable")),
+        "apple": WorldFacts(measure="d", size_m=0.08, mass_kg=0.18, affordances=("edible", "holdable")),
+        "elephant": WorldFacts(measure="h", size_m=3.0, mass_kg=5000.0, affordances=("living", "rideable")),
+        "table": WorldFacts(measure="h", size_m=0.75, mass_kg=0.0, affordances=("support_surface", "immovable")),
+    }
+    meanings = MEANINGS | {
+        "box": "oewn-box",
+        "apple": "oewn-apple",
+        "elephant": "oewn-elephant",
+        "closed": "oewn-closed",
+        "locked": "oewn-locked",
+    }
+    t = Telling(moments=(m,), meanings=meanings, world=world)
+    assert t.can_open(0, "b1") == (False, "b1 is locked")
+    assert t.can_open(0, "t2") == (True, None)
+    assert t.can_open(0, "a1") == (False, "a1 is not openable")
+    assert t.answer(Question(ask="which", kind="box", about="affordance", value="openable")) == "t2"
+
+    # Mass comparison works for movable items and refuses immovable or close pairs.
+    q_heavy = Question(ask="compare", about="mass", value="heavier", things=("a1", "e1"))
+    assert t.answer(q_heavy) == "e1"
+    assert t.text(q_heavy) == "Which thing is heavier?"
+    assert t.problem(Question(ask="compare", about="mass", value="lighter", things=("a1", "e1"))) is None
+    assert t.answer(Question(ask="compare", about="mass", value="lighter", things=("a1", "e1"))) == "a1"
+    assert (
+        t.problem(Question(ask="compare", about="mass", value="heavier", things=("a1", "t1")))
+        == "the movable mass of t1 is not known"
+    )
+    assert (
+        t.problem(Question(ask="compare", about="size", value="bigger", things=("a1", "e1")))
+        == "cannot compare sizes with different measures"
+    )
+
+    # Relation queries.
+    q_rel = Question(ask="which", kind="box", about="relation", value="inside:t1")
+    assert t.problem(q_rel) == "no box is inside the table"
+    m_rel = Moment(
+        scene=picture(box, table_b, apple),
+        shows={"b1": {"state": "open"}, "t2": {"state": "open"}},
+        relations=(SpatialRelation(subject="b1", relation="on_top", target="a1"),),
+    )
+    t_rel = Telling(moments=(m_rel,), meanings=meanings | {"open": "oewn-open"}, world=world)
+    q_on = Question(ask="which", kind="box", about="relation", value="on_top:a1")
+    assert t_rel.answer(q_on) == "b1"
+    assert t_rel.text(q_on) == "Which box is on top of the apple?"
+    with pytest.raises(ValidationError, match="supports only"):
+        Question(ask="compare", about="colour", value="bigger", things=("a1", "e1"))
+    with pytest.raises(ValidationError, match="either kind or things"):
+        Question(ask="compare", kind="box", about="mass", value="heavier", things=("a1", "e1"))
+    with pytest.raises(ValidationError, match="only valid for ask='compare'"):
+        Question(ask="which", kind="table", about="size", value="bigger")
+
+    # Positive-mass immovable record is still refused for mass comparisons.
+    heavy_table = WorldFacts(measure="h", size_m=0.75, mass_kg=120.0, affordances=("support_surface", "immovable"))
+    t_imm = Telling(moments=(m,), meanings=meanings, world=world | {"table": heavy_table})
+    assert (
+        t_imm.problem(Question(ask="compare", about="mass", value="heavier", things=("a1", "t1")))
+        == "the movable mass of t1 is not known"
+    )
+
+    # Nested occlusion: apple inside open box inside closed chest hides both box and apple.
+    chest = {"id": "c1", "type": "object", "props": {"kind": "chest", "art": "chest"}}
+    nested = Moment(
+        scene=picture(chest, box, apple, table_b),
+        shows={
+            "c1": {"state": "closed"},
+            "b1": {"state": "open", "colour": "red"},
+            "a1": {"colour": "green"},
+            "t2": {"state": "locked"},
+        },
+        relations=(
+            SpatialRelation(subject="b1", relation="inside", target="c1"),
+            SpatialRelation(subject="a1", relation="inside", target="b1"),
+        ),
+    )
+    t_nested = Telling(
+        moments=(nested,),
+        meanings=meanings | {"chest": "oewn-chest", "open": "oewn-open", "red": "oewn-red", "green": "oewn-green"},
+        world=world
+        | {"chest": WorldFacts(measure="h", size_m=0.8, mass_kg=15.0, affordances=("container", "openable"))},
+    )
+    assert t_nested.is_visible(0, "c1") is True
+    assert t_nested.is_visible(0, "b1") is False
+    assert t_nested.is_visible(0, "a1") is False
+    assert t_nested.known(0)["a1"] == {}
+    assert t_nested.can_open(0, "b1") == (False, "the state of b1 is not known")
+    assert (
+        t_nested.problem(Question(ask="which", kind="box", about="affordance", value="openable"))
+        == "nothing shows or says whether b1 is locked"
+    )
+
+    # `changed` checks previous moment for relation/affordance questions too.
+    assert t_rel.problem(Question(ask="changed", kind="box", about="relation", value="on_top:a1")) == (
+        "nothing came before the first picture"
+    )
+    m_before = Moment(scene=picture(box, table_b, apple), shows={"b1": {"state": "open"}, "t2": {"state": "open"}})
+    t_chg = Telling(moments=(m_before, m_rel), meanings=meanings | {"open": "oewn-open"}, world=world)
+    q_chg = Question(ask="changed", kind="box", about="relation", value="on_top:a1")
+    assert t_chg.answer(q_chg) == "b1"
+    assert t_chg.text(q_chg) == "Which box is on top of the apple now and was not before?"
+    t_same = Telling(moments=(m_rel, m_rel), meanings=meanings | {"open": "oewn-open"}, world=world)
+    assert t_same.problem(q_chg) == "no box is on top of the apple now and was not before"
