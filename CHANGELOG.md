@@ -4,6 +4,14 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Changed
+
+- `strata_python.images` returns sRGB: `open_upright`, `thumbnail`, `crop`, `jpeg_bytes` and `webp_bytes` convert a picture tagged with another RGB space (Display P3 from phones, Adobe RGB, ProPhoto), which came out dull before because the profile was dropped. Untagged and sRGB pictures are pixel for pixel as before, and their cached thumbnails keep their keys; a wide-colour file's thumbnails and crops are made again. `open_upright(..., srgb=False)` keeps a file's own values. An app whose `make=` returns a profiled picture should bump its `version`. Anything an app has computed from such a picture's pixels (embeddings, measures) was computed on the unconverted values.
+
+### Added
+
+- `strata_python.images.to_srgb(im)`, for a picture an app opened itself.
+
 ## 1.7.3 (2026-12-27)
 
 ### Added

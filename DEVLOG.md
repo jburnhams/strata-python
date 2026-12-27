@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-27
+
+**Wide-colour photos came out dull.** Every reader dropped the colour profile without converting, so a Display P3 or Adobe RGB picture showed its raw numbers as sRGB. Asked: fix it in the shared reader so it applies everywhere.
+- `src/strata_python/images.py`: `to_srgb`, used by `open_upright` (opt out with `srgb=False`), `thumbnail`, `crop`, `jpeg_bytes`, `webp_bytes`. "Is it sRGB" is told by converting a grid of colours, not by the profile's name: phones and editors write many names for sRGB.
+- Only a wide-colour file's cache keys change, so apps do not rebuild their whole thumbnail store. The price is a header read when a cached picture is asked for, remembered per file version.
+- `tests/unit/test_images_colour.py` (new), with profiles made in the test so no picture or vendor profile is in the repository. CHANGELOG.md, README.md to match.
+
 ## 2026-12-27 (moves in every look)
 
 **A model plays its moves in any look.** The looks could only draw a model caught in one moment, so a live view stood still.

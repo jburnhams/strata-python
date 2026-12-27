@@ -166,11 +166,12 @@ def quick_fingerprint(path: str | os.PathLike[str], block: int = CHUNK) -> str:
     return h.hexdigest()
 
 
-def stat_key(path: str | os.PathLike[str], *extra: object) -> str:
+def stat_key(path: str | os.PathLike[str], *extra: object, st: os.stat_result | None = None) -> str:
     """A cache key that changes whenever the file does (its absolute path, size and modification time to the
-    nanosecond) and with whatever else the cached thing depends on (`extra`: a size, a version). Hex SHA-256."""
+    nanosecond) and with whatever else the cached thing depends on (`extra`: a size, a version). Hex SHA-256.
+    `st` is the file's stat when the caller already has it."""
     p = os.path.normcase(os.path.abspath(path))
-    st = os.stat(p)
+    st = st or os.stat(p)
     return hashlib.sha256(json.dumps([p, st.st_size, st.st_mtime_ns, *extra], default=str).encode()).hexdigest()
 
 
