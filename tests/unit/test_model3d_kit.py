@@ -562,3 +562,131 @@ def test_kit_helpers_without_physics_and_low_detail() -> None:
         rng=SeededRNG(3),
     )
     assert scene.triangle_count() > 500
+
+
+def test_street_lamp_collider_covers_head_and_kit_matches_with_or_without_physics() -> None:
+    # #12: Street lamp box collider covers attached non-part lantern head.
+    lamp_scene = SceneBuilder()
+    lamp_scene.define_material(MaterialSpec("iron", "#2c2e33", metallic=0.8, roughness=0.4))
+    lamp_scene.define_material(MaterialSpec("glow", "#ffd27d", emissive="#ffbe55"))
+    base = lamp_scene.add_part("base", mass=0.0)
+    lamp_scene.mesh(base, "iron").add_box((0.0, -0.05, 0.0), (1.0, 0.1, 1.0))
+    kit.add_street_lamp(
+        lamp_scene,
+        parent=base,
+        name="lamp",
+        base_center=(0.0, 0.0, 0.0),
+        height=3.0,
+        post_mat="iron",
+        glow_mat="glow",
+        physics=True,
+    )
+    manifest = {m.name: m for m in lamp_scene.part_manifest()}
+    assert manifest["lamp"].bounds_max[1] > 2.9
+    l_glb = gltf.Glb(lamp_scene.to_glb(per_part_physics=True))
+    lamp_idx = next(i for i, n in enumerate(l_glb.doc["nodes"]) if n.get("name") == "lamp")
+    col_node = next(
+        l_glb.doc["nodes"][c]
+        for c in l_glb.doc["nodes"][lamp_idx]["children"]
+        if l_glb.doc["nodes"][c].get("name") == "lamp.collider"
+    )
+    shape_idx = col_node["extensions"][PHYSICS_EXT]["collider"]["geometry"]["shape"]
+    col_h = l_glb.doc["extensions"]["KHR_implicit_shapes"]["shapes"][shape_idx]["box"]["size"][1]
+    assert col_h > 2.9
+
+    # #15: Translated and rotated ordinary parent yields identical bounds with physics=True and physics=False.
+    def build_under_parent(helper_name: str, use_physics: bool) -> gltf.Glb:
+        sc = SceneBuilder()
+        for mat_name, col in (
+            ("wood", "#7a4e2e"),
+            ("trim", "#c9a94f"),
+            ("glass", "#cfe7f0"),
+            ("fol", "#4f7a3e"),
+            ("flw", "#e05a6d"),
+            ("iron", "#2c2e33"),
+            ("glow", "#ffd27d"),
+            ("pot", "#b55239"),
+        ):
+            sc.define_material(MaterialSpec(mat_name, col))
+        parent = sc.add_node("offset_parent", translation=(10.0, 0.0, -2.0), rotation=(0.0, 0.7071068, 0.0, 0.7071068))
+        if helper_name == "crate":
+            kit.add_crate(
+                sc,
+                parent=parent,
+                name="c",
+                base_center=(0.0, 0.0, 0.0),
+                size=(1.0, 0.8, 0.6),
+                wood_mat="wood",
+                trim_mat="trim",
+                physics=use_physics,
+            )
+        elif helper_name == "window":
+            kit.add_framed_window(
+                sc,
+                parent=parent,
+                name="w",
+                center=(0.0, 1.5, 0.0),
+                width=1.2,
+                height=1.4,
+                depth=0.25,
+                facing="pz",
+                frame_mat="wood",
+                glass_mat="glass",
+                shutters=True,
+                shutter_mat="trim",
+                flower_box=True,
+                foliage_mat="fol",
+                flower_mat="flw",
+                detail=4,
+                physics=use_physics,
+            )
+        elif helper_name == "chimney":
+            kit.add_chimney_stack(
+                sc,
+                parent=parent,
+                name="ch",
+                base_center=(0.0, 2.0, 0.0),
+                width=0.9,
+                depth=0.6,
+                height=1.2,
+                stack_mat="wood",
+                cap_mat="trim",
+                pot_mat="pot",
+                pots=2,
+                detail=3,
+                physics=use_physics,
+            )
+        elif helper_name == "shelf":
+            kit.add_shelf_with_clutter(
+                sc,
+                parent=parent,
+                name="sh",
+                origin=(0.0, 1.0, 0.0),
+                width=1.6,
+                depth=0.35,
+                shelf_mat="wood",
+                glass_mat="glass",
+                cork_mat="trim",
+                bottle_mats=("pot",),
+                book_mats=("iron",),
+                rng=SeededRNG(9),
+                physics=use_physics,
+            )
+        else:
+            kit.add_street_lamp(
+                sc,
+                parent=parent,
+                name="sl",
+                base_center=(0.0, 0.0, 0.0),
+                height=3.0,
+                post_mat="iron",
+                glow_mat="glow",
+                physics=use_physics,
+            )
+        return gltf.Glb(sc.to_glb(per_part_physics=use_physics))
+
+    for hname in ("crate", "window", "chimney", "shelf", "lamp"):
+        g_phys = build_under_parent(hname, True)
+        g_plain = build_under_parent(hname, False)
+        assert g_phys.bounds[0] == pytest.approx(g_plain.bounds[0], abs=1e-3), hname
+        assert g_phys.bounds[1] == pytest.approx(g_plain.bounds[1], abs=1e-3), hname

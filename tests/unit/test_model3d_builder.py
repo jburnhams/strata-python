@@ -308,3 +308,195 @@ def test_hip_roof_deep_orientation_and_builder_errors() -> None:
         scene.mesh("nope", "m")
     with pytest.raises(KeyError, match="Unknown material"):
         scene.mesh("a", "m")
+
+
+def test_coderabbit_geometry_and_transform_regressions() -> None:
+    import numpy as np
+
+    # #1: Hip roof flat ridge height matches mesh ridge elevation; pyramid stays separate.
+    hip_mb = MeshBuilder()
+    rg_hip = hip_mb.add_roof(6.0, 4.0, 0.0, 2.0, style="hip", overhang_x=0.0, overhang_z=0.0, thickness=0.16)
+    _, hip_hi = hip_mb.bounds()
+    assert rg_hip.ridge_y == pytest.approx(hip_hi[1], abs=1e-6)
+    assert rg_hip.height_at(1.0, 0.0) == pytest.approx(rg_hip.ridge_y, abs=1e-5)
+    assert rg_hip.height_at(rg_hip.half_w, 0.0) == pytest.approx(rg_hip.eave_y, abs=1e-5)
+    assert rg_hip.height_at(0.0, rg_hip.half_d) == pytest.approx(rg_hip.eave_y, abs=1e-5)
+
+    hip_z_mb = MeshBuilder()
+    rg_hip_z = hip_z_mb.add_roof(4.0, 6.0, 0.0, 2.0, style="hip", overhang_x=0.0, overhang_z=0.0, thickness=0.16)
+    assert rg_hip_z.axis == "z"
+    assert rg_hip_z.height_at(0.0, 1.0) == pytest.approx(rg_hip_z.ridge_y, abs=1e-5)
+
+    pyr_mb = MeshBuilder()
+    rg_pyr = pyr_mb.add_roof(6.0, 4.0, 0.0, 2.0, style="pyramid", overhang_x=0.0, overhang_z=0.0, thickness=0.16)
+    assert rg_pyr.height_at(1.0, 0.0) < rg_pyr.ridge_y
+
+    # #2: Open single-face box uses translation-invariant AABB fallback; closed box is exact.
+    open_a = MeshBuilder()
+    open_a.add_box((0.0, 0.0, 1.0), (1.0, 1.0, 1.0), faces=("pz",))
+    open_b = MeshBuilder()
+    open_b.add_box((0.0, 0.0, 4.0), (1.0, 1.0, 1.0), faces=("pz",))
+    assert open_a.volume_estimate() == pytest.approx(open_b.volume_estimate(), abs=1e-6)
+    closed = MeshBuilder()
+    closed.add_box((5.0, -3.0, 2.0), (2.0, 3.0, 4.0))
+    assert closed.volume_estimate() == pytest.approx(24.0, abs=1e-5)
+
+    # #3: Self-merge terminates and doubles triangles.
+    sm = MeshBuilder()
+    sm.add_box((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
+    tri_before = len(sm.indices) // 3
+    sm.merge(sm, offset=(2.0, 0.0, 0.0))
+    assert len(sm.indices) // 3 == tri_before * 2
+
+    # #4: Negative scale merge flips normals and winding so faces point outward.
+    src_box = MeshBuilder()
+    src_box.add_box((1.0, 0.0, 0.0), (1.0, 1.0, 1.0))
+    mirrored = MeshBuilder()
+    mirrored.merge(src_box, scale=(-1.0, 1.0, 1.0))
+    for i in range(0, len(mirrored.indices), 3):
+        a, b, c = (mirrored.positions[mirrored.indices[i + k]] for k in range(3))
+        fn = np.cross(np.subtract(b, a), np.subtract(c, a))
+        center = (np.add(np.add(a, b), c) / 3.0) - np.array([-1.0, 0.0, 0.0])
+        assert float(np.dot(fn, center)) > 0.0
+        assert float(np.dot(fn, mirrored.normals[mirrored.indices[i]])) > 0.0
+
+    # #5: Extruded XY and ZY side faces point outward (-Y on bottom edge).
+    ex_xy = MeshBuilder()
+    ex_xy.add_extruded_xy([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)], 0.0, 1.0)
+    assert any(n[1] < -0.9 for n in ex_xy.normals)
+    for i in range(0, len(ex_xy.indices), 3):
+        a, b, c = (ex_xy.positions[ex_xy.indices[i + k]] for k in range(3))
+        fn = np.cross(np.subtract(b, a), np.subtract(c, a))
+        center = (np.add(np.add(a, b), c) / 3.0) - np.array([0.5, 0.5, 0.5])
+        assert float(np.dot(fn, center)) > 0.0
+
+    ex_zy = MeshBuilder()
+    ex_zy.add_extruded_zy([(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)], 0.0, 1.0)
+    assert any(n[1] < -0.9 for n in ex_zy.normals)
+    for i in range(0, len(ex_zy.indices), 3):
+        a, b, c = (ex_zy.positions[ex_zy.indices[i + k]] for k in range(3))
+        fn = np.cross(np.subtract(b, a), np.subtract(c, a))
+        center = (np.add(np.add(a, b), c) / 3.0) - np.array([0.5, 0.5, 0.5])
+        assert float(np.dot(fn, center)) > 0.0
+
+    # #6: Sloping lathe endpoints use slope-derived normals (smooth and flat).
+    for smooth in (True, False):
+        cone_up = MeshBuilder()
+        cone_up.add_lathe([(1.0, 0.0), (0.0, 1.0)], segments=8, smooth=smooth)
+        assert all(n[1] < 0.9 for n in cone_up.normals)
+        assert all(math.hypot(n[0], n[2]) > 0.5 for n in cone_up.normals)
+        cone_dn = MeshBuilder()
+        cone_dn.add_lathe([(0.0, 0.0), (1.0, 1.0)], segments=8, smooth=smooth)
+        assert all(n[1] < -0.5 and math.hypot(n[0], n[2]) > 0.5 for n in cone_dn.normals)
+
+    # #7: Right-handed capsule basis agrees with outward winding.
+    cap = MeshBuilder()
+    cap.add_capsule((0.0, 0.0, 0.0), (0.0, 1.0, 0.0), 0.15, segments=8, rings=3)
+    for i in range(0, len(cap.indices), 3):
+        a, b, c = (cap.positions[cap.indices[i + k]] for k in range(3))
+        fn = np.cross(np.subtract(b, a), np.subtract(c, a))
+        if np.linalg.norm(fn) > 1e-8:
+            assert float(np.dot(fn, cap.normals[cap.indices[i]])) > 0.0
+
+    # #8: Wall opening reveals point inward into the opening (+X, -X, +Y, -Y on "pz").
+    wall = MeshBuilder()
+    wall.add_wall_with_openings((0.0, 0.0, 0.0), 4.0, 3.0, 0.4, [Opening(1.0, 0.5, 3.0, 2.0)], facing="pz")
+    reveal_normals = {"left": [], "right": [], "sill": [], "head": []}
+    for i in range(0, len(wall.indices), 3):
+        a, b, c = (wall.positions[wall.indices[i + k]] for k in range(3))
+        mid = np.add(np.add(a, b), c) / 3.0
+        fn = np.cross(np.subtract(b, a), np.subtract(c, a))
+        fn = fn / np.linalg.norm(fn)
+        if abs(mid[0] - 1.0) < 1e-4 and 0.5 < mid[1] < 2.0 and -0.39 < mid[2] < -0.01:
+            reveal_normals["left"].append(float(fn[0]))
+        elif abs(mid[0] - 3.0) < 1e-4 and 0.5 < mid[1] < 2.0 and -0.39 < mid[2] < -0.01:
+            reveal_normals["right"].append(float(fn[0]))
+        elif abs(mid[1] - 0.5) < 1e-4 and 1.0 < mid[0] < 3.0 and -0.39 < mid[2] < -0.01:
+            reveal_normals["sill"].append(float(fn[1]))
+        elif abs(mid[1] - 2.0) < 1e-4 and 1.0 < mid[0] < 3.0 and -0.39 < mid[2] < -0.01:
+            reveal_normals["head"].append(float(fn[1]))
+    assert reveal_normals["left"]
+    assert all(v > 0.9 for v in reveal_normals["left"])
+    assert reveal_normals["right"]
+    assert all(v < -0.9 for v in reveal_normals["right"])
+    assert reveal_normals["sill"]
+    assert all(v > 0.9 for v in reveal_normals["sill"])
+    assert reveal_normals["head"]
+    assert all(v < -0.9 for v in reveal_normals["head"])
+
+    # #9: Full node transforms (scale + rotation) applied to bounds and ground_and_center.
+    sc = SceneBuilder()
+    sc.define_material(MaterialSpec("m", "#aaaaaa"))
+    scaled = sc.add_node("scaled", scale=(2.0, 2.0, 2.0))
+    sc.mesh(scaled, "m").add_box((0.0, 0.0, 0.0), (2.0, 2.0, 2.0))
+    lo, hi = sc.bounds()
+    assert lo == pytest.approx((-2.0, -2.0, -2.0), abs=1e-5)
+    assert hi == pytest.approx((2.0, 2.0, 2.0), abs=1e-5)
+    sc.ground_and_center()
+    parsed = gltf.Glb(sc.to_glb(physics_static=True))
+    assert parsed.bounds[0][1] == pytest.approx(0.0, abs=1e-4)
+    assert parsed.bounds[1][1] == pytest.approx(4.0, abs=1e-4)
+    assert parsed.doc["extensions"][SHAPES_EXT]["shapes"][0]["box"]["size"][1] == pytest.approx(4.0, abs=1e-3)
+
+    # #10: Float32 precision in accessor min/max bounds.
+    sc_prec = SceneBuilder()
+    sc_prec.define_material(MaterialSpec("m", "#aaaaaa"))
+    n_prec = sc_prec.add_node("p")
+    sc_prec.mesh(n_prec, "m").add_triangle((0.123456789, 0.0, 0.0), (0.987654321, 0.0, 0.0), (0.5, 0.876543219, 0.0))
+    p_glb = gltf.Glb(sc_prec.to_glb())
+    pos_acc = p_glb.doc["accessors"][p_glb.doc["meshes"][0]["primitives"][0]["attributes"]["POSITION"]]
+    pts = p_glb.surfaces[0].points
+    assert pos_acc["min"][0] <= float(pts[:, 0].min())
+    assert pos_acc["max"][0] >= float(pts[:, 0].max())
+
+    # #11: World-space add_part under 180-deg Y-rotated parent stays at authored world X=+1.
+    sc_rot = SceneBuilder()
+    sc_rot.define_material(MaterialSpec("m", "#aaaaaa"))
+    rot_parent = sc_rot.add_node("rot_p", rotation=(0.0, 1.0, 0.0, 0.0))
+    wp = sc_rot.add_part("world_part", parent=rot_parent, origin=(1.0, 0.0, 0.0), mass=2.0)
+    sc_rot.mesh(wp, "m").add_box((1.0, 0.5, 0.0), (0.4, 1.0, 0.4))
+    r_glb = gltf.Glb(sc_rot.to_glb(per_part_physics=True))
+    assert r_glb.bounds[0][0] == pytest.approx(0.8, abs=1e-4)
+    assert r_glb.bounds[1][0] == pytest.approx(1.2, abs=1e-4)
+
+    # #13: Sibling slide joint keeps child B at world X=3 at t=0 and slides by upper at peak.
+    sc_sib = SceneBuilder()
+    sc_sib.define_material(MaterialSpec("m", "#aaaaaa"))
+    pa = sc_sib.add_part("a", origin=(1.0, 0.0, 0.0), mass=0.0)
+    sc_sib.mesh(pa, "m").add_box((1.0, 0.0, 0.0), (0.5, 0.5, 0.5))
+    pb = sc_sib.add_part("b", origin=(3.0, 0.0, 0.0), mass=2.0)
+    sc_sib.mesh(pb, "m").add_box((3.0, 0.0, 0.0), (0.5, 0.5, 0.5))
+    sc_sib.add_joint(
+        PhysicsJoint("ab_slide", "slide", pa, pb, origin=(3.0, 0.0, 0.0), axis=(1.0, 0.0, 0.0), lower=0.0, upper=0.5)
+    )
+    sib_glb = gltf.Glb(sc_sib.to_glb(per_part_physics=True, include_move_clip=True))
+    b_idx = next(i for i, s in enumerate(sib_glb.surfaces) if float(s.points[:, 0].mean()) > 2.0)
+    b_t0 = sib_glb.posed(0, 0.0)[b_idx].points[:, 0]
+    b_t1 = sib_glb.posed(0, 1.5)[b_idx].points[:, 0]
+    assert float(b_t0.mean()) == pytest.approx(3.0, abs=1e-4)
+    assert float(b_t1.mean()) == pytest.approx(3.5, abs=1e-4)
+
+    # #14: Hinge joint rotates around joint.origin=(1,0,0), keeping vertex at (1,0,0) stationary.
+    sc_hinge = SceneBuilder()
+    sc_hinge.define_material(MaterialSpec("m", "#aaaaaa"))
+    h_base = sc_hinge.add_part("hb", origin=(0.0, 0.0, 0.0), mass=0.0)
+    sc_hinge.mesh(h_base, "m").add_box((0.0, 0.0, 0.0), (0.2, 0.2, 0.2))
+    h_door = sc_hinge.add_part("hd", parent=h_base, origin=(0.0, 0.0, 0.0), mass=5.0)
+    sc_hinge.mesh(h_door, "m").add_triangle((1.0, 0.0, 0.0), (2.0, 0.0, 0.0), (1.0, 1.0, 0.0))
+    sc_hinge.add_joint(
+        PhysicsJoint(
+            "hinge_off",
+            "hinge",
+            h_base,
+            h_door,
+            origin=(1.0, 0.0, 0.0),
+            axis=(0.0, 1.0, 0.0),
+            lower=0.0,
+            upper=math.pi * 0.5,
+        )
+    )
+    h_glb = gltf.Glb(sc_hinge.to_glb(per_part_physics=True, include_move_clip=True))
+    hd_idx = next(i for i, s in enumerate(h_glb.surfaces) if len(s.points) == 3)
+    for t in (0.0, 0.75, 1.5):
+        hinge_v = h_glb.posed(0, t)[hd_idx].points[0]
+        assert hinge_v == pytest.approx([1.0, 0.0, 0.0], abs=1e-4)

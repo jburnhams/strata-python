@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import numpy as np
+from numpy.typing import NDArray
 
 from strata_python.colours import Part, check_parts, hex_value
 from strata_python.film_looks import srgb_to_linear
@@ -109,6 +110,119 @@ def _quat_axis_angle(axis: Vec3, angle: float) -> Quat:
     half = angle * 0.5
     s = math.sin(half)
     return (u[0] * s, u[1] * s, u[2] * s, math.cos(half))
+
+
+def _quat_norm(q: Quat) -> Quat:
+    mag = math.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3])
+    if mag <= _EPS:
+        return (0.0, 0.0, 0.0, 1.0)
+    return (q[0] / mag, q[1] / mag, q[2] / mag, q[3] / mag)
+
+
+def _quat_conj(q: Quat) -> Quat:
+    return (-q[0], -q[1], -q[2], q[3])
+
+
+def _quat_mul(a: Quat, b: Quat) -> Quat:
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return (
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+        aw * bw - ax * bx - ay * by - az * bz,
+    )
+
+
+def _quat_rot_vec(q: Quat, v: Vec3) -> Vec3:
+    qn = _quat_norm(q)
+    r = _quat_mul(_quat_mul(qn, (v[0], v[1], v[2], 0.0)), _quat_conj(qn))
+    return (r[0], r[1], r[2])
+
+
+def _quat_to_mat3(q: Quat) -> NDArray[np.float64]:
+    x, y, z, w = _quat_norm(q)
+    return np.array(
+        [
+            [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)],
+            [2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)],
+            [2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)],
+        ],
+        dtype=np.float64,
+    )
+
+
+def _mat3_to_quat(r: NDArray[np.float64]) -> Quat:
+    trace = float(r[0, 0] + r[1, 1] + r[2, 2])
+    if trace > 0.0:
+        s = math.sqrt(trace + 1.0) * 2.0
+        return _quat_norm(
+            (float(r[2, 1] - r[1, 2]) / s, float(r[0, 2] - r[2, 0]) / s, float(r[1, 0] - r[0, 1]) / s, 0.25 * s)
+        )
+    if r[0, 0] > r[1, 1] and r[0, 0] > r[2, 2]:
+        s = math.sqrt(1.0 + float(r[0, 0] - r[1, 1] - r[2, 2])) * 2.0
+        return _quat_norm(
+            (0.25 * s, float(r[0, 1] + r[1, 0]) / s, float(r[0, 2] + r[2, 0]) / s, float(r[2, 1] - r[1, 2]) / s)
+        )
+    if r[1, 1] > r[2, 2]:
+        s = math.sqrt(1.0 + float(r[1, 1] - r[0, 0] - r[2, 2])) * 2.0
+        return _quat_norm(
+            (float(r[0, 1] + r[1, 0]) / s, 0.25 * s, float(r[1, 2] + r[2, 1]) / s, float(r[0, 2] - r[2, 0]) / s)
+        )
+    s = math.sqrt(1.0 + float(r[2, 2] - r[0, 0] - r[1, 1])) * 2.0
+    return _quat_norm(
+        (float(r[0, 2] + r[2, 0]) / s, float(r[1, 2] + r[2, 1]) / s, 0.25 * s, float(r[1, 0] - r[0, 1]) / s)
+    )
+
+
+def _trs_matrix(translation: Vec3, rotation: Quat | None, scale: Vec3 | None) -> NDArray[np.float64]:
+    out = np.eye(4, dtype=np.float64)
+    rot = _quat_to_mat3(rotation) if rotation is not None else np.eye(3, dtype=np.float64)
+    if scale is not None:
+        out[:3, :3] = rot * np.array(scale, dtype=np.float64)
+    else:
+        out[:3, :3] = rot
+    out[:3, 3] = translation
+    return out
+
+
+def _decompose_trs(m: NDArray[np.float64]) -> tuple[Vec3, Quat, Vec3] | None:
+    lin = m[:3, :3]
+    c0 = lin[:, 0]
+    c1 = lin[:, 1]
+    c2 = lin[:, 2]
+    sx = float(np.linalg.norm(c0))
+    sy = float(np.linalg.norm(c1))
+    sz = float(np.linalg.norm(c2))
+    if sx <= _EPS or sy <= _EPS or sz <= _EPS:
+        return None
+    u0, u1, u2 = c0 / sx, c1 / sy, c2 / sz
+    if abs(float(np.dot(u0, u1))) > 1e-4 or abs(float(np.dot(u0, u2))) > 1e-4 or abs(float(np.dot(u1, u2))) > 1e-4:
+        return None
+    r = np.column_stack((u0, u1, u2))
+    if float(np.linalg.det(r)) < 0.0:
+        r[:, 0] = -r[:, 0]
+        sx = -sx
+    t: Vec3 = (float(m[0, 3]), float(m[1, 3]), float(m[2, 3]))
+    return t, _mat3_to_quat(r), (sx, sy, sz)
+
+
+def _mat_point(m: NDArray[np.float64], p: Vec3) -> Vec3:
+    out = m[:3, :3] @ np.array(p, dtype=np.float64) + m[:3, 3]
+    return (float(out[0]), float(out[1]), float(out[2]))
+
+
+def _mat_dir(m: NDArray[np.float64], v: Vec3) -> Vec3:
+    out = m[:3, :3] @ np.array(v, dtype=np.float64)
+    return (float(out[0]), float(out[1]), float(out[2]))
+
+
+def _is_identity_mat(m: NDArray[np.float64]) -> bool:
+    return bool(np.allclose(m, np.eye(4, dtype=np.float64), atol=1e-7))
+
+
+def _is_identity_rot_scale(m: NDArray[np.float64]) -> bool:
+    return bool(np.allclose(m[:3, :3], np.eye(3, dtype=np.float64), atol=1e-7))
 
 
 def _uv_basis(normal: Vec3) -> tuple[Vec3, Vec3]:
@@ -313,10 +427,23 @@ class RoofGeometry:
         if self.style == "shed":
             t = max(0.0, min(1.0, (self.half_d - z) / max(2.0 * self.half_d, _EPS)))
             return self.eave_y + rise * t
-        if self.style in ("hip", "pyramid"):
+        if self.style == "pyramid":
             frac_x = abs(x) / max(self.half_w, _EPS)
             frac_z = abs(z) / max(self.half_d, _EPS)
             t = max(0.0, 1.0 - max(frac_x, frac_z))
+            return self.eave_y + rise * t
+        if self.style == "hip":
+            if self.axis == "x":
+                rlen = max(0.0, self.ridge_half_len)
+                frac_side = abs(z) / max(self.half_d, _EPS)
+                end_span = self.half_w - rlen
+                frac_end = (max(0.0, abs(x) - rlen) / end_span) if end_span > _EPS else (0.0 if abs(x) <= rlen else 1.0)
+            else:
+                rlen = max(0.0, self.ridge_half_len)
+                frac_side = abs(x) / max(self.half_w, _EPS)
+                end_span = self.half_d - rlen
+                frac_end = (max(0.0, abs(z) - rlen) / end_span) if end_span > _EPS else (0.0 if abs(z) <= rlen else 1.0)
+            t = max(0.0, 1.0 - max(frac_side, frac_end))
             return self.eave_y + rise * t
         if self.style == "mansard":
             fx = abs(x) / max(self.half_w, _EPS)
@@ -386,18 +513,34 @@ class MeshBuilder:
         return ((min(xs), min(ys), min(zs)), (max(xs), max(ys), max(zs)))
 
     def volume_estimate(self) -> float:
-        """Estimate volume (m³) via signed tetrahedra, falling back to AABB volume when degenerate/open."""
+        """Estimate volume (m³) via signed tetrahedra when closed, falling back to AABB volume when open/degenerate."""
         if not self.indices:
             return 0.0
-        total = 0.0
         pos = self.positions
         idx = self.indices
+        edges: dict[tuple[tuple[int, int, int], tuple[int, int, int]], int] = {}
+
+        def vkey(p: Vec3) -> tuple[int, int, int]:
+            return (round(p[0] * 1e5), round(p[1] * 1e5), round(p[2] * 1e5))
+
         for i in range(0, len(idx) - 2, 3):
-            a, b, c = pos[idx[i]], pos[idx[i + 1]], pos[idx[i + 2]]
-            total += _dot(a, _cross(b, c))
-        vol = abs(total) / 6.0
-        if vol > 1e-6:
-            return vol
+            ka, kb, kc = vkey(pos[idx[i]]), vkey(pos[idx[i + 1]]), vkey(pos[idx[i + 2]])
+            if ka == kb or kb == kc or kc == ka:
+                continue
+            for edge in ((ka, kb), (kb, kc), (kc, ka)):
+                edges[edge] = edges.get(edge, 0) + 1
+        is_closed = bool(edges) and all(edges.get((v, u), 0) == count for (u, v), count in edges.items())
+        if is_closed:
+            p0 = pos[idx[0]]
+            total = 0.0
+            for i in range(0, len(idx) - 2, 3):
+                a = _sub(pos[idx[i]], p0)
+                b = _sub(pos[idx[i + 1]], p0)
+                c = _sub(pos[idx[i + 2]], p0)
+                total += _dot(a, _cross(b, c))
+            vol = abs(total) / 6.0
+            if vol > 1e-6:
+                return vol
         lo, hi = self.bounds()
         return max(hi[0] - lo[0], 0.01) * max(hi[1] - lo[1], 0.01) * max(hi[2] - lo[2], 0.01)
 
@@ -488,23 +631,51 @@ class MeshBuilder:
         scale: float | Vec3 = 1.0,
     ) -> None:
         sx, sy, sz = (scale, scale, scale) if isinstance(scale, (int, float)) else scale
+        src_positions = list(other.positions)
+        src_normals = list(other.normals)
+        src_uvs = list(other.uvs)
+        src_indices = list(other.indices)
+
+        def inv_s(s: float) -> float:
+            if abs(s) > _EPS:
+                return 1.0 / s
+            return math.copysign(1.0 / _EPS, s if s != 0.0 else 1.0)
+
+        inv_sx, inv_sy, inv_sz = inv_s(sx), inv_s(sy), inv_s(sz)
         base = len(self.positions)
-        for p in other.positions:
+        for p in src_positions:
             rp = _rot_vec((p[0] * sx, p[1] * sy, p[2] * sz), rotate_x, rotate_y, rotate_z)
             self.positions.append(_add(rp, offset))
-        for n in other.normals:
-            rn = _rot_vec(
-                (n[0] / max(sx, _EPS), n[1] / max(sy, _EPS), n[2] / max(sz, _EPS)),
-                rotate_x,
-                rotate_y,
-                rotate_z,
-            )
+        for n in src_normals:
+            rn = _rot_vec((n[0] * inv_sx, n[1] * inv_sy, n[2] * inv_sz), rotate_x, rotate_y, rotate_z)
             self.normals.append(_norm(rn))
-        self.uvs.extend(other.uvs)
-        self.indices.extend(i + base for i in other.indices)
+        self.uvs.extend(src_uvs)
+        if sx * sy * sz < 0.0:
+            for i in range(0, len(src_indices) - 2, 3):
+                self.indices.extend((src_indices[i] + base, src_indices[i + 2] + base, src_indices[i + 1] + base))
+        else:
+            self.indices.extend(i + base for i in src_indices)
 
     def translate(self, dx: float, dy: float, dz: float) -> None:
         self.positions = [(p[0] + dx, p[1] + dy, p[2] + dz) for p in self.positions]
+
+    def transform_matrix(self, m: NDArray[np.float64]) -> None:
+        """Transform positions, normals and winding in place by a 4x4 affine matrix `m`."""
+        if _is_identity_mat(m):
+            return
+        lin = m[:3, :3]
+        det = float(np.linalg.det(lin))
+        normal_mat = np.linalg.inv(lin).T
+        self.positions = [_mat_point(m, p) for p in self.positions]
+        self.normals = [
+            _norm((float(v[0]), float(v[1]), float(v[2])))
+            for v in (normal_mat @ np.array(n, dtype=np.float64) for n in self.normals)
+        ]
+        if det < 0.0:
+            flipped: list[int] = []
+            for i in range(0, len(self.indices) - 2, 3):
+                flipped.extend((self.indices[i], self.indices[i + 2], self.indices[i + 1]))
+            self.indices = flipped
 
     def add_box(
         self,
@@ -629,7 +800,7 @@ class MeshBuilder:
         for i in range(n):
             x0, y0 = pts[i]
             x1, y1 = pts[(i + 1) % n]
-            self.add_quad((x0, y0, z1), (x1, y1, z1), (x1, y1, z0), (x0, y0, z0), uv_scale=uv_scale)
+            self.add_quad((x0, y0, z0), (x1, y1, z0), (x1, y1, z1), (x0, y0, z1), uv_scale=uv_scale)
         self.add_polygon([(x, y, z1) for x, y in pts], normal=(0.0, 0.0, 1.0), uv_scale=uv_scale)
         self.add_polygon([(x, y, z0) for x, y in reversed(pts)], normal=(0.0, 0.0, -1.0), uv_scale=uv_scale)
 
@@ -642,7 +813,7 @@ class MeshBuilder:
         for i in range(n):
             z0, y0 = pts[i]
             z1, y1 = pts[(i + 1) % n]
-            self.add_quad((x1, y0, z0), (x1, y1, z1), (x0, y1, z1), (x0, y0, z0), uv_scale=uv_scale)
+            self.add_quad((x0, y0, z0), (x0, y1, z1), (x1, y1, z1), (x1, y0, z0), uv_scale=uv_scale)
         self.add_polygon([(x1, y, z) for z, y in pts], normal=(1.0, 0.0, 0.0), uv_scale=uv_scale)
         self.add_polygon([(x0, y, z) for z, y in reversed(pts)], normal=(-1.0, 0.0, 0.0), uv_scale=uv_scale)
 
@@ -829,8 +1000,6 @@ class MeshBuilder:
             return
         segs = max(4, segments)
         local = MeshBuilder()
-        top_n: tuple[Vec3, Vec3, Vec3] = (_UP, _UP, _UP)
-        bot_n: tuple[Vec3, Vec3, Vec3] = ((0.0, -1.0, 0.0), (0.0, -1.0, 0.0), (0.0, -1.0, 0.0))
         for k in range(len(profile_ry) - 1):
             r0, y0 = profile_ry[k]
             r1, y1 = profile_ry[k + 1]
@@ -849,11 +1018,23 @@ class MeshBuilder:
                 p11 = (r1 * s1, y1, r1 * c1)
                 p01 = (r1 * s0, y1, r1 * c0)
                 if r0 <= _EPS and r1 > _EPS:
-                    n = _norm((nr_raw * s0, ny_raw, nr_raw * c0)) if smooth else (0.0, -1.0, 0.0)
-                    local.add_triangle(p00, p11, p01, normals=(n, n, n) if not smooth else bot_n, uv_scale=uv_scale)
+                    if smooth:
+                        am = 0.5 * (a0 + a1)
+                        n0 = _norm((nr_raw * s0, ny_raw, nr_raw * c0))
+                        n1 = _norm((nr_raw * s1, ny_raw, nr_raw * c1))
+                        nm = _norm((nr_raw * math.sin(am), ny_raw, nr_raw * math.cos(am)))
+                        local.add_triangle(p00, p11, p01, normals=(nm, n1, n0), uv_scale=uv_scale)
+                    else:
+                        local.add_triangle(p00, p11, p01, uv_scale=uv_scale)
                 elif r1 <= _EPS and r0 > _EPS:
-                    n = _norm((nr_raw * s0, ny_raw, nr_raw * c0)) if smooth else _UP
-                    local.add_triangle(p00, p10, p01, normals=(n, n, n) if not smooth else top_n, uv_scale=uv_scale)
+                    if smooth:
+                        am = 0.5 * (a0 + a1)
+                        n0 = _norm((nr_raw * s0, ny_raw, nr_raw * c0))
+                        n1 = _norm((nr_raw * s1, ny_raw, nr_raw * c1))
+                        nm = _norm((nr_raw * math.sin(am), ny_raw, nr_raw * math.cos(am)))
+                        local.add_triangle(p00, p10, p01, normals=(n0, n1, nm), uv_scale=uv_scale)
+                    else:
+                        local.add_triangle(p00, p10, p01, uv_scale=uv_scale)
                 elif smooth:
                     n0 = _norm((nr_raw * s0, ny_raw, nr_raw * c0))
                     n1 = _norm((nr_raw * s1, ny_raw, nr_raw * c1))
@@ -911,7 +1092,7 @@ class MeshBuilder:
         # Build along Y from -length/2 to +length/2 with hemispherical caps, then orient onto `u`.
         ref: Vec3 = (1.0, 0.0, 0.0) if abs(u[0]) < 0.9 else (0.0, 0.0, 1.0)
         x_axis = _norm(_cross(_UP if abs(u[1]) < 0.999 else ref, u))
-        z_axis = _norm(_cross(u, x_axis))
+        z_axis = _norm(_cross(x_axis, u))
         segs = max(4, segments)
         rs = max(2, rings)
         profile: list[Vec2] = []
@@ -1140,35 +1321,35 @@ class MeshBuilder:
             for op in valid:
                 side_top = op.y1 - op.arch_height
                 self.add_quad(
-                    pt(op.x0, op.y0, -thickness),
                     pt(op.x0, op.y0, 0.0),
-                    pt(op.x0, side_top, 0.0),
+                    pt(op.x0, op.y0, -thickness),
                     pt(op.x0, side_top, -thickness),
+                    pt(op.x0, side_top, 0.0),
                     uv_scale=uv_scale,
                 )
                 self.add_quad(
-                    pt(op.x1, op.y0, 0.0),
                     pt(op.x1, op.y0, -thickness),
-                    pt(op.x1, side_top, -thickness),
+                    pt(op.x1, op.y0, 0.0),
                     pt(op.x1, side_top, 0.0),
+                    pt(op.x1, side_top, -thickness),
                     uv_scale=uv_scale,
                 )
                 if op.y0 > _EPS:
                     self.add_quad(
-                        pt(op.x0, op.y0, 0.0),
                         pt(op.x0, op.y0, -thickness),
-                        pt(op.x1, op.y0, -thickness),
+                        pt(op.x0, op.y0, 0.0),
                         pt(op.x1, op.y0, 0.0),
+                        pt(op.x1, op.y0, -thickness),
                         uv_scale=uv_scale,
                     )
                 if op.arch_height > _EPS:
                     arch_reveal(op)
                 else:
                     self.add_quad(
-                        pt(op.x0, op.y1, 0.0),
-                        pt(op.x1, op.y1, 0.0),
-                        pt(op.x1, op.y1, -thickness),
                         pt(op.x0, op.y1, -thickness),
+                        pt(op.x1, op.y1, -thickness),
+                        pt(op.x1, op.y1, 0.0),
+                        pt(op.x0, op.y1, 0.0),
                         uv_scale=uv_scale,
                     )
         self.add_quad(
@@ -1311,9 +1492,15 @@ class MeshBuilder:
                 self.add_triangle(tr, tl, rb, uv_scale=uv_scale)
             self.add_quad(tl, tr, br, bl, uv_scale=uv_scale)
 
+        ridge_top = y1 + t
+        if style == "mansard":
+            ridge_top = y1
+        elif style in ("pyramid", "hip"):
+            ridge_top = y1 + t * 0.4
+
         return RoofGeometry(
             eave_y=y0,
-            ridge_y=y1 + t,
+            ridge_y=ridge_top,
             half_w=hw,
             half_d=hd,
             slope_rad=slope,
@@ -1503,21 +1690,23 @@ class SceneBuilder:
             meshes[material_name] = MeshBuilder()
         return meshes[material_name]
 
-    def _effective_origin(self, node_name: str) -> Vec3:
+    def _node_world_matrix(self, node_name: str) -> NDArray[np.float64]:
         node = self._nodes[node_name]
         if node.is_part:
-            return node.world_origin
-        ox = oy = oz = 0.0
-        cur: str | None = node_name
-        while cur is not None:
-            n = self._nodes[cur]
-            if n.is_part:
-                return (ox + n.world_origin[0], oy + n.world_origin[1], oz + n.world_origin[2])
-            ox += n.translation[0]
-            oy += n.translation[1]
-            oz += n.translation[2]
-            cur = n.parent
-        return (ox, oy, oz)
+            return _trs_matrix(node.world_origin, None, None)
+        local = _trs_matrix(node.translation, node.rotation, node.scale)
+        if node.parent is None:
+            return local
+        return self._node_world_matrix(node.parent) @ local
+
+    def _node_world_rotation(self, node_name: str) -> Quat:
+        node = self._nodes[node_name]
+        if node.is_part:
+            return (0.0, 0.0, 0.0, 1.0)
+        local_q = _quat_norm(node.rotation) if node.rotation is not None else (0.0, 0.0, 0.0, 1.0)
+        if node.parent is None:
+            return local_q
+        return _quat_mul(self._node_world_rotation(node.parent), local_q)
 
     def _ancestor_part_origin(self, node_name: str) -> Vec3 | None:
         cur = self._nodes[node_name].parent
@@ -1528,27 +1717,96 @@ class SceneBuilder:
             cur = n.parent
         return None
 
+    def authoring_to_world_matrix(self, node_name: str) -> NDArray[np.float64]:
+        """Matrix converting coordinates authored in `node_name`'s local helper frame into world space."""
+        node = self._nodes[node_name]
+        if node.is_part or self._ancestor_part_origin(node_name) is not None:
+            return np.eye(4, dtype=np.float64)
+        return self._node_world_matrix(node_name)
+
+    def transform_part_subtree(self, root_part: str, m: NDArray[np.float64]) -> None:
+        """Transform a newly built world-space part subtree (origins, meshes, joints) by `m`."""
+        if _is_identity_mat(m):
+            return
+        visited: set[str] = set()
+        stack = [root_part]
+        while stack:
+            cur = stack.pop()
+            if cur in visited:
+                continue
+            visited.add(cur)
+            node = self._nodes[cur]
+            if node.is_part:
+                node.world_origin = _mat_point(m, node.world_origin)
+            for mb in node.meshes.values():
+                mb.transform_matrix(m)
+            stack.extend(node.children)
+        self._joints = {
+            k: (
+                PhysicsJoint(
+                    name=j.name,
+                    kind=j.kind,
+                    parent=j.parent,
+                    child=j.child,
+                    origin=_mat_point(m, j.origin),
+                    axis=_norm(_mat_dir(m, j.axis)),
+                    lower=j.lower,
+                    upper=j.upper,
+                    break_force=j.break_force,
+                    break_torque=j.break_torque,
+                )
+                if j.child in visited
+                else j
+            )
+            for k, j in self._joints.items()
+        }
+
     def _node_world_bounds(self, node: _Node) -> tuple[Vec3, Vec3] | None:
         if not node.meshes:
             return None
-        ox, oy, oz = (
-            (0.0, 0.0, 0.0)
-            if (node.is_part or self._ancestor_part_origin(node.name) is not None)
-            else self._effective_origin(node.name)
-        )
+        in_world = node.is_part or self._ancestor_part_origin(node.name) is not None
+        world_m = None if in_world else self._node_world_matrix(node.name)
         xs: list[float] = []
         ys: list[float] = []
         zs: list[float] = []
         for mb in node.meshes.values():
             if mb.empty():
                 continue
-            for px, py, pz in mb.positions:
-                xs.append(px + ox)
-                ys.append(py + oy)
-                zs.append(pz + oz)
+            for p in mb.positions:
+                wx, wy, wz = p if world_m is None else _mat_point(world_m, p)
+                xs.append(wx)
+                ys.append(wy)
+                zs.append(wz)
         if not xs:
             return None
         return ((min(xs), min(ys), min(zs)), (max(xs), max(ys), max(zs)))
+
+    def _part_subtree_nodes(self, part_name: str) -> list[_Node]:
+        out: list[_Node] = [self._nodes[part_name]]
+        stack = list(self._nodes[part_name].children)
+        while stack:
+            child_name = stack.pop()
+            child = self._nodes[child_name]
+            if child.is_part:
+                continue
+            out.append(child)
+            stack.extend(child.children)
+        return out
+
+    def _part_world_bounds(self, part_name: str) -> tuple[Vec3, Vec3] | None:
+        lows: list[Vec3] = []
+        highs: list[Vec3] = []
+        for node in self._part_subtree_nodes(part_name):
+            nb = self._node_world_bounds(node)
+            if nb is not None:
+                lows.append(nb[0])
+                highs.append(nb[1])
+        if not lows:
+            return None
+        return (
+            (min(p[0] for p in lows), min(p[1] for p in lows), min(p[2] for p in lows)),
+            (max(p[0] for p in highs), max(p[1] for p in highs), max(p[2] for p in highs)),
+        )
 
     def bounds(self) -> tuple[Vec3, Vec3]:
         """Axis-aligned world bounds across all non-empty primitives."""
@@ -1611,8 +1869,8 @@ class SceneBuilder:
             node = self._nodes[name]
             if not node.is_part:
                 continue
-            nb = self._node_world_bounds(node) or ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
-            tris = sum(len(mb.indices) // 3 for mb in node.meshes.values())
+            nb = self._part_world_bounds(name) or ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+            tris = sum(len(mb.indices) // 3 for n in self._part_subtree_nodes(name) for mb in n.meshes.values())
             j = joint_by_child.get(name)
             out.append(
                 PartMeta(
@@ -1698,8 +1956,8 @@ class SceneBuilder:
                 "type": acc_type,
             }
             if with_bounds:
-                acc["min"] = [_round_num(float(v)) for v in arr.min(axis=0)]
-                acc["max"] = [_round_num(float(v)) for v in arr.max(axis=0)]
+                acc["min"] = [0.0 if float(v) == 0.0 else float(v) for v in arr.min(axis=0)]
+                acc["max"] = [0.0 if float(v) == 0.0 else float(v) for v in arr.max(axis=0)]
             accessors.append(acc)
             return len(accessors) - 1
 
@@ -1734,44 +1992,83 @@ class SceneBuilder:
                 )
             return phys_mat_index[key]
 
+        animated_nodes = (
+            {j.child for j in self._joints.values() if j.kind != "fixed"} if include_move_clip else set[str]()
+        )
+        export_world: dict[str, NDArray[np.float64]] = {}
+
         for name in self._order:
             node = self._nodes[name]
             entry: dict[str, Any] = {"name": name}
+            w_p = export_world[node.parent] if node.parent is not None else np.eye(4, dtype=np.float64)
             if node.is_part:
-                parent_orig = self._effective_origin(node.parent) if node.parent is not None else (0.0, 0.0, 0.0)
-                tx = node.world_origin[0] - parent_orig[0]
-                ty = node.world_origin[1] - parent_orig[1]
-                tz = node.world_origin[2] - parent_orig[2]
-                translation: Vec3 = (tx, ty, tz)
+                w_p_inv = np.linalg.inv(w_p)
+                desired_w = _trs_matrix(node.world_origin, None, None)
+                m_local = w_p_inv @ desired_w
+                trs = _decompose_trs(m_local)
+                if trs is not None:
+                    t_loc, r_loc, s_loc = trs
+                    if any(abs(v) > _EPS for v in t_loc):
+                        entry["translation"] = [_round_num(v) for v in t_loc]
+                    if any(abs(r_loc[i] - (0.0, 0.0, 0.0, 1.0)[i]) > 1e-6 for i in range(4)):
+                        entry["rotation"] = [_round_num(v) for v in r_loc]
+                    if any(abs(s_loc[i] - 1.0) > 1e-6 for i in range(3)):
+                        entry["scale"] = [_round_num(v) for v in s_loc]
+                    export_world[name] = desired_w
+                elif name not in animated_nodes:
+                    entry["matrix"] = [_round_num(float(v)) for v in m_local.T.ravel()]
+                    export_world[name] = desired_w
+                else:
+                    t_loc = _mat_point(w_p_inv, node.world_origin)
+                    if any(abs(v) > _EPS for v in t_loc):
+                        entry["translation"] = [_round_num(v) for v in t_loc]
+                    export_world[name] = w_p @ _trs_matrix(t_loc, None, None)
             else:
-                translation = node.translation
-            if any(abs(v) > _EPS for v in translation):
-                entry["translation"] = [_round_num(v) for v in translation]
-            if node.rotation is not None:
-                entry["rotation"] = [_round_num(v) for v in node.rotation]
-            if node.scale is not None:
-                entry["scale"] = [_round_num(v) for v in node.scale]
+                if any(abs(v) > _EPS for v in node.translation):
+                    entry["translation"] = [_round_num(v) for v in node.translation]
+                if node.rotation is not None:
+                    entry["rotation"] = [_round_num(v) for v in node.rotation]
+                if node.scale is not None:
+                    entry["scale"] = [_round_num(v) for v in node.scale]
+                export_world[name] = w_p @ _trs_matrix(node.translation, node.rotation, node.scale)
             if node.children:
                 entry["children"] = [node_index[c] for c in node.children]
 
             if node.meshes:
-                if node.is_part:
-                    shift_orig: Vec3 | None = node.world_origin
-                else:
-                    shift_orig = self._ancestor_part_origin(name)
+                in_world = node.is_part or self._ancestor_part_origin(name) is not None
+                w_n = export_world[name]
+                w_n_inv = np.linalg.inv(w_n) if in_world else np.eye(4, dtype=np.float64)
+                pure_trans = in_world and _is_identity_rot_scale(w_n)
                 prims: list[dict[str, Any]] = []
                 for mat_name, mb in node.meshes.items():
                     if mb.empty():
                         continue
-                    if shift_orig is not None:
-                        ox, oy, oz = shift_orig
-                        shifted = [(p[0] - ox, p[1] - oy, p[2] - oz) for p in mb.positions]
+                    if not in_world:
+                        positions = mb.positions
+                        normals = mb.normals
+                        indices = mb.indices
+                    elif pure_trans:
+                        ox, oy, oz = float(w_n[0, 3]), float(w_n[1, 3]), float(w_n[2, 3])
+                        positions = [(p[0] - ox, p[1] - oy, p[2] - oz) for p in mb.positions]
+                        normals = mb.normals
+                        indices = mb.indices
                     else:
-                        shifted = mb.positions
-                    pos_acc = add_vec_accessor(shifted, "VEC3", with_bounds=True)
-                    nrm_acc = add_vec_accessor(mb.normals, "VEC3")
+                        positions = [_mat_point(w_n_inv, p) for p in mb.positions]
+                        nmat = w_n[:3, :3].T
+                        normals = [
+                            _norm((float(v[0]), float(v[1]), float(v[2])))
+                            for v in (nmat @ np.array(n, dtype=np.float64) for n in mb.normals)
+                        ]
+                        if float(np.linalg.det(w_n_inv[:3, :3])) < 0.0:
+                            indices: list[int] = []
+                            for i in range(0, len(mb.indices) - 2, 3):
+                                indices.extend((mb.indices[i], mb.indices[i + 2], mb.indices[i + 1]))
+                        else:
+                            indices = mb.indices
+                    pos_acc = add_vec_accessor(positions, "VEC3", with_bounds=True)
+                    nrm_acc = add_vec_accessor(normals, "VEC3")
                     uv_acc = add_vec_accessor(mb.uvs, "VEC2")
-                    idx_acc = add_index_accessor(mb.indices)
+                    idx_acc = add_index_accessor(indices)
                     prims.append(
                         {
                             "attributes": {"POSITION": pos_acc, "NORMAL": nrm_acc, "TEXCOORD_0": uv_acc},
@@ -1803,7 +2100,7 @@ class SceneBuilder:
                 if node.mass_kg > 0.0:
                     entry.setdefault("extensions", {})[PHYSICS_EXT] = {"motion": {"mass": _round_num(node.mass_kg)}}
                     used_extensions.add(PHYSICS_EXT)
-                nb = self._node_world_bounds(node)
+                nb = self._part_world_bounds(name)
                 if nb is not None and node.collider != "none":
                     pm_idx = get_phys_mat(node.friction, node.restitution)
                     if node.collider == "convex_hull" and "mesh" in entry:
@@ -1839,17 +2136,24 @@ class SceneBuilder:
             phys_joints: list[dict[str, Any]] = []
             for j in self._joints.values():
                 turn = _quat_align_x(j.axis)
-                child_orig = self._effective_origin(j.child)
-                parent_orig = self._effective_origin(j.parent)
+                child_w = export_world[j.child]
+                parent_w = export_world[j.parent]
+                child_trs = _decompose_trs(child_w)
+                parent_trs = _decompose_trs(parent_w)
+                child_rot = child_trs[1] if child_trs is not None else self._node_world_rotation(j.child)
+                parent_rot = parent_trs[1] if parent_trs is not None else self._node_world_rotation(j.parent)
+                at_child_off = _mat_point(np.linalg.inv(child_w), j.origin)
+                child_turn = _quat_mul(_quat_conj(child_rot), turn)
+                parent_off = _mat_point(np.linalg.inv(parent_w), j.origin)
+                parent_turn = _quat_mul(_quat_conj(parent_rot), turn)
+
                 at_child_idx = len(nodes_json)
-                at_child_off = [
-                    _round_num(j.origin[0] - child_orig[0]),
-                    _round_num(j.origin[1] - child_orig[1]),
-                    _round_num(j.origin[2] - child_orig[2]),
-                ]
-                child_frame: dict[str, Any] = {"name": f"{j.name}-child", "rotation": [_round_num(v) for v in turn]}
+                child_frame: dict[str, Any] = {
+                    "name": f"{j.name}-child",
+                    "rotation": [_round_num(v) for v in child_turn],
+                }
                 if any(abs(v) > _EPS for v in at_child_off):
-                    child_frame["translation"] = at_child_off
+                    child_frame["translation"] = [_round_num(v) for v in at_child_off]
                 nodes_json.append(child_frame)
                 nodes_json[node_index[j.child]].setdefault("children", []).append(at_child_idx)
 
@@ -1865,12 +2169,8 @@ class SceneBuilder:
 
                 parent_frame: dict[str, Any] = {
                     "name": j.name,
-                    "translation": [
-                        _round_num(j.origin[0] - parent_orig[0]),
-                        _round_num(j.origin[1] - parent_orig[1]),
-                        _round_num(j.origin[2] - parent_orig[2]),
-                    ],
-                    "rotation": [_round_num(v) for v in turn],
+                    "translation": [_round_num(v) for v in parent_off],
+                    "rotation": [_round_num(v) for v in parent_turn],
                     "extensions": {
                         PHYSICS_EXT: {"joint": {"connectedNode": at_child_idx, "joint": len(phys_joints) - 1}}
                     },
@@ -1960,37 +2260,80 @@ class SceneBuilder:
                 samplers: list[dict[str, Any]] = []
                 channels: list[dict[str, Any]] = []
                 for j in moving:
-                    child_orig = self._effective_origin(j.child)
-                    parent_orig = self._effective_origin(j.parent)
-                    rest_t: Vec3 = (
-                        child_orig[0] - parent_orig[0],
-                        child_orig[1] - parent_orig[1],
-                        child_orig[2] - parent_orig[2],
+                    sp = self._nodes[j.child].parent
+                    w_sp = export_world[sp] if sp is not None else np.eye(4, dtype=np.float64)
+                    w_sp_inv = np.linalg.inv(w_sp)
+                    sp_trs = _decompose_trs(w_sp) if sp is not None else None
+                    q_sp: Quat = (
+                        sp_trs[1]
+                        if sp_trs is not None
+                        else (self._node_world_rotation(sp) if sp is not None else (0.0, 0.0, 0.0, 1.0))
                     )
+                    child_w = export_world[j.child]
+                    child_trs = _decompose_trs(child_w)
+                    q_c_rest: Quat = child_trs[1] if child_trs is not None else self._node_world_rotation(j.child)
+                    o_c = _mat_point(child_w, (0.0, 0.0, 0.0))
+                    u_w = _norm(j.axis)
                     if j.kind == "slide":
-                        u = _norm(j.axis)
                         vals: list[tuple[float, ...]] = []
                         for i in range(steps + 1):
                             swing = (1.0 - math.cos(2.0 * math.pi * i / steps)) * 0.5
                             q = swing * (j.upper if j.upper > -j.lower else j.lower)
-                            vals.append((rest_t[0] + u[0] * q, rest_t[1] + u[1] * q, rest_t[2] + u[2] * q))
+                            p_w = _add(o_c, _scale_v(u_w, q))
+                            vals.append(_mat_point(w_sp_inv, p_w))
                         out_acc = add_vec_accessor(vals, "VEC3", target=None)
-                        path = "translation"
+                        samplers.append({"input": times_acc, "output": out_acc, "interpolation": "LINEAR"})
+                        channels.append(
+                            {
+                                "sampler": len(samplers) - 1,
+                                "target": {"node": node_index[j.child], "path": "translation"},
+                            }
+                        )
                     else:
-                        vals = []
+                        offset_vec = _sub(o_c, j.origin)
+                        needs_pivot_t = _length(offset_vec) > 1e-6
+                        rot_vals: list[tuple[float, ...]] = []
+                        trans_vals: list[tuple[float, ...]] = []
+                        prev_q: Quat | None = None
                         for i in range(steps + 1):
                             if j.kind == "spin":
                                 q = 2.0 * math.pi * i / steps
                             else:
                                 swing = (1.0 - math.cos(2.0 * math.pi * i / steps)) * 0.5
                                 q = swing * (j.upper if j.upper > -j.lower else j.lower)
-                            vals.append(_quat_axis_angle(j.axis, q))
-                        out_acc = add_vec_accessor(vals, "VEC4", target=None)
-                        path = "rotation"
-                    samplers.append({"input": times_acc, "output": out_acc, "interpolation": "LINEAR"})
-                    channels.append(
-                        {"sampler": len(samplers) - 1, "target": {"node": node_index[j.child], "path": path}}
-                    )
+                            q_rot_w = _quat_axis_angle(u_w, q)
+                            q_local = _quat_mul(_quat_conj(q_sp), _quat_mul(q_rot_w, q_c_rest))
+                            if (
+                                prev_q is not None
+                                and q_local[0] * prev_q[0]
+                                + q_local[1] * prev_q[1]
+                                + q_local[2] * prev_q[2]
+                                + q_local[3] * prev_q[3]
+                                < 0.0
+                            ):
+                                q_local = (-q_local[0], -q_local[1], -q_local[2], -q_local[3])
+                            prev_q = q_local
+                            rot_vals.append(q_local)
+                            if needs_pivot_t:
+                                p_w = _add(j.origin, _quat_rot_vec(q_rot_w, offset_vec))
+                                trans_vals.append(_mat_point(w_sp_inv, p_w))
+                        rot_acc = add_vec_accessor(rot_vals, "VEC4", target=None)
+                        samplers.append({"input": times_acc, "output": rot_acc, "interpolation": "LINEAR"})
+                        channels.append(
+                            {
+                                "sampler": len(samplers) - 1,
+                                "target": {"node": node_index[j.child], "path": "rotation"},
+                            }
+                        )
+                        if needs_pivot_t:
+                            t_acc = add_vec_accessor(trans_vals, "VEC3", target=None)
+                            samplers.append({"input": times_acc, "output": t_acc, "interpolation": "LINEAR"})
+                            channels.append(
+                                {
+                                    "sampler": len(samplers) - 1,
+                                    "target": {"node": node_index[j.child], "path": "translation"},
+                                }
+                            )
                 doc["animations"] = [{"name": "move", "channels": channels, "samplers": samplers}]
 
         if used_extensions:

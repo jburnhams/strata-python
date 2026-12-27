@@ -179,6 +179,7 @@ def add_framed_window(
 ) -> list[str]:
     """Build a recessed multi-part window (frame, breakable glass pane, hinged shutters, optional flower box)."""
     created: list[str] = []
+    parent_m = scene.authoring_to_world_matrix(parent) if physics else None
     u_dir, v_dir, n_dir = wall_frame(center, facing)
     hw, hh = width * 0.5, height * 0.5
     frame_t = 0.055 if detail >= 2 else 0.045
@@ -371,6 +372,9 @@ def add_framed_window(
                 scene.mesh(box_node, flower_mat).add_sphere(
                     wall_point(center, u_dir, v_dir, n_dir, u + 0.03, -hh + 0.20, 0.21), 0.045, segments=6, rings=4
                 )
+    if parent_m is not None:
+        for node_name in created:
+            scene.transform_part_subtree(node_name, parent_m)
     return created
 
 
@@ -397,6 +401,7 @@ def add_panelled_door(
     physics: bool = True,
 ) -> list[str]:
     """Build a doorway with fixed surround/threshold and a **hinged** rigid-body door leaf with panels and handle."""
+    parent_m = scene.authoring_to_world_matrix(parent) if physics else None
     u_dir, v_dir, n_dir = wall_frame(bottom_center, facing)
     hw = width * 0.5
     frame_w = 0.09
@@ -574,6 +579,8 @@ def add_panelled_door(
                 0.025 if facing in ("pz", "nz") else width * 0.78,
             ),
         )
+    if parent_m is not None:
+        scene.transform_part_subtree(leaf_node, parent_m)
     return [leaf_node]
 
 
@@ -599,6 +606,7 @@ def add_awning(
     physics: bool = True,
 ) -> str:
     """Detachable striped shop awning with optional scalloped valance and support brackets."""
+    parent_m = scene.authoring_to_world_matrix(parent) if physics else None
     u_dir, v_dir, n_dir = wall_frame(origin, facing)
     if physics:
         scene.add_part(name, parent=parent, mass=14.0, origin=origin, role="awning", breakable=True, break_force=420.0)
@@ -642,6 +650,8 @@ def add_awning(
                 0.022,
                 segments=6,
             )
+    if parent_m is not None:
+        scene.transform_part_subtree(name, parent_m)
     return name
 
 
@@ -660,6 +670,7 @@ def add_hanging_sign(
     physics: bool = True,
 ) -> list[str]:
     """Wrought-iron wall bracket with a **swinging hinged** signboard hanging beneath it."""
+    parent_m = scene.authoring_to_world_matrix(parent) if physics else None
     u_dir, v_dir, n_dir = wall_frame(mount_point, facing)
     bm = scene.mesh(parent, bracket_mat)
     arm_len = max(width + 0.22, 0.72)
@@ -724,6 +735,8 @@ def add_hanging_sign(
         wall_box(
             scene.mesh(board_node, trim_mat), mount_point, facing, -0.038, 0.038, -0.16, -0.11, w0 - 0.02, w1 + 0.02
         )
+    if parent_m is not None:
+        scene.transform_part_subtree(board_node, parent_m)
     return [board_node]
 
 
@@ -745,6 +758,7 @@ def add_chimney_stack(
     missing_pots: int = 0,
 ) -> tuple[list[str], Vec3]:
     """Discrete masonry chimney stack + corbelled cap + individual lathe clay pots; returns `(parts, smoke_anchor)`."""
+    parent_m = scene.authoring_to_world_matrix(parent) if physics else None
     cx, by, cz = base_center
     created: list[str] = []
     if physics:
@@ -808,6 +822,8 @@ def add_chimney_stack(
                 segments=12,
             )
             pot_top = by + height + 0.56
+    if parent_m is not None:
+        scene.transform_part_subtree(name, parent_m)
     return created, (cx, pot_top, cz)
 
 
@@ -829,6 +845,7 @@ def add_roof_dormer(
     physics: bool = True,
 ) -> str:
     """Detachable gabled roof dormer with cheeks, mini roof, and recessed framed window."""
+    parent_m = scene.authoring_to_world_matrix(parent) if physics else None
     u_dir, v_dir, n_dir = wall_frame(base_center, facing)
     if physics:
         scene.add_part(
@@ -873,6 +890,8 @@ def add_roof_dormer(
         detail=min(detail, 3),
         physics=False,
     )
+    if parent_m is not None:
+        scene.transform_part_subtree(name, parent_m)
     return name
 
 
@@ -963,6 +982,7 @@ def add_clock_face(
     physics: bool = True,
 ) -> list[str]:
     """Clock bezel, dial, 12 hour ticks, and **spinning** `hour_hand` & `minute_hand` rigid-body parts."""
+    parent_m = scene.authoring_to_world_matrix(parent) if physics else None
     u_dir, v_dir, n_dir = wall_frame(center, facing)
     axis: Axis = "z" if facing in ("pz", "nz") else "x"
     scene.mesh(parent, rim_mat).add_torus(center, radius, radius * 0.09, major_segs=24, minor_segs=8, axis=axis)
@@ -1006,6 +1026,9 @@ def add_clock_face(
         scene.mesh(hand_node, hand_mat).add_capsule(
             pivot, tip, radius * width_frac * 0.5, radius * width_frac * 0.35, segments=6, rings=1
         )
+    if parent_m is not None:
+        for hand_node in created:
+            scene.transform_part_subtree(hand_node, parent_m)
     return created
 
 
@@ -1026,6 +1049,7 @@ def add_lantern(
     physics: bool = True,
 ) -> str:
     """Brass lantern with cap, base, four cage ribs, and glowing bulb (swinging or wall-bracket mounted)."""
+    parent_m = scene.authoring_to_world_matrix(parent) if physics else None
     u_dir, v_dir, n_dir = wall_frame(position, facing)
     mount = wall_point(position, u_dir, v_dir, n_dir, 0.0, 0.0, 0.24) if wall_mounted else position
     if wall_mounted:
@@ -1058,6 +1082,8 @@ def add_lantern(
         rx, rz = math.cos(ang) * 0.11, math.sin(ang) * 0.11
         mm.add_cylinder((body_c[0] + rx, body_c[1], body_c[2] + rz), 0.011, 0.011, 0.28, segments=6)
     scene.mesh(name, glow_mat).add_sphere(body_c, 0.082, scale=(1.0, 1.25, 1.0), segments=10, rings=8)
+    if parent_m is not None:
+        scene.transform_part_subtree(name, parent_m)
     return name
 
 
@@ -1075,6 +1101,7 @@ def add_potion_bottle(
     physics: bool = True,
 ) -> str:
     """Round lathe potion flask with glowing liquid core and cork (shared by Potion Shop & shop windows)."""
+    parent_m = scene.authoring_to_world_matrix(parent) if physics else None
     if physics:
         scene.add_part(
             name,
@@ -1115,6 +1142,8 @@ def add_potion_bottle(
         radius * 0.42,
         segments=10,
     )
+    if parent_m is not None:
+        scene.transform_part_subtree(name, parent_m)
     return name
 
 
@@ -1156,6 +1185,7 @@ def add_shelf_with_clutter(
     physics: bool = True,
 ) -> str:
     """Stocked wooden shelf with potion flasks and books (reusable generalization of `shop.py` shelves)."""
+    parent_m = scene.authoring_to_world_matrix(parent) if physics else None
     if physics:
         scene.add_part(name, parent=parent, mass=16.0, origin=origin, role="shelf", breakable=True, break_force=400.0)
         scene.add_joint(PhysicsJoint(f"{name}.joint", "fixed", parent, name, origin=origin, break_force=400.0))
@@ -1186,6 +1216,8 @@ def add_shelf_with_clutter(
             add_book_stack(scene, node=name, origin=(x, oy + 0.03, oz), count=n_books, materials=book_mats, rng=rng)
             x += n_books * 0.09 + 0.08
         idx += 1
+    if parent_m is not None:
+        scene.transform_part_subtree(name, parent_m)
     return name
 
 
@@ -1203,6 +1235,7 @@ def add_barrel(
     physics: bool = True,
 ) -> str:
     """Bowed lathe barrel with iron/brass hoops (shops, docks, boathouses, taverns, Potion Shop)."""
+    parent_m = scene.authoring_to_world_matrix(parent) if physics else None
     if physics:
         scene.add_part(name, parent=parent, mass=mass, origin=base_center, role="prop", collider="convex_hull")
     else:
@@ -1225,6 +1258,8 @@ def add_barrel(
         scene.mesh(name, hoop_mat).add_torus(
             (base_center[0], base_center[1] + height * frac, base_center[2]), r, 0.018, major_segs=16, minor_segs=6
         )
+    if parent_m is not None:
+        scene.transform_part_subtree(name, parent_m)
     return name
 
 
@@ -1243,6 +1278,7 @@ def add_counter(
     physics: bool = True,
 ) -> str:
     """Planked shop/market counter with beveled overhang tabletop."""
+    parent_m = scene.authoring_to_world_matrix(parent) if physics else None
     if physics:
         scene.add_part(
             name, parent=parent, mass=55.0, origin=base_center, role="counter", breakable=True, break_force=700.0
@@ -1263,6 +1299,8 @@ def add_counter(
         rng=rng,
     )
     scene.mesh(name, top_mat).add_beveled_box((cx, by + height - 0.04, cz), (width + 0.14, 0.09, depth + 0.14), 0.02)
+    if parent_m is not None:
+        scene.transform_part_subtree(name, parent_m)
     return name
 
 
@@ -1279,6 +1317,7 @@ def add_crate(
     physics: bool = True,
 ) -> str:
     """Slatted wooden cargo/market crate with corner battens."""
+    parent_m = scene.authoring_to_world_matrix(parent) if physics else None
     if physics:
         scene.add_part(name, parent=parent, mass=mass, origin=base_center, role="prop")
     else:
@@ -1292,6 +1331,8 @@ def add_crate(
             bm.add_box((cx + ox, by + sy * 0.5, cz + oz), (0.06, sy, 0.06))
     for oy in (0.04, sy - 0.04):
         bm.add_box((cx, by + oy, cz), (sx, 0.07, sz))
+    if parent_m is not None:
+        scene.transform_part_subtree(name, parent_m)
     return name
 
 
@@ -1307,6 +1348,7 @@ def add_street_lamp(
     physics: bool = True,
 ) -> str:
     """Victorian cast-iron street lamp post with lantern cage."""
+    parent_m = scene.authoring_to_world_matrix(parent) if physics else None
     if physics:
         scene.add_part(
             name, parent=parent, mass=42.0, origin=base_center, role="street_lamp", breakable=True, break_force=850.0
@@ -1340,6 +1382,8 @@ def add_street_lamp(
         chain_len=0.0,
         physics=False,
     )
+    if parent_m is not None:
+        scene.transform_part_subtree(name, parent_m)
     return name
 
 
@@ -1355,6 +1399,7 @@ def add_bench(
     physics: bool = True,
 ) -> str:
     """Park bench with cast-iron legs and slatted timber seat/backrest."""
+    parent_m = scene.authoring_to_world_matrix(parent) if physics else None
     if physics:
         scene.add_part(name, parent=parent, mass=34.0, origin=base_center, role="bench")
     else:
@@ -1369,6 +1414,8 @@ def add_bench(
         wm.add_beveled_box((cx, by + 0.46, cz + dz), (length, 0.045, 0.11), 0.008)
     for dy in (0.64, 0.78):
         wm.add_beveled_box((cx, by + dy, cz - 0.20), (length, 0.10, 0.04), 0.008)
+    if parent_m is not None:
+        scene.transform_part_subtree(name, parent_m)
     return name
 
 
@@ -1386,6 +1433,7 @@ def add_tree(
     physics: bool = True,
 ) -> str:
     """Stylised town tree (`round` broadleaf or `conifer` pine)."""
+    parent_m = scene.authoring_to_world_matrix(parent) if physics else None
     if physics:
         scene.add_part(name, parent=parent, mass=0.0, origin=base_center, role="tree")
     else:
@@ -1418,4 +1466,6 @@ def add_tree(
                 segments=8,
                 rings=6,
             )
+    if parent_m is not None:
+        scene.transform_part_subtree(name, parent_m)
     return name
