@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.8.0 (2026-12-27)
+
 ### Added
 
 - `strata_python.model3d.textures`: pure-Python + NumPy + Pillow seamless procedural PBR texture generators (zero Blender dependency) with `PBRTextureParams`, `PBRMaps` (`albedo`, `roughness`, `metallic`, tangent-space OpenGL `normal`, cavity `ao`, and packed glTF ORM `metallic_roughness_image()`), 37 named generators in `PROCEDURAL_MATERIALS` (`list_procedural_materials()`, `generate_pbr()`), periodic noise primitives (`tileable_value_noise`, `tileable_fbm`, `tileable_ridged`, `tileable_voronoi`), `apply_pbr_textures()` (glTF 2.0 embedder with `REPEAT` sampler, lossless PNG normal/ORM maps, and box-projected `TEXCOORD_0` fallback), and `render_material_swatch_glb()`.
