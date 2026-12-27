@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-27 (flat glass in the looks)
+
+**Flat glass stays put.** Jonathan saw a framed picture's insides floating on Etch's review page: `lit.wgsl` bent everything behind glass by a fixed amount along the way the glass faced, which slides a flat pane's whole background.
+
+- `src/strata_python/model3d/looks/data/lit.wgsl`: the bend is scaled by how curved the glass is at the point (`curve`), 0 on a flat face.
+- `data/*.json`: the ten looks with `glass_bend` have a new `version`.
+- `tests/unit/test_model3d_looks.py`: a flat pane leaves what is behind it where it is (**new**).
+
 ## 2026-12-27
 
 **Nothing in a model or a scene that cannot be seen.** Asked: fix the surplus where it is made, so that even `full` has none.

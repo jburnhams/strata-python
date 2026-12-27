@@ -481,3 +481,20 @@ def test_a_machine_with_no_driver_says_so():
     }
     done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60, check=True)
     assert "No graphics driver here can draw a look" in done.stdout
+
+
+def test_a_flat_pane_of_glass_leaves_what_is_behind_it_where_it_is(renderer: draw.Renderer):
+    def clear(doc):
+        doc["materials"][0]["extensions"] = {"KHR_materials_transmission": {"transmissionFactor": 0.9}}
+
+    pane = scene.Thing(glb(clear), at=(0, 0, 0.8), tall=1.6)
+    behind = scene.Thing(glb(colour=(20, 20, 250)), at=(0, 0, -0.8), tall=0.4)
+    seen_from, look = scene.Camera(yaw=150, pitch=0), looks.load("standard")
+
+    def where_blue(things):
+        s = scene.prepare(things, fit=[pane, behind])
+        picture = renderer.pixels(look, s, 240, seen_from).astype(int)
+        blue = (picture[..., 2] > picture[..., 0] + 30) & (picture[..., 3] > 128)
+        return np.argwhere(blue).mean(axis=0)
+
+    assert np.abs(where_blue([pane, behind]) - where_blue([behind])).max() <= 1.5
