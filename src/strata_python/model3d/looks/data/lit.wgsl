@@ -81,6 +81,21 @@ fn under(way: vec3f, light: vec3f, n: vec3f, eye: vec3f, base: vec3f, metal: f32
   return Lit(vec4f(light, cover), vec4f(shape, -v.at.z));
 }
 
+// How curved the glass at a point is, from 0 (flat) to 1: how far the way it faces turns across the pixels beside it,
+// for each unit of the model. `pixel` is how wide one is there. A ball as big as the whole model still counts as 1.
+fn curve(here: vec2i, n: vec3f, pixel: f32) -> f32 {
+  let reach = max(2, i32(floor(3.0 * stroke() + 0.5))); var turns = 0.0;
+  for (var i = 0; i < 2; i++) {
+    let o = select(vec2i(0, reach), vec2i(reach, 0), i == 0);
+    var a = n; var b = n; var steps = 0.0;
+    let one_side = textureLoad(four, here + o, 0); let other = textureLoad(four, here - o, 0);
+    if (length(one_side.xyz) > 0.99) { a = normalize(one_side.xyz); steps += 1.0; }
+    if (length(other.xyz) > 0.99) { b = normalize(other.xyz); steps += 1.0; }
+    turns = max(turns, distance(a, b) / (max(steps, 1.0) * f32(reach) * pixel));
+  }
+  return clamp(turns, 0.0, 1.0);
+}
+
 struct Shaded { @location(0) colour: vec4f, @location(1) cover: vec4f }
 
 @fragment fn shade_fs(@builtin(position) on: vec4f) -> Shaded {
@@ -105,9 +120,10 @@ struct Shaded { @location(0) colour: vec4f, @location(1) cover: vec4f }
   if (much > 0.01) {
     let g = textureLoad(three, here, 0) / much; gs /= much;
     if (solid < 0.5 || gs.w < s.w + 0.001) {
-      // It bends what is behind it inwards, so a full bottle is full to its sides. With nothing there it is filled with
-      // the room's dark, and gets an outline like anything else.
-      let bent = on.xy - normalize(gs.xyz).xy * glass_bend * lens / gs.w;
+      // Curved glass bends what is behind it inwards, so a full bottle is full to its sides; a flat pane leaves it
+      // where it is, at whatever angle it is seen. With nothing there it is filled with the room's dark, and gets an
+      // outline like anything else.
+      let bent = on.xy - normalize(gs.xyz).xy * glass_bend * curve(here, normalize(gs.xyz), gs.w / lens.x) * lens / gs.w;
       let behind = textureSampleLevel(one, smooth_, bent / frame.size, 0.0);
       var through = colour;
       if (behind.a > 0.5) { through = behind.rgb / behind.a; } else if (solid <= 0.0) { through = empty_glass; }

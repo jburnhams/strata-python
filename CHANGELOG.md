@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Fixed
+
+- A flat pane of glass no longer slides what is behind it sideways in the looks (a picture frame's mount looked loose); curved glass bends it as before. Ten looks have a new version.
+
 ## 1.8.0 (2026-12-27)
 
 ### Added
