@@ -6,7 +6,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
-- `model3d.looks` `bundle()`: every look's files in one JSON object, so a page of looks is one download. strata-react's `LookViewer` and `LookPictures` take its URL as `looks`.
+- `model3d.looks` `bundle()`: every look's files in one JSON object, so a page of looks is one download. strata-react's `LookViewer` and `LookPictures` take its URL as `looks` from their next release.
+- `model3d.looks.light` `lighter(scene, grain, skin_size=, moves=)`: a lighter copy of any prepared scene, in the same frame, for small pictures or to show first while the whole one loads.
 
 ## 1.7.5 (2026-12-27)
 
