@@ -1,0 +1,64 @@
+{
+ "name": "light-leak",
+ "version": 1,
+ "title": "Light leak",
+ "about": "Sun has got into the camera.",
+ "collection": "Light",
+ "credit": {
+  "by": "Shader Effects Inc.",
+  "licence": "MIT",
+  "from": "shaders 5.2.1"
+ },
+ "ground": "#c9cdd0",
+ "over": "standard",
+ "shader": [
+  "common.wgsl",
+  "light-leak.wgsl"
+ ],
+ "numbers": {
+  "position_": [
+   0.95,
+   0.6
+  ],
+  "spread_": 0.8,
+  "intensity_": 0.12,
+  "streaks_": 0.6,
+  "color_hot_": [
+   0.98158,
+   0.89971,
+   0.58459,
+   1.0
+  ],
+  "color_mid_": [
+   0.85701,
+   0.22135,
+   0.05705,
+   1.0
+  ],
+  "color_fringe_": [
+   0.32191,
+   0.05777,
+   0.25999,
+   1.0
+  ],
+  "flicker_": 0.35,
+  "seed_": 0.0,
+  "begin_": 0.0
+ },
+ "passes": [
+  {
+   "name": "step0",
+   "draws": "picture",
+   "vertex": "picture_vs",
+   "fragment": "step0_fs",
+   "targets": [
+    "rgba8unorm"
+   ],
+   "reads": [
+    "under.0",
+    "under.shape",
+    "under.0"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,51 @@
+{
+ "name": "two-inks",
+ "version": 1,
+ "title": "Two inks",
+ "about": "Only two colours, mixed by small squares, like an early handheld game.",
+ "collection": "Mosaic and pixels",
+ "credit": {
+  "by": "Shader Effects Inc.",
+  "licence": "MIT",
+  "from": "shaders 5.2.1"
+ },
+ "ground": "#e6e8ea",
+ "over": "standard",
+ "shader": [
+  "common.wgsl",
+  "two-inks.wgsl"
+ ],
+ "numbers": {
+  "pixel_size_": 4.0,
+  "threshold_": 0.42,
+  "spread_": 0.8,
+  "color_a_": [
+   0.01903,
+   0.04274,
+   0.02729,
+   1.0
+  ],
+  "color_b_": [
+   0.64956,
+   0.76336,
+   0.39525,
+   1.0
+  ]
+ },
+ "passes": [
+  {
+   "name": "step0",
+   "draws": "picture",
+   "vertex": "picture_vs",
+   "fragment": "step0_fs",
+   "targets": [
+    "rgba8unorm"
+   ],
+   "reads": [
+    "under.0",
+    "under.shape",
+    "under.0"
+   ]
+  }
+ ]
+}

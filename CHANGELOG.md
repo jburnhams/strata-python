@@ -4,6 +4,15 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- 25 more looks in `strata_python.model3d.looks`, 59 in all, among them carved stone, felt, glass bricks, ribbed glass and video tape, brought in from the `shaders` package with their credits. `looks.names()` lists them.
+
+### Fixed
+
+- `tasks.queue.Worker`: a thread that cannot claim a job (the database locked for too long, or away) logs it and tries again. It used to stop for good, and its jobs waited until the app restarted.
+- `model3d.looks`: a lamp put straight overhead or underneath (`lamp_way` of `(0, 1, 0)`) casts its shadow.
+
 ## 1.7.0 (2026-12-27)
 
 ### Added
@@ -15,14 +24,17 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## 1.6.8 (2026-12-26)
 
-## 1.6.7 (2026-12-26)
-
 ### Added
 
 - `strata_python.model3d.looks`: 34 looks as data (a JSON file and WGSL each), nine of ours and 25 brought in from openly licensed libraries with their credits. `looks.names()` and `looks.load(name)` list them by collection, `looks.text(file)` hands their files to a browser, and `Look.having({...})` changes a look's numbers.
 - `looks.scene.prepare([Thing(glb, ...)], slabs, camera)`: one model or several, posed and placed, as arrays that the server and a browser both draw. `fit=` names things to leave room for, so the frames of a move line up.
 - `looks.draw.Renderer().draw(look, scene, size)` (the new `[looks]` extra: wgpu): a PNG up to 4096 across, with no browser or Blender. It needs a Vulkan, Metal or Direct3D 12 driver; Mesa's software one will do. `CannotDraw` says what is missing.
 - `gltf.Surface.material`: the glTF material as the file has it.
+
+## 1.6.7 (2026-12-26)
+
+### Added
+
 - `materials.with_material(glb, look)` draws the whole of a model in one material, for a model with no parts declared.
 - A part defined by `swatches` (patches of a colour atlas) can now take another material: `with_materials` and `with_variants` move its triangles into a primitive of their own, leaving the rest on the atlas. Before, they raised a ValueError.
 
