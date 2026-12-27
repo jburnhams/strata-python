@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.7.1 (2026-12-27)
+
 ### Added
 
 - 25 more looks in `strata_python.model3d.looks`, 59 in all, among them carved stone, felt, glass bricks, ribbed glass and video tape, brought in from the `shaders` package with their credits. `looks.names()` lists them.
