@@ -4,6 +4,12 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata_python.model3d.builder`: pure-Python + numpy procedural glTF 2.0 mesh and scene builder (`MaterialSpec`, `Opening`, `RoofGeometry`, `PhysicsJoint`, `PartMeta`, `MeshBuilder`, `SceneBuilder`, `wall_frame`, `wall_point`, `wall_box`) with world-space metre UVs, named hierarchical nodes, flat PBR materials compatible with `colours.recolour_glb` and `materials.with_materials`, full architectural/prop primitives (`add_box`, `add_beveled_box`, `add_prism`, `add_extruded_xy`, `add_extruded_zy`, `add_cylinder`, `add_cone`, `add_sphere`, `add_dome`, `add_lathe`, `add_torus`, `add_capsule`, `add_tube`, `add_arch`, `add_stairs`, `add_wall_with_openings`, `add_roof`), `volume_estimate()`, per-part rigid-body physics, `KHR_physics_rigid_bodies` joints (`fixed`, `hinge`, `slide`, `spin`), structural `breakForce` metadata, `part_manifest()`, and `"move"` animation clips.
+- `strata_python.model3d.kit`: high-level shared procedural assembly helpers usable by both Potion Shop sets/props and building/town generators (`jitter_hex`, `shift_lightness`, `wood_shades`, `add_plank_surface`, `add_timber_frame`, `add_framed_window`, `add_panelled_door`, `add_awning`, `add_hanging_sign`, `add_chimney_stack`, `add_roof_dormer`, `add_column`, `add_balustrade`, `add_clock_face`, `add_lantern`, `add_potion_bottle`, `add_book_stack`, `add_shelf_with_clutter`, `add_barrel`, `add_counter`, `add_crate`, `add_street_lamp`, `add_bench`, `add_tree`).
+- `strata_python.model3d.params`: deterministic `SeededRNG` with SHA-256 `fork(label)` sub-streams, `ComplexityTier` (`1..5`), `COMPLEXITY_NAMES` and `parse_complexity`.
+
 ## 1.7.5 (2026-12-27)
 
 ### Changed
