@@ -89,3 +89,14 @@ def test_the_same_seed_designs_the_same_maze() -> None:
 def test_a_maze_with_no_walls_left_is_left_alone() -> None:
     made = maze.design(2, maze.Aim(choices=0, loops=4), seeded(1), iters=50)
     assert sum(row.count(".") for row in made.grid) == 8
+
+
+def test_a_design_ends_at_a_dead_end_even_at_the_cost_of_the_aim() -> None:
+    for seed in range(20):
+        made = maze.design(4, maze.Aim(choices=2, length=3), seeded(seed), iters=200)
+        assert len(maze.neighbours(made.grid, made.goal)) == 1
+
+
+def test_a_design_needs_two_rooms_a_side() -> None:
+    with pytest.raises(ValueError, match="at least 2"):
+        maze.design(1, maze.Aim(choices=0), seeded(1))

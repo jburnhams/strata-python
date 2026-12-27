@@ -206,6 +206,8 @@ def design(size: int, aim: Aim, rng: random.Random, *, iters: int = 600) -> Desi
 
     The start is on the outside edge and the goal is a dead end where there is one. The same generator state gives the
     same maze."""
+    if size < 2:
+        raise ValueError(f"A maze is at least 2 rooms wide, not {size}.")
     every = rooms(size)
     last = 2 * size - 1
     edge = [c for c in every if 1 in c or last in c]
@@ -218,7 +220,8 @@ def design(size: int, aim: Aim, rng: random.Random, *, iters: int = 600) -> Desi
         if aim.length is not None:
             error += abs(len(walk) - 1 - aim.length)
         if len(neighbours(grid, goal)) > 1:
-            error += 3
+            # Worth more than any near miss on the aim, so a dead end wins wherever there is one.
+            error += 100
         return error, walk
 
     def move(state: _State, _step: int, _temperature: float) -> _State | None:
