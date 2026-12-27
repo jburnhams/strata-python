@@ -4,6 +4,14 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-27
 
+**A lighter copy of any scene.** Asked: a client could ask for less detail, and a very light version could show at once while the rest loads. `model3d.detail` refuses skins and skeletons, so none of the animals had one.
+- **new** `src/strata_python/model3d/looks/light.py`: made from the finished scene, so every model has one and nothing is posed or smoothed twice. Points joined within a cell of a grid become one. A piece that would fold flat (a whisker, an eyelid) is tried again at half the grain, up to five times: keeping such pieces whole left a scene of ten small animals at half its size, and halving takes it from 232,000 triangles to 15,000. Ten animals with their moves are 13.3 MB zipped, and 0.6 MB lighter and standing still; one is 1.4 MB and 0.36 MB. Drawn 130 across, the two are hard to tell apart.
+- **new** `tests/unit/test_model3d_light.py`; README.md, CHANGELOG.md, AGENTS.md to match.
+
+**All the looks in one file.** Asked: everything starts from data, and the server makes from it what each consumer can use at once. A browser showing 61 looks asked for 124 files.
+- `src/strata_python/model3d/looks/__init__.py`: `bundle()`, the files as they are, name to text. Not each look's finished shader: many share the same WGSL, and the numbers must stay apart for a page that changes them.
+- `tests/unit/test_model3d_looks.py`, README.md, CHANGELOG.md to match.
+
 **A scene's moves are worked out about ten times sooner.** The first visit to a scene in Etch waited 42 to 65 seconds, much of it `Glb.bones` walking the nodes once a moment, 30 moments a second for every move.
 - `src/strata_python/model3d/gltf.py`: `_sample`, `_slerp` and `_matrix` take every moment at once, so `bones` walks the nodes once. `posed` uses the same code with one moment, so the two cannot come to disagree. A hundred moves of ten animals: 4.5 s before, 0.4 s now, and no number differs by more than 1e-15.
 - `tests/unit/test_model3d_export.py`: many moments at once are each moment alone and where `posed` has them, for each way of going between keys.

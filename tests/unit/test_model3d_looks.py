@@ -58,6 +58,13 @@ def test_only_the_looks_own_files_are_handed_out():
             looks.text(file)
 
 
+def test_the_bundle_is_every_file_a_look_or_a_move_needs():
+    files = json.loads(looks.bundle())
+    needed = {f for n in looks.names() for f in (f"{n}.json", *looks.load(n).shader)} | {"move.wgsl"}
+    assert needed <= files.keys()
+    assert all(body == looks.text(name) for name, body in files.items())
+
+
 def test_a_look_takes_other_numbers_but_only_ones_it_has():
     look = looks.load("lamplit").having({"brush": 7, "ink": (0, 0, 1)})
     assert "const brush = 7.0;\nconst" in look.code()
