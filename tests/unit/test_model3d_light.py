@@ -134,8 +134,7 @@ def test_things_that_touch_keep_their_own_bones():
     whole = prepare([Thing(bending()), Thing(plain), Thing(bending(), at=(1, 0, 0))], moves=True)
     at = [p[:12] for p in held(whole)]
     assert len(set(at)) < len(at)  # some do share a corner
-    for grain in (0.001, 0.3):
-        assert held(lighter(whole, grain)) <= held(whole)
+    assert held(lighter(whole, 0.001)) == held(whole)  # nothing is that near but what touches
 
 
 def test_a_speck_is_kept_as_it_is():
