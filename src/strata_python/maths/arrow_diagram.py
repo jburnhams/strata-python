@@ -218,14 +218,17 @@ def _random_params(ops: Sequence[ArrowOp], rng: random.Random) -> ArrowDiagramPa
     signs = [o for o in ops if o in ("+", "\u2212")] or ["+", "\u2212"]
     length = rng.randint(2, 4)
     # Taking away only: start high enough for every step to take at least 1.
-    numbers = [rng.randint(length - 1 if signs == ["\u2212"] else 0, 20)]
+    numbers = [rng.randint(length - 1 if signs == ["\u2212"] else 0, 19 if signs == ["+"] else 20)]
     steps: list[tuple[ArrowOp, int]] = []
     for k in range(length - 1):
         here = numbers[-1]
-        choices = [s for s in signs if (s == "+" and here < 100) or (s == "\u2212" and here > 0)]
+        choices = [s for s in signs if (s == "+" and here < 20) or (s == "\u2212" and here > 0)]
+        # Full at 20 with only adding left: the chain ends here.
+        if not choices:
+            break
         op = cast("ArrowOp", rng.choice(choices))
         spare = length - 2 - k if signs == ["\u2212"] else 0
-        n = rng.randint(1, min(10, 100 - here if op == "+" else here - spare))
+        n = rng.randint(1, min(10, 20 - here if op == "+" else here - spare))
         numbers.append(here + n if op == "+" else here - n)
         steps.append((op, n))
     shown: list[int | None] = list(numbers)
@@ -284,7 +287,9 @@ class ArrowDiagramGenerator:
         p = cast("ArrowDiagramParams", params)
         if not p.numbers:
             p = _random_params(p.ops, rng).model_copy(update={"machine": p.machine})
-        prompt = format_text(wording.prompt, "Fill in the missing numbers and arrow labels.", {})
+        blank_label = any(arrow[3] is None for arrow in p.arrows)
+        default = "Fill in the missing numbers and arrow labels." if blank_label else "Fill in the missing numbers."
+        prompt = format_text(wording.prompt, default, {})
         say = format_text(wording.say, prompt, {})
         return BuiltRound(
             prompt=prompt,

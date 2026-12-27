@@ -872,12 +872,8 @@ def generate_shape_attributes(rng: random.Random, task: Task | None = None) -> S
             }
             other = dict(base)
             if k in changed:
-                change = rng.choice(("rotate", "size", "points"))
-                other[change] = {
-                    "rotate": (base["rotate"] + rng.choice((45, 90, 180))) % 360,
-                    "size": 110,
-                    "points": _regular(4),
-                }[change]
+                # A turned or smaller triangle is the same shape, so a difference is one of sides.
+                other["points"] = _regular(rng.randint(4, 6))
             shapes += [{"id": f"a{k + 1}", **base}, {"id": f"b{k + 1}", **other}]
             pairs.append([f"a{k + 1}", f"b{k + 1}"])
         data |= {"shapes": shapes, "pairs": pairs}

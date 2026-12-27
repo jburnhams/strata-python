@@ -404,7 +404,9 @@ class RuleRewriteGenerator:
         if not p.vars:
             p = _random_params(rng)
         fmt = {"forms": p.forms}
-        prompt = format_text(wording.prompt, "Fill in the table. Write the rule another way.", fmt)
+        # How many rewrites are wanted is said: one is otherwise a fair answer to "another way".
+        again = "another way" if p.forms == 1 else "{forms} other ways"
+        prompt = format_text(wording.prompt, f"Fill in the table. Write the rule {again}.", fmt)
         say = format_text(wording.say, prompt, fmt)
         return BuiltRound(
             prompt=prompt,
