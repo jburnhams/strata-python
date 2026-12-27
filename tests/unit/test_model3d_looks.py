@@ -317,6 +317,41 @@ def test_a_thin_line_is_no_darker_where_it_is_half_there(renderer: draw.Renderer
         assert abs(im[part][:, :3] - plain[part][:, :3]).mean() < 12
 
 
+def test_a_realistic_thing_throws_a_shadow_that_turns_with_it(renderer: draw.Renderer):
+    s, look = scene.prepare([scene.Thing(glb())]), looks.load("realistic")
+
+    def leans(yaw: float) -> float:
+        """Which side of the middle the shadow is on: it is black and part clear."""
+        im = renderer.pixels(look, s, 200, scene.Camera(yaw=yaw, pitch=-20)).astype(int)
+        shadow = (im[..., 3] > 25) & (im[..., 3] < 130) & (im[..., :3].max(axis=2) < 8)
+        assert shadow.sum() > 200
+        return float(np.nonzero(shadow)[1].mean()) - 100
+
+    assert leans(180) * leans(0) < 0  # seen from behind, it falls to the other side
+    below = renderer.pixels(look, s, 200, scene.Camera(pitch=20)).astype(int)
+    assert not ((below[..., 3] > 25) & (below[..., :3].max(axis=2) < 8)).any()  # the ground is not seen from under it
+    none = renderer.pixels(look.having({"ground_shadow": 0}), s, 200).astype(int)
+    assert not ((none[..., 3] > 25) & (none[..., :3].max(axis=2) < 8)).any()
+
+
+def test_a_flat_thing_has_no_light_and_no_perspective(renderer: draw.Renderer):
+    s, look = scene.prepare([scene.Thing(glb(colour=(200, 120, 60)))]), looks.load("flat")
+    im = renderer.pixels(look, s, 300, scene.Camera(yaw=210, pitch=-25)).astype(int)
+    there = im[im[..., 3] == 255][:, :3]
+    paint = abs(there - (200, 120, 60)).max(axis=1) <= 1
+    assert paint.mean() > 0.8  # three sides of a box, all the one colour
+    assert (there[~paint].max(axis=1) < 200).all()  # and the rest is ink
+
+    def wide(
+        name: str, away: float
+    ) -> int:  # a box face on: with perspective, its near side looks larger from close by
+        im = renderer.pixels(looks.load(name), s, 300, scene.Camera(yaw=180, pitch=0, away=away))
+        return int((im[150, :, 3] > 128).sum())
+
+    assert abs(wide("flat", 3) / wide("flat", 6) - 2) < 0.03
+    assert wide("standard", 3) / wide("standard", 6) > 2.2
+
+
 def test_a_ground_shows_round_a_drawing_on_paper(renderer: draw.Renderer):
     s = scene.prepare([scene.Thing(glb())])
     for name in ("pencil", "woodcut", "watercolour", "blueprint"):
