@@ -268,3 +268,20 @@ def test_literal_operands_are_bounded_and_a_null_step_is_incomplete() -> None:
 def test_a_step_can_take_the_counters_away() -> None:
     assert "counters" not in build_stimulus(cherries())
     assert build_stimulus(cherries().model_copy(update={"counters": False}))["counters"] is False
+
+
+@pytest.mark.parametrize("counters", [True, False])
+def test_the_key_says_counters_only_when_off(counters: bool) -> None:
+    item = cherries().model_copy(update={"counters": counters})
+    gen = GEN
+    params = gen.ParamsModel.model_validate({"item": item.model_dump(mode="json")})
+    built = gen.generate(
+        VerificationContext(),
+        params,
+        EmptyModel(),
+        Wording(),
+        Step(label="x", scaffolding="supported"),
+        random.Random(1),
+    )
+    assert built.key["item"].get("counters", True) is counters
+    assert ("counters" in built.key["item"]) is not counters

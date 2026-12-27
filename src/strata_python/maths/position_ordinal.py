@@ -539,6 +539,8 @@ def _question_text(q: PositionOrdinalParams) -> str:
     how = "How many are" if ask.answer == "count" else "Who is"
     thing = f" {ask.filter}" if ask.filter else ""
     own = " Use their own left and right." if q.frame == "subject" or q.layout == "seats" else ""
+    # Whose left is meant, when it is not the named thing's own.
+    seen = "" if own else " in the picture"
     match ask.op:
         case "nth":
             return f"Which{thing or ' one'} is {_ordinal(cast('int', ask.n))} {_END_WORDS[cast('str', ask.start)]}?"
@@ -555,7 +557,7 @@ def _question_text(q: PositionOrdinalParams) -> str:
             return f"{how} behind {refs[0]}?"
         case "relative":
             if ask.answer == "side":
-                return f"Is {refs[0]} on the left or the right of {refs[1]}?{own}"
+                return f"Is {refs[0]} on the left or the right of {refs[1]}{seen}?{own}"
             way = {"left": "on the left of", "right": "on the right of", "above": "above", "below": "below"}
             words = way[cast("str", ask.direction)]
             if not (ask.all or ask.answer == "count"):
@@ -563,7 +565,6 @@ def _question_text(q: PositionOrdinalParams) -> str:
                 words = {"left": "just to the left of", "right": "just to the right of"}.get(
                     cast("str", ask.direction), f"just {words}"
                 )
-            seen = "" if own else " in the picture"
             return f"{how} {words} {refs[0]}{seen}?{own}"
         case "region":
             if q.refs[0] in REGIONS:

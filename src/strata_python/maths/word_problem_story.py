@@ -734,7 +734,8 @@ class WordProblemStoryGenerator:
             say=format_text(wording.say, literal(" ".join(item.text)), {}),
             answer=str(example(item)),
             stimulus=stimulus,
-            key={"item": item.model_dump(mode="json")},
+            # The default is left out so an older release, which forbids fields it does not know, can still mark the round.
+            key={"item": item.model_dump(mode="json", exclude={"counters"} if item.counters else None)},
         )
 
     def check(self, key: Mapping[str, Any], response: Mapping[str, Any]) -> Verdict:
