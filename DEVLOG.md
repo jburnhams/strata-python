@@ -4,10 +4,13 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-27 (grid mazes)
 
-**Mazes any game can use.** Jonathan asked to build the Treasure Maze with shared code in the libraries; the carving and the ways through are not that game's alone.
+**Mazes any game can use.** Asked: build a maze game with shared code in the libraries; the carving and the ways through are not that game's alone.
 
-- `src/strata_python/games/maze.py` (**new**), `games/__init__.py`.
-- `tests/unit/test_maze.py` (**new**).
+- `src/strata_python/games/maze.py` (**new**): carving, open walls, shortest ways, a walker's turns, and design by annealing. A design holds its goal to a dead end as a rule, not a score.
+- `src/strata_python/games/__init__.py`: the docstring names the maze module.
+- `tests/unit/test_maze.py` (**new**): the above, including no-search designs and bad start cells.
+- `AGENTS.md`: the layout line for `games/maze`.
+- `CHANGELOG.md`: a line under Unreleased.
 
 ## 2026-12-27 (flat glass in the looks)
 

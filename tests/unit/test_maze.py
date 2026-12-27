@@ -118,3 +118,8 @@ def test_there_is_no_way_from_a_shut_start_or_a_wall() -> None:
     assert maze.shortest_path(grid, (1, 1), (1, 1), shut={(1, 1)}) is None
     assert maze.shortest_path(grid, (0, 0), (1, 1)) is None
     assert maze.shortest_path(grid, (9, 9), (1, 1)) is None
+
+
+def test_a_walker_with_no_way_out_faces_nowhere() -> None:
+    with pytest.raises(ValueError, match="no open way"):
+        maze.facing(["#.#", "###"], (1, 0))

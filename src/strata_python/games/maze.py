@@ -159,7 +159,10 @@ def choices(grid: Sequence[str], walk: Sequence[Cell], facing: Heading) -> list[
 
 def facing(grid: Sequence[str], start: Cell) -> Heading:
     """The way a walker is put down facing: the first open one."""
-    return heading(start, neighbours(grid, start)[0])
+    ways = neighbours(grid, start)
+    if not ways:
+        raise ValueError(f"{start} has no open way to face.")
+    return heading(start, ways[0])
 
 
 @dataclass(frozen=True)
