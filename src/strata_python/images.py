@@ -4,6 +4,10 @@ Pillow, pillow-heif, pillow-jxl-plugin and rawpy).
 Every reader here opens what phones and cameras write, not only what Pillow reads on its own: JPEG, PNG, WebP, AVIF,
 TIFF, GIF and BMP (Pillow), HEIC and HEIF (iPhones, pillow-heif), JPEG XL (pillow-jxl-plugin) and camera raw files
 (DNG, CR2, CR3, NEF, ARW, ORF, RW2, RAF and the rest LibRaw knows, developed by rawpy with the camera's white balance).
+Colours come back in sRGB: a photo tagged with a wider space (an iPhone's Display P3, a camera's Adobe RGB) is
+converted as it is read, so it does not come out dull once the profile is dropped. An untagged or sRGB picture's pixels
+are untouched, and `open_upright(..., srgb=False)` keeps the file's own.
+
 `EXTENSIONS` lists them, for an app that picks pictures out of a folder; `size_upright(path)` is the size the readers
 return, which for a phone photo stored on its side is the stored size turned.
 
@@ -33,6 +37,7 @@ import io
 import os
 import threading
 from collections.abc import Callable
+from functools import lru_cache
 from pathlib import PurePath
 
 from PIL import Image, ImageOps
@@ -117,8 +122,103 @@ def open_raw(path: str | os.PathLike[str], *, half: bool = False) -> Image.Image
     return Image.fromarray(rgb)  # pyright: ignore[reportUnknownArgumentType]
 
 
-def open_upright(path: str | os.PathLike[str], *, draft: tuple[int, int] | None = None) -> Image.Image:
-    """The picture turned by its EXIF orientation, in any format the module reads (see above). `draft` lets a JPEG
+# Levels of every channel tried when asking whether a profile is sRGB under another name: greys and saturated colours,
+# dark and light, so both the primaries and the tone curve show.
+_PROBE = (0, 16, 48, 96, 160, 224, 255)
+_SAME = (
+    2  # levels: the many sRGB profiles (HP's, Apple's, Google's, the compact ones) differ from each other by no more
+)
+
+
+def _rgb_to_srgb(im: Image.Image, profile: bytes) -> Image.Image:
+    from PIL import ImageCms
+
+    target = ImageCms.createProfile("sRGB")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+    converted = ImageCms.profileToProfile(
+        im,
+        ImageCms.ImageCmsProfile(io.BytesIO(profile)),
+        target,  # pyright: ignore[reportUnknownArgumentType]
+        outputMode="RGB",
+    )
+    assert converted is not None  # only an in-place conversion returns None  # noqa: S101
+    return converted
+
+
+@lru_cache(maxsize=64)
+def _is_other_space(profile: bytes) -> bool:
+    """Whether this is a usable RGB profile whose colours are not sRGB's: told by what it does to a few colours, not
+    by its name. False for a grey or CMYK profile and for one the colour engine cannot read."""
+    from PIL import ImageCms
+
+    colours = [(r, g, b) for r in _PROBE for g in _PROBE for b in _PROBE]
+    probe = Image.new("RGB", (len(colours), 1))
+    probe.putdata(colours)
+    try:
+        read = ImageCms.ImageCmsProfile(io.BytesIO(profile))
+        if str(read.profile.xcolor_space).strip() != "RGB":  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType, reportAttributeAccessIssue]
+            return False
+        seen = _rgb_to_srgb(probe, profile).tobytes()
+    except (ImageCms.PyCMSError, OSError, ValueError, TypeError):
+        return False
+    return max(abs(a - b) for a, b in zip(seen, probe.tobytes(), strict=True)) > _SAME
+
+
+def _wide(im: Image.Image) -> bytes | None:
+    """The profile `to_srgb` would convert `im` from, or None."""
+    profile = im.info.get("icc_profile")
+    if im.mode not in ("RGB", "RGBA", "RGBX", "P") or not isinstance(profile, bytes):
+        return None
+    return profile if _is_other_space(profile) else None
+
+
+def to_srgb(im: Image.Image) -> Image.Image:
+    """`im` with its colours in sRGB. An RGB picture (with or without transparency, or a palette) tagged with another
+    RGB space is converted, and the copy no longer carries the profile, so nothing converts it twice. Anything else is
+    returned as it is: untagged, sRGB, grey, CMYK, or a profile that cannot be read. Pillow reads 16-bit colour as
+    8-bit, so there is no deeper case."""
+    profile = _wide(im)
+    if profile is None:
+        return im
+    alpha = None
+    source = im
+    if im.mode == "P":
+        source = im.convert("RGBA" if "transparency" in im.info else "RGB")
+    if source.mode == "RGBA":
+        alpha = source.getchannel("A")
+    out = _rgb_to_srgb(source if source.mode == "RGB" else source.convert("RGB"), profile)
+    if alpha is not None:
+        out.putalpha(alpha)
+    out.info.update({k: v for k, v in im.info.items() if k != "transparency"})
+    del out.info["icc_profile"]  # what is left is sRGB, which untagged means
+    return out
+
+
+@lru_cache(maxsize=4096)
+def _file_is_wide(path: str, mtime_ns: int, size: int) -> bool:
+    """Whether the file's header says it needs converting. Read once per version of a file: a cached thumbnail is
+    asked for many times."""
+    _register_plugins()
+    try:
+        with Image.open(path) as im:
+            return _wide(im) is not None
+    except (OSError, ValueError, SyntaxError):
+        return False
+
+
+def _colour_key(path: str) -> list[str]:
+    """What a wide-colour file's cache key has that others do not: their thumbnails made before the conversion are
+    stale, everyone else's are still right."""
+    if is_raw(path):
+        return []
+    stat = os.stat(path)
+    return ["srgb"] if _file_is_wide(path, stat.st_mtime_ns, stat.st_size) else []
+
+
+def open_upright(
+    path: str | os.PathLike[str], *, draft: tuple[int, int] | None = None, srgb: bool = True
+) -> Image.Image:
+    """The picture turned by its EXIF orientation, in any format the module reads (see above), its colours in sRGB
+    (`to_srgb`; `srgb=False` keeps the file's own values and profile). `draft` lets a JPEG
     decode at a reduced scale (at least that big), which is far faster for a thumbnail of a 24-megapixel photo, and a
     raw file develop at half size when that is still at least as big. A file none of them reads raises `OSError`
     (Pillow's `UnidentifiedImageError` is one)."""
@@ -137,7 +237,8 @@ def open_upright(path: str | os.PathLike[str], *, draft: tuple[int, int] | None 
     im = Image.open(path)
     if draft:
         im.draft("RGB", draft)
-    return ImageOps.exif_transpose(im)
+    upright = ImageOps.exif_transpose(im)
+    return to_srgb(upright) if srgb else upright
 
 
 def size_upright(path: str | os.PathLike[str]) -> tuple[int, int]:
@@ -169,7 +270,7 @@ def flatten(im: Image.Image, background: tuple[int, int, int] = (255, 255, 255))
 
 def jpeg_bytes(im: Image.Image, quality: int = 85) -> bytes:
     buf = io.BytesIO()
-    flatten(im).save(buf, "JPEG", quality=quality, optimize=True)
+    flatten(to_srgb(im)).save(buf, "JPEG", quality=quality, optimize=True)
     return buf.getvalue()
 
 
@@ -177,7 +278,7 @@ def webp_bytes(im: Image.Image, quality: int = 80) -> bytes:
     """A lossy WebP: about two thirds the bytes of a JPEG that looks the same, which matters for a copy of every
     picture an app indexed (strata-models' face store keeps a medium copy of each, to show a face in its picture)."""
     buf = io.BytesIO()
-    flatten(im).save(buf, "WEBP", quality=quality, method=4)
+    flatten(to_srgb(im)).save(buf, "WEBP", quality=quality, method=4)
     return buf.getvalue()
 
 
@@ -214,12 +315,13 @@ def thumbnail(
     px = clamp_px(px)
     path = os.fspath(src)
     ext, encode = _format(fmt)
-    key = stat_key(path, px, quality, version, *([] if fmt == "jpeg" else [fmt]))  # a JPEG keeps its old key
+    # a JPEG keeps its old key, unless its colours are converted now
+    key = stat_key(path, px, quality, version, *([] if fmt == "jpeg" else [fmt]), *_colour_key(path))
     out = os.path.join(os.fspath(cache_dir), key[:2], key + ext)
 
     def build() -> bytes:
         im = make(path, px) if make else open_upright(path, draft=(px, px))
-        im = ImageOps.exif_transpose(im) if make else im
+        im = to_srgb(ImageOps.exif_transpose(im)) if make else im
         im.thumbnail((px, px), Image.Resampling.LANCZOS)  # never enlarges
         return encode(im, quality)
 
@@ -252,13 +354,12 @@ def crop(
     px = clamp_px(px)
     path = os.fspath(src)
     ext, encode = _format(fmt)
-    key = stat_key(
-        path, "crop", round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1), pad, square, px, quality, version, fmt
-    )
+    where = (round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1))
+    key = stat_key(path, "crop", *where, pad, square, px, quality, version, fmt, *_colour_key(path))
     out = os.path.join(os.fspath(cache_dir), key[:2], key + ext)
 
     def build() -> bytes:
-        im = ImageOps.exif_transpose(make(path, 0)) if make else open_upright(path)
+        im = to_srgb(ImageOps.exif_transpose(make(path, 0))) if make else open_upright(path)
         w, h = (x1 - x0) * pad, (y1 - y0) * pad
         if square:
             w = h = max(w, h)
