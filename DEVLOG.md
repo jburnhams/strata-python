@@ -4,6 +4,10 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-27
 
+**A scene's moves are worked out about ten times sooner.** The first visit to a scene in Etch waited 42 to 65 seconds, much of it `Glb.bones` walking the nodes once a moment, 30 moments a second for every move.
+- `src/strata_python/model3d/gltf.py`: `_sample`, `_slerp` and `_matrix` take every moment at once, so `bones` walks the nodes once. `posed` uses the same code with one moment, so the two cannot come to disagree. A hundred moves of ten animals: 4.5 s before, 0.4 s now, and no number differs by more than 1e-15.
+- `tests/unit/test_model3d_export.py`: many moments at once are each moment alone and where `posed` has them, for each way of going between keys.
+
 **Wide-colour photos came out dull.** Every reader dropped the colour profile without converting, so a Display P3 or Adobe RGB picture showed its raw numbers as sRGB. Asked: fix it in the shared reader so it applies everywhere.
 - `src/strata_python/images.py`: `to_srgb`, used by `open_upright` (opt out with `srgb=False`), `thumbnail`, `crop`, `jpeg_bytes`, `webp_bytes`. "Is it sRGB" is told by converting a grid of colours, not by the profile's name: phones and editors write many names for sRGB.
 - Only a wide-colour file's cache keys change, so apps do not rebuild their whole thumbnail store. The price is a header read when a cached picture is asked for, remembered per file version.
