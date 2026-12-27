@@ -502,22 +502,24 @@ def test_coderabbit_geometry_and_transform_regressions() -> None:
         assert hinge_v == pytest.approx([1.0, 0.0, 0.0], abs=1e-4)
 
 
-def test_alike_vertices_and_repeated_pieces_are_written_once() -> None:
-    scene = SceneBuilder()
-    scene.define_material(MaterialSpec("wall", "#a4503a"))
-    for i in range(2):
-        post = scene.add_part(f"post_{i}", origin=(float(i), 0.0, 0.0))
-        box = scene.mesh(post, "wall")
-        box.add_box((float(i), 0.5, 0.0), (0.2, 1.0, 0.2))
-        box.add_box((float(i), 0.5, 0.0), (0.2, 1.0, 0.2))  # the same corners again
-    doc = gltf.Glb(scene.to_glb()).doc
-    first, second = (m["primitives"][0] for m in doc["meshes"])
-    # Two meshes, one set of places, normals and triangles. Their UVs differ: they are laid from where a box stands.
-    assert first["indices"] == second["indices"]
-    for name in ("POSITION", "NORMAL"):
-        assert first["attributes"][name] == second["attributes"][name]
-    assert doc["accessors"][first["attributes"]["POSITION"]]["count"] == 24  # four a face, not forty eight
-    assert doc["accessors"][first["indices"]]["count"] == 72  # every triangle is still there
+def test_alike_vertices_are_written_once_and_different_uvs_stay_apart() -> None:
+    def quads(second_uv_scale: float) -> gltf.Glb:
+        scene = SceneBuilder()
+        scene.define_material(MaterialSpec("wall", "#a4503a"))
+        mesh = scene.mesh(scene.add_part("post"), "wall")
+        corners = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0))
+        mesh.add_quad(*corners)
+        mesh.add_quad(*corners, uv_scale=second_uv_scale)
+        return gltf.Glb(scene.to_glb())
+
+    def vertices(model: gltf.Glb) -> int:
+        primitive = model.doc["meshes"][0]["primitives"][0]
+        assert model.doc["accessors"][primitive["indices"]]["count"] == 12  # every triangle is still there
+        return model.doc["accessors"][primitive["attributes"]["POSITION"]]["count"]
+
+    assert vertices(quads(1.0)) == 4  # the same corners again
+    # Same places and normal, other UVs: only the corner at the origin, whose UV is still (0, 0), is alike.
+    assert vertices(quads(2.0)) == 7
 
 
 def test_remove_part_prunes_descendants_and_joints() -> None:

@@ -6,8 +6,8 @@ Why each change was made and which files it touched, newest day first. For what 
 
 **Leaner generated GLBs.** Asked: improve the generators so even full models carry no surplus data.
 
-- `src/strata_python/model3d/builder.py`: `to_glb` welds alike vertices and writes identical arrays once.
-- `tests/unit/test_model3d_builder.py`: a test for both.
+- `src/strata_python/model3d/builder.py`: `to_glb` welds alike vertices (`slim` already shares identical arrays).
+- `tests/unit/test_model3d_builder.py`: a test.
 
 ## 2026-12-27
 

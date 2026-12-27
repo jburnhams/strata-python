@@ -1981,9 +1981,6 @@ class SceneBuilder:
             views.append(view)
             return len(views) - 1
 
-        # The same numbers are written once: repeated pieces (rows of windows, merlons) point at one copy of their arrays.
-        written: dict[tuple[str, bytes], int] = {}
-
         def add_vec_accessor(
             values: Sequence[tuple[float, ...]] | NDArray[np.float32],
             acc_type: str,
@@ -1992,9 +1989,6 @@ class SceneBuilder:
             target: int | None = 34962,
         ) -> int:
             arr = np.asarray(values, dtype="<f4")
-            key = (acc_type, arr.tobytes())
-            if key in written:
-                return written[key]
             view_idx = append_bytes(arr.tobytes(), target)
             acc: dict[str, Any] = {
                 "bufferView": view_idx,
@@ -2006,21 +2000,16 @@ class SceneBuilder:
                 acc["min"] = [0.0 if float(v) == 0.0 else float(v) for v in arr.min(axis=0)]
                 acc["max"] = [0.0 if float(v) == 0.0 else float(v) for v in arr.max(axis=0)]
             accessors.append(acc)
-            written[key] = len(accessors) - 1
-            return written[key]
+            return len(accessors) - 1
 
         def add_index_accessor(indices: list[int]) -> int:
             use_u16 = max(indices) < 65535
             fmt = "<H" if use_u16 else "<I"
             comp = 5123 if use_u16 else 5125
             payload = struct.pack(f"{fmt[0]}{len(indices)}{fmt[1]}", *indices)
-            key = (fmt, payload)
-            if key in written:
-                return written[key]
             view_idx = append_bytes(payload, 34963)
             accessors.append({"bufferView": view_idx, "componentType": comp, "count": len(indices), "type": "SCALAR"})
-            written[key] = len(accessors) - 1
-            return written[key]
+            return len(accessors) - 1
 
         used_extensions: set[str] = set()
         for spec in self._materials.values():
