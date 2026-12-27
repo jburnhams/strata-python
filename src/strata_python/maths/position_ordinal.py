@@ -547,7 +547,8 @@ def _question_text(q: PositionOrdinalParams) -> str:
         case "between":
             return f"{how} between {refs[0]} and {refs[1]}?"
         case "beside":
-            return f"{how} beside {refs[0]}?"
+            # "Who is" reads as one person, and there may be one on each side.
+            return f"{how} beside {refs[0]}?" if ask.answer == "count" else f"Tick everyone beside {refs[0]}."
         case "ahead":
             return f"{how} in front of {refs[0]}?"
         case "behind":
@@ -562,7 +563,8 @@ def _question_text(q: PositionOrdinalParams) -> str:
                 words = {"left": "just to the left of", "right": "just to the right of"}.get(
                     cast("str", ask.direction), f"just {words}"
                 )
-            return f"{how} {words} {refs[0]}?{own}"
+            seen = "" if own else " in the picture"
+            return f"{how} {words} {refs[0]}{seen}?{own}"
         case "region":
             if q.refs[0] in REGIONS:
                 return f"What is in the {refs[0]} of the picture?"

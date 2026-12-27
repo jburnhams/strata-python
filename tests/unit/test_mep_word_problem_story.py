@@ -17,6 +17,7 @@ from strata_python.maths.word_problem_story import (
     StoryParams,
     WordProblemStoryGenerator,
     accepts,
+    build_stimulus,
     check_story,
     count_words,
     example,
@@ -262,3 +263,8 @@ def test_literal_operands_are_bounded_and_a_null_step_is_incomplete() -> None:
         StoryParams.model_validate({**base, "steps": [{"id": "s1", "op": "+", "args": [-1, 2]}]})
     verdict = check_story(StoryParams.model_validate(base), {"steps": {"s1": None}})
     assert verdict.reason == "incomplete"
+
+
+def test_a_step_can_take_the_counters_away() -> None:
+    assert "counters" not in build_stimulus(cherries())
+    assert build_stimulus(cherries().model_copy(update={"counters": False}))["counters"] is False
