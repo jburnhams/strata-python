@@ -14,19 +14,15 @@ struct FlutedGeom {
   slope: f32,
 }
 
-fn flutedGlassGeom(uv: vec2f, aspect: f32, t: f32, angleDeg: f32, frequency: f32, softness: f32, waveAmp: f32, waveFreq: f32, refraction: f32, aberration: f32, shapeParams: vec3f) -> FlutedGeom {
+fn flutedGlassGeom(uv: vec2f, aspect: f32, t: f32, angleDeg: f32, frequency: f32, softness: f32, refraction: f32, aberration: f32, shapeParams: vec2f) -> FlutedGeom {
   let expHi = shapeParams.x;
   let expLo = shapeParams.y;
-  let wavesFlag = shapeParams.z;
   let r = ((angleDeg * 3.141593f) / 180f);
   let cosA = cos(r);
   let sinA = sin(r);
   let aspCorr = vec2f(((uv.x - 0.5f) * aspect), (uv.y - 0.5f));
   let u = ((aspCorr.x * cosA) + (aspCorr.y * sinA));
-  let v = ((-(aspCorr.x) * sinA) + (aspCorr.y * cosA));
-  let waveTerm = (sin((((v * waveFreq) * 6.283185f) + (t * 2f))) * waveAmp);
-  let fluteU = (u + (wavesFlag * waveTerm));
-  let flutePos = ((fluteU * frequency) + t);
+  let flutePos = ((u * frequency) + t);
   let cellPos = ((fract(flutePos) - 0.5f) * 2f);
   let absCell = max(abs(cellPos), 1e-4f);
   let exponent = mix(expHi, expLo, softness);
@@ -73,9 +69,12 @@ fn linearToSrgb(color: vec3f) -> vec3f {
 
 @fragment fn step0_fs(@builtin(position) on: vec4f) -> @location(0) vec4f {
   let uv = on.xy / frame.size;
-  let flute_0 = flutedGlassGeom(uv, (frame.size.x / frame.size.y), ((frame.time + begin_) * -1.0), angle_, frequency_, softness_, wave_amplitude_, wave_frequency_, refraction_, aberration_, vec3f(16.0, 4.0, 0.0));
+  let flute_0 = flutedGlassGeom(uv, (frame.size.x / frame.size.y), ((frame.time + begin_) * -1.0), angle_, frequency_, softness_, refraction_, aberration_, vec2f(16.0, 4.0));
   let tap_s0 = light_at(one, smooth_, edgeMirrorUV(flute_0.refractedUV));
-  let unpremultiplyAlpha_s1 = unpremultiplyAlpha(vec4f((light_at(one, smooth_, edgeMirrorUV((flute_0.refractedUV + flute_0.chrOff)))).r, tap_s0.g, (light_at(one, smooth_, edgeMirrorUV((flute_0.refractedUV + (flute_0.chrOff * -1.0))))).b, tap_s0.a));
+  let tap_red = light_at(one, smooth_, edgeMirrorUV((flute_0.refractedUV + flute_0.chrOff)));
+  let tap_blue = light_at(one, smooth_, edgeMirrorUV((flute_0.refractedUV + (flute_0.chrOff * -1.0))));
+  // Red and blue are seen a little to either side, so the outline is as wide as the three together.
+  let unpremultiplyAlpha_s1 = unpremultiplyAlpha(vec4f(tap_red.r, tap_s0.g, tap_blue.b, max(tap_s0.a, max(tap_red.a, tap_blue.a))));
   var composed_1 = vec4f((unpremultiplyAlpha_s1.rgb + (highlight_color_.rgb * (blinnHighlight(flute_0.slope, light_angle_, highlight_, highlight_softness_) * unpremultiplyAlpha_s1.a))), unpremultiplyAlpha_s1.a);
   // Where it leaves a hole, the ground shows.
   return laid(clamp(linearToSrgb(composed_1.rgb), vec3f(0.0), vec3f(1.0)), clamp(composed_1.a, 0.0, 1.0));

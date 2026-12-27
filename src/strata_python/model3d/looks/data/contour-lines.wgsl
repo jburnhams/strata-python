@@ -47,12 +47,6 @@ fn isolinesFromLuma(color: vec4f, levels: f32, lineWidth: f32, softness: f32, ga
   return contourLineMask(luma709Dot(color.xyz), levels, lineWidth, softness, gamma, invert);
 }
 
-fn contourCompose(bg: vec4f, line: vec4f, mask: f32) -> vec4f {
-  let rgb = mix(vec3f(bg.x, bg.y, bg.z), vec3f(line.x, line.y, line.z), vec3f(mask));
-  let alpha = mix(bg.w, line.w, mask);
-  return vec4f(rgb.x, rgb.y, rgb.z, alpha);
-}
-
 fn linearToSrgb(color: vec3f) -> vec3f {
   let a = ((pow(color, vec3f(0.41666)) * 1.055f) - 0.055f);
   let b = (color * 12.92f);
@@ -65,7 +59,8 @@ fn linearToSrgb(color: vec3f) -> vec3f {
   let mediaSampleUV_s0 = mediaSampleUV(uv, scaleFill());
   let child_0 = mediaAlphaCut(raw_at(one, smooth_, mediaSampleUV_s0), mediaSampleUV_s0);
   let filtered_1 = isolinesFromLuma(child_0, levels_, line_width_, softness_, gamma_, invert_);
-  var composed_2 = contourCompose(vec4f(0.0, 0.0, 0.0, 0.0), vec4f(child_0.rgb, 1.0), filtered_1);
+  // The line is only how much of the colour is there: a line half there is not a darker one.
+  var composed_2 = vec4f(child_0.rgb, filtered_1);
   // Where it leaves a hole, the ground shows.
   let mine = laid(clamp(linearToSrgb(composed_2.rgb), vec3f(0.0), vec3f(1.0)), clamp(composed_2.a, 0.0, 1.0));
   return vec4f(mine.rgb, mine.a * textureLoad(three, vec2i(on.xy), 0).a);

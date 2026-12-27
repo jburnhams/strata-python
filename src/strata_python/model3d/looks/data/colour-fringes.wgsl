@@ -32,7 +32,10 @@ fn linearToSrgb(color: vec3f) -> vec3f {
 @fragment fn step0_fs(@builtin(position) on: vec4f) -> @location(0) vec4f {
   let uv = on.xy / frame.size;
   let tap_s0 = light_at(one, smooth_, chromaticOffsetUV(uv, angle_, strength_, (frame.size.x / frame.size.y), green_offset_));
-  var composed_0 = unpremultiplyAlpha(vec4f((light_at(one, smooth_, chromaticOffsetUV(uv, angle_, strength_, (frame.size.x / frame.size.y), red_offset_))).r, tap_s0.g, (light_at(one, smooth_, chromaticOffsetUV(uv, angle_, strength_, (frame.size.x / frame.size.y), blue_offset_))).b, tap_s0.a));
+  let tap_red = light_at(one, smooth_, chromaticOffsetUV(uv, angle_, strength_, (frame.size.x / frame.size.y), red_offset_));
+  let tap_blue = light_at(one, smooth_, chromaticOffsetUV(uv, angle_, strength_, (frame.size.x / frame.size.y), blue_offset_));
+  // Red and blue are seen a little to either side, so the outline is as wide as the three together.
+  var composed_0 = unpremultiplyAlpha(vec4f(tap_red.r, tap_s0.g, tap_blue.b, max(tap_s0.a, max(tap_red.a, tap_blue.a))));
   // Where it leaves a hole, the ground shows.
   return laid(clamp(linearToSrgb(composed_0.rgb), vec3f(0.0), vec3f(1.0)), clamp(composed_0.a, 0.0, 1.0));
 }

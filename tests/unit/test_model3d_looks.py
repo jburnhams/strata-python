@@ -298,6 +298,25 @@ def test_a_bent_look_bends_the_outline_too(renderer: draw.Renderer):
         assert im[im[..., 3] == 255][:, :3].max(axis=1).min() > 40, name  # no black where the thing used to be
 
 
+def test_colours_seen_to_one_side_are_not_cut_off_at_the_outline(renderer: draw.Renderer):
+    s = scene.prepare([scene.Thing(glb(colour=(250, 250, 250)))])
+    for name in ("colour-fringes", "glitch"):
+        im = renderer.pixels(looks.load(name), s, 200).astype(int)
+        there = im[im[..., 3] == 255]
+        assert ((there[:, 0] > 60) & (there[:, 1:3].max(axis=1) < 5)).any(), name  # red alone, past one side
+        assert ((there[:, 2] > 60) & (there[:, :2].max(axis=1) < 5)).any(), name  # and blue alone, past the other
+
+
+def test_a_thin_line_is_no_darker_where_it_is_half_there(renderer: draw.Renderer):
+    s = scene.prepare([scene.Thing(glb(colour=(250, 250, 250)))])
+    look = looks.load("contour-lines").having({"softness_": 1.0})
+    im = renderer.pixels(look, s, 200).astype(int)
+    assert ((im[..., 3] > 20) & (im[..., 3] < 235)).sum() > 50
+    plain = renderer.pixels(looks.load("standard"), s, 200).astype(int)
+    for part in (im[..., 3] > 200, (im[..., 3] > 20) & (im[..., 3] < 128)):
+        assert abs(im[part][:, :3] - plain[part][:, :3]).mean() < 12
+
+
 def test_a_ground_shows_round_a_drawing_on_paper(renderer: draw.Renderer):
     s = scene.prepare([scene.Thing(glb())])
     for name in ("pencil", "woodcut", "watercolour", "blueprint"):

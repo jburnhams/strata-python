@@ -143,7 +143,10 @@ fn linearToSrgb(color: vec3f) -> vec3f {
   let glitch_1 = glitchGeom(uv, (frame.time + begin_), intensity_, speed_, block_density_, mirror_amount_);
   let splitUVs_0 = glitchSplitUVs(glitch_1.mirroredUV, rgb_shift_, glitch_1.spread);
   let tap_s0 = light_at(one, smooth_, glitch_1.mirroredUV);
-  var composed_2 = unpremultiplyAlpha(distortScanShade(fillBarsShade(vec4f((light_at(one, smooth_, splitUVs_0.xy)).r, tap_s0.g, (light_at(one, smooth_, splitUVs_0.zw)).b, tap_s0.a), uv, glitch_1.bandY1, glitch_1.slowFrame, color_bar_intensity_, glitch_1.strength, glitch_1.bandGate, glitch_1.blockGate), uv.y, points().y, scanline_intensity_, glitch_1.distortion));
+  let tap_red = light_at(one, smooth_, splitUVs_0.xy);
+  let tap_blue = light_at(one, smooth_, splitUVs_0.zw);
+  // Red and blue are seen a little to either side, so the outline is as wide as the three together.
+  var composed_2 = unpremultiplyAlpha(distortScanShade(fillBarsShade(vec4f(tap_red.r, tap_s0.g, tap_blue.b, max(tap_s0.a, max(tap_red.a, tap_blue.a))), uv, glitch_1.bandY1, glitch_1.slowFrame, color_bar_intensity_, glitch_1.strength, glitch_1.bandGate, glitch_1.blockGate), uv.y, points().y, scanline_intensity_, glitch_1.distortion));
   // Where it leaves a hole, the ground shows.
   return laid(clamp(linearToSrgb(composed_2.rgb), vec3f(0.0), vec3f(1.0)), clamp(composed_2.a, 0.0, 1.0));
 }

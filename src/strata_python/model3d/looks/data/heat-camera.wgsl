@@ -35,8 +35,8 @@ fn gradientMapT(color: vec4f, black: f32, white: f32, contrast: f32) -> f32 {
   return t;
 }
 
-fn gradientMapCustomPhase(t: f32, phase: f32) -> vec2f {
-  let t01 = fract(((t * 0.666667f) + phase));
+fn gradientMapCustomPhase(t: f32) -> vec2f {
+  let t01 = fract((t * 0.666667f));
   let t3 = (t01 * 3f);
   return vec2f(fract(t3), floor(t3));
 }
@@ -149,7 +149,7 @@ fn linearToSrgb(color: vec3f) -> vec3f {
   let mediaSampleUV_s0 = mediaSampleUV(uv, scaleFill());
   let child_0 = mediaAlphaCut(raw_at(one, smooth_, mediaSampleUV_s0), mediaSampleUV_s0);
   let filtered_1 = gradientMapT(child_0, black_point_, white_point_, contrast_);
-  let gradientMapCustomPhase_s1 = gradientMapCustomPhase(filtered_1, (speed_ * 0.0));
+  let gradientMapCustomPhase_s1 = gradientMapCustomPhase(filtered_1);
   var composed_2 = gradientMapCompose(child_0, (gradientMapSelect(mixColors(color_low_, color_mid_, gradientMapCustomPhase_s1.x), mixColors(color_mid_, color_high_, gradientMapCustomPhase_s1.x), mixColors(color_high_, color_low_, gradientMapCustomPhase_s1.x), gradientMapCustomPhase_s1.y)).rgb, strength_);
   // Where it leaves a hole, the ground shows.
   let mine = laid(clamp(linearToSrgb(composed_2.rgb), vec3f(0.0), vec3f(1.0)), clamp(composed_2.a, 0.0, 1.0));

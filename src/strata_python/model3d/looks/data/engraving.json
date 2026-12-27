@@ -18,10 +18,6 @@
  "numbers": {
   "frequency_": 110.0,
   "angle_": 8.0,
-  "center_": [
-   0.5,
-   0.5
-  ],
   "relief_": 0.6,
   "waviness_": 0.35,
   "contrast_": 1.3,

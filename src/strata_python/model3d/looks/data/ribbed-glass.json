@@ -19,8 +19,6 @@
   "angle_": 0.0,
   "frequency_": 14.0,
   "softness_": 0.5,
-  "wave_amplitude_": 0.06,
-  "wave_frequency_": 1.5,
   "refraction_": 1.6,
   "aberration_": 0.25,
   "light_angle_": 30.0,

@@ -90,7 +90,7 @@ fn hatchPlate(p: vec2f, angleDeg: f32, frequency: f32, reliefPhase: f32, level: 
   return smoothstep((thr - aa), (thr + aa), v);
 }
 
-fn lineworkComposite_1(childColor: vec4f, uv: vec2f, aspect: f32, paper: vec4f, ink: vec4f, center: vec2f, p0: vec4f, p1: vec4f) -> vec4f {
+fn lineworkComposite_1(childColor: vec4f, uv: vec2f, aspect: f32, paper: vec4f, ink: vec4f, p0: vec4f, p1: vec4f) -> vec4f {
   let angleDeg = p0.x;
   let frequency = p0.y;
   let relief = p0.z;
@@ -134,7 +134,7 @@ fn linearToSrgb(color: vec3f) -> vec3f {
 
 @fragment fn step0_fs(@builtin(position) on: vec4f) -> @location(0) vec4f {
   let uv = on.xy / frame.size;
-  var composed_0 = lineworkComposite_1(unpremultiplyAlpha(light_at(one, smooth_, uv)), uv, (frame.size.x / frame.size.y), paper_color_, ink_color_, center_, vec4f(angle_, frequency_, relief_, waviness_), vec4f(contrast_, points().y, 0.0, 0.0));
+  var composed_0 = lineworkComposite_1(unpremultiplyAlpha(light_at(one, smooth_, uv)), uv, (frame.size.x / frame.size.y), paper_color_, ink_color_, vec4f(angle_, frequency_, relief_, waviness_), vec4f(contrast_, points().y, 0.0, 0.0));
   // Where it leaves a hole, the ground shows.
   let mine = laid(clamp(linearToSrgb(composed_0.rgb), vec3f(0.0), vec3f(1.0)), clamp(composed_0.a, 0.0, 1.0));
   return vec4f(mine.rgb, mine.a * textureLoad(three, vec2i(on.xy), 0).a);
