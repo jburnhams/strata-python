@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.7.8 (2026-12-27)
+
 ### Added
 
 - `model3d.slim` `slim(glb)`: the same model, materials and moves in a smaller file, with nothing dropped that shows: no keys for bones that stay still, a bone's pull in a byte, one copy of what is said twice. Core glTF, so every reader reads it. Make it the last step of anything that writes a GLB; `builder.SceneBuilder` now does.
