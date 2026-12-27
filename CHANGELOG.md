@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.7.0 (2026-12-27)
+
 ### Added
 
 - `strata_python.openapi_types` and `strata-py-types` CLI: generates deterministic Python `TypedDict`s, `Literal` enums, and `ENDPOINTS` metadata from any FastAPI `openapi.json` (`--prefix`, `--check`).
