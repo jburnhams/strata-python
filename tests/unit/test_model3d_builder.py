@@ -518,3 +518,24 @@ def test_alike_vertices_and_repeated_pieces_are_written_once() -> None:
         assert first["attributes"][name] == second["attributes"][name]
     assert doc["accessors"][first["attributes"]["POSITION"]]["count"] == 24  # four a face, not forty eight
     assert doc["accessors"][first["indices"]]["count"] == 72  # every triangle is still there
+
+
+def test_remove_part_prunes_descendants_and_joints() -> None:
+    sc = SceneBuilder()
+    sc.define_material(MaterialSpec("m", "#aaaaaa"))
+    root = sc.add_part("root", origin=(0.0, 0.0, 0.0), mass=0.0)
+    sc.mesh(root, "m").add_box((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
+    child = sc.add_part("child", parent=root, origin=(1.0, 0.0, 0.0), mass=5.0)
+    sc.mesh(child, "m").add_box((1.0, 0.0, 0.0), (0.5, 0.5, 0.5))
+    leaf = sc.add_node("leaf", parent=child)
+    sc.mesh(leaf, "m").add_box((1.2, 0.0, 0.0), (0.2, 0.2, 0.2))
+    sc.add_joint(PhysicsJoint("j1", "fixed", root, child, origin=(0.5, 0.0, 0.0)))
+
+    assert sc.remove_part("missing") == []
+    removed = sc.remove_part("child")
+    assert set(removed) == {"child", "leaf"}
+    assert "child" not in sc.node_names
+    assert "leaf" not in sc.node_names
+    assert sc.joints == []
+    out = gltf.Glb(sc.to_glb(per_part_physics=True))
+    assert len(out.surfaces) == 1
