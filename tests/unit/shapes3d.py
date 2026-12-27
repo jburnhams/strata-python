@@ -7,6 +7,8 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
+from strata_python.model3d import gltf
+
 # Each face's four corners, wound anticlockwise from outside, on a box from (0,0,0) to (1,1,1).
 FACES = [
     [(0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)],  # front (+z)
@@ -53,3 +55,64 @@ def box(
         "buffers": [{"uri": f"{name}.bin", "byteLength": sum(map(len, parts))}],
     }
     return {f"{name}.gltf": json.dumps(doc).encode(), f"{name}.bin": b"".join(parts), "paint.png": png(colour)}
+
+
+def bending(five: bool = False) -> bytes:
+    """A packed box with two bones: the lower half stands still, and the upper one (all of y = 1) tips over in "bend" and
+    rises in "rise", a second each. Its second part, a mirrored and stretched box beside it, has no bones and only rises.
+    With `five` all five pull the top, the first one least."""
+    files = box()
+    doc, binary = gltf.split_glb(gltf.pack(files["box.gltf"], files.__getitem__))
+    data = bytearray(binary)
+
+    def add(values: Any, kind: str, component: int, dtype: str) -> int:
+        raw = np.asarray(values, dtype).tobytes()
+        doc["bufferViews"].append({"buffer": 0, "byteOffset": len(data), "byteLength": len(raw)})
+        data.extend(raw + b"\0" * (-len(raw) % 4))
+        count = len(np.asarray(values))
+        view = len(doc["bufferViews"]) - 1
+        doc["accessors"].append({"bufferView": view, "componentType": component, "count": count, "type": kind})
+        return len(doc["accessors"]) - 1
+
+    top = np.array([p[1] for face in FACES for p in face], float)
+    which = np.stack([np.zeros(24), np.ones(24), np.full(24, 2), np.full(24, 3)], axis=1)
+    pull = np.stack([1 - top, top * (0.6 if five else 1), top * (0.2 if five else 0), top * (0.15 if five else 0)], 1)
+    attributes = {
+        **doc["meshes"][0]["primitives"][0]["attributes"],
+        "JOINTS_0": add(which, "VEC4", 5123, "<u2"),
+        "WEIGHTS_0": add(pull, "VEC4", 5126, "<f4"),
+    }
+    if five:
+        attributes["JOINTS_1"] = add(np.tile([4, 0, 0, 0], (24, 1)), "VEC4", 5123, "<u2")
+        attributes["WEIGHTS_1"] = add(np.outer(top, [0.05, 0.03, 0, 0]), "VEC4", 5126, "<f4")
+    bones = 5
+    doc["meshes"].append({"primitives": [{**doc["meshes"][0]["primitives"][0], "attributes": attributes}]})
+    doc["nodes"] = [
+        {"mesh": 1, "skin": 0},
+        {"mesh": 0, "translation": [4, 0, 0], "scale": [-1, 2, 1]},
+        *({"name": f"bone{i}"} for i in range(bones)),
+    ]
+    doc["scenes"] = [{"nodes": list(range(2 + bones))}]
+    doc["skins"] = [{"joints": list(range(2, 2 + bones))}]
+    times = add([[0], [1]], "SCALAR", 5126, "<f4")
+    half = np.sqrt(0.5)
+    tip = add([[0, 0, 0, 1], [0, 0, half, half]], "VEC4", 5126, "<f4")
+    rise = add([[0, 0, 0], [0, 1, 0]], "VEC3", 5126, "<f4")
+    aside = add([[4, 0, 0], [4, 1, 0]], "VEC3", 5126, "<f4")
+    doc["animations"] = [
+        {
+            "name": "bend",
+            "samplers": [{"input": times, "output": tip}],
+            "channels": [{"sampler": 0, "target": {"node": 3, "path": "rotation"}}],
+        },
+        {
+            "name": "rise",
+            "samplers": [{"input": times, "output": rise}, {"input": times, "output": aside}],
+            "channels": [
+                {"sampler": 0, "target": {"node": 3, "path": "translation"}},
+                {"sampler": 1, "target": {"node": 1, "path": "translation"}},
+            ],
+        },
+    ]
+    doc["buffers"] = [{"byteLength": len(data)}]
+    return gltf.join_glb(doc, bytes(data))

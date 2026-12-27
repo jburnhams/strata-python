@@ -11,7 +11,7 @@ import tracemalloc
 import numpy as np
 import pytest
 from PIL import Image
-from shapes3d import box
+from shapes3d import bending, box
 
 from strata_python.model3d import gltf, looks
 from strata_python.model3d.looks import draw, scene
@@ -71,6 +71,27 @@ def test_a_look_takes_other_numbers_but_only_ones_it_has():
 
 
 # ---- a scene
+
+
+def test_a_scene_keeps_its_things_moves_only_when_asked():
+    thing = scene.Thing(bending())
+    still, moving = scene.prepare([thing]), scene.prepare([thing], moves=True)
+    assert (still.moves, moving.moves) == ((), ("bend", "rise"))
+    assert "moves" not in still.facts
+    assert "moves" not in scene.prepare([scene.Thing(glb())], moves=True).facts  # nothing there can move
+    assert scene.prepare([thing], moves=["rise"]).moves == ("rise",)
+    with pytest.raises(ValueError, match="Nothing here has a move called dance"):
+        scene.prepare([thing], moves=["rise", "dance"])
+    with pytest.raises(ValueError, match="Nothing here has a move called bend"):
+        still.bones("bend", 0)
+
+
+def test_a_move_goes_round_and_only_those_who_have_it_make_it():
+    s = scene.prepare([scene.Thing(bending()), scene.Thing(glb(), at=(3, 0, 0))], moves=True)
+    assert s.facts["moves"]["bones"] == 1 + 6 + 1  # one that stays put for the slabs, and each thing's
+    assert s.bones("bend", 0.25) == pytest.approx(s.bones("bend", 3.25), abs=1e-6)
+    changed = np.abs(s.bones("bend", 0.5) - s.bones("bend", 0)).max(axis=(1, 2)) > 0.01
+    assert np.flatnonzero(changed).tolist() == [3]  # the one bone that bends it
 
 
 def test_a_scene_fits_the_ball_and_says_where_everything_is():
@@ -369,6 +390,21 @@ def test_hatching_is_as_dark_at_any_size(renderer: draw.Renderer):
     small, middle, large = tone(90), tone(450), tone(900)
     assert small == pytest.approx(large, abs=12)
     assert middle == pytest.approx(large, abs=12)
+
+
+@pytest.mark.parametrize("move", ["bend", "rise"])
+def test_a_move_is_drawn_as_the_model_posed_in_it_is(renderer: draw.Renderer, move: str):
+    floor = scene.Slab((-1, -0.2, -1), (6, 0, 1), (0.2, 0.3, 0.6))
+    rest = scene.Thing(bending(), turn=20, at=(0, 0.5, 0), tall=2)
+    there = scene.Thing(bending(), turn=20, at=(0, 0.5, 0), tall=2, clip=move, time=0.5)
+    look = looks.load("standard")
+    moved = renderer.pixels(look, scene.prepare([rest], [floor], fit=[there], moves=True), 200, move=move, time=0.5)
+    posed = renderer.pixels(look, scene.prepare([there], [floor], fit=[rest]), 200)
+    still = renderer.pixels(look, scene.prepare([rest], [floor], fit=[there]), 200)
+    apart = np.abs(moved.astype(int) - posed).max(axis=2) > 12
+    # A bent box has other creases than a straight one, so its shading may differ a little; where it is may not.
+    assert apart.mean() < (0.05 if move == "bend" else 0.002)
+    assert (np.abs(still.astype(int) - posed).max(axis=2) > 12).mean() > 0.05
 
 
 def test_every_look_draws_something_of_its_own(renderer: draw.Renderer):

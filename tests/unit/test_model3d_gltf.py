@@ -2,8 +2,9 @@ import base64
 import json
 import struct
 
+import numpy as np
 import pytest
-from shapes3d import box, png
+from shapes3d import bending, box, png
 
 from strata_python.model3d import gltf
 
@@ -149,3 +150,37 @@ def test_a_model_the_viewer_could_not_show_is_refused_with_the_reason(change, wh
 def test_a_broken_file_is_refused_with_the_reason(data: bytes, why: str):
     with pytest.raises(gltf.ModelError, match=why):
         gltf.split_glb(data)
+
+
+def mixed(held: gltf.Held, bones: gltf.Floats) -> gltf.Floats:
+    blend = np.einsum("nk,nkij->nij", held.weights, bones[held.bones])
+    return np.einsum("nij,nj->ni", blend[:, :3, :3], held.points) + blend[:, :3, 3]
+
+
+@pytest.mark.parametrize("clip", [None, 0, 1])
+def test_points_mixed_through_their_bones_are_where_the_pose_has_them(clip):
+    model = gltf.Glb(bending())
+    posed = model.surfaces if clip is None else model.posed(clip, 0.3)
+    bones = model.bones(clip, [0.0, 0.3])
+    assert bones.shape == (2, 6, 4, 4)  # five in the skin, and the plain part's own node
+    for held, surface in zip(model.held(), posed, strict=True):
+        assert mixed(held, bones[1]) == pytest.approx(surface.points)
+
+
+def test_a_point_keeps_the_four_bones_that_pull_hardest():
+    held = gltf.Glb(bending(five=True)).held()[1]
+    top = held.points[:, 1] == 1
+    assert set(held.bones[top].ravel()) == {2, 3, 4, 5}  # the first is the plain part's, and the next pulls least
+    assert held.weights.sum(axis=1) == pytest.approx(np.ones(24))
+    assert held.weights[top].max(axis=1) == pytest.approx(np.full(top.sum(), 0.6))
+
+
+def test_bones_that_are_not_there_are_the_models_fault():
+    doc, binary = gltf.split_glb(bending())
+    doc["skins"][0]["joints"] = [2, 3]
+    with pytest.raises(gltf.ModelError):
+        gltf.Glb(gltf.join_glb(doc, binary)).held()
+    model = gltf.Glb(bending())
+    model.doc["animations"][0]["channels"][0]["sampler"] = 9
+    with pytest.raises(gltf.ModelError, match="animation cannot be read"):
+        model.bones(0)

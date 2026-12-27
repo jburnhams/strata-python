@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-27 (moves in every look)
+
+**A model plays its moves in any look.** The looks could only draw a model caught in one moment, so a live view stood still.
+- **new** `looks/data/move.wgsl`: a compute step poses the points before a look draws, so no look had to change and none knows. Bones in every look's own vertex shader would have been 61 changes and a rule for each new one.
+- `looks/scene.py`: the bones are worked out here 30 times a second and stored, not as glTF's curves, so a server and a browser do not read them in two ways; between two moments both mix the matrices. Four bones a point, as live viewers keep. A move is framed as the thing stands, or one that walks off would shrink it.
+- `looks/draw.py`: `move`. `gltf.py`: `held` and `bones`; `_scene` and `posed` split up so they share the reading.
+- `tests/unit/shapes3d.py`: a box with bones. `test_model3d_gltf.py`, `test_model3d_looks.py`: mixed through its bones a point is where `posed` has it, and a move is drawn as the posed model is.
+
 ## 2026-12-27 (realistic and flat as looks)
 
 **The last two looks of strata-react's viewer, as data.** The owner wants every look to be data from a server, drawn the same in WebGPU and here. `ModelViewer` had two with no counterpart.

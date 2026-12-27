@@ -8,6 +8,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `looks.scene.prepare(..., moves=True)` (or the names of some) keeps the things' moves in the scene, and `Renderer.draw(..., move="walk", time=0.5)` draws any look at any moment of one without preparing the scene again. `Scene.moves` names them. `looks.text("move.wgsl")` is the shader that poses the points, which a browser runs too. A scene made without `moves` is as it was.
+- `gltf.Glb.held()` and `Glb.bones(clip, times)`: which bones hold each point of a model, and where the bones are.
 - Two looks in `strata_python.model3d.looks`, 61 in all: `realistic` (what the file says it is made of, in a bright room, with a soft shadow on the ground that turns with the thing) and `flat` (the paint with no light and no perspective, inside an ink line). With `standard`, `toon` and `lamplit` they cover every look strata-react's `ModelViewer` has of its own.
 
 ## 1.7.1 (2026-12-27)
