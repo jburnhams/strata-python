@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Changed
+
+- `model3d.looks` `prepare(..., moves=True)` and `model3d.gltf` `Glb.bones` work out a move about ten times sooner: every moment at once, with the same matrices as before.
+
 ## 1.7.4 (2026-12-27)
 
 ### Changed
