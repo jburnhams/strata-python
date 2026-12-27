@@ -4,6 +4,13 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-27
 
+**Leaner generated GLBs.** Asked: improve the generators so even full models carry no surplus data.
+
+- `src/strata_python/model3d/builder.py`: `to_glb` welds alike vertices and writes identical arrays once.
+- `tests/unit/test_model3d_builder.py`: a test for both.
+
+## 2026-12-27
+
 **Nothing in a model or a scene that cannot be seen.** Asked: fix the surplus where it is made, so that even `full` has none.
 - **new** `src/strata_python/model3d/slim.py`: the last step of a generator. In one of our animals 622 of 810 animation tracks said a bone stays still, and the JSON to say so was 149 KB. Keys go when going evenly between those beside them is within a twelfth of a degree. A file whose arrays an extension names is given back untouched, since `slim` could not follow them. Points and triangles are never dropped. The animals go from 1,056 to 775 KB with this alone, and no point of any move is out by more than 0.15% of the animal's size. A second pass may drop a few more keys, each time by the same small error.
 - `src/strata_python/model3d/looks/scene.py`: moves were always kept at 30 moments a second. `_fewer` finds the fewest that move nothing a bone holds by more than a third of a point of a picture 1,000 across. `Grid` says how finely each bone's numbers must be kept, from where they put a point in the scene: one step for all was wrong for a model in millimetres, or one far from its own middle (found in review of `light`).

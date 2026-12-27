@@ -500,3 +500,21 @@ def test_coderabbit_geometry_and_transform_regressions() -> None:
     for t in (0.0, 0.75, 1.5):
         hinge_v = h_glb.posed(0, t)[hd_idx].points[0]
         assert hinge_v == pytest.approx([1.0, 0.0, 0.0], abs=1e-4)
+
+
+def test_alike_vertices_and_repeated_pieces_are_written_once() -> None:
+    scene = SceneBuilder()
+    scene.define_material(MaterialSpec("wall", "#a4503a"))
+    for i in range(2):
+        post = scene.add_part(f"post_{i}", origin=(float(i), 0.0, 0.0))
+        box = scene.mesh(post, "wall")
+        box.add_box((float(i), 0.5, 0.0), (0.2, 1.0, 0.2))
+        box.add_box((float(i), 0.5, 0.0), (0.2, 1.0, 0.2))  # the same corners again
+    doc = gltf.Glb(scene.to_glb()).doc
+    first, second = (m["primitives"][0] for m in doc["meshes"])
+    # Two meshes, one set of places, normals and triangles. Their UVs differ: they are laid from where a box stands.
+    assert first["indices"] == second["indices"]
+    for name in ("POSITION", "NORMAL"):
+        assert first["attributes"][name] == second["attributes"][name]
+    assert doc["accessors"][first["attributes"]["POSITION"]]["count"] == 24  # four a face, not forty eight
+    assert doc["accessors"][first["indices"]]["count"] == 72  # every triangle is still there

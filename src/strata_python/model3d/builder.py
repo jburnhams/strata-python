@@ -285,6 +285,19 @@ def _triangulate_2d(poly: Sequence[Vec2]) -> list[tuple[int, int, int]]:
     return tris
 
 
+def _welded(
+    positions: Sequence[Vec3], normals: Sequence[Vec3], uvs: Sequence[Vec2], indices: Sequence[int]
+) -> tuple[NDArray[np.float32], NDArray[np.float32], NDArray[np.float32], list[int]]:
+    """One vertex for every corner that is alike in place, normal and UV as written (32 bit): the same triangles from
+    fewer numbers. Vertices stay in the order they first come, so a scene still exports to the same bytes."""
+    every = np.hstack([np.asarray(v, dtype="<f4") for v in (positions, normals, uvs)])
+    _, first, which = np.unique(every, axis=0, return_index=True, return_inverse=True)
+    order = np.argsort(first)
+    kept = every[first[order]]
+    renumbered = np.argsort(order)[which.reshape(-1)]
+    return kept[:, :3], kept[:, 3:6], kept[:, 6:], renumbered[np.asarray(indices, dtype=np.int64)].tolist()
+
+
 def _round_num(value: float) -> float:
     return float(f"{value:.6g}") + 0.0  # normalise -0.0 for byte determinism
 
@@ -1945,10 +1958,20 @@ class SceneBuilder:
             views.append(view)
             return len(views) - 1
 
+        # The same numbers are written once: repeated pieces (rows of windows, merlons) point at one copy of their arrays.
+        written: dict[tuple[str, bytes], int] = {}
+
         def add_vec_accessor(
-            values: Sequence[tuple[float, ...]], acc_type: str, *, with_bounds: bool = False, target: int | None = 34962
+            values: Sequence[tuple[float, ...]] | NDArray[np.float32],
+            acc_type: str,
+            *,
+            with_bounds: bool = False,
+            target: int | None = 34962,
         ) -> int:
             arr = np.asarray(values, dtype="<f4")
+            key = (acc_type, arr.tobytes())
+            if key in written:
+                return written[key]
             view_idx = append_bytes(arr.tobytes(), target)
             acc: dict[str, Any] = {
                 "bufferView": view_idx,
@@ -1960,16 +1983,21 @@ class SceneBuilder:
                 acc["min"] = [0.0 if float(v) == 0.0 else float(v) for v in arr.min(axis=0)]
                 acc["max"] = [0.0 if float(v) == 0.0 else float(v) for v in arr.max(axis=0)]
             accessors.append(acc)
-            return len(accessors) - 1
+            written[key] = len(accessors) - 1
+            return written[key]
 
         def add_index_accessor(indices: list[int]) -> int:
             use_u16 = max(indices) < 65535
             fmt = "<H" if use_u16 else "<I"
             comp = 5123 if use_u16 else 5125
             payload = struct.pack(f"{fmt[0]}{len(indices)}{fmt[1]}", *indices)
+            key = (fmt, payload)
+            if key in written:
+                return written[key]
             view_idx = append_bytes(payload, 34963)
             accessors.append({"bufferView": view_idx, "componentType": comp, "count": len(indices), "type": "SCALAR"})
-            return len(accessors) - 1
+            written[key] = len(accessors) - 1
+            return written[key]
 
         used_extensions: set[str] = set()
         for spec in self._materials.values():
@@ -2066,9 +2094,10 @@ class SceneBuilder:
                                 indices.extend((mb.indices[i], mb.indices[i + 2], mb.indices[i + 1]))
                         else:
                             indices = mb.indices
+                    positions, normals, uvs, indices = _welded(positions, normals, mb.uvs, indices)
                     pos_acc = add_vec_accessor(positions, "VEC3", with_bounds=True)
                     nrm_acc = add_vec_accessor(normals, "VEC3")
-                    uv_acc = add_vec_accessor(mb.uvs, "VEC2")
+                    uv_acc = add_vec_accessor(uvs, "VEC2")
                     idx_acc = add_index_accessor(indices)
                     prims.append(
                         {
