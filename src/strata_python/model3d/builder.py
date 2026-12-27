@@ -285,6 +285,19 @@ def _triangulate_2d(poly: Sequence[Vec2]) -> list[tuple[int, int, int]]:
     return tris
 
 
+def _welded(
+    positions: Sequence[Vec3], normals: Sequence[Vec3], uvs: Sequence[Vec2], indices: Sequence[int]
+) -> tuple[NDArray[np.float32], NDArray[np.float32], NDArray[np.float32], list[int]]:
+    """One vertex for every corner that is alike in place, normal and UV as written (32 bit): the same triangles from
+    fewer numbers. Vertices stay in the order they first come, so a scene still exports to the same bytes."""
+    every = np.hstack([np.asarray(v, dtype="<f4") for v in (positions, normals, uvs)])
+    _, first, which = np.unique(every, axis=0, return_index=True, return_inverse=True)
+    order = np.argsort(first)
+    kept = every[first[order]]
+    renumbered = np.argsort(order)[which.reshape(-1)]
+    return kept[:, :3], kept[:, 3:6], kept[:, 6:], renumbered[np.asarray(indices, dtype=np.int64)].tolist()
+
+
 def _round_num(value: float) -> float:
     return float(f"{value:.6g}") + 0.0  # normalise -0.0 for byte determinism
 
@@ -1969,7 +1982,11 @@ class SceneBuilder:
             return len(views) - 1
 
         def add_vec_accessor(
-            values: Sequence[tuple[float, ...]], acc_type: str, *, with_bounds: bool = False, target: int | None = 34962
+            values: Sequence[tuple[float, ...]] | NDArray[np.float32],
+            acc_type: str,
+            *,
+            with_bounds: bool = False,
+            target: int | None = 34962,
         ) -> int:
             arr = np.asarray(values, dtype="<f4")
             view_idx = append_bytes(arr.tobytes(), target)
@@ -2089,9 +2106,10 @@ class SceneBuilder:
                                 indices.extend((mb.indices[i], mb.indices[i + 2], mb.indices[i + 1]))
                         else:
                             indices = mb.indices
+                    positions, normals, uvs, indices = _welded(positions, normals, mb.uvs, indices)
                     pos_acc = add_vec_accessor(positions, "VEC3", with_bounds=True)
                     nrm_acc = add_vec_accessor(normals, "VEC3")
-                    uv_acc = add_vec_accessor(mb.uvs, "VEC2")
+                    uv_acc = add_vec_accessor(uvs, "VEC2")
                     idx_acc = add_index_accessor(indices)
                     prims.append(
                         {
