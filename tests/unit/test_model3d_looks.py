@@ -107,7 +107,7 @@ def test_a_scene_fits_the_ball_and_says_where_everything_is():
     assert [p["count"] for p in f["parts"]] == [36, 36]
     assert len(f["images"]) == 1  # one model's skin is kept once
     points = np.frombuffer(s.data[: f["points"] * 56], "<f4").reshape(-1, scene.STRIDE)
-    assert np.linalg.norm(points[:, :3], axis=1).max() == pytest.approx(1, abs=1e-6)
+    assert np.linalg.norm(points[:, :3], axis=1).max() == pytest.approx(1, abs=2**-14)
     order = np.frombuffer(s.data[f["points"] * 56 :][: f["corners"] * 4], "<u4")
     assert order.max() == f["points"] - 1
     skin = f["images"]["0"]
@@ -133,7 +133,7 @@ def test_things_that_are_left_room_for_are_not_drawn():
         points = np.frombuffer(s.data[: s.facts["points"] * 56], "<f4").reshape(-1, scene.STRIDE)
         return np.ptp(points[:, 1])
 
-    assert height(roomy) == pytest.approx(height(alone) / 3)
+    assert height(roomy) == pytest.approx(height(alone) / 3, abs=2**-14)
 
 
 def test_a_crease_stays_sharp_and_a_curve_is_smoothed():

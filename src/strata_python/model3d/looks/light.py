@@ -8,7 +8,7 @@ they would be stuck together in a move. A piece too thin for that, which would b
 made lighter by less, or left as it is.
 
 What is left is said in shorter numbers, in the same layout: a number of few digits is a number all the same, and packs to
-half the size on its way to a browser (`_short`)."""
+half the size on its way to a browser (`slim.short`)."""
 
 import copy
 import math
@@ -19,13 +19,15 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 
-from strata_python.model3d.looks.scene import HELD, STRIDE, Scene
+from strata_python.model3d.looks.scene import HELD, STRIDE, Grid, Scene
+from strata_python.model3d.slim import short
 
 GRAIN = 0.025  # the scene fills a ball of radius 1: about a point and a half of a picture 130 across
 SKIN = 256
 KEPT = 0.6  # of a piece's surface must be left
 TRIES = 5  # how many times the grain is halved for a piece too thin for it
-RATE = 15  # moments a second a move is kept at: what plays it goes smoothly from one to the next
+BITS = 13  # a place is kept to: a sixteenth of a point of a picture 1,000 across
+LIGHT_RATE = 15  # moments a second a move is kept at here, at most: `scene` keeps what a move needs
 VERSION = 2  # raise it when the lightening changes: a kept copy is of one version
 
 type DetailName = Literal["light", "medium", "full"]
@@ -104,17 +106,13 @@ def lighter(scene: Scene, grain: float = GRAIN, *, skin_size: int = SKIN, moves:
     used, renamed = np.unique(np.concatenate(order), return_inverse=True)
     facts.update(points=len(used), corners=start)
     made, holds = made[used], holds[used]
-    made[:, :3] = _short(made[:, :3], 13)  # a sixteenth of a point of a picture 1,000 across
-    made[:, 3:6] = _short(made[:, 3:6], 7)
-    made[:, 6:] = _short(made[:, 6:], 12)  # where on a skin of 4,096, and colours
+    made[:, :3] = short(made[:, :3], BITS)
+    made[:, 3:6] = short(made[:, 3:6], 7)
+    made[:, 6:] = short(made[:, 6:], 12)  # where on a skin of 4,096, and colours
     data = made.tobytes() + renamed.ravel().astype("<u4").tobytes()
     for image in facts["images"].values():
         data += _smaller(scene.data, image, skin_size, len(data))
     if moving:
-        # Where a held point rests is in its own model's measure, whatever that is.
-        size = math.ceil(math.log2(max(float(np.abs(holds[:, :3]).max(initial=0)), 1e-9)))
-        holds[:, :3] = _short(holds[:, :3], 13 - size)
-        holds[:, 3:6] = _short(holds[:, 3:6], 7)
         data += _moves(scene.data, moving, holds, len(data))
         facts["moves"] = moving
     return Scene(facts, data)
@@ -187,11 +185,6 @@ def _joined(count: int, edges: Ints) -> Ints:
             root = root[root]
 
 
-def _short(numbers: Floats, bits: int) -> Floats:
-    """To the nearest 1/2**bits: the rest of each number is then noughts, which pack to nothing."""
-    return (np.round(np.ldexp(numbers.astype(np.float64), bits)) / 2.0**bits).astype("<f4")
-
-
 def _facing(normals: Floats, group: Ints, groups: int) -> Floats:
     out = np.column_stack([np.bincount(group, normals[:, i], groups) for i in range(3)])
     return (out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)).astype("<f4")
@@ -207,19 +200,21 @@ def _smaller(data: bytes, image: dict[str, int], longest: int, at: int) -> bytes
 
 
 def _moves(data: bytes, moves: dict[str, Any], held: Floats, at: int) -> bytes:
-    """The moves at no more than `RATE` moments a second, `moves` changed to say where they now are."""
-    out = held.tobytes()
-    still = moves["still"]
+    """The moves at no more than `LIGHT_RATE` moments a second, `moves` changed to say where they now are."""
+    still = np.frombuffer(data, "<f4", moves["bones"] * 12, moves["still"]).reshape(-1, 3, 4)
+    grid = Grid.of(held, still.astype(np.float64), BITS)
+    out = grid.held(held).tobytes()
     moves.update(held=at, still=at + len(out))
-    out += data[still : still + moves["bones"] * 48]
+    out += grid.bones(still).tobytes()
     for c in moves["clips"]:
         count = c["frames"]
         every: Floats = np.frombuffer(data, "<f4", count * c["bones"] * 12, c["at"]).reshape(count, -1)
-        fewer = min(count, max(2, math.ceil(c["seconds"] * RATE) + 1))
+        fewer = min(count, max(2, math.ceil(c["seconds"] * LIGHT_RATE) + 1))
         on = np.arange(fewer, dtype=np.float64) * ((count - 1) / max(fewer - 1, 1))
         before = np.minimum(np.floor(on).astype(np.int64), count - 1)  # the last may come out a hair over
         after = np.minimum(before + 1, count - 1)
         share = (on - before).astype(np.float32)[:, None]
         c.update(at=at + len(out), frames=fewer)
-        out += _short(every[before] + (every[after] - every[before]) * share, 13).tobytes()
+        kept = every[before] + (every[after] - every[before]) * share
+        out += grid.bones(kept.reshape(fewer, -1, 3, 4), c["first"]).tobytes()
     return out

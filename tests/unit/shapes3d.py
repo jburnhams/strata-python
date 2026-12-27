@@ -116,3 +116,28 @@ def bending(five: bool = False) -> bytes:
     ]
     doc["buffers"] = [{"byteLength": len(data)}]
     return gltf.join_glb(doc, bytes(data))
+
+
+def with_moves(channels: list[tuple[str, np.ndarray, np.ndarray, str]], node: int = 3) -> bytes:
+    """`bending` with one move of these channels: which part, its times, its values, how to go between them."""
+    doc, binary = gltf.split_glb(bending())
+    doc["animations"] = [{"name": "move", "samplers": [], "channels": []}]
+    for path, times, values, how in channels:
+        for rows, kind in ((times.reshape(-1, 1), "SCALAR"), (values, f"VEC{values.shape[1]}")):
+            data = rows.astype("<f4").tobytes()
+            binary += b"\0" * (-len(binary) % 4)
+            doc["bufferViews"].append({"buffer": 0, "byteOffset": len(binary), "byteLength": len(data)})
+            a = {"bufferView": len(doc["bufferViews"]) - 1, "componentType": 5126, "count": len(rows), "type": kind}
+            if kind == "SCALAR":
+                a.update(min=[float(rows.min())], max=[float(rows.max())])
+            doc["accessors"].append(a)
+            binary += data
+        last, move = len(doc["accessors"]) - 1, doc["animations"][0]
+        move["samplers"].append({"input": last - 1, "output": last, "interpolation": how})
+        move["channels"].append({"sampler": len(move["samplers"]) - 1, "target": {"node": node, "path": path}})
+    doc["buffers"] = [{"byteLength": len(binary)}]
+    return gltf.join_glb(doc, binary)
+
+
+def turns(angles: np.ndarray) -> np.ndarray:
+    return np.stack([np.zeros_like(angles), np.zeros_like(angles), np.sin(angles / 2), np.cos(angles / 2)], axis=1)
