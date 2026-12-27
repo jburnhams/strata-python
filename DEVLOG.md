@@ -4,6 +4,29 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-27
 
+**Nothing in a model or a scene that cannot be seen.** Asked: fix the surplus where it is made, so that even `full` has none.
+- **new** `src/strata_python/model3d/slim.py`: the last step of a generator. In one of our animals 622 of 810 animation tracks said a bone stays still, and the JSON to say so was 149 KB. Keys go when going evenly between those beside them is within a twelfth of a degree. A file whose arrays an extension names is given back untouched, since `slim` could not follow them. Points and triangles are never dropped. The animals go from 1,056 to 775 KB with this alone, and no point of any move is out by more than 0.15% of the animal's size. A second pass may drop a few more keys, each time by the same small error.
+- `src/strata_python/model3d/looks/scene.py`: moves were always kept at 30 moments a second. `_fewer` finds the fewest that move nothing a bone holds by more than a third of a point of a picture 1,000 across. `Grid` says how finely each bone's numbers must be kept, from where they put a point in the scene: one step for all was wrong for a model in millimetres, or one far from its own middle (found in review of `light`).
+- `src/strata_python/model3d/gltf.py`: `numbers` and `slerp` lose their underscore, for `slim`.
+- `src/strata_python/model3d/builder.py`: its GLBs go through `slim`.
+- **new** `tests/unit/test_model3d_slim.py`; `tests/unit/shapes3d.py`: `with_moves` and `turns`, shared by two test files.
+
+**Medium detail for the web, full for the server.** Asked: 13 MB for a scene is too much to send a browser, so medium should be the default there.
+- `src/strata_python/model3d/looks/light.py`: `DETAILS` and `detailed`, so every app means the same by a level's name. Fewer points alone took ten moving animals from 13.3 MB to 7 MB zipped, because the moves were most of what was left: a move is now kept at 15 moments a second at most, and numbers are rounded to what a picture 1,000 points across can show, which leaves noughts that zip away. No reader changes, since the numbers are the same kind in the same places. At `medium` those ten are 2.7 MB with every move.
+- `tests/unit/test_model3d_light.py`: the levels, the moments of a move, a model in millimetres and far from its middle. README.md, CHANGELOG.md to match.
+
+**A lighter copy of any scene.** Asked: a client could ask for less detail, and a very light version could show at once while the rest loads. `model3d.detail` refuses skins and skeletons, so none of the animals had one.
+- **new** `src/strata_python/model3d/looks/light.py`: made from the finished scene, so every model has one and nothing is posed or smoothed twice. Points joined within a cell of a grid become one. A piece that would fold flat (a whisker, an eyelid) is tried again at half the grain, up to five times: keeping such pieces whole left a scene of ten small animals at half its size, and halving takes it from 232,000 triangles to 15,000. Ten animals with their moves are 13.3 MB zipped, and 0.6 MB lighter and standing still; one is 1.4 MB and 0.36 MB. Drawn 130 across, the two are hard to tell apart.
+- **new** `tests/unit/test_model3d_light.py`; README.md, CHANGELOG.md, AGENTS.md to match.
+
+**All the looks in one file.** Asked: everything starts from data, and the server makes from it what each consumer can use at once. A browser showing 61 looks asked for 124 files.
+- `src/strata_python/model3d/looks/__init__.py`: `bundle()`, the files as they are, name to text. Not each look's finished shader: many share the same WGSL, and the numbers must stay apart for a page that changes them.
+- `tests/unit/test_model3d_looks.py`, README.md, CHANGELOG.md to match.
+
+**A scene's moves are worked out about ten times sooner.** The first visit to a scene in Etch waited 42 to 65 seconds, much of it `Glb.bones` walking the nodes once a moment, 30 moments a second for every move.
+- `src/strata_python/model3d/gltf.py`: `_sample`, `_slerp` and `_matrix` take every moment at once, so `bones` walks the nodes once. `posed` uses the same code with one moment, so the two cannot come to disagree. A hundred moves of ten animals: 4.5 s before, 0.4 s now, and no number differs by more than 1e-15.
+- `tests/unit/test_model3d_export.py`: many moments at once are each moment alone and where `posed` has them, for each way of going between keys.
+
 **Wide-colour photos came out dull.** Every reader dropped the colour profile without converting, so a Display P3 or Adobe RGB picture showed its raw numbers as sRGB. Asked: fix it in the shared reader so it applies everywhere.
 - `src/strata_python/images.py`: `to_srgb`, used by `open_upright` (opt out with `srgb=False`), `thumbnail`, `crop`, `jpeg_bytes`, `webp_bytes`. "Is it sRGB" is told by converting a grid of colours, not by the profile's name: phones and editors write many names for sRGB.
 - Only a wide-colour file's cache keys change, so apps do not rebuild their whole thumbnail store. The price is a header read when a cached picture is asked for, remembered per file version.

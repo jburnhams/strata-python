@@ -11,7 +11,6 @@ later: no compressed geometry or textures (`UNREADABLE`), and no reference to a 
 
 import base64
 import json
-import math
 import struct
 import urllib.parse
 from collections.abc import Callable, Iterator, Sequence
@@ -203,7 +202,8 @@ class Glb:
     def image(self, index: int) -> bytes:
         return self.view(self.doc["images"][index]["bufferView"])
 
-    def _accessor(self, index: int) -> Floats:
+    def numbers(self, index: int) -> Floats:
+        """An accessor's rows, as numbers: whole ones that stand for parts of one are made so."""
         a = self.doc["accessors"][index]
         kind = np.dtype(COMPONENTS[a["componentType"]])
         width, count = WIDTHS[a["type"]], a["count"]
@@ -221,7 +221,7 @@ class Glb:
         out: list[tuple[str, float]] = []
         try:
             for i, a in enumerate(self.doc.get("animations", [])):
-                ends = [float(self._accessor(s["input"])[-1, 0]) for s in a.get("samplers", [])]
+                ends = [float(self.numbers(s["input"])[-1, 0]) for s in a.get("samplers", [])]
                 out.append((str(a.get("name") or f"clip{i}"), max(ends, default=0.0)))
         except (KeyError, IndexError, TypeError, ValueError) as e:
             raise ModelError("The model's animation cannot be read.") from e
@@ -231,7 +231,8 @@ class Glb:
         """The surfaces as animation `clip` has them `seconds` in. The same surfaces in the same order as `surfaces`, so
         a point keeps its index from pose to pose. Morph target weights are not applied."""
         try:
-            return list(self._scene(_moment(self._channels(clip), seconds)))
+            moved = _moments(self._channels(clip), np.array([seconds]))
+            return list(self._scene({i: {path: v[0] for path, v in at.items()} for i, at in moved.items()}))
         except (KeyError, IndexError, TypeError, ValueError) as e:
             if isinstance(e, ModelError):
                 raise
@@ -245,8 +246,8 @@ class Glb:
             if node is None or path not in ("translation", "rotation", "scale"):
                 continue
             sampler = animation["samplers"][channel["sampler"]]
-            times = self._accessor(sampler["input"])[:, 0]
-            values = self._accessor(sampler["output"])
+            times = self.numbers(sampler["input"])[:, 0]
+            values = self.numbers(sampler["output"])
             out.append((node, path, times, values, sampler.get("interpolation", "LINEAR")))
         return out
 
@@ -259,7 +260,7 @@ class Glb:
             for node, count in self._holders():
                 for p in self._primitives(node):
                     attributes = p["attributes"]
-                    points = self._accessor(attributes["POSITION"])
+                    points = self.numbers(attributes["POSITION"])
                     which, weights = np.zeros((len(points), 4), np.int64), np.tile([1.0, 0, 0, 0], (len(points), 1))
                     if "skin" in node:
                         every, pull = self._pulls(attributes)
@@ -281,12 +282,13 @@ class Glb:
         none. A `Held` point mixed through its bones' matrices is where `posed` has it."""
         try:
             channels = self._channels(clip) if clip is not None else []
-            moments: list[Floats] = []
-            for seconds in times:
-                world = self._world(self._nodes(_moment(channels, seconds)))
-                one = [self._joints(n["skin"], world) if "skin" in n else world[i][None] for i, n in self._drawn(world)]
-                moments.append(np.vstack(one))
-            return np.stack(moments)
+            # Every moment at once: a walk through the nodes for each took most of the time a scene takes to prepare.
+            world = self._world(self._nodes(_moments(channels, np.array(times, dtype=np.float64))))
+            held = [
+                self._joints(n["skin"], world) if "skin" in n else world[i][..., None, :, :]
+                for i, n in self._drawn(world)
+            ]
+            return np.concatenate([np.broadcast_to(h, (len(times), *h.shape[-3:])) for h in held], axis=1)
         except (KeyError, IndexError, TypeError, ValueError) as e:
             if isinstance(e, ModelError):
                 raise
@@ -310,7 +312,7 @@ class Glb:
         return [{**n, **moved[i]} if i in moved else n for i, n in enumerate(nodes)] if moved else nodes
 
     def _world(self, nodes: list[Json]) -> dict[int, Floats]:
-        """Where each node of the scene is, in the order they are drawn."""
+        """Where each node of the scene is, in the order they are drawn: (4, 4), or (moments, 4, 4) for what is moved."""
         scenes: list[Json] = self.doc.get("scenes", [])
         chosen: int = self.doc.get("scene", 0)
         children = {c for n in nodes for c in n.get("children", [])}
@@ -338,36 +340,37 @@ class Glb:
                 yield self._surface(p, world[index]) if joints is None else self._skinned(p, joints)
 
     def _joints(self, index: int, world: dict[int, Floats]) -> Floats:
-        """Each joint's matrix in the pose the file stores (n, 4, 4)."""
+        """Each joint's matrix (n, 4, 4), or (moments, n, 4, 4) if any is moved."""
         skin = self.doc["skins"][index]
         joints: list[int] = skin["joints"]
         if "inverseBindMatrices" in skin:
-            inverse = self._accessor(skin["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1)
+            inverse = self.numbers(skin["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1)
         else:
             inverse = np.broadcast_to(np.eye(4), (len(joints), 4, 4))
-        return np.stack([world[j] @ inverse[i] for i, j in enumerate(joints)])
+        shape = np.broadcast_shapes(*(world[j].shape for j in joints))
+        return np.stack([np.broadcast_to(world[j], shape) for j in joints], axis=-3) @ inverse[: len(joints)]
 
     def _pulls(self, attributes: Json) -> tuple[NDArray[np.int64], Floats]:
         """Which joints pull each point and how hard, all of them."""
         sets = sorted(k.removeprefix("JOINTS_") for k in attributes if k.startswith("JOINTS_"))  # four joints each
-        which = np.hstack([self._accessor(attributes[f"JOINTS_{n}"]) for n in sets]).astype(np.int64)
-        weights = np.hstack([self._accessor(attributes[f"WEIGHTS_{n}"]) for n in sets])
+        which = np.hstack([self.numbers(attributes[f"JOINTS_{n}"]) for n in sets]).astype(np.int64)
+        weights = np.hstack([self.numbers(attributes[f"WEIGHTS_{n}"]) for n in sets])
         return which, weights / np.maximum(weights.sum(axis=1, keepdims=True), 1e-12)
 
     def _skinned(self, p: Json, joints: Floats) -> Surface:
         attributes = p["attributes"]
         which, weights = self._pulls(attributes)
         blend = np.einsum("nk,nkij->nij", weights, joints[which])
-        local = self._accessor(attributes["POSITION"])
+        local = self.numbers(attributes["POSITION"])
         points = np.einsum("nij,nj->ni", blend[:, :3, :3], local) + blend[:, :3, 3]
         flat = self._surface(p, np.eye(4))
         return replace(flat, points=points)
 
     def _surface(self, p: Json, place: Floats) -> Surface:
         attributes = p["attributes"]
-        local = self._accessor(attributes["POSITION"])
+        local = self.numbers(attributes["POSITION"])
         points = local @ place[:3, :3].T + place[:3, 3]
-        order = self._accessor(p["indices"])[:, 0] if "indices" in p else np.arange(len(points))
+        order = self.numbers(p["indices"])[:, 0] if "indices" in p else np.arange(len(points))
         faces: NDArray[np.int64] = order.astype(np.int64)[: len(order) // 3 * 3].reshape(-1, 3)
         if (faces >= len(points)).any():
             raise ModelError("The model's geometry cannot be read.")
@@ -381,14 +384,14 @@ class Glb:
         chosen = self.doc["textures"][slot["index"]].get("sampler") if slot else None
         sampler: Json = self.doc["samplers"][chosen] if chosen is not None else {}
         for name in (coord, "COLOR_0"):
-            if name in attributes and len(self._accessor(attributes[name])) != len(points):
+            if name in attributes and len(self.numbers(attributes[name])) != len(points):
                 raise ModelError("The model's geometry cannot be read.")
         r, g, b, a = pbr.get("baseColorFactor", [1, 1, 1, 1])
         return Surface(
             points=points,
             faces=faces,
-            uv=self._accessor(attributes[coord]) if texture is not None and coord in attributes else None,
-            colours=self._accessor(attributes["COLOR_0"])[:, :3] if "COLOR_0" in attributes else None,
+            uv=self.numbers(attributes[coord]) if texture is not None and coord in attributes else None,
+            colours=self.numbers(attributes["COLOR_0"])[:, :3] if "COLOR_0" in attributes else None,
             base=(r, g, b, a),
             texture=texture,
             double_sided=bool(material.get("doubleSided")),
@@ -420,61 +423,65 @@ class Glb:
         return len(self.doc.get("animations", []))
 
 
-def _moment(channels: list[_Channel], seconds: float) -> dict[int, Json]:
-    """What each node an animation moves is at a time."""
+def _moments(channels: list[_Channel], when: Floats) -> dict[int, Json]:
+    """What each node an animation moves is at each time: its values (moments, n)."""
     moved: dict[int, Json] = {}
     for node, path, times, values, how in channels:
-        moved.setdefault(node, {})[path] = _sample(times, values, seconds, how, path == "rotation")
+        moved.setdefault(node, {})[path] = _sample(times, values, when, how, path == "rotation")
     return moved
 
 
-def _sample(times: Floats, values: Floats, seconds: float, how: str, turn: bool) -> list[float]:
-    """One channel's value at a time, held at its ends. A cubic spline's keys are (in tangent, value, out tangent)."""
+def _sample(times: Floats, values: Floats, when: Floats, how: str, turn: bool) -> Floats:
+    """One channel's value at each time (moments, n), held at its ends. A cubic spline's keys are (in tangent, value, out
+    tangent)."""
     cubic = how == "CUBICSPLINE"
     keys = values[1::3] if cubic else values
-    after = int(np.searchsorted(times, seconds, side="right"))
-    if after == 0 or after >= len(times):
-        return [float(v) for v in keys[0 if after == 0 else len(times) - 1]]
+    after = np.searchsorted(times, when, side="right")
+    out = keys[np.clip(after - 1, 0, len(times) - 1)].astype(np.float64)
+    between = (after > 0) & (after < len(times))
+    if how == "STEP" or not between.any():
+        return out
+    after = after[between]
     before = after - 1
     a, b = keys[before], keys[after]
-    span = float(times[after] - times[before])
-    t = (seconds - float(times[before])) / span
-    if how == "STEP":
-        out = a
-    elif cubic:
+    span = (times[after] - times[before])[:, None]
+    t = (when[between] - times[before])[:, None] / span
+    if cubic:
         leaving, arriving = values[3 * before + 2] * span, values[3 * after] * span
         t2, t3 = t * t, t * t * t
-        out = (2 * t3 - 3 * t2 + 1) * a + (t3 - 2 * t2 + t) * leaving + (3 * t2 - 2 * t3) * b + (t3 - t2) * arriving
+        out[between] = (
+            (2 * t3 - 3 * t2 + 1) * a + (t3 - 2 * t2 + t) * leaving + (3 * t2 - 2 * t3) * b + (t3 - t2) * arriving
+        )
     else:
-        out = _slerp(a, b, t) if turn else a + (b - a) * t
-    return [float(v) for v in out]
+        out[between] = slerp(a, b, t) if turn else a + (b - a) * t
+    return out
 
 
-def _slerp(a: Floats, b: Floats, t: float) -> Floats:
-    """Part of the way from one rotation to another at an even speed, the short way round."""
-    dot = float(a @ b)
-    if dot < 0:  # the same turn written the other way round
-        b, dot = -b, -dot
-    if dot > 0.9995:  # nearly the same: a straight line, made unit length by `_matrix`, and no division by zero
-        return a + (b - a) * t
-    angle = math.acos(dot)
-    return (a * math.sin((1 - t) * angle) + b * math.sin(t * angle)) / math.sin(angle)
+def slerp(a: Floats, b: Floats, t: Floats) -> Floats:
+    """Part of the way from each rotation to another at an even speed, the short way round."""
+    dot = (a * b).sum(axis=1, keepdims=True)
+    b, dot = np.where(dot < 0, -b, b), np.abs(dot)  # below nought it is the same turn written the other way round
+    near = dot > 0.9995  # nearly the same: a straight line, made unit length by `_matrix`, and no division by zero
+    angle = np.arccos(np.where(near, 0.0, dot))
+    even = (a * np.sin((1 - t) * angle) + b * np.sin(t * angle)) / np.sin(angle)
+    return np.where(near, a + (b - a) * t, even)
 
 
 def _matrix(node: Json) -> Floats:
+    """A node's own place (4, 4), or (moments, 4, 4) where an animation gave it a value for each."""
     if "matrix" in node:
         return np.array(node["matrix"], dtype=np.float64).reshape(4, 4).T  # glTF writes columns first
-    x, y, z, w = node.get("rotation", [0, 0, 0, 1])
-    n = math.sqrt(x * x + y * y + z * z + w * w) or 1.0
-    x, y, z, w = x / n, y / n, z / n, w / n
-    turn = np.array(
-        [
-            [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
-        ]
+    turn, scale, place = (
+        np.asarray(node.get(path, still), dtype=np.float64)
+        for path, still in (("rotation", [0, 0, 0, 1]), ("scale", [1, 1, 1]), ("translation", [0, 0, 0]))
     )
-    out = np.eye(4)
-    out[:3, :3] = turn * np.array(node.get("scale", [1, 1, 1]), dtype=np.float64)
-    out[:3, 3] = node.get("translation", [0, 0, 0])
+    long = np.sqrt((turn * turn).sum(axis=-1, keepdims=True))
+    x, y, z, w = np.moveaxis(turn / np.where(long == 0, 1.0, long), -1, 0)
+    out = np.zeros((*np.broadcast_shapes(turn.shape[:-1], scale.shape[:-1], place.shape[:-1]), 4, 4))
+    out[..., 0, 0], out[..., 0, 1], out[..., 0, 2] = 1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)
+    out[..., 1, 0], out[..., 1, 1], out[..., 1, 2] = 2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)
+    out[..., 2, 0], out[..., 2, 1], out[..., 2, 2] = 2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)
+    out[..., :3, :3] *= scale[..., None, :]
+    out[..., :3, 3] = place
+    out[..., 3, 3] = 1
     return out

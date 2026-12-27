@@ -67,6 +67,20 @@ def test_a_clip_is_sampled_at_a_time(how: str, at_half: float):
         assert points[:, 0].min() == pytest.approx(moved, abs=1e-6)
 
 
+@pytest.mark.parametrize("how", ["LINEAR", "STEP", "CUBICSPLINE"])
+@pytest.mark.parametrize("clip", [0, 1])
+def test_many_moments_at_once_are_each_moment_alone(how: str, clip: int):
+    model = gltf.Glb(rigged(how))
+    when = [9.0, -1.0, 0.0, 0.3, 0.5, 1.0]  # in no order, and off both ends
+    every = model.bones(clip, when)
+    held = model.held()[0]
+    for seconds, bones in zip(when, every, strict=True):
+        assert bones == pytest.approx(model.bones(clip, [seconds])[0])
+        blend = np.einsum("nk,nkij->nij", held.weights, bones[held.bones])
+        points = np.einsum("nij,nj->ni", blend[:, :3, :3], held.points) + blend[:, :3, 3]
+        assert points == pytest.approx(model.posed(clip, seconds)[0].points)
+
+
 def test_a_turn_goes_the_short_way():
     points = animation.points_of(gltf.Glb(rigged()).posed(1, 0.5))
     # half of a quarter turn about x: the corner (y=0, z=1) is at 45 degrees below the floor
@@ -313,7 +327,9 @@ def test_a_crouch_frame_is_lowered_unless_a_clip_shows_it(clips: bool, expected:
 
 
 def test_a_turn_keeps_an_even_speed_between_keys_far_apart():
-    quarter = gltf._sample(np.array([0.0, 1.0]), np.array([[0, 0, 0, 1], [0, 0, 1, 0]], float), 0.25, "LINEAR", True)
+    quarter = gltf._sample(
+        np.array([0.0, 1.0]), np.array([[0, 0, 0, 1], [0, 0, 1, 0]], float), np.array([0.25]), "LINEAR", True
+    )[0]
     assert 2 * np.degrees(np.arctan2(quarter[2], quarter[3])) == pytest.approx(45)
 
 

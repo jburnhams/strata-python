@@ -8,6 +8,37 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 - `pattern_continue` says how many to carry on for; `position_ordinal` asks to tick everyone beside, and says "in the picture" for left and right; a random `calendar_days` relative question has no labelled wheel; `word_problem_story` items take `counters: false`.
 
+## 1.7.8 (2026-12-27)
+
+### Added
+
+- `model3d.slim` `slim(glb)`: the same model, materials and moves in a smaller file, with nothing dropped that shows: no keys for bones that stay still, a bone's pull in a byte, one copy of what is said twice. Core glTF, so every reader reads it. Make it the last step of anything that writes a GLB; `builder.SceneBuilder` now does.
+- `model3d.looks.light` `detailed(scene, "light" | "medium" | "full")` and `DETAILS`: the named levels of detail. Send a browser `medium`, and `light` for small pictures or to show first; `full` is for drawing on the server.
+- `model3d.gltf` `Glb.numbers(index)`: an accessor's rows.
+
+### Changed
+
+- `looks.scene.prepare` keeps each move at the fewest moments a second that show no difference (6 to 30, not always 30) and every number to what can be seen, in the same layout. Ten moving animals zip to 8.6 MB, not 13.3.
+- `looks.light.lighter` keeps a move at 15 moments a second at most, and its numbers a little shorter. `light.VERSION` is 2: make kept copies again.
+
+## 1.7.7 (2026-12-27)
+
+## 1.7.6 (2026-12-27)
+
+### Added
+
+- `model3d.looks` `bundle()`: every look's files in one JSON object, so a page of looks is one download. strata-react's `LookViewer` and `LookPictures` take its URL as `looks` from their next release.
+- `model3d.looks.light` `lighter(scene, grain, skin_size=, moves=)`: a lighter copy of any prepared scene, in the same frame, for small pictures or to show first while the whole one loads.
+- `strata_python.model3d.builder`: pure-Python + numpy procedural glTF 2.0 mesh and scene builder (`MaterialSpec`, `Opening`, `RoofGeometry`, `PhysicsJoint`, `PartMeta`, `MeshBuilder`, `SceneBuilder`, `wall_frame`, `wall_point`, `wall_box`) with world-space metre UVs, named hierarchical nodes, flat PBR materials compatible with `colours.recolour_glb` and `materials.with_materials`, full architectural/prop primitives (`add_box`, `add_beveled_box`, `add_prism`, `add_extruded_xy`, `add_extruded_zy`, `add_cylinder`, `add_cone`, `add_sphere`, `add_dome`, `add_lathe`, `add_torus`, `add_capsule`, `add_tube`, `add_arch`, `add_stairs`, `add_wall_with_openings`, `add_roof`), `volume_estimate()`, per-part rigid-body physics, `KHR_physics_rigid_bodies` joints (`fixed`, `hinge`, `slide`, `spin`), structural `breakForce` metadata, `part_manifest()`, and `"move"` animation clips.
+- `strata_python.model3d.kit`: high-level shared procedural assembly helpers usable by both Potion Shop sets/props and building/town generators (`jitter_hex`, `shift_lightness`, `wood_shades`, `add_plank_surface`, `add_timber_frame`, `add_framed_window`, `add_panelled_door`, `add_awning`, `add_hanging_sign`, `add_chimney_stack`, `add_roof_dormer`, `add_column`, `add_balustrade`, `add_clock_face`, `add_lantern`, `add_potion_bottle`, `add_book_stack`, `add_shelf_with_clutter`, `add_barrel`, `add_counter`, `add_crate`, `add_street_lamp`, `add_bench`, `add_tree`).
+- `strata_python.model3d.params`: deterministic `SeededRNG` with SHA-256 `fork(label)` sub-streams, `ComplexityTier` (`1..5`), `COMPLEXITY_NAMES` and `parse_complexity`.
+
+## 1.7.5 (2026-12-27)
+
+### Changed
+
+- `model3d.looks` `prepare(..., moves=True)` and `model3d.gltf` `Glb.bones` work out a move about ten times sooner: every moment at once, with the same matrices as before.
+
 ## 1.7.4 (2026-12-27)
 
 ### Changed
