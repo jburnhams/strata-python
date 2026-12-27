@@ -1,0 +1,46 @@
+{
+  "name": "flat",
+  "version": 1,
+  "title": "Flat",
+  "about": "The paint as it is, with no light and no perspective, inside an ink line: a drawing of the thing.",
+  "collection": "Ours",
+  "ground": "#f4f1ea",
+  "shader": ["common.wgsl", "flat.wgsl"],
+  "numbers": {
+    "ink": [0.11, 0.09, 0.08],
+    "line_width": 3,
+    "crease": 1.1,
+    "empty_glass": [0.8, 0.86, 0.9]
+  },
+  "passes": [
+    {
+      "name": "solid",
+      "draws": "solid",
+      "vertex": "flat_vs",
+      "fragment": "flat_fs",
+      "samples": 4,
+      "depth": true,
+      "targets": ["rgba16float", "rgba16float"]
+    },
+    {
+      "name": "glass",
+      "draws": "glass",
+      "vertex": "flat_vs",
+      "fragment": "flat_fs",
+      "samples": 4,
+      "depth": true,
+      "targets": ["rgba16float", "rgba16float"]
+    },
+    {
+      "name": "painted",
+      "draws": "picture",
+      "vertex": "picture_vs",
+      "fragment": "finish_fs",
+      "targets": ["rgba8unorm"],
+      "reads": ["solid.0", "solid.1", "glass.0", "glass.1"]
+    }
+  ],
+  "gives": {
+    "shape": "solid.1"
+  }
+}

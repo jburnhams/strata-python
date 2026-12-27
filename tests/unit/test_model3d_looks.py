@@ -11,7 +11,7 @@ import tracemalloc
 import numpy as np
 import pytest
 from PIL import Image
-from shapes3d import box
+from shapes3d import bending, box
 
 from strata_python.model3d import gltf, looks
 from strata_python.model3d.looks import draw, scene
@@ -71,6 +71,27 @@ def test_a_look_takes_other_numbers_but_only_ones_it_has():
 
 
 # ---- a scene
+
+
+def test_a_scene_keeps_its_things_moves_only_when_asked():
+    thing = scene.Thing(bending())
+    still, moving = scene.prepare([thing]), scene.prepare([thing], moves=True)
+    assert (still.moves, moving.moves) == ((), ("bend", "rise"))
+    assert "moves" not in still.facts
+    assert "moves" not in scene.prepare([scene.Thing(glb())], moves=True).facts  # nothing there can move
+    assert scene.prepare([thing], moves=["rise"]).moves == ("rise",)
+    with pytest.raises(ValueError, match="Nothing here has a move called dance"):
+        scene.prepare([thing], moves=["rise", "dance"])
+    with pytest.raises(ValueError, match="Nothing here has a move called bend"):
+        still.bones("bend", 0)
+
+
+def test_a_move_goes_round_and_only_those_who_have_it_make_it():
+    s = scene.prepare([scene.Thing(bending()), scene.Thing(glb(), at=(3, 0, 0))], moves=True)
+    assert s.facts["moves"]["bones"] == 1 + 6 + 1  # one that stays put for the slabs, and each thing's
+    assert s.bones("bend", 0.25) == pytest.approx(s.bones("bend", 3.25), abs=1e-6)
+    changed = np.abs(s.bones("bend", 0.5) - s.bones("bend", 0)).max(axis=(1, 2)) > 0.01
+    assert np.flatnonzero(changed).tolist() == [3]  # the one bone that bends it
 
 
 def test_a_scene_fits_the_ball_and_says_where_everything_is():
@@ -317,6 +338,41 @@ def test_a_thin_line_is_no_darker_where_it_is_half_there(renderer: draw.Renderer
         assert abs(im[part][:, :3] - plain[part][:, :3]).mean() < 12
 
 
+def test_a_realistic_thing_throws_a_shadow_that_turns_with_it(renderer: draw.Renderer):
+    s, look = scene.prepare([scene.Thing(glb())]), looks.load("realistic")
+
+    def leans(yaw: float) -> float:
+        """Which side of the middle the shadow is on: it is black and part clear."""
+        im = renderer.pixels(look, s, 200, scene.Camera(yaw=yaw, pitch=-20)).astype(int)
+        shadow = (im[..., 3] > 25) & (im[..., 3] < 130) & (im[..., :3].max(axis=2) < 8)
+        assert shadow.sum() > 200
+        return float(np.nonzero(shadow)[1].mean()) - 100
+
+    assert leans(180) * leans(0) < 0  # seen from behind, it falls to the other side
+    below = renderer.pixels(look, s, 200, scene.Camera(pitch=20)).astype(int)
+    assert not ((below[..., 3] > 25) & (below[..., :3].max(axis=2) < 8)).any()  # the ground is not seen from under it
+    none = renderer.pixels(look.having({"ground_shadow": 0}), s, 200).astype(int)
+    assert not ((none[..., 3] > 25) & (none[..., :3].max(axis=2) < 8)).any()
+
+
+def test_a_flat_thing_has_no_light_and_no_perspective(renderer: draw.Renderer):
+    s, look = scene.prepare([scene.Thing(glb(colour=(200, 120, 60)))]), looks.load("flat")
+    im = renderer.pixels(look, s, 300, scene.Camera(yaw=210, pitch=-25)).astype(int)
+    there = im[im[..., 3] == 255][:, :3]
+    paint = abs(there - (200, 120, 60)).max(axis=1) <= 1
+    assert paint.mean() > 0.8  # three sides of a box, all the one colour
+    assert (there[~paint].max(axis=1) < 200).all()  # and the rest is ink
+
+    def wide(
+        name: str, away: float
+    ) -> int:  # a box face on: with perspective, its near side looks larger from close by
+        im = renderer.pixels(looks.load(name), s, 300, scene.Camera(yaw=180, pitch=0, away=away))
+        return int((im[150, :, 3] > 128).sum())
+
+    assert abs(wide("flat", 3) / wide("flat", 6) - 2) < 0.03
+    assert wide("standard", 3) / wide("standard", 6) > 2.2
+
+
 def test_a_ground_shows_round_a_drawing_on_paper(renderer: draw.Renderer):
     s = scene.prepare([scene.Thing(glb())])
     for name in ("pencil", "woodcut", "watercolour", "blueprint"):
@@ -334,6 +390,21 @@ def test_hatching_is_as_dark_at_any_size(renderer: draw.Renderer):
     small, middle, large = tone(90), tone(450), tone(900)
     assert small == pytest.approx(large, abs=12)
     assert middle == pytest.approx(large, abs=12)
+
+
+@pytest.mark.parametrize("move", ["bend", "rise"])
+def test_a_move_is_drawn_as_the_model_posed_in_it_is(renderer: draw.Renderer, move: str):
+    floor = scene.Slab((-1, -0.2, -1), (6, 0, 1), (0.2, 0.3, 0.6))
+    rest = scene.Thing(bending(), turn=20, at=(0, 0.5, 0), tall=2)
+    there = scene.Thing(bending(), turn=20, at=(0, 0.5, 0), tall=2, clip=move, time=0.5)
+    look = looks.load("standard")
+    moved = renderer.pixels(look, scene.prepare([rest], [floor], fit=[there], moves=True), 200, move=move, time=0.5)
+    posed = renderer.pixels(look, scene.prepare([there], [floor], fit=[rest]), 200)
+    still = renderer.pixels(look, scene.prepare([rest], [floor], fit=[there]), 200)
+    apart = np.abs(moved.astype(int) - posed).max(axis=2) > 12
+    # A bent box has other creases than a straight one, so its shading may differ a little; where it is may not.
+    assert apart.mean() < (0.05 if move == "bend" else 0.002)
+    assert (np.abs(still.astype(int) - posed).max(axis=2) > 12).mean() > 0.05
 
 
 def test_every_look_draws_something_of_its_own(renderer: draw.Renderer):

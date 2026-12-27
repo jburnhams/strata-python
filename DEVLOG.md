@@ -9,6 +9,22 @@ Why each change was made and which files it touched, newest day first. For what 
 - Only a wide-colour file's cache keys change, so apps do not rebuild their whole thumbnail store. The price is a header read when a cached picture is asked for, remembered per file version.
 - `tests/unit/test_images_colour.py` (new), with profiles made in the test so no picture or vendor profile is in the repository. CHANGELOG.md, README.md to match.
 
+## 2026-12-27 (moves in every look)
+
+**A model plays its moves in any look.** The looks could only draw a model caught in one moment, so a live view stood still.
+- **new** `looks/data/move.wgsl`: a compute step poses the points before a look draws, so no look had to change and none knows. Bones in every look's own vertex shader would have been 61 changes and a rule for each new one.
+- `looks/scene.py`: the bones are worked out here 30 times a second and stored, not as glTF's curves, so a server and a browser do not read them in two ways; between two moments both mix the matrices. Four bones a point, as live viewers keep. A move is framed as the thing stands, or one that walks off would shrink it.
+- `looks/draw.py`: `move`. `gltf.py`: `held` and `bones`; `_scene` and `posed` split up so they share the reading.
+- `tests/unit/shapes3d.py`: a box with bones. `test_model3d_gltf.py`, `test_model3d_looks.py`: mixed through its bones a point is where `posed` has it, and a move is drawn as the posed model is.
+
+## 2026-12-27 (realistic and flat as looks)
+
+**The last two looks of strata-react's viewer, as data.** The owner wants every look to be data from a server, drawn the same in WebGPU and here. `ModelViewer` had two with no counterpart.
+- **new** `looks/data/realistic.json`, `realistic.wgsl`: the lamp hangs in the room, not before the eye as in the other lit looks, since a ground shadow that swung round as the camera moved would look wrong. The ground is worked out in the last pass (where the eye's ray meets the lowest point of the scene), so the programs needed no change. The room is a formula, not a picture: nothing to load, and the same on every machine.
+- **new** `looks/data/flat.json`, `flat.wgsl`: the vertex shader lays the rays side by side, so the camera is the one every look has.
+- `tests/unit/test_model3d_looks.py`: the shadow's side, no ground from below, one colour for every side, no perspective.
+- `AGENTS.md`: the count.
+
 ## 2026-12-26 (25 more looks)
 
 **59 looks.** The owner asked for lots to be found and brought in. These were made with the first 34 and split off, because a pull request of over 100 files is not reviewed.
