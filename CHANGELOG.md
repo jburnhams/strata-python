@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- Two looks in `strata_python.model3d.looks`, 61 in all: `realistic` (what the file says it is made of, in a bright room, with a soft shadow on the ground that turns with the thing) and `flat` (the paint with no light and no perspective, inside an ink line). With `standard`, `toon` and `lamplit` they cover every look strata-react's `ModelViewer` has of its own.
+
 ## 1.7.1 (2026-12-27)
 
 ### Added
