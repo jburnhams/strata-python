@@ -502,6 +502,26 @@ def test_coderabbit_geometry_and_transform_regressions() -> None:
         assert hinge_v == pytest.approx([1.0, 0.0, 0.0], abs=1e-4)
 
 
+def test_alike_vertices_are_written_once_and_different_uvs_stay_apart() -> None:
+    def quads(second_uv_scale: float) -> gltf.Glb:
+        scene = SceneBuilder()
+        scene.define_material(MaterialSpec("wall", "#a4503a"))
+        mesh = scene.mesh(scene.add_part("post"), "wall")
+        corners = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 0.0))
+        mesh.add_quad(*corners)
+        mesh.add_quad(*corners, uv_scale=second_uv_scale)
+        return gltf.Glb(scene.to_glb())
+
+    def vertices(model: gltf.Glb) -> int:
+        primitive = model.doc["meshes"][0]["primitives"][0]
+        assert model.doc["accessors"][primitive["indices"]]["count"] == 12  # every triangle is still there
+        return model.doc["accessors"][primitive["attributes"]["POSITION"]]["count"]
+
+    assert vertices(quads(1.0)) == 4  # the same corners again
+    # Same places and normal, other UVs: only the corner at the origin, whose UV is still (0, 0), is alike.
+    assert vertices(quads(2.0)) == 7
+
+
 def test_remove_part_prunes_descendants_and_joints() -> None:
     sc = SceneBuilder()
     sc.define_material(MaterialSpec("m", "#aaaaaa"))

@@ -8,6 +8,12 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 - From the round reviews: a random arrow diagram stays within 20; rule rewriting says how many ways; random crossing counts and number blocks have one answer; a shape "difference" is one of sides; a random sign question offers <, > and = (`Stack.signs`).
 
+## 1.8.2 (2026-12-27)
+
+### Changed
+
+- `model3d.builder`: a scene's GLB is smaller for the same picture: alike vertices are written once.
+
 ## 1.8.1 (2026-12-27)
 
 ### Fixed
