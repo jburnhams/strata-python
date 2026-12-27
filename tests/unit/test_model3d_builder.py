@@ -500,3 +500,24 @@ def test_coderabbit_geometry_and_transform_regressions() -> None:
     for t in (0.0, 0.75, 1.5):
         hinge_v = h_glb.posed(0, t)[hd_idx].points[0]
         assert hinge_v == pytest.approx([1.0, 0.0, 0.0], abs=1e-4)
+
+
+def test_remove_part_prunes_descendants_and_joints() -> None:
+    sc = SceneBuilder()
+    sc.define_material(MaterialSpec("m", "#aaaaaa"))
+    root = sc.add_part("root", origin=(0.0, 0.0, 0.0), mass=0.0)
+    sc.mesh(root, "m").add_box((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
+    child = sc.add_part("child", parent=root, origin=(1.0, 0.0, 0.0), mass=5.0)
+    sc.mesh(child, "m").add_box((1.0, 0.0, 0.0), (0.5, 0.5, 0.5))
+    leaf = sc.add_node("leaf", parent=child)
+    sc.mesh(leaf, "m").add_box((1.2, 0.0, 0.0), (0.2, 0.2, 0.2))
+    sc.add_joint(PhysicsJoint("j1", "fixed", root, child, origin=(0.5, 0.0, 0.0)))
+
+    assert sc.remove_part("missing") == []
+    removed = sc.remove_part("child")
+    assert set(removed) == {"child", "leaf"}
+    assert "child" not in sc.node_names
+    assert "leaf" not in sc.node_names
+    assert sc.joints == []
+    out = gltf.Glb(sc.to_glb(per_part_physics=True))
+    assert len(out.surfaces) == 1

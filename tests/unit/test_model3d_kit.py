@@ -690,3 +690,334 @@ def test_street_lamp_collider_covers_head_and_kit_matches_with_or_without_physic
         g_plain = build_under_parent(hname, False)
         assert g_phys.bounds[0] == pytest.approx(g_plain.bounds[0], abs=1e-3), hname
         assert g_phys.bounds[1] == pytest.approx(g_plain.bounds[1], abs=1e-3), hname
+
+
+def test_streetscape_kit_helpers_with_and_without_physics_and_moves() -> None:
+    def make_scene(use_physics: bool, translated: bool = False) -> tuple[SceneBuilder, str]:
+        sc = SceneBuilder()
+        for nm, col, met, rgh in (
+            ("stone", "#969490", 0.0, 0.8),
+            ("asphalt", "#44464a", 0.0, 0.9),
+            ("iron", "#2e3136", 0.85, 0.45),
+            ("red", "#b82420", 0.2, 0.28),
+            ("white", "#eceae2", 0.0, 0.6),
+            ("amber", "#ffbb33", 0.0, 0.25),
+            ("glass", "#cfe7f0", 0.0, 0.08),
+            ("wood", "#8a5a34", 0.0, 0.78),
+            ("brass", "#c9a94f", 0.9, 0.3),
+            ("soil", "#5a422e", 0.0, 0.95),
+            ("fol", "#3c6e34", 0.0, 0.9),
+            ("flw", "#d94f6d", 0.0, 0.85),
+            ("water", "#4c80a8", 0.0, 0.12),
+            ("slate", "#4c545e", 0.0, 0.72),
+            ("rope", "#a89268", 0.0, 0.95),
+        ):
+            sc.define_material(MaterialSpec(nm, col, metallic=met, roughness=rgh, alpha=0.4 if nm == "glass" else 1.0))
+        root = (
+            sc.add_node("root", translation=(4.0, 0.0, -3.0))
+            if translated
+            else sc.add_part("root", mass=0.0, role="ground")
+        )
+        kit.add_kerb_run(
+            sc,
+            parent=root,
+            name="kerb_s",
+            start=(-3.0, 0.0, 0.0),
+            end=(3.0, 0.0, 0.0),
+            kerb_mat="stone",
+            gutter_mat="asphalt",
+            dropped=True,
+            physics=use_physics,
+        )
+        kit.add_kerb_run(
+            sc,
+            parent=root,
+            name="kerb_c",
+            start=(3.0, 0.0, 0.0),
+            end=(4.0, 0.0, 1.0),
+            corner_radius=1.0,
+            kerb_mat="stone",
+            gutter_mat="asphalt",
+            physics=use_physics,
+        )
+        kit.add_pavement_slab(
+            sc,
+            parent=root,
+            name="pav",
+            center=(0.0, 0.0, -1.5),
+            width=4.0,
+            depth=2.0,
+            slab_mat="stone",
+            grout_mat="asphalt",
+            physics=use_physics,
+        )
+        for st in ("cast_iron", "stone", "timber", "bell_top"):
+            kit.add_bollard(
+                sc,
+                parent=root,
+                name=f"bol_{st}",
+                base_center=(0.0, 0.0, 0.0),
+                style=st,
+                mat="iron",
+                trim_mat="brass",
+                physics=use_physics,
+            )
+        kit.add_chain_span(sc, root, "iron", (0.0, 0.7, 0.0), (1.5, 0.7, 0.0))
+        kit.add_postbox(
+            sc,
+            parent=root,
+            name="pb",
+            base_center=(2.0, 0.0, 1.0),
+            body_mat="red",
+            base_mat="iron",
+            trim_mat="white",
+            physics=use_physics,
+        )
+        kit.add_phone_box(
+            sc,
+            parent=root,
+            name="ph",
+            base_center=(4.0, 0.0, 1.0),
+            body_mat="red",
+            glass_mat="glass",
+            trim_mat="iron",
+            interior_mat="white",
+            physics=use_physics,
+        )
+        kit.add_fingerpost(
+            sc,
+            parent=root,
+            name="fp",
+            base_center=(6.0, 0.0, 1.0),
+            post_mat="iron",
+            arm_mat="white",
+            trim_mat="iron",
+            physics=use_physics,
+        )
+        for st in ("nameplate", "circle", "triangle", "octagon", "village_welcome"):
+            kit.add_street_sign(
+                sc,
+                parent=root,
+                name=f"ss_{st}",
+                base_center=(8.0, 0.0, 1.0),
+                style=st,
+                post_mat="iron",
+                plate_mat="white",
+                border_mat="red",
+                symbol_mat="iron",
+                physics=use_physics,
+            )
+        kit.add_noticeboard(
+            sc,
+            parent=root,
+            name="nb",
+            base_center=(10.0, 0.0, 1.0),
+            frame_mat="wood",
+            roof_mat="slate",
+            board_mat="soil",
+            glass_mat="glass",
+            flyer_mats=("white", "amber", "red", "flw"),
+            physics=use_physics,
+        )
+        kit.add_a_frame_sign(
+            sc,
+            parent=root,
+            name="af",
+            base_center=(12.0, 0.0, 1.0),
+            frame_mat="wood",
+            board_mat="iron",
+            trim_mat="brass",
+            physics=use_physics,
+        )
+        kit.add_bus_shelter(
+            sc,
+            parent=root,
+            name="bs",
+            base_center=(16.0, 0.0, 1.0),
+            frame_mat="iron",
+            roof_mat="slate",
+            glass_mat="glass",
+            bench_mat="wood",
+            sign_mat="red",
+            physics=use_physics,
+        )
+        for st in ("cast_iron", "slatted"):
+            kit.add_litter_bin(
+                sc,
+                parent=root,
+                name=f"lb_{st}",
+                base_center=(20.0, 0.0, 1.0),
+                style=st,
+                body_mat="iron",
+                trim_mat="wood",
+                physics=use_physics,
+            )
+        kit.add_planter_box(
+            sc,
+            parent=root,
+            name="pl",
+            base_center=(22.0, 0.0, 1.0),
+            box_mat="wood",
+            trim_mat="stone",
+            soil_mat="soil",
+            foliage_mat="fol",
+            flower_mat="flw",
+            physics=use_physics,
+        )
+        kit.add_fountain(
+            sc,
+            parent=root,
+            name="fn",
+            base_center=(26.0, 0.0, 1.0),
+            stone_mat="stone",
+            trim_mat="white",
+            water_mat="water",
+            physics=use_physics,
+        )
+        kit.add_bike_rack(
+            sc,
+            parent=root,
+            name="br",
+            base_center=(30.0, 0.0, 1.0),
+            metal_mat="iron",
+            plinth_mat="stone",
+            physics=use_physics,
+        )
+        for st in ("picket", "iron_railing", "stone_wall", "hedge"):
+            kit.add_fence_section(
+                sc,
+                parent=root,
+                name=f"fc_{st}",
+                start=(0.0, 0.0, 4.0),
+                end=(3.0, 0.0, 4.0),
+                style=st,
+                mat="fol" if st == "hedge" else "wood",
+                post_mat="stone",
+                physics=use_physics,
+            )
+        kit.add_garden_gate(
+            sc,
+            parent=root,
+            name="gg",
+            base_center=(4.0, 0.0, 4.0),
+            style="iron_railing",
+            mat="iron",
+            hardware_mat="brass",
+            physics=use_physics,
+        )
+        kit.add_zebra_crossing(
+            sc,
+            parent=root,
+            name="zc",
+            center=(8.0, 0.0, 4.0),
+            asphalt_mat="asphalt",
+            stripe_mat="white",
+            post_dark_mat="iron",
+            post_light_mat="white",
+            globe_mat="amber",
+            physics=use_physics,
+        )
+        kit.add_road_drain(
+            sc,
+            parent=root,
+            name="rd",
+            center=(12.0, 0.0, 4.0),
+            metal_mat="iron",
+            frame_mat="stone",
+            physics=use_physics,
+        )
+        kit.add_manhole_cover(
+            sc, parent=root, name="mh", center=(14.0, 0.0, 4.0), metal_mat="iron", rim_mat="stone", physics=use_physics
+        )
+        kit.add_stone_bridge(
+            sc,
+            parent=root,
+            name="sb",
+            center=(20.0, 0.0, 6.0),
+            stone_mat="stone",
+            trim_mat="white",
+            road_mat="asphalt",
+            physics=use_physics,
+        )
+        kit.add_river_jetty(
+            sc,
+            parent=root,
+            name="rj",
+            base_center=(28.0, 0.0, 6.0),
+            wood_mat="wood",
+            post_mat="iron",
+            rope_mat="rope",
+            bell_mat="brass",
+            physics=use_physics,
+        )
+        kit.add_picnic_table(
+            sc,
+            parent=root,
+            name="pt",
+            base_center=(0.0, 0.0, 10.0),
+            wood_mat="wood",
+            trim_mat="iron",
+            physics=use_physics,
+        )
+        kit.add_village_pump(
+            sc,
+            parent=root,
+            name="vp",
+            base_center=(4.0, 0.0, 10.0),
+            iron_mat="iron",
+            stone_mat="stone",
+            physics=use_physics,
+        )
+        kit.add_handcart(
+            sc,
+            parent=root,
+            name="hc",
+            base_center=(8.0, 0.0, 10.0),
+            wood_mat="wood",
+            iron_mat="iron",
+            physics=use_physics,
+        )
+        kit.add_football_goal(
+            sc,
+            parent=root,
+            name="fg",
+            base_center=(12.0, 0.0, 10.0),
+            post_mat="stone",
+            net_mat="wood",
+            physics=use_physics,
+        )
+        kit.add_railway_track(
+            sc,
+            parent=root,
+            name="rt",
+            start=(0.0, 0.0, 14.0),
+            end=(8.0, 0.0, 14.0),
+            ballast_mat="stone",
+            sleeper_mat="wood",
+            rail_mat="iron",
+            physics=use_physics,
+        )
+        kit.add_duck_pond(
+            sc,
+            parent=root,
+            name="dp",
+            center=(12.0, 0.0, 15.0),
+            water_mat="stone",
+            edge_mat="iron",
+            plant_mat="wood",
+            physics=use_physics,
+        )
+        return sc, root
+
+    sc_phys, _ = make_scene(True, translated=False)
+    glb_phys = gltf.Glb(sc_phys.to_glb(per_part_physics=True, include_move_clip=True))
+    assert PHYSICS_EXT in glb_phys.doc["extensionsUsed"]
+    assert glb_phys.doc["animations"][0]["name"] == "move"
+    assert len(glb_phys.doc["animations"][0]["channels"]) >= 6
+
+    sc_tp, _ = make_scene(True, translated=True)
+    sc_tf, _ = make_scene(False, translated=True)
+    g_tp = gltf.Glb(sc_tp.to_glb(per_part_physics=True))
+    g_tf = gltf.Glb(sc_tf.to_glb(per_part_physics=False))
+    assert g_tp.bounds[0] == pytest.approx(g_tf.bounds[0], abs=1e-2)
+    assert g_tp.bounds[1] == pytest.approx(g_tf.bounds[1], abs=1e-2)
