@@ -14,7 +14,7 @@ import json
 import math
 import struct
 import urllib.parse
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
@@ -23,6 +23,7 @@ from numpy.typing import NDArray
 
 Json = dict[str, Any]
 Floats = NDArray[np.float64]
+_Channel = tuple[int, str, Floats, Floats, str]  # node, what of it, when, its values, how to go between them
 Read = Callable[[str], bytes]  # a file beside the model, by its relative path
 
 MAGIC = 0x46546C67
@@ -164,6 +165,15 @@ class Surface:
     material: Json = field(default_factory=dict[str, Any])  # as the file has it
 
 
+@dataclass(frozen=True)
+class Held:
+    """A surface as its bones hold it: where each point is before they move it, and which four pull it and how hard."""
+
+    points: Floats  # (n, 3), in the space the bones' matrices start from
+    bones: NDArray[np.int64]  # (n, 4), indices into `Glb.bones`
+    weights: Floats  # (n, 4), each row adding up to 1
+
+
 class Glb:
     """A self-contained GLB, read. Raises ModelError for one the library cannot show."""
 
@@ -221,27 +231,86 @@ class Glb:
         """The surfaces as animation `clip` has them `seconds` in. The same surfaces in the same order as `surfaces`, so
         a point keeps its index from pose to pose. Morph target weights are not applied."""
         try:
-            animation = self.doc["animations"][clip]
-            moved: dict[int, Json] = {}
-            for channel in animation["channels"]:
-                node, path = channel["target"].get("node"), channel["target"]["path"]
-                if node is None or path not in ("translation", "rotation", "scale"):
-                    continue
-                sampler = animation["samplers"][channel["sampler"]]
-                times = self._accessor(sampler["input"])[:, 0]
-                values = self._accessor(sampler["output"])
-                how = sampler.get("interpolation", "LINEAR")
-                moved.setdefault(node, {})[path] = _sample(times, values, seconds, how, path == "rotation")
-            return list(self._scene(moved))
+            return list(self._scene(_moment(self._channels(clip), seconds)))
         except (KeyError, IndexError, TypeError, ValueError) as e:
             if isinstance(e, ModelError):
                 raise
             raise ModelError("The model's animation cannot be read.") from e
 
-    def _scene(self, moved: dict[int, Json] | None = None) -> Iterator[Surface]:
+    def _channels(self, clip: int) -> list[_Channel]:
+        animation = self.doc["animations"][clip]
+        out: list[_Channel] = []
+        for channel in animation["channels"]:
+            node, path = channel["target"].get("node"), channel["target"]["path"]
+            if node is None or path not in ("translation", "rotation", "scale"):
+                continue
+            sampler = animation["samplers"][channel["sampler"]]
+            times = self._accessor(sampler["input"])[:, 0]
+            values = self._accessor(sampler["output"])
+            out.append((node, path, times, values, sampler.get("interpolation", "LINEAR")))
+        return out
+
+    def held(self) -> list[Held]:
+        """How the bones hold each of `surfaces`, in the same order. A part with no skin is held by its own node alone. Of
+        more than four bones the four that pull hardest are kept, as live viewers do."""
+        try:
+            out: list[Held] = []
+            first = 0
+            for node, count in self._holders():
+                for p in self._primitives(node):
+                    attributes = p["attributes"]
+                    points = self._accessor(attributes["POSITION"])
+                    which, weights = np.zeros((len(points), 4), np.int64), np.tile([1.0, 0, 0, 0], (len(points), 1))
+                    if "skin" in node:
+                        every, pull = self._pulls(attributes)
+                        most = np.argsort(-pull, axis=1, kind="stable")[:, :4]
+                        which, weights = np.take_along_axis(every, most, 1), np.take_along_axis(pull, most, 1)
+                        weights = weights / np.maximum(weights.sum(axis=1, keepdims=True), 1e-12)
+                        if (which >= count).any():
+                            raise ModelError("The model's geometry cannot be read.")
+                    out.append(Held(points, which + first, weights))
+                first += count
+            return out
+        except (KeyError, IndexError, TypeError, ValueError) as e:
+            if isinstance(e, ModelError):
+                raise
+            raise ModelError("The model's geometry cannot be read.") from e
+
+    def bones(self, clip: int | None = None, times: Sequence[float] = (0.0,)) -> Floats:
+        """Every bone's matrix (moments, bones, 4, 4) at `times` seconds into animation `clip`, or as the file stands with
+        none. A `Held` point mixed through its bones' matrices is where `posed` has it."""
+        try:
+            channels = self._channels(clip) if clip is not None else []
+            moments: list[Floats] = []
+            for seconds in times:
+                world = self._world(self._nodes(_moment(channels, seconds)))
+                one = [self._joints(n["skin"], world) if "skin" in n else world[i][None] for i, n in self._drawn(world)]
+                moments.append(np.vstack(one))
+            return np.stack(moments)
+        except (KeyError, IndexError, TypeError, ValueError) as e:
+            if isinstance(e, ModelError):
+                raise
+            raise ModelError("The model's animation cannot be read.") from e
+
+    def _primitives(self, node: Json) -> list[Json]:
+        # Lines and points carry no surface.
+        return [p for p in self.doc["meshes"][node["mesh"]]["primitives"] if p.get("mode", TRIANGLES) == TRIANGLES]
+
+    def _drawn(self, world: dict[int, Floats]) -> list[tuple[int, Json]]:
         nodes: list[Json] = self.doc.get("nodes", [])
-        if moved:
-            nodes = [{**n, **moved[i]} if i in moved else n for i, n in enumerate(nodes)]
+        return [(i, nodes[i]) for i in world if "mesh" in nodes[i]]
+
+    def _holders(self) -> list[tuple[Json, int]]:
+        """Each node that draws something, and how many bones hold it, in the order `bones` has them."""
+        drawn = self._drawn(self._world(self._nodes()))
+        return [(n, len(self.doc["skins"][n["skin"]]["joints"]) if "skin" in n else 1) for _, n in drawn]
+
+    def _nodes(self, moved: dict[int, Json] | None = None) -> list[Json]:
+        nodes: list[Json] = self.doc.get("nodes", [])
+        return [{**n, **moved[i]} if i in moved else n for i, n in enumerate(nodes)] if moved else nodes
+
+    def _world(self, nodes: list[Json]) -> dict[int, Floats]:
+        """Where each node of the scene is, in the order they are drawn."""
         scenes: list[Json] = self.doc.get("scenes", [])
         chosen: int = self.doc.get("scene", 0)
         children = {c for n in nodes for c in n.get("children", [])}
@@ -258,15 +327,15 @@ class Glb:
             todo += [(c, world[index]) for c in node.get("children", [])]
         if not scenes and len(world) < len(nodes):  # a node no parentless one leads to is in a loop
             raise ModelError("The model's parts refer to each other in a loop.")
-        for index, place in world.items():
-            node = nodes[index]
-            if "mesh" not in node:
-                continue
+        return world
+
+    def _scene(self, moved: dict[int, Json] | None = None) -> Iterator[Surface]:
+        world = self._world(self._nodes(moved))
+        for index, node in self._drawn(world):
             # A rigged mesh is drawn where its joints put it, and its own node's place is ignored (glTF 2.0, "Skins").
             joints = self._joints(node["skin"], world) if "skin" in node else None
-            for p in self.doc["meshes"][node["mesh"]]["primitives"]:
-                if p.get("mode", TRIANGLES) == TRIANGLES:  # lines and points carry no surface
-                    yield self._surface(p, place) if joints is None else self._skinned(p, joints)
+            for p in self._primitives(node):
+                yield self._surface(p, world[index]) if joints is None else self._skinned(p, joints)
 
     def _joints(self, index: int, world: dict[int, Floats]) -> Floats:
         """Each joint's matrix in the pose the file stores (n, 4, 4)."""
@@ -278,12 +347,16 @@ class Glb:
             inverse = np.broadcast_to(np.eye(4), (len(joints), 4, 4))
         return np.stack([world[j] @ inverse[i] for i, j in enumerate(joints)])
 
-    def _skinned(self, p: Json, joints: Floats) -> Surface:
-        attributes = p["attributes"]
+    def _pulls(self, attributes: Json) -> tuple[NDArray[np.int64], Floats]:
+        """Which joints pull each point and how hard, all of them."""
         sets = sorted(k.removeprefix("JOINTS_") for k in attributes if k.startswith("JOINTS_"))  # four joints each
         which = np.hstack([self._accessor(attributes[f"JOINTS_{n}"]) for n in sets]).astype(np.int64)
         weights = np.hstack([self._accessor(attributes[f"WEIGHTS_{n}"]) for n in sets])
-        weights = weights / np.maximum(weights.sum(axis=1, keepdims=True), 1e-12)
+        return which, weights / np.maximum(weights.sum(axis=1, keepdims=True), 1e-12)
+
+    def _skinned(self, p: Json, joints: Floats) -> Surface:
+        attributes = p["attributes"]
+        which, weights = self._pulls(attributes)
         blend = np.einsum("nk,nkij->nij", weights, joints[which])
         local = self._accessor(attributes["POSITION"])
         points = np.einsum("nij,nj->ni", blend[:, :3, :3], local) + blend[:, :3, 3]
@@ -345,6 +418,14 @@ class Glb:
     @property
     def animations(self) -> int:
         return len(self.doc.get("animations", []))
+
+
+def _moment(channels: list[_Channel], seconds: float) -> dict[int, Json]:
+    """What each node an animation moves is at a time."""
+    moved: dict[int, Json] = {}
+    for node, path, times, values, how in channels:
+        moved.setdefault(node, {})[path] = _sample(times, values, seconds, how, path == "rotation")
+    return moved
 
 
 def _sample(times: Floats, values: Floats, seconds: float, how: str, turn: bool) -> list[float]:

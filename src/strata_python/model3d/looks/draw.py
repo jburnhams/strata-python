@@ -15,8 +15,8 @@ import wgpu  # pyright: ignore[reportMissingTypeStubs]
 from numpy.typing import NDArray
 from PIL import Image
 
-from strata_python.model3d.looks import Colour, Json, Look, load
-from strata_python.model3d.looks.scene import STRIDE, Camera, Scene
+from strata_python.model3d.looks import Colour, Json, Look, load, text
+from strata_python.model3d.looks.scene import HELD, STRIDE, Camera, Scene
 
 LENS, NEAR, FAR = 30, 0.1, 20
 LARGEST = 4096
@@ -48,6 +48,7 @@ class Renderer:
         except Exception as e:  # wgpu raises plain RuntimeError and its own kinds, by platform
             raise CannotDraw(f"No graphics driver here can draw a look: {e}") from e
         self._made: dict[str, tuple[_Pass, ...]] = {}
+        self._mover: Any = None  # made for the first scene that moves
         every, seen = wgpu.ShaderStage.VERTEX | wgpu.ShaderStage.FRAGMENT, wgpu.ShaderStage.FRAGMENT
         numbers = {"binding": 0, "visibility": every, "buffer": {"type": "uniform"}}
         smooth = {"visibility": seen, "sampler": {"type": "filtering"}}
@@ -69,10 +70,11 @@ class Renderer:
         camera: Camera | None = None,
         ground: Colour | None = None,
         time: float = 0,
+        move: str | None = None,
     ) -> bytes:
         """A square PNG, cut out unless a `ground` colour is given (sRGB, 0 to 1; `look.ground` is what suits it).
-        `time` moves a look that moves by itself. CannotDraw when the driver refuses, ValueError for a size over 4096."""
-        pixels = self.pixels(look, scene, size, camera, ground, time)
+        `time` is seconds into `move`, one of `scene.moves`, and moves a look that moves by itself. CannotDraw when the driver refuses, ValueError for a size over 4096."""
+        pixels = self.pixels(look, scene, size, camera, ground, time, move)
         out = io.BytesIO()
         Image.fromarray(pixels).save(out, "PNG")
         return out.getvalue()
@@ -85,12 +87,14 @@ class Renderer:
         camera: Camera | None = None,
         ground: Colour | None = None,
         time: float = 0,
+        move: str | None = None,
     ) -> NDArray[np.uint8]:
         """`draw`'s picture as (size, size, 4), its colours not multiplied by its cover."""
         if not 16 <= size <= LARGEST:
             raise ValueError(f"A look is drawn from 16 to {LARGEST} points across.")
+        bones = scene.bones(move, time) if move is not None else None
         try:
-            return self._draw(self._steps(look), scene, size, camera or scene.camera, ground, time)
+            return self._draw(self._steps(look), scene, size, camera or scene.camera, ground, time, bones)
         except (wgpu.GPUError, RuntimeError) as e:
             raise CannotDraw(f"{look.title} could not be drawn: {e}") from e
 
@@ -182,16 +186,40 @@ class Renderer:
             out.append((p, self._group(self._part, [{"buffer": numbers}, skins[p["image"]], sampler])))
         return out
 
+    def _move(self, orders: Any, scene: Scene, bones: NDArray[np.float32], points: Any) -> None:
+        """Puts the points where the bones have them, before anything is drawn."""
+        d, at, count = self._device, scene.facts["moves"]["held"], scene.facts["points"]
+        if self._mover is None:
+            code = d.create_shader_module(code=text("move.wgsl"))
+            self._mover = d.create_compute_pipeline(
+                layout="auto", compute={"module": code, "entry_point": "move_points"}
+            )
+        held = self._buffer(scene.data[at : at + count * HELD * 4], wgpu.BufferUsage.STORAGE)
+        where = self._buffer(bones.tobytes(), wgpu.BufferUsage.STORAGE)
+        e = orders.begin_compute_pass()
+        e.set_pipeline(self._mover)
+        buffers = [{"buffer": b} for b in (held, where, points)]
+        e.set_bind_group(0, self._group(self._mover.get_bind_group_layout(0), buffers))
+        e.dispatch_workgroups(-(-count // 64))
+        e.end()
+
     def _group(self, layout: Any, resources: Sequence[Any]) -> Any:
         entries = [{"binding": i, "resource": r} for i, r in enumerate(resources)]
         return self._device.create_bind_group(layout=layout, entries=entries)
 
     def _draw(
-        self, steps: tuple[_Pass, ...], scene: Scene, size: int, camera: Camera, ground: Colour | None, time: float
+        self,
+        steps: tuple[_Pass, ...],
+        scene: Scene,
+        size: int,
+        camera: Camera,
+        ground: Colour | None,
+        time: float,
+        bones: NDArray[np.float32] | None,
     ) -> NDArray[np.uint8]:
         d, facts, usage = self._device, scene.facts, wgpu.BufferUsage
         split = facts["points"] * STRIDE * 4
-        points = self._buffer(scene.data[:split], usage.VERTEX)
+        points = self._buffer(scene.data[:split], usage.VERTEX | usage.STORAGE)
         order = self._buffer(scene.data[split : split + facts["corners"] * 4], usage.INDEX)
         view, lens = matrices(camera)
         behind = [*ground, 1] if ground else [0, 0, 0, 0]
@@ -205,6 +233,8 @@ class Renderer:
         made: dict[str, Any] = {}
         spare: dict[tuple[Any, ...], Any] = {}  # what no later pass reads is drawn over: at 4096 across it is gigabytes
         orders = d.create_command_encoder()
+        if bones is not None:
+            self._move(orders, scene, bones, points)
 
         def target(kind: str, across: int, samples: int, key: Any) -> Any:
             use = wgpu.TextureUsage.RENDER_ATTACHMENT

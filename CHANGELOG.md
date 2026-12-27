@@ -4,6 +4,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `looks.scene.prepare(..., moves=True)` (or the names of some) keeps the things' moves in the scene, and `Renderer.draw(..., move="walk", time=0.5)` draws any look at any moment of one without preparing the scene again. `Scene.moves` names them. `looks.text("move.wgsl")` is the shader that poses the points, which a browser runs too. A scene made without `moves` is as it was.
+- `gltf.Glb.held()` and `Glb.bones(clip, times)`: which bones hold each point of a model, and where the bones are.
+
 ## 1.7.2 (2026-12-27)
 
 ### Added
@@ -187,7 +192,6 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 - `strata.maths.draw_cut@1` takes `figure`, `parts` and `sides` to bound the figures it draws for itself.
-
 
 - `clients.taxonomy.missing`: the items of a strata-taxonomy list (such as `key-concepts`, what a picture or model library should cover) that an app has nothing for. It compares meanings, and names only where one side has no meaning.
 - `strata_python.geo` (standard library): `distance_m`, `path_length_m`, `bounds`, `simplify` (a path with fewer points, for drawing) and `cluster` (positions grouped into places).

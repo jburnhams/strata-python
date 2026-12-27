@@ -17,6 +17,8 @@ from strata_python.model3d.gltf import Floats
 
 CREASE = math.cos(math.radians(50))  # a game model's facets are its budget, not its shape: only sharper corners stay
 STRIDE = 14  # floats a point: where, facing, skin at, where at rest, colour
+HELD = 12  # words a point that moves: where it is held, facing, its four bones in two, how hard each pulls
+RATE = 30  # moments a second a move is kept at: between two of them its bones are mixed
 SKIN = 2048  # a skin's longest side: finer ones only shimmer, as the looks read them without smaller copies
 
 
@@ -63,8 +65,33 @@ class Scene:
     def camera(self) -> Camera:
         return Camera(**self.facts["camera"])
 
+    @property
+    def moves(self) -> tuple[str, ...]:
+        """The moves it can be drawn in, when it was made with them."""
+        return tuple(dict.fromkeys(c["name"] for c in self.facts.get("moves", {}).get("clips", [])))
+
     def json(self) -> str:
         return json.dumps(self.facts, separators=(",", ":"))
+
+    def bones(self, move: str, time: float) -> NDArray[np.float32]:
+        """Where every bone is `time` seconds into a move, going round: (bones, 3, 4), rows first. Everything that has a
+        move of that name makes it, and the rest stand as they are. ValueError for a move nothing here has."""
+        if move not in self.moves:
+            raise ValueError(f"Nothing here has a move called {move}.")
+        facts = self.facts["moves"]
+        out = np.frombuffer(self.data, "<f4", facts["bones"] * 12, facts["still"]).reshape(-1, 3, 4).copy()
+        for c in facts["clips"]:
+            if c["name"] != move:
+                continue
+            every = np.frombuffer(self.data, "<f4", c["frames"] * c["bones"] * 12, c["at"]).reshape(
+                -1, c["bones"], 3, 4
+            )
+            on = time % c["seconds"] / c["seconds"] * (c["frames"] - 1) if c["seconds"] > 0 else 0.0
+            before = min(int(on), c["frames"] - 1)
+            after = min(before + 1, c["frames"] - 1)
+            mixed = every[before] + (every[after] - every[before]) * np.float32(on - before)
+            out[c["first"] : c["first"] + c["bones"]] = mixed
+        return out
 
 
 @dataclass(frozen=True)
@@ -76,6 +103,16 @@ class _Piece:
     surface: gltf.Surface
     skin: int | None
     clear: bool = False  # some of it can be seen through
+    held: tuple[Floats, NDArray[np.int64], Floats] | None = None  # `gltf.Held` a corner, when it can move
+
+
+@dataclass(frozen=True)
+class _Mover:
+    """A thing's bones: how it stands, and in each of its moves."""
+
+    place: Floats  # (4, 4) from the file's space to the scene's, before it is fitted
+    still: Floats  # (bones, 4, 4)
+    clips: list[tuple[str, float, Floats]]  # name, seconds, (frames, bones, 4, 4)
 
 
 def prepare(
@@ -87,16 +124,25 @@ def prepare(
     fit_slabs: bool = False,
     marks: float = 1.0,
     skin_size: int = SKIN,
+    moves: bool | Sequence[str] = False,
 ) -> Scene:
     """The things and slabs as one scene. The frame fits the things, and the slabs too with `fit_slabs`. Those in `fit` are
     left room for and not drawn: name every moment of a move there and its frames line up. `marks` sets how
     close a look's brush marks lie: below 1 for a scene, whose things are smaller in the picture than one model alone.
+    `moves` keeps the things' moves too, all or those named, to be played in any look: `Renderer.draw(move=...)`, or a
+    browser. The frame is fitted to how they stand, so name a move's moments in `fit` when it goes far.
     ModelError for a model that cannot be read, ValueError for a move it has not got or a scene of nothing."""
     skins: list[Image.Image] = []
     pieces: list[_Piece] = []
     seen: dict[tuple[bytes, int], int] = {}
+    movers: list[_Mover] = []
     for thing in things:
-        pieces += _stand(thing, marks, skin_size, skins, seen)
+        pieces += _stand(thing, marks, skin_size, skins, seen, movers if moves else None, moves)
+    if not isinstance(moves, bool):
+        for name in moves:
+            if not any(name == c[0] for m in movers for c in m.clips):
+                raise ValueError(f"Nothing here has a move called {name}.")
+    moving = any(m.clips for m in movers)
     framed = len(pieces)
     pieces += [_block(s) for s in slabs]
     fitted = pieces if fit_slabs or not framed else pieces[:framed]
@@ -112,15 +158,18 @@ def prepare(
     parts: list[dict[str, Any]] = []
     first = 0
     for p in pieces:
-        one = [(p.corners - middle) * reach, creased(p.corners), p.uv, p.rest, p.colours]
-        rows.append(np.concatenate(one, axis=-1).reshape(-1, STRIDE).astype("<f4"))
+        at, faces = (p.corners - middle) * reach, creased(p.corners)
+        row = np.concatenate([at, faces, p.uv, p.rest, p.colours], axis=-1).reshape(-1, STRIDE).astype("<f4")
+        rows.append(np.hstack([row, _held(p, at, faces)]) if moving else row)
         parts.append({"first": first, "count": len(rows[-1]), **_material(p.surface, p.clear), "image": p.skin})
         first += len(rows[-1])
     every = np.vstack(rows)
     # Points are matched rounded and kept as they are: rounding them would move edges.
-    near = np.ascontiguousarray(np.round(every, 5) + 0.0).view(f"V{STRIDE * 4}").ravel()
+    near = every.copy()
+    near[:, : STRIDE + 6] = np.round(every[:, : STRIDE + 6], 5) + 0.0  # not which bones hold it: that is no number
+    near = near.view(f"V{every.shape[1] * 4}").ravel()
     _, at, order = np.unique(near, return_index=True, return_inverse=True)
-    data = every[at].tobytes() + order.ravel().astype("<u4").tobytes()
+    data = every[at, :STRIDE].tobytes() + order.ravel().astype("<u4").tobytes()
     images: dict[str, dict[str, int]] = {}
     for i, picture in enumerate(skins):
         images[str(i)] = {"at": len(data), "width": picture.width, "height": picture.height}
@@ -135,23 +184,69 @@ def prepare(
         "high": [float(x) for x in (high - middle) * reach],
         "camera": {"yaw": seen_from.yaw, "pitch": seen_from.pitch, "away": seen_from.away},
     }
+    if moving:
+        fitted_by = np.diag([reach, reach, reach, 1.0])
+        fitted_by[:3, 3] = -middle * reach
+        facts["moves"], more = _moves(movers, fitted_by, every[at, STRIDE:], len(data))
+        data += more
     return Scene(facts, data)
 
 
+def _held(p: _Piece, at: Floats, faces: Floats) -> NDArray[np.float32]:
+    """Each corner's HELD words. What nothing moves hangs from bone 0, which stays put, where it is drawn."""
+    corners = at.size // 3
+    held, which, weights = p.held or (at, np.zeros((corners, 4), np.int64), np.tile([1.0, 0, 0, 0], (corners, 1)))
+    faces = creased(held) if p.held else faces
+    packed = which.reshape(-1, 4).astype("<u2").view("<f4")
+    # Made small first: two bones in one word are not a number, and must not be turned into another kind of one.
+    words = (held.reshape(-1, 3).astype("<f4"), faces.reshape(-1, 3).astype("<f4"), packed, weights.reshape(-1, 4))
+    return np.hstack([w.astype("<f4", copy=False) for w in words])
+
+
+def _moves(
+    movers: Sequence[_Mover], fitted: Floats, held: NDArray[np.float32], at: int
+) -> tuple[dict[str, Any], bytes]:
+    """The facts of the moves and their arrays, which go in the data from `at`. A bone is the top three rows of its matrix."""
+
+    def rows(m: Floats) -> bytes:
+        return m[..., :3, :].astype("<f4").tobytes()
+
+    still = rows(np.eye(4)) + b"".join(rows(fitted @ m.place @ m.still) for m in movers)
+    data = held.tobytes() + still
+    facts: dict[str, Any] = {"held": at, "still": at + len(data) - len(still), "bones": len(still) // 48, "clips": []}
+    first = 1
+    for i, m in enumerate(movers):
+        for name, seconds, frames in m.clips:
+            clip = {"name": name, "thing": i, "seconds": seconds, "frames": len(frames), "at": at + len(data)}
+            facts["clips"].append({**clip, "first": first, "bones": len(m.still)})
+            data += rows(fitted @ m.place @ frames)
+        first += len(m.still)
+    if first > 65535:
+        raise ValueError("The things here have too many bones to move together.")
+    return facts, data
+
+
 def _stand(
-    t: Thing, marks: float, skin_size: int, skins: list[Image.Image], seen: dict[tuple[bytes, int], int]
+    t: Thing,
+    marks: float,
+    skin_size: int,
+    skins: list[Image.Image],
+    seen: dict[tuple[bytes, int], int],
+    movers: list[_Mover] | None = None,
+    moves: bool | Sequence[str] = False,
 ) -> list[_Piece]:
     model = gltf.Glb(t.glb)
     rest = model.surfaces
     used = [s.points[np.unique(s.faces)] for s in rest if len(s.faces)]
     if not used:
         raise gltf.ModelError("The model has nothing in it to draw.")
-    posed = rest
+    posed, clip = rest, None
     if t.clip is not None:
         clips = [name for name, _ in model.clips]
         if t.clip not in clips:
             raise ValueError(f"The model has no move called {t.clip}.")
-        posed = model.posed(clips.index(t.clip), t.time)
+        clip = clips.index(t.clip)
+        posed = model.posed(clip, t.time)
     points = np.vstack(used)
     low, high = points.min(axis=0), points.max(axis=0)
     own = marks / max(float(np.linalg.norm(points - (low + high) / 2, axis=1).max()), 1e-9)
@@ -159,8 +254,17 @@ def _stand(
     c, s_ = math.cos(math.radians(t.turn)), math.sin(math.radians(t.turn))
     turn = np.array([[c, 0, s_], [0, 1, 0], [-s_, 0, c]])
     foot = np.zeros(3) if t.in_place else np.array([(low + high)[0] / 2, low[1], (low + high)[2] / 2])
+    held: list[gltf.Held] | None = None
+    first = 0
+    if movers is not None:
+        held = model.held()
+        first = 1 + sum(len(m.still) for m in movers)
+        place = np.eye(4)
+        place[:3, :3] = turn * size
+        place[:3, 3] = np.array(t.at, float) - turn @ foot * size
+        movers.append(_Mover(place, model.bones(clip, [t.time])[0], _clips(model, moves)))
     made: list[_Piece] = []
-    for s, r in zip(posed, rest, strict=True):
+    for i, (s, r) in enumerate(zip(posed, rest, strict=True)):
         if not len(s.faces):
             continue
         f = s.faces
@@ -187,9 +291,20 @@ def _stand(
                 surface=s,
                 skin=skin,
                 clear=_clear(s, skins[skin] if skin is not None else None),
+                held=(held[i].points[f], held[i].bones[f] + first, held[i].weights[f]) if held else None,
             )
         )
     return made
+
+
+def _clips(model: gltf.Glb, moves: bool | Sequence[str]) -> list[tuple[str, float, Floats]]:
+    out: dict[str, tuple[str, float, Floats]] = {}
+    for i, (name, seconds) in enumerate(model.clips):
+        if name in out or not (moves is True or (moves and name in moves)):
+            continue
+        frames = max(2, math.ceil(seconds * RATE) + 1) if seconds > 0 else 1
+        out[name] = (name, seconds, model.bones(i, [float(x) for x in np.linspace(0, seconds, frames)]))
+    return list(out.values())
 
 
 def _block(b: Slab) -> _Piece:
