@@ -110,6 +110,9 @@ def dead_ends(grid: Sequence[str], size: int) -> list[Cell]:
 
 def shortest_path(grid: Sequence[str], a: Cell, b: Cell, shut: Collection[Cell] = ()) -> list[Cell] | None:
     """The cells from `a` to `b`, both included, treading on nothing in `shut`; None when there is no way."""
+    x, y = a
+    if a in shut or not (0 <= y < len(grid) and 0 <= x < len(grid[y])) or grid[y][x] == WALL:
+        return None
     before: dict[Cell, Cell] = {}
     queue = deque([a])
     while queue:
@@ -212,6 +215,11 @@ def design(size: int, aim: Aim, rng: random.Random, *, iters: int = 600) -> Desi
     last = 2 * size - 1
     edge = [c for c in every if 1 in c or last in c]
 
+    def settle(grid: tuple[str, ...], start: Cell, goal: Cell) -> Cell:
+        # Held to as a rule rather than scored, so the goal is a dead end however short the search.
+        ends = [c for c in dead_ends(grid, size) if c != start]
+        return goal if not ends or goal in ends else rng.choice(ends)
+
     def measure(state: _State) -> tuple[int, list[Cell]]:
         grid, start, goal = state
         walk = shortest_path(grid, start, goal) or []
@@ -219,27 +227,31 @@ def design(size: int, aim: Aim, rng: random.Random, *, iters: int = 600) -> Desi
         error = 10 * abs(asked - aim.choices)
         if aim.length is not None:
             error += abs(len(walk) - 1 - aim.length)
-        if len(neighbours(grid, goal)) > 1:
-            # Worth more than any near miss on the aim, so a dead end wins wherever there is one.
-            error += 100
         return error, walk
 
     def move(state: _State, _step: int, _temperature: float) -> _State | None:
         grid, start, goal = state
         roll = rng.random()
         if roll < 0.6:
-            return _reshape(grid, rng), start, goal
+            grid = _reshape(grid, rng)
+            return grid, start, settle(grid, start, goal)
         if roll < 0.8:
             start = rng.choice(edge)
         else:
             goal = rng.choice(every)
-        return None if start == goal else (grid, start, goal)
+        return None if start == goal else (grid, start, settle(grid, start, goal))
 
     grid = tuple(open_walls(carve(size, rng), aim.loops, rng))
     start = rng.choice(edge)
     goal = rng.choice([c for c in every if c != start])
     state, _ = anneal_state(
-        (grid, start, goal), move, lambda s: -float(measure(s)[0]), iters=iters, t0=6.0, schedule="linear", rng=rng
+        (grid, start, settle(grid, start, goal)),
+        move,
+        lambda s: -float(measure(s)[0]),
+        iters=iters,
+        t0=6.0,
+        schedule="linear",
+        rng=rng,
     )
     grid, start, goal = state
     error, walk = measure(state)

@@ -100,3 +100,21 @@ def test_a_design_ends_at_a_dead_end_even_at_the_cost_of_the_aim() -> None:
 def test_a_design_needs_two_rooms_a_side() -> None:
     with pytest.raises(ValueError, match="at least 2"):
         maze.design(1, maze.Aim(choices=0), seeded(1))
+
+
+def test_a_design_holds_the_goal_to_a_dead_end_with_no_search_at_all() -> None:
+    for seed in range(20):
+        made = maze.design(4, maze.Aim(choices=1), seeded(seed), iters=0)
+        assert len(maze.neighbours(made.grid, made.goal)) == 1
+
+
+def test_an_exact_design_with_no_dead_end_has_no_error() -> None:
+    made = [maze.design(2, maze.Aim(choices=1, loops=1), seeded(seed)) for seed in range(20)]
+    assert any(one.error == 0 and len(maze.neighbours(one.grid, one.goal)) > 1 for one in made)
+
+
+def test_there_is_no_way_from_a_shut_start_or_a_wall() -> None:
+    grid = maze.carve(2, seeded(1))
+    assert maze.shortest_path(grid, (1, 1), (1, 1), shut={(1, 1)}) is None
+    assert maze.shortest_path(grid, (0, 0), (1, 1)) is None
+    assert maze.shortest_path(grid, (9, 9), (1, 1)) is None
