@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `model3d.looks` `bundle()`: every look's files in one JSON object, so a page of looks is one download. strata-react's `LookViewer` and `LookPictures` take its URL as `looks`.
+
 ## 1.7.5 (2026-12-27)
 
 ### Changed

@@ -4,6 +4,10 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-27
 
+**All the looks in one file.** Asked: everything starts from data, and the server makes from it what each consumer can use at once. A browser showing 61 looks asked for 124 files.
+- `src/strata_python/model3d/looks/__init__.py`: `bundle()`, the files as they are, name to text. Not each look's finished shader: many share the same WGSL, and the numbers must stay apart for a page that changes them.
+- `tests/unit/test_model3d_looks.py`, README.md, CHANGELOG.md to match.
+
 **A scene's moves are worked out about ten times sooner.** The first visit to a scene in Etch waited 42 to 65 seconds, much of it `Glb.bones` walking the nodes once a moment, 30 moments a second for every move.
 - `src/strata_python/model3d/gltf.py`: `_sample`, `_slerp` and `_matrix` take every moment at once, so `bones` walks the nodes once. `posed` uses the same code with one moment, so the two cannot come to disagree. A hundred moves of ten animals: 4.5 s before, 0.4 s now, and no number differs by more than 1e-15.
 - `tests/unit/test_model3d_export.py`: many moments at once are each moment alone and where `posed` has them, for each way of going between keys.

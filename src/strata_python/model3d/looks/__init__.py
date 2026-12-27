@@ -5,6 +5,7 @@ run. `draw.Renderer` runs any of them here, on WebGPU without a browser; a web a
     looks.names()                  # every look, in the order to show them
     looks.load("lamplit").title    # its words, collection and credit
     looks.text("lamplit.json")     # a file, as a server hands it to a browser
+    looks.bundle()                 # all of them in one, so a page of looks is one download
 
     scene = prepare([Thing(glb)])                       # looks.scene, the [model3d] extra
     Renderer().draw(load("lamplit"), scene, 2048)       # looks.draw, the [looks] extra too
@@ -103,6 +104,14 @@ def text(file: str) -> str:
     if not re.fullmatch(r"[a-z0-9-]+\.(json|wgsl)", file) or not (DATA / file).is_file():
         raise KeyError(f"No look has a file called {file}.")
     return (DATA / file).read_text(encoding="utf-8")
+
+
+@functools.cache
+def bundle() -> str:
+    """Every file of every look as one JSON object, name to text, for a browser that shows many: one download, where a page
+    of looks one file at a time is over a hundred. The same text until a look changes, so its hash can go in the URL."""
+    files = sorted(f.name for f in DATA.iterdir() if f.name.endswith((".json", ".wgsl")))
+    return json.dumps({f: text(f) for f in files}, ensure_ascii=False, separators=(",", ":"))
 
 
 def load(name: str) -> Look:

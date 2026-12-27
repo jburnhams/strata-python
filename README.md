@@ -124,7 +124,7 @@ png = Renderer().draw(looks.load("lamplit"), scene, size=4096)
 )  # every look; a file to serve to the browser, with scene.json() and scene.data
 ```
 
-`prepare([Thing(glb)], moves=True)` keeps the model's moves as well, and any look draws them: `Renderer().draw(look, scene, move="walk", time=0.5)`, or strata-react's `LookViewer`, which plays them from the same arrays. `looks.text("move.wgsl")` is the shader both use to pose the points, so serve it with the looks' files.
+`prepare([Thing(glb)], moves=True)` keeps the model's moves as well, and any look draws them: `Renderer().draw(look, scene, move="walk", time=0.5)`, or strata-react's `LookViewer`, which plays them from the same arrays. `looks.text("move.wgsl")` is the shader both use to pose the points, so serve it with the looks' files. `looks.bundle()` is all of those files in one JSON object, for a page of many looks: serve it under a URL with its hash in it and let browsers keep it for good.
 
 One `Renderer` compiles a look once and draws many pictures. It takes graphics memory: about 2 GB at 4096 across. The looks read a part's colour, its colour picture, glow, metal, roughness, glass and cut-outs, and no normal maps or other pictures.
 
