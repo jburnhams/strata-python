@@ -13,6 +13,15 @@ What each release adds or changes for an app that depends on strata-python, newe
 - `tasks.queue.Worker`: a thread that cannot claim a job (the database locked for too long, or away) logs it and tries again. It used to stop for good, and its jobs waited until the app restarted.
 - `model3d.looks`: a lamp put straight overhead or underneath (`lamp_way` of `(0, 1, 0)`) casts its shadow.
 
+## 1.7.0 (2026-12-27)
+
+### Added
+
+- `strata_python.openapi_types` and `strata-py-types` CLI: generates deterministic Python `TypedDict`s, `Literal` enums, and `ENDPOINTS` metadata from any FastAPI `openapi.json` (`--prefix`, `--check`).
+- `strata_python.testing`: added `assert_openapi_types_current`, `assert_client_covers_openapi`, and `assert_test_double_matches_client` to fail CI on OpenAPI/client/test-double drift.
+- `strata_python.clients.taxonomy` & `taxonomy_memory`: generated `_taxonomy_types.py` from `strata-taxonomy`'s OpenAPI schema, synced `TaxonomyClient` and `MemoryTaxonomy` across all 25 `/api/v1` endpoints (adding `concept`, `remove_concept_name`, `colours`, `world_gaps`, `words`, `word_links`, `pronunciation`), added `joint` on `PartFact`, `states`/`wear_slot`/`actions`/`material_family`/`density_kg_m3` on `WorldFacts` (all serialized by `to_json() -> WorldFactsIn`), `kind_of`/`pronunciation` on `Concept`, and `friction`/`restitution`/`basis`/`source` on `Material`.
+- `strata_python.scene_questions`: added `SpatialRelation` (`inside`, `on_top`, `touching`, `on_floor`), container occlusion for `closed`/`locked` containers (with lasting recall and explicit `Told` overrides), world-fact grounded `compare` (`size`/`mass`) and `affordance`/`relation` questions, and `can_open` locked-state preconditions.
+
 ## 1.6.8 (2026-12-26)
 
 ### Added
