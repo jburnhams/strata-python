@@ -305,7 +305,7 @@ def test_world_fact_comparisons_affordances_relations_and_locked_precondition() 
 
     # Relation queries.
     q_rel = Question(ask="which", kind="box", about="relation", value="inside:t1")
-    assert t.problem(q_rel) == "no box is inside t1"
+    assert t.problem(q_rel) == "no box is inside the table"
     m_rel = Moment(
         scene=picture(box, table_b, apple),
         shows={"b1": {"state": "open"}, "t2": {"state": "open"}},
@@ -314,6 +314,61 @@ def test_world_fact_comparisons_affordances_relations_and_locked_precondition() 
     t_rel = Telling(moments=(m_rel,), meanings=meanings | {"open": "oewn-open"}, world=world)
     q_on = Question(ask="which", kind="box", about="relation", value="on_top:a1")
     assert t_rel.answer(q_on) == "b1"
-    assert t_rel.text(q_on) == "Which box is on top of a1?"
+    assert t_rel.text(q_on) == "Which box is on top of the apple?"
     with pytest.raises(ValidationError, match="supports only"):
         Question(ask="compare", about="colour", value="bigger", things=("a1", "e1"))
+    with pytest.raises(ValidationError, match="either kind or things"):
+        Question(ask="compare", kind="box", about="mass", value="heavier", things=("a1", "e1"))
+    with pytest.raises(ValidationError, match="only valid for ask='compare'"):
+        Question(ask="which", kind="table", about="size", value="bigger")
+
+    # Positive-mass immovable record is still refused for mass comparisons.
+    heavy_table = WorldFacts(measure="h", size_m=0.75, mass_kg=120.0, affordances=("support_surface", "immovable"))
+    t_imm = Telling(moments=(m,), meanings=meanings, world=world | {"table": heavy_table})
+    assert (
+        t_imm.problem(Question(ask="compare", about="mass", value="heavier", things=("a1", "t1")))
+        == "the movable mass of t1 is not known"
+    )
+
+    # Nested occlusion: apple inside open box inside closed chest hides both box and apple.
+    chest = {"id": "c1", "type": "object", "props": {"kind": "chest", "art": "chest"}}
+    nested = Moment(
+        scene=picture(chest, box, apple, table_b),
+        shows={
+            "c1": {"state": "closed"},
+            "b1": {"state": "open", "colour": "red"},
+            "a1": {"colour": "green"},
+            "t2": {"state": "locked"},
+        },
+        relations=(
+            SpatialRelation(subject="b1", relation="inside", target="c1"),
+            SpatialRelation(subject="a1", relation="inside", target="b1"),
+        ),
+    )
+    t_nested = Telling(
+        moments=(nested,),
+        meanings=meanings | {"chest": "oewn-chest", "open": "oewn-open", "red": "oewn-red", "green": "oewn-green"},
+        world=world
+        | {"chest": WorldFacts(measure="h", size_m=0.8, mass_kg=15.0, affordances=("container", "openable"))},
+    )
+    assert t_nested.is_visible(0, "c1") is True
+    assert t_nested.is_visible(0, "b1") is False
+    assert t_nested.is_visible(0, "a1") is False
+    assert t_nested.known(0)["a1"] == {}
+    assert t_nested.can_open(0, "b1") == (False, "the state of b1 is not known")
+    assert (
+        t_nested.problem(Question(ask="which", kind="box", about="affordance", value="openable"))
+        == "nothing shows or says whether b1 is locked"
+    )
+
+    # `changed` checks previous moment for relation/affordance questions too.
+    assert t_rel.problem(Question(ask="changed", kind="box", about="relation", value="on_top:a1")) == (
+        "nothing came before the first picture"
+    )
+    m_before = Moment(scene=picture(box, table_b, apple), shows={"b1": {"state": "open"}, "t2": {"state": "open"}})
+    t_chg = Telling(moments=(m_before, m_rel), meanings=meanings | {"open": "oewn-open"}, world=world)
+    q_chg = Question(ask="changed", kind="box", about="relation", value="on_top:a1")
+    assert t_chg.answer(q_chg) == "b1"
+    assert t_chg.text(q_chg) == "Which box is on top of the apple now and was not before?"
+    t_same = Telling(moments=(m_rel, m_rel), meanings=meanings | {"open": "oewn-open"}, world=world)
+    assert t_same.problem(q_chg) == "no box is on top of the apple now and was not before"

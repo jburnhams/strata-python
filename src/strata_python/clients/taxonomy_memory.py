@@ -343,13 +343,43 @@ class MemoryTaxonomy(TaxonomyClient):
     ) -> WorldGapsReport:
         self._check_up()
         req = tuple(require) or ("size_m", "mass_kg")
+        candidates: list[tuple[Concept | None, str]] = []
+        if word_list is not None:
+            wl = self.word_lists.get(word_list)
+            if wl is None:
+                raise Rejected(404, f"There is no list called {word_list}.")
+            live = [
+                c
+                for c in sorted(self.held.values(), key=lambda x: (x.name, x.id))
+                if not (c.world is not None and c.world.material_family is not None)
+            ]
+            for item in wl.items:
+                matched: Concept | None = None
+                if item.meaning:
+                    matched = next((c for c in live if c.meaning == item.meaning), None)
+                if matched is None:
+                    keys = {k.strip().lower() for k in (item.label, item.id) if k.strip()}
+                    matched = next(
+                        (
+                            c
+                            for c in live
+                            if c.name.strip().lower() in keys or any(n.text.strip().lower() in keys for n in c.names)
+                        ),
+                        None,
+                    )
+                candidates.append((matched, item.label or item.id))
+        else:
+            for c in sorted(self.held.values(), key=lambda x: (x.name, x.id)):
+                if c.world is not None and c.world.material_family is not None:
+                    continue
+                candidates.append((c, c.name))
+
         found_gaps: list[WorldGap] = []
-        checked = 0
         with_world = 0
-        for c in sorted(self.held.values(), key=lambda x: (x.name, x.id)):
-            if c.world is not None and c.world.material_family is not None:
+        for c, label in candidates:
+            if c is None:
+                found_gaps.append(WorldGap(concept_id=0, name=label, missing=req))
                 continue
-            checked += 1
             if c.world is not None:
                 with_world += 1
             missing: list[str] = []
@@ -365,6 +395,7 @@ class MemoryTaxonomy(TaxonomyClient):
                         missing.append(field_name)
             if missing:
                 found_gaps.append(WorldGap(concept_id=c.id, name=c.name, missing=tuple(missing)))
+        checked = len(candidates)
         return WorldGapsReport(
             word_list=word_list,
             required=req,
@@ -373,6 +404,43 @@ class MemoryTaxonomy(TaxonomyClient):
             with_world=with_world,
             gaps=tuple(found_gaps),
         )
+
+    @staticmethod
+    def _record_age(rec: WordRecord) -> float | None:
+        for entry in rec.lists:
+            raw = entry.fields.get("age") or entry.fields.get("aoa")
+            if raw is not None:
+                try:
+                    return float(raw)
+                except ValueError:
+                    continue
+        return None
+
+    @staticmethod
+    def _sound_matches(sounds: tuple[str, ...], sound: str, where: str) -> bool:
+        if where == "start":
+            return bool(sounds) and sounds[0] == sound
+        if where == "end":
+            return bool(sounds) and sounds[-1] == sound
+        if where == "middle":
+            return len(sounds) >= 3 and sound in sounds[1:-1]
+        return sound in sounds
+
+    @staticmethod
+    def _entry_matches(
+        rec: WordRecord,
+        word_list: str | None,
+        level: int | None,
+        phase: str | None,
+    ) -> bool:
+        if word_list is None and level is None and phase is None:
+            return True
+        entries = [e for e in rec.lists if word_list is None or e.list == word_list]
+        if not entries:
+            return False
+        if level is not None and not any(e.fields.get("level") == str(level) for e in entries):
+            return False
+        return phase is None or any(e.fields.get("phase") == phase for e in entries)
 
     def words(
         self,
@@ -394,17 +462,40 @@ class MemoryTaxonomy(TaxonomyClient):
         limit: int = 50,
     ) -> WordPage:
         self._check_up()
-        del where, rhymes_with, starts_like, ends_like, level, phase, max_age
+        by_word = {r.word.lower(): r for r in self.word_records}
+        rhyme_ref = by_word.get(rhymes_with.lower()) if rhymes_with else None
+        start_ref = by_word.get(starts_like.lower()) if starts_like else None
+        end_ref = by_word.get(ends_like.lower()) if ends_like else None
+        if (
+            (rhymes_with and (rhyme_ref is None or not rhyme_ref.rhyme))
+            or (starts_like and (start_ref is None or not start_ref.sounds))
+            or (ends_like and (end_ref is None or not end_ref.sounds))
+        ):
+            return WordPage(items=(), next=None, total=0)
         items: list[WordRecord] = []
         for rec in self.word_records:
-            if sound and sound not in rec.sounds:
+            if sound and not self._sound_matches(rec.sounds, sound, where):
+                continue
+            if rhyme_ref is not None and (rec.word.lower() == rhyme_ref.word.lower() or rec.rhyme != rhyme_ref.rhyme):
+                continue
+            if start_ref is not None and (
+                rec.word.lower() == start_ref.word.lower() or not rec.sounds or rec.sounds[0] != start_ref.sounds[0]
+            ):
+                continue
+            if end_ref is not None and (
+                rec.word.lower() == end_ref.word.lower() or not rec.sounds or rec.sounds[-1] != end_ref.sounds[-1]
+            ):
                 continue
             if spelling and spelling not in rec.spellings:
                 continue
             if syllables is not None and rec.syllables != syllables:
                 continue
-            if word_list is not None and not any(e.list == word_list for e in rec.lists):
+            if not self._entry_matches(rec, word_list, level, phase):
                 continue
+            if max_age is not None:
+                age = self._record_age(rec)
+                if age is None or age > max_age:
+                    continue
             if pictured is not None and rec.pictured != pictured:
                 continue
             if not american and rec.british:
@@ -424,14 +515,38 @@ class MemoryTaxonomy(TaxonomyClient):
         limit: int = 20,
     ) -> WordLinks:
         self._check_up()
-        del pictured, max_age
         found = self.word_link_map.get(word, WordLinks(word=word))
+        if pictured is None and max_age is None:
+            return WordLinks(
+                word=found.word,
+                sounds=found.sounds,
+                rhymes=found.rhymes[:limit],
+                same_start=found.same_start[:limit],
+                same_end=found.same_end[:limit],
+            )
+        by_word = {r.word: r for r in self.word_records}
+
+        def _keep(names: tuple[str, ...]) -> tuple[str, ...]:
+            kept: list[str] = []
+            for n in names:
+                rec = by_word.get(n)
+                if rec is None:
+                    continue
+                if pictured is not None and rec.pictured != pictured:
+                    continue
+                if max_age is not None:
+                    age = self._record_age(rec)
+                    if age is None or age > max_age:
+                        continue
+                kept.append(n)
+            return tuple(kept[:limit])
+
         return WordLinks(
             word=found.word,
             sounds=found.sounds,
-            rhymes=found.rhymes[:limit],
-            same_start=found.same_start[:limit],
-            same_end=found.same_end[:limit],
+            rhymes=_keep(found.rhymes),
+            same_start=_keep(found.same_start),
+            same_end=_keep(found.same_end),
         )
 
     def pronunciation(self, text: str, *, meaning: str = "") -> Pronunciation:
@@ -486,12 +601,49 @@ class MemoryTaxonomy(TaxonomyClient):
                 if path == "/api/v1/world/gaps":
                     wl = query.get("list", [None])[0]
                     req = query.get("require", [])
-                    return self._answer(asdict(memory.world_gaps(word_list=wl, require=req)))
+                    return self._run(lambda: asdict(memory.world_gaps(word_list=wl, require=req)))
                 if path == "/api/v1/lists":
                     return self._answer([asdict(x) for x in memory.lists()])
                 if path.startswith("/api/v1/lists/"):
                     name = urllib.parse.unquote(path.removeprefix("/api/v1/lists/"))
-                    return self._run(lambda: asdict(memory.word_list(name)))
+
+                    def _word_list() -> dict[str, Any]:
+                        wl = memory.word_list(name)
+                        payload = asdict(wl)
+                        payload["items"] = [
+                            {**asdict(item), "names": [{"kind": k, "text": t} for k, t in item.names]}
+                            for item in wl.items
+                        ]
+                        return payload
+
+                    return self._run(_word_list)
+                if path.startswith("/api/v1/meanings/"):
+                    mid = urllib.parse.unquote(path.removeprefix("/api/v1/meanings/"))
+
+                    def _meaning_json(m: Any) -> dict[str, Any]:
+                        return {
+                            "id": m.id,
+                            "part_of_speech": m.part_of_speech,
+                            "words": list(m.words),
+                            "definition": m.definition,
+                            "topic": m.topic,
+                            "kind_of": list(m.kind_of),
+                            "wikidata": m.wikidata,
+                            "use": m.use,
+                        }
+
+                    def _meaning_detail() -> dict[str, Any]:
+                        md = memory.meaning(mid)
+                        return {
+                            **_meaning_json(md.meaning),
+                            "above": [_meaning_json(m) for m in md.above],
+                            "kinds": [_meaning_json(m) for m in md.kinds],
+                            "held_by_words": [{"id": i, "label": lbl} for i, lbl in md.words],
+                            "held_by_pictures": [{"id": i, "label": lbl} for i, lbl in md.pictures],
+                            "held_by_places": [{"id": i, "label": lbl} for i, lbl in md.places],
+                        }
+
+                    return self._run(_meaning_detail)
                 if path == "/api/v1/find":
                     return self._answer(asdict(memory.find(query.get("name", [""])[0])))
                 if path == "/api/v1/pronunciations":
@@ -499,11 +651,67 @@ class MemoryTaxonomy(TaxonomyClient):
                         asdict(memory.pronunciation(query.get("text", [""])[0], meaning=query.get("meaning", [""])[0]))
                     )
                 if path == "/api/v1/words":
+
+                    def _opt_bool(key: str) -> bool | None:
+                        vals = query.get(key)
+                        if not vals:
+                            return None
+                        low = vals[0].strip().lower()
+                        if low in ("true", "1", "yes"):
+                            return True
+                        if low in ("false", "0", "no"):
+                            return False
+                        return None
+
+                    def _opt_int(key: str) -> int | None:
+                        vals = query.get(key)
+                        return int(vals[0]) if vals else None
+
+                    def _opt_float(key: str) -> float | None:
+                        vals = query.get(key)
+                        return float(vals[0]) if vals else None
+
                     after = query.get("after", [None])[0]
                     limit = int(query.get("limit", ["50"])[0])
-                    return self._answer(asdict(memory.words(after=after, limit=limit)))
+                    return self._answer(
+                        asdict(
+                            memory.words(
+                                sound=query.get("sound", [""])[0],
+                                where=query.get("where", ["any"])[0],
+                                rhymes_with=query.get("rhymes_with", [""])[0],
+                                starts_like=query.get("starts_like", [""])[0],
+                                ends_like=query.get("ends_like", [""])[0],
+                                spelling=query.get("spelling", [""])[0],
+                                syllables=_opt_int("syllables"),
+                                word_list=query.get("list", [None])[0],
+                                level=_opt_int("level"),
+                                phase=query.get("phase", [None])[0],
+                                max_age=_opt_float("max_age"),
+                                pictured=_opt_bool("pictured"),
+                                american=bool(_opt_bool("american")),
+                                after=after,
+                                limit=limit,
+                            )
+                        )
+                    )
                 if path == "/api/v1/words/links":
-                    return self._answer(asdict(memory.word_links(query.get("word", [""])[0])))
+                    pic_vals = query.get("pictured")
+                    pic: bool | None = None
+                    if pic_vals:
+                        low = pic_vals[0].strip().lower()
+                        pic = True if low in ("true", "1", "yes") else False if low in ("false", "0", "no") else None
+                    age_vals = query.get("max_age")
+                    lim_vals = query.get("limit")
+                    return self._answer(
+                        asdict(
+                            memory.word_links(
+                                query.get("word", [""])[0],
+                                pictured=pic,
+                                max_age=float(age_vals[0]) if age_vals else None,
+                                limit=int(lim_vals[0]) if lim_vals else 20,
+                            )
+                        )
+                    )
                 if path.startswith("/api/v1/concepts/"):
                     parts = path.strip("/").split("/")[3:]
                     if len(parts) == 1:

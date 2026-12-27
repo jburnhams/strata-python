@@ -417,7 +417,9 @@ def _load_openapi_obj(app_or_schema: Any) -> Mapping[str, Any]:
         return load_openapi(cast("str | os.PathLike[str]", app_or_schema))
     if isinstance(app_or_schema, Mapping):
         return cast("Mapping[str, Any]", app_or_schema)
-    app: Any = app_or_schema() if callable(app_or_schema) else app_or_schema
+    if hasattr(app_or_schema, "openapi"):
+        return cast("Mapping[str, Any]", app_or_schema.openapi())
+    app: Any = app_or_schema()
     return cast("Mapping[str, Any]", app.openapi())
 
 
@@ -491,25 +493,42 @@ def assert_test_double_matches_client(
     *,
     ignore: Collection[str] = (),
 ) -> None:
-    """Fail when an in-memory test double omits a public method or drops a parameter defined on its real client class."""
+    """Fail when an in-memory test double omits a public method or diverges from its real client class signature."""
     import inspect
 
     skip = {"url", "available", *ignore}
     problems: list[str] = []
-    for name, member in sorted(vars(client_cls).items()):
-        if name.startswith("_") or name in skip or not callable(member):
+    client_methods: dict[str, Any] = {}
+    client_bases = {cls for cls in client_cls.__mro__ if cls is not object}
+    for base in client_cls.__mro__:
+        if base is object:
             continue
+        for name, member in vars(base).items():
+            if name in client_methods or name.startswith("_") or name in skip or not callable(member):
+                continue
+            client_methods[name] = member
+
+    for name, member in sorted(client_methods.items()):
         double_member = getattr(double_cls, name, None)
         if double_member is None or not callable(double_member):
             problems.append(f"{double_cls.__name__} is missing method {name!r} from {client_cls.__name__}")
             continue
-        if name not in double_cls.__dict__:
+        owner = next((cls for cls in double_cls.__mro__ if name in cls.__dict__), None)
+        if owner is None or owner in client_bases:
             problems.append(
                 f"{double_cls.__name__} inherits {name!r} from {client_cls.__name__} instead of implementing it"
             )
             continue
-        expected_params = [p for p in inspect.signature(member).parameters if p != "self"]
-        actual_params = [p for p in inspect.signature(double_member).parameters if p != "self"]
+        expected_params = [
+            (p.name, p.kind, p.default is inspect.Parameter.empty)
+            for p in inspect.signature(member).parameters.values()
+            if p.name != "self"
+        ]
+        actual_params = [
+            (p.name, p.kind, p.default is inspect.Parameter.empty)
+            for p in inspect.signature(double_member).parameters.values()
+            if p.name != "self"
+        ]
         if expected_params != actual_params:
             problems.append(
                 f"{double_cls.__name__}.{name} parameters {actual_params} do not match "

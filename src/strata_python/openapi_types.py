@@ -23,6 +23,7 @@ from typing import Any, cast
 
 _NON_IDENT = re.compile(r"[^A-Za-z0-9_]")
 _HTTP_METHODS = ("get", "post", "put", "patch", "delete", "head", "options")
+_RESERVED_NAMES = frozenset({"Any", "Literal", "NotRequired", "TypedDict", "ENDPOINTS"})
 
 __all__ = ["generate_types", "load_openapi", "main"]
 
@@ -104,10 +105,37 @@ def _literal_expr(values: Sequence[Any], indent: str = "    ") -> str:
     return f"Literal[\n{inner},\n{indent}    ]"
 
 
-def _type_expr(node: Mapping[str, Any]) -> str:
+def _build_name_map(selected: Sequence[str]) -> dict[str, str]:
+    used: set[str] = set(_RESERVED_NAMES)
+    mapping: dict[str, str] = {}
+    for name in selected:
+        base = _ident(name)
+        candidate = base
+        idx = 2
+        while candidate in used:
+            candidate = f"{base}_{idx}"
+            idx += 1
+        used.add(candidate)
+        mapping[name] = candidate
+    return mapping
+
+
+def _is_valid_class_field(name: str) -> bool:
+    if not name.isidentifier() or keyword.iskeyword(name):
+        return False
+    return not (name.startswith("__") and not name.endswith("__"))
+
+
+def _type_expr(
+    node: Mapping[str, Any],
+    *,
+    name_map: Mapping[str, str] | None = None,
+    defer_refs: bool = False,
+) -> str:
     ref = node.get("$ref")
     if isinstance(ref, str) and (name := _ref_name(ref)):
-        return _ident(name)
+        target = name_map.get(name, _ident(name)) if name_map is not None else _ident(name)
+        return _double_repr(target) if defer_refs else target
     if "const" in node:
         return f"Literal[{_double_repr(node['const'])}]"
     enum_vals = node.get("enum")
@@ -118,15 +146,26 @@ def _type_expr(node: Mapping[str, Any]) -> str:
         if isinstance(raw_union, list) and raw_union:
             options: list[str] = []
             for item in cast("list[Any]", raw_union):
-                expr = _type_expr(cast("Mapping[str, Any]", item)) if isinstance(item, Mapping) else "Any"
+                expr = (
+                    _type_expr(cast("Mapping[str, Any]", item), name_map=name_map, defer_refs=defer_refs)
+                    if isinstance(item, Mapping)
+                    else "Any"
+                )
                 if expr not in options:
                     options.append(expr)
             return " | ".join(options)
     if "allOf" in node and isinstance(node["allOf"], list):
         members = cast("list[Any]", node["allOf"])
         if len(members) == 1 and isinstance(members[0], Mapping):
-            return _type_expr(cast("Mapping[str, Any]", members[0]))
+            return _type_expr(cast("Mapping[str, Any]", members[0]), name_map=name_map, defer_refs=defer_refs)
     kind = node.get("type")
+    if isinstance(kind, list) and kind:
+        options = []
+        for sub in cast("list[Any]", kind):
+            expr = _type_expr({**node, "type": sub}, name_map=name_map, defer_refs=defer_refs)
+            if expr not in options:
+                options.append(expr)
+        return " | ".join(options)
     if kind == "string":
         return "str"
     if kind == "integer":
@@ -141,13 +180,15 @@ def _type_expr(node: Mapping[str, Any]) -> str:
         prefix_items = node.get("prefixItems")
         if isinstance(prefix_items, list) and prefix_items:
             inner = ", ".join(
-                _type_expr(cast("Mapping[str, Any]", it)) if isinstance(it, Mapping) else "Any"
+                _type_expr(cast("Mapping[str, Any]", it), name_map=name_map, defer_refs=defer_refs)
+                if isinstance(it, Mapping)
+                else "Any"
                 for it in cast("list[Any]", prefix_items)
             )
             return f"tuple[{inner}]"
         items = node.get("items")
         if isinstance(items, Mapping):
-            inner = _type_expr(cast("Mapping[str, Any]", items))
+            inner = _type_expr(cast("Mapping[str, Any]", items), name_map=name_map, defer_refs=defer_refs)
             if "\n" in inner:
                 return f"list[\n        {inner}\n    ]"
             return f"list[{inner}]"
@@ -155,7 +196,8 @@ def _type_expr(node: Mapping[str, Any]) -> str:
     if kind == "object":
         addl = node.get("additionalProperties")
         if isinstance(addl, Mapping):
-            return f"dict[str, {_type_expr(cast('Mapping[str, Any]', addl))}]"
+            val_expr = _type_expr(cast("Mapping[str, Any]", addl), name_map=name_map, defer_refs=defer_refs)
+            return f"dict[str, {val_expr}]"
         return "dict[str, Any]"
     return "Any"
 
@@ -228,20 +270,24 @@ def _endpoints(schema: Mapping[str, Any], prefix: str) -> dict[tuple[str, str], 
     return out
 
 
-def _render_typed_dict(name: str, definition: Mapping[str, Any]) -> list[str]:
-    cls_name = _ident(name)
+def _render_typed_dict(name: str, definition: Mapping[str, Any], *, name_map: Mapping[str, str]) -> list[str]:
+    cls_name = name_map[name]
     props_raw = definition.get("properties")
     if not isinstance(props_raw, Mapping) or not props_raw:
-        return [f"{cls_name} = {_type_expr(definition)}"]
+        return [f"{cls_name} = {_type_expr(definition, name_map=name_map, defer_refs=True)}"]
     props = cast("Mapping[str, Any]", props_raw)
     required = {str(r) for r in cast("list[Any]", definition.get("required") or [])}
-    valid_idents = all(k.isidentifier() and not keyword.iskeyword(k) for k in props)
+    valid_idents = all(_is_valid_class_field(k) for k in props)
     lines: list[str] = []
     if valid_idents:
         lines.append(f"class {cls_name}(TypedDict):")
         for prop_name in sorted(props):
             prop_def = props[prop_name]
-            expr = _type_expr(cast("Mapping[str, Any]", prop_def)) if isinstance(prop_def, Mapping) else "Any"
+            expr = (
+                _type_expr(cast("Mapping[str, Any]", prop_def), name_map=name_map, defer_refs=False)
+                if isinstance(prop_def, Mapping)
+                else "Any"
+            )
             if prop_name not in required:
                 expr = f"NotRequired[{expr}]"
             lines.append(f"    {prop_name}: {expr}")
@@ -249,10 +295,14 @@ def _render_typed_dict(name: str, definition: Mapping[str, Any]) -> list[str]:
         entries: list[str] = []
         for prop_name in sorted(props):
             prop_def = props[prop_name]
-            expr = _type_expr(cast("Mapping[str, Any]", prop_def)) if isinstance(prop_def, Mapping) else "Any"
+            expr = (
+                _type_expr(cast("Mapping[str, Any]", prop_def), name_map=name_map, defer_refs=True)
+                if isinstance(prop_def, Mapping)
+                else "Any"
+            )
             if prop_name not in required:
                 expr = f"NotRequired[{expr}]"
-            entries.append(f'        "{prop_name}": {expr},')
+            entries.append(f"        {_double_repr(prop_name)}: {expr},")
         lines.append(f'{cls_name} = TypedDict("{cls_name}", {{')
         lines.extend(entries)
         lines.append("    })")
@@ -264,6 +314,7 @@ def generate_types(schema: Mapping[str, Any], *, prefix: str = "", source_label:
     components = cast("Mapping[str, Any]", schema.get("components") or {})
     schemas = cast("Mapping[str, Any]", components.get("schemas") or {})
     selected = _reachable_schemas(schema, prefix)
+    name_map = _build_name_map(selected)
     endpoints = _endpoints(schema, prefix)
 
     origin = f" ({source_label})" if source_label else ""
@@ -284,7 +335,7 @@ def generate_types(schema: Mapping[str, Any], *, prefix: str = "", source_label:
         raw_def = schemas[name]
         if not isinstance(raw_def, Mapping):
             continue
-        lines.extend(_render_typed_dict(name, cast("Mapping[str, Any]", raw_def)))
+        lines.extend(_render_typed_dict(name, cast("Mapping[str, Any]", raw_def), name_map=name_map))
         lines.append("")
         lines.append("")
 

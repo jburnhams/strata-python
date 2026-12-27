@@ -194,11 +194,13 @@ class Question(_Frozen):
             if self.thing is None or self.kind is not None or self.value is not None or self.things is not None:
                 raise ValueError("`what` takes a thing; `which` and `changed` take a kind and a value")
         elif self.ask == "compare":
-            if self.value is None or self.thing is not None or (self.kind is None and self.things is None):
+            if self.value is None or self.thing is not None or (self.kind is None) == (self.things is None):
                 raise ValueError("`compare` takes a value and either kind or things")
             if self.about not in ("size", "mass"):
                 raise ValueError("`compare` supports only about='size' or about='mass'")
         else:
+            if self.about in ("size", "mass"):
+                raise ValueError(f"{self.about!r} is only valid for ask='compare'")
             if self.kind is None or self.value is None or self.thing is not None or self.things is not None:
                 raise ValueError("`what` takes a thing; `which` and `changed` take a kind and a value")
         return self
@@ -245,11 +247,15 @@ class Telling(_Frozen):
 
     def _occluded_in(self, moment: Moment, state_by_thing: Mapping[str, Mapping[BaseAbout, str]]) -> set[str]:
         occluded: set[str] = set()
-        for rel in moment.relations:
-            if rel.relation == "inside" and rel.target is not None:
-                container_state = state_by_thing.get(rel.target, {}).get("state", "")
-                if container_state in _OCCLUDED_STATES:
-                    occluded.add(rel.subject)
+        changed = True
+        while changed:
+            changed = False
+            for rel in moment.relations:
+                if rel.relation == "inside" and rel.target is not None and rel.subject not in occluded:
+                    container_state = state_by_thing.get(rel.target, {}).get("state", "")
+                    if rel.target in occluded or container_state in _OCCLUDED_STATES:
+                        occluded.add(rel.subject)
+                        changed = True
         return occluded
 
     def is_visible(self, moment: int, thing: str) -> bool:
@@ -274,6 +280,8 @@ class Telling(_Frozen):
         if "openable" not in facts.affordances:
             return False, f"{thing} is not openable"
         state = self.known(at).get(thing, {}).get("state", "")
+        if not state:
+            return False, f"the state of {thing} is not known"
         if state == "locked":
             return False, f"{thing} is locked"
         if state == "open":
@@ -319,23 +327,31 @@ class Telling(_Frozen):
         if len(things) == 1:
             raise ValueError(f"there is only one {q.kind}, so there is nothing to choose")
         if q.about == "affordance":
-            return self._which_affordance(q, things, known, at)
-        if q.about == "relation":
-            return self._which_relation(q, things, at)
-        true = self._true(q, things, known, _IS[q.about].format(q.value))
+            true = self._matching_affordance(q, things, known, at)
+        elif q.about == "relation":
+            true = self._matching_relation(q, things, known, at)
+        else:
+            true = self._true(q, things, known, _IS[q.about].format(q.value))
         if q.ask == "changed":
             if at == 0:
                 raise ValueError("nothing came before the first picture")
             if gone := [t for t in things if t not in self.moments[at - 1].things()]:
                 raise ValueError(f"{gone[0]} was not in the picture before")
-            already = self._true(q, things, self.known(at - 1), f"{_IS[q.about].format(q.value)} in the picture before")
+            prev_known = self.known(at - 1)
+            if q.about == "affordance":
+                already = self._matching_affordance(q, things, prev_known, at - 1)
+            elif q.about == "relation":
+                already = self._matching_relation(q, things, prev_known, at - 1)
+            else:
+                already = self._true(q, things, prev_known, f"{_IS[q.about].format(q.value)} in the picture before")
             true = [t for t in true if t not in already]
+        said = self._said(q, known, at)
         if not true:
-            raise ValueError(f"no {q.kind} {self._said(q)}")
+            raise ValueError(f"no {q.kind} {said}")
         if len(true) == len(things):
-            raise ValueError(f"every {q.kind} {self._said(q)}")
+            raise ValueError(f"every {q.kind} {said}")
         if len(true) > 1:
-            raise ValueError(f"more than one {q.kind} {self._said(q)}")
+            raise ValueError(f"more than one {q.kind} {said}")
         return true[0]
 
     def text(self, q: Question) -> str:
@@ -344,10 +360,11 @@ class Telling(_Frozen):
         if q.ask == "compare":
             target = q.kind if q.kind is not None else "thing"
             return f"Which {target} is {q.value}?"
-        if q.ask != "what":
-            return f"Which {q.kind} {self._said(q)}?"
         at = self._index(q.moment)
-        return _WHAT[q.about].format(self._name(str(q.thing), q.about, self.known(at), at))
+        known = self.known(at)
+        if q.ask != "what":
+            return f"Which {q.kind} {self._said(q, known, at)}?"
+        return _WHAT[q.about].format(self._name(str(q.thing), q.about, known, at))
 
     def questions(self) -> tuple[list[Question], list[Refusal]]:
         """Every question the words in the telling could make: those to ask, and those refused with the reason."""
@@ -383,7 +400,7 @@ class Telling(_Frozen):
                 measures.add(facts.measure or "size")
                 values.append((ident, facts.size_m))
             else:
-                if facts.mass_kg is None or facts.mass_kg <= 0:
+                if "immovable" in facts.affordances or facts.mass_kg is None or facts.mass_kg <= 0:
                     raise ValueError(f"the movable mass of {ident} is not known")
                 values.append((ident, facts.mass_kg))
         if q.about == "size" and len(measures) > 1:
@@ -400,7 +417,9 @@ class Telling(_Frozen):
             raise ValueError(f"{q.about}s are too close to compare")
         return best_id
 
-    def _which_affordance(self, q: Question, things: list[str], known: dict[str, dict[BaseAbout, str]], at: int) -> str:
+    def _matching_affordance(
+        self, q: Question, things: list[str], known: dict[str, dict[BaseAbout, str]], at: int
+    ) -> list[str]:
         scene_things = self.moments[at].things()
         value = str(q.value)
         matched: list[str] = []
@@ -410,21 +429,25 @@ class Telling(_Frozen):
             if facts is None:
                 raise ValueError(f"nothing says whether {ident} is {value}")
             has = value in facts.affordances
-            if has and value == "openable" and known.get(ident, {}).get("state") == "locked":
-                has = False
+            if has and value == "openable":
+                state = known.get(ident, {}).get("state", "")
+                if not state:
+                    raise ValueError(f"nothing shows or says whether {ident} is locked")
+                if state == "locked":
+                    has = False
             if has:
                 matched.append(ident)
-        if not matched:
-            raise ValueError(f"no {q.kind} {self._said(q)}")
-        if len(matched) == len(things):
-            raise ValueError(f"every {q.kind} {self._said(q)}")
-        if len(matched) > 1:
-            raise ValueError(f"more than one {q.kind} {self._said(q)}")
-        return matched[0]
+        return matched
 
-    def _which_relation(self, q: Question, things: list[str], at: int) -> str:
+    def _matching_relation(
+        self, q: Question, things: list[str], known: dict[str, dict[BaseAbout, str]], at: int
+    ) -> list[str]:
         m = self.moments[at]
         rel_name, sep, target = str(q.value).partition(":")
+        if sep:
+            if target not in m.things():
+                raise ValueError(f"no {q.kind} {self._said(q, known, at, raw_target=True)}")
+            self._name(target, q.about, known, at)
         matched: list[str] = []
         for rel in m.relations:
             if rel.subject not in things or rel.relation != rel_name:
@@ -433,13 +456,7 @@ class Telling(_Frozen):
                 continue
             if rel.subject not in matched:
                 matched.append(rel.subject)
-        if not matched:
-            raise ValueError(f"no {q.kind} {self._said(q)}")
-        if len(matched) == len(things):
-            raise ValueError(f"every {q.kind} {self._said(q)}")
-        if len(matched) > 1:
-            raise ValueError(f"more than one {q.kind} {self._said(q)}")
-        return matched[0]
+        return matched
 
     def _possible(self) -> Iterator[Question]:
         said = [known for i in range(len(self.moments)) for known in self.known(i).values()]
@@ -476,25 +493,39 @@ class Telling(_Frozen):
                 raise ValueError(f"nothing shows or says whether {t} {said}")
         return [t for t in things if self._means(known[t][about]) == self._means(str(q.value))]
 
-    def _said(self, q: Question) -> str:
+    def _said(
+        self,
+        q: Question,
+        known: dict[str, dict[BaseAbout, str]],
+        at: int,
+        *,
+        raw_target: bool = False,
+    ) -> str:
+        if q.about == "relation":
+            rel_name, sep, target = str(q.value).partition(":")
+            if sep:
+                desc = (
+                    target
+                    if raw_target or target not in self.moments[at].things()
+                    else self._name(target, q.about, known, at)
+                )
+                prep = "of" if rel_name == "on_top" else ""
+                base = (
+                    f"is {rel_name.replace('_', ' ')} {prep} {desc}"
+                    if prep
+                    else f"is {rel_name.replace('_', ' ')} {desc}"
+                )
+            else:
+                base = f"is {rel_name.replace('_', ' ')}"
+            return base if q.ask == "which" else f"{base} now and was not before"
+        base = _IS[q.about].format(q.value)
         if q.ask == "which":
-            if q.about == "relation":
-                rel_name, sep, target = str(q.value).partition(":")
-                if sep:
-                    prep = "of" if rel_name == "on_top" else ""
-                    phrase = (
-                        f"{rel_name.replace('_', ' ')} {prep} {target}"
-                        if prep
-                        else f"{rel_name.replace('_', ' ')} {target}"
-                    )
-                    return f"is {phrase}"
-                return f"is {rel_name.replace('_', ' ')}"
-            return _IS[q.about].format(q.value)
+            return base
         if q.about == "state":
             for (_, after), (_, said) in _CHANGE.items():
                 if after == q.value:
                     return said
-        return f"{_IS[q.about].format(q.value)} now and was not before"
+        return f"{base} now and was not before"
 
     def _what(self, q: Question, known: dict[str, dict[BaseAbout, str]], at: int) -> str:
         thing = str(q.thing)

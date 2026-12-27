@@ -20,6 +20,8 @@ from strata_python.clients.taxonomy import (
     ListItem,
     ListSummary,
     Material,
+    Meaning,
+    MeaningDetail,
     PartFact,
     Place,
     Pronunciation,
@@ -201,3 +203,143 @@ def test_contract_helpers_detect_drift() -> None:
         )
     with pytest.raises(AssertionError, match="missing method 'foo'"):
         assert_test_double_matches_client(PartialClient, MissingDouble)
+
+
+def test_positional_constructors_and_memory_http_filters_and_meanings() -> None:
+    # Existing positional constructor slots from v1.6.x stay intact.
+    wf = WorldFacts("", "h", 1.0, 2.0, None, None, None, ("wood",))
+    assert wf.typical_materials == ("wood",)
+    assert wf.material_family is None
+    c = Concept(1, "box", "", "", "illustration", "objects", "", "", "", "", (), {}, wf, {})
+    assert c.world == wf
+    assert c.pronunciation is None
+    assert c.kind_of == ()
+    ls = ListSummary("pw", "learning", 1, "v1", {"k": "v"})
+    assert ls.raw == {"k": "v"}
+    assert ls.path == ""
+    li = ListItem("door", "door", None, (), {}, None, None, (), {"k": "v"})
+    assert li.raw == {"k": "v"}
+    assert li.pronunciation is None
+    wl = WordList("pw", "v1", (li,), {}, {"k": "v"})
+    assert wl.raw == {"k": "v"}
+    assert wl.domain == ""
+
+    # MemoryTaxonomy HTTP endpoints: meanings, ListItem.names, word_gaps(word_list), words/word_links filters.
+    door = Concept(1, "door", meaning="oewn-door", world=WorldFacts(measure="h", size_m=2.0, mass_kg=0.0))
+    cup = Concept(2, "cup", meaning="oewn-cup")
+    mem = MemoryTaxonomy(door, cup)
+    mem.meaning_details["oewn-door"] = MeaningDetail(
+        meaning=Meaning(id="oewn-door", part_of_speech="noun", words=("door",), definition="a swinging barrier"),
+        above=(Meaning(id="oewn-barrier", part_of_speech="noun", words=("barrier",), definition="a blocker"),),
+        words=(("w1", "door"),),
+    )
+    mem.word_lists["room"] = WordList(
+        name="room",
+        version="v1",
+        items=(
+            ListItem(id="door", label="door", meaning="oewn-door", names=(("alias", "portal"),)),
+            ListItem(id="ghost", label="ghost"),
+        ),
+        meanings={},
+    )
+    mem.word_records.extend(
+        [
+            WordRecord(
+                word="cat",
+                ipa="/kæt/",
+                sounds=("k", "a", "t"),
+                rhyme="æt",
+                spellings=("c", "a", "t"),
+                syllables=1,
+                pictured=True,
+                lists=(WordListEntry(list="room", id="cat", fields={"level": "1", "phase": "2", "age": "3"}),),
+            ),
+            WordRecord(
+                word="bat",
+                ipa="/bæt/",
+                sounds=("b", "a", "t"),
+                rhyme="æt",
+                spellings=("b", "a", "t"),
+                syllables=1,
+                pictured=False,
+                lists=(WordListEntry(list="room", id="bat", fields={"level": "2", "phase": "3", "age": "6"}),),
+            ),
+            WordRecord(
+                word="cap",
+                ipa="/kæp/",
+                sounds=("k", "a", "p"),
+                rhyme="æp",
+                spellings=("c", "a", "p"),
+                syllables=1,
+                pictured=True,
+                lists=(WordListEntry(list="room", id="cap", fields={"level": "1", "phase": "2", "age": "4"}),),
+            ),
+        ]
+    )
+    mem.word_link_map["cat"] = WordLinks(word="cat", rhymes=("bat",), same_start=("cap",), same_end=("bat",))
+
+    with mem.serve() as url:
+        client = TaxonomyClient(url)
+        md = client.meaning("oewn-door")
+        assert md.meaning.id == "oewn-door"
+        assert md.above[0].id == "oewn-barrier"
+        assert md.words == (("w1", "door"),)
+        with pytest.raises(Rejected):
+            client.meaning("missing")
+
+        fetched_wl = client.word_list("room")
+        assert fetched_wl.items[0].names == (("alias", "portal"),)
+
+        gaps = client.world_gaps(word_list="room")
+        assert gaps.checked == 2
+        assert [g.name for g in gaps.gaps] == ["ghost"]
+        with pytest.raises(Rejected):
+            client.world_gaps(word_list="nope")
+
+        assert [w.word for w in client.words(sound="k", where="start").items] == ["cat", "cap"]
+        assert [w.word for w in client.words(sound="a", where="middle").items] == ["cat", "bat", "cap"]
+        assert [w.word for w in client.words(sound="t", where="end").items] == ["cat", "bat"]
+        assert [w.word for w in client.words(rhymes_with="cat").items] == ["bat"]
+        assert [w.word for w in client.words(starts_like="cat").items] == ["cap"]
+        assert [w.word for w in client.words(ends_like="cat").items] == ["bat"]
+        assert [w.word for w in client.words(word_list="room", level=1, phase="2", max_age=4).items] == ["cat", "cap"]
+        assert [w.word for w in client.words(pictured=False).items] == ["bat"]
+
+        links = client.word_links("cat", pictured=True, max_age=4, limit=1)
+        assert links.rhymes == ()
+        assert links.same_start == ("cap",)
+
+
+def test_contract_helpers_handle_callable_app_inheritance_and_param_kinds() -> None:
+    class CallableApp:
+        def __call__(self, scope: object, receive: object, send: object) -> None:
+            raise AssertionError("ASGI __call__ should not be invoked")
+
+        def openapi(self) -> dict[str, Any]:
+            return {"openapi": "3.1.0", "paths": {"/api/v1/x": {"get": {}}}, "components": {"schemas": {}}}
+
+    class OkClient:
+        def x(self) -> None:
+            pass
+
+    assert_client_covers_openapi(CallableApp(), client_routes={("GET", "/api/v1/x"): "x"}, client_cls=OkClient)
+
+    class BaseClient:
+        def inherited(self, *, limit: int = 5) -> None:
+            pass
+
+    class SubClient(BaseClient):
+        pass
+
+    class EmptyDouble:
+        pass
+
+    with pytest.raises(AssertionError, match="missing method 'inherited'"):
+        assert_test_double_matches_client(SubClient, EmptyDouble)
+
+    class WrongKindDouble:
+        def inherited(self, limit: int, /) -> None:
+            pass
+
+    with pytest.raises(AssertionError, match="do not match"):
+        assert_test_double_matches_client(SubClient, WrongKindDouble)

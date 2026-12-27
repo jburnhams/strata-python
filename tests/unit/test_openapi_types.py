@@ -88,3 +88,50 @@ def test_cli_generates_and_checks(tmp_path: Path, capsys: pytest.CaptureFixture[
     bad.write_text("{}", encoding="utf-8")
     with pytest.raises(ValueError, match="not an OpenAPI"):
         openapi_types.load_openapi(bad)
+
+
+def test_handles_collisions_reserved_names_array_types_forward_refs_mangling_and_escaping(tmp_path: Path) -> None:
+    import importlib.util
+
+    evil_key = 'x": (1 / 0, str)[1], "y'
+    schema = {
+        "openapi": "3.1.0",
+        "info": {"title": "edge", "version": "1.0.0"},
+        "paths": {},
+        "components": {
+            "schemas": {
+                "A-B": {"type": "array", "items": {"$ref": "#/components/schemas/Z_Item"}},
+                "A_B": {"type": "object", "properties": {"__kind": {"type": ["string", "null"]}}},
+                "TypedDict": {"type": "object", "properties": {"ok": {"type": "boolean"}}},
+                "Evil": {
+                    "type": "object",
+                    "properties": {
+                        evil_key: {"type": "string"},
+                        "from": {"$ref": "#/components/schemas/Z_Item"},
+                    },
+                },
+                "Z_Item": {"type": "object", "properties": {"id": {"type": "integer"}}},
+            }
+        },
+    }
+    code = openapi_types.generate_types(schema)
+    # Unique collision-safe names and reserved-name avoidance.
+    assert "A_B = list[" in code
+    assert "A_B_2 = TypedDict(" in code
+    assert "class TypedDict_2(TypedDict):" in code
+    # Forward-ref strings in alias and functional TypedDict execute cleanly on import.
+    assert '"Z_Item"' in code
+    # Array-valued type normalized to union.
+    assert "str | None" in code
+    # Malicious property key is safely string-escaped, not executed.
+    assert "1 / 0" not in code or '"x\\": (1 / 0' in code
+
+    mod_path = tmp_path / "edge_types.py"
+    mod_path.write_text(code, encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("edge_types_test", mod_path)
+    assert spec is not None
+    assert spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert "__kind" in mod.A_B_2.__annotations__
+    assert evil_key in mod.Evil.__annotations__

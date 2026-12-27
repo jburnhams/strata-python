@@ -144,8 +144,8 @@ class ListSummary:
     domain: str
     items: int
     version: str
-    path: str = ""
     raw: Json = field(default_factory=_empty_json, repr=False)
+    path: str = ""
 
     @classmethod
     def from_json(cls, d: Json) -> ListSummary:
@@ -172,8 +172,8 @@ class ListItem:
     meaning: str | None = None
     relation: str | None = None
     also: tuple[str, ...] = ()
-    pronunciation: str | None = None
     raw: Json = field(default_factory=_empty_json, repr=False)
+    pronunciation: str | None = None
 
     def named(self, kind: str) -> tuple[str, ...]:
         return tuple(text for k, text in self.names if k == kind)
@@ -202,9 +202,9 @@ class WordList:
     version: str
     items: tuple[ListItem, ...]
     meanings: Mapping[str, Meaning]
+    raw: Json = field(default_factory=_empty_json, repr=False)
     domain: str = ""
     path: str = ""
-    raw: Json = field(default_factory=_empty_json, repr=False)
 
     @classmethod
     def from_json(cls, d: Json) -> WordList:
@@ -447,18 +447,18 @@ class WorldFacts:
     shape_hint: str | None = None
     restitution: float | None = None
     friction: float | None = None
-    material_family: str | None = None
-    density_kg_m3: float | None = None
     typical_materials: tuple[str, ...] = ()
     usual_colours: tuple[str, ...] = ()  # empty: not recorded; see `Colouring` for what may be repainted
     affordances: tuple[str, ...] = ()
-    wear_slot: str | None = None
-    actions: tuple[str, ...] = ()
-    states: tuple[str, ...] = ()
     sound_actions: Mapping[str, str] = field(default_factory=dict[str, str])
     parts: tuple[PartFact, ...] = ()
     basis: str = "typical"
     source: str = ""
+    material_family: str | None = None
+    density_kg_m3: float | None = None
+    wear_slot: str | None = None
+    actions: tuple[str, ...] = ()
+    states: tuple[str, ...] = ()
 
     @classmethod
     def from_json(cls, d: Json) -> WorldFacts:
@@ -700,10 +700,10 @@ class Concept:
     variants: str = ""
     names: tuple[ConceptName, ...] = ()
     merged: Mapping[int, str] = field(default_factory=dict[int, str])
-    pronunciation: str | None = None
-    kind_of: tuple[str, ...] = ()
     world: WorldFacts | None = None
     world_variants: Mapping[str, WorldFacts] = field(default_factory=dict[str, WorldFacts])
+    pronunciation: str | None = None
+    kind_of: tuple[str, ...] = ()
 
     @classmethod
     def from_json(cls, d: Json) -> Concept:
