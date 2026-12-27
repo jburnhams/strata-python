@@ -107,7 +107,7 @@ A part takes its set `colours`, anything inside its `ranges` (OKLCh bands), or a
 
 ## 3D models
 
-`strata_python.model3d` (the `[model3d]` extra: numpy, Pillow and manifold3d) reads glTF, writes other formats, draws a model as PNG or SVG (`still`, `realistic`, and `painted`: any model as a lamplit, hand-painted thing, moves included, with its normals and bones as pictures from `painted.layers`) and makes lighter copies (`detail`).
+`strata_python.model3d` (the `[model3d]` extra: numpy, Pillow and manifold3d) reads glTF, builds procedural multi-part flat-PBR glTF scenes with rigid-body physics and joints (`builder`, `kit`, `params`), writes other formats, draws a model as PNG or SVG (`still`, `realistic`, and `painted`: any model as a lamplit, hand-painted thing, moves included, with its normals and bones as pictures from `painted.layers`) and makes lighter copies (`detail`).
 
 `model3d.looks` has ways of drawing any model that are data, so a server's still and a browser's live view are the same picture:
 
