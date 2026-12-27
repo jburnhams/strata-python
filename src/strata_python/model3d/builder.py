@@ -24,6 +24,7 @@ from numpy.typing import NDArray
 from strata_python.colours import Part, check_parts, hex_value
 from strata_python.film_looks import srgb_to_linear
 from strata_python.model3d import gltf
+from strata_python.model3d.slim import slim
 
 SHAPES_EXT = "KHR_implicit_shapes"
 PHYSICS_EXT = "KHR_physics_rigid_bodies"
@@ -2341,4 +2342,4 @@ class SceneBuilder:
 
         binary.extend(b"\x00" * (-len(binary) % 4))
         doc["buffers"][0]["byteLength"] = len(binary)
-        return gltf.join_glb(doc, bytes(binary))
+        return slim(gltf.join_glb(doc, bytes(binary)))

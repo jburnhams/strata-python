@@ -5,25 +5,58 @@ Made from the finished scene, so it works for every model `prepare` reads, skins
 `model3d.detail` takes only plain ones. It keeps the frame, so one can be put in the other's place with nothing moving.
 Points nearer than `grain` that are joined to each other become one; those only close (a hand on a hip) stay apart, or
 they would be stuck together in a move. A piece too thin for that, which would be lost, is
-made lighter by less, or left as it is."""
+made lighter by less, or left as it is.
+
+What is left is said in shorter numbers, in the same layout: a number of few digits is a number all the same, and packs to
+half the size on its way to a browser (`slim.short`)."""
 
 import copy
-from typing import Any
+import math
+from dataclasses import dataclass
+from typing import Any, Literal
 
 import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 
-from strata_python.model3d.looks.scene import HELD, STRIDE, Scene
+from strata_python.model3d.looks.scene import HELD, STRIDE, Grid, Scene
+from strata_python.model3d.slim import short
 
 GRAIN = 0.025  # the scene fills a ball of radius 1: about a point and a half of a picture 130 across
 SKIN = 256
 KEPT = 0.6  # of a piece's surface must be left
 TRIES = 5  # how many times the grain is halved for a piece too thin for it
-VERSION = 1  # raise it when the lightening changes: a kept copy is of one version
+BITS = 13  # a place is kept to: a sixteenth of a point of a picture 1,000 across
+LIGHT_RATE = 15  # moments a second a move is kept at here, at most: `scene` keeps what a move needs
+VERSION = 2  # raise it when the lightening changes: a kept copy is of one version
+
+type DetailName = Literal["light", "medium", "full"]
+
+
+@dataclass(frozen=True, slots=True)
+class Detail:
+    """How much of a scene is kept: `lighter`'s own numbers under a name."""
+
+    grain: float
+    skin_size: int
+    moves: bool
+
+
+# The web gets `medium`, and `light` for a small picture or to show first. `full` is for drawing on the server.
+DETAILS: dict[DetailName, Detail | None] = {
+    "light": Detail(GRAIN, SKIN, moves=False),
+    "medium": Detail(0.005, 1024, moves=True),  # two and a half points of a picture 1,000 across
+    "full": None,
+}
 
 Ints = NDArray[np.int64]
 Floats = NDArray[np.float32]
+
+
+def detailed(scene: Scene, detail: DetailName) -> Scene:
+    """`scene` at one of the `DETAILS`; `full` is the scene itself."""
+    d = DETAILS[detail]
+    return scene if d is None else lighter(scene, d.grain, skin_size=d.skin_size, moves=d.moves)
 
 
 def lighter(scene: Scene, grain: float = GRAIN, *, skin_size: int = SKIN, moves: bool = True) -> Scene:
@@ -72,11 +105,15 @@ def lighter(scene: Scene, grain: float = GRAIN, *, skin_size: int = SKIN, moves:
         order.append(mine.ravel())
     used, renamed = np.unique(np.concatenate(order), return_inverse=True)
     facts.update(points=len(used), corners=start)
-    data = made[used].tobytes() + renamed.ravel().astype("<u4").tobytes()
+    made, holds = made[used], holds[used]
+    made[:, :3] = short(made[:, :3], BITS)
+    made[:, 3:6] = short(made[:, 3:6], 7)
+    made[:, 6:] = short(made[:, 6:], 12)  # where on a skin of 4,096, and colours
+    data = made.tobytes() + renamed.ravel().astype("<u4").tobytes()
     for image in facts["images"].values():
         data += _smaller(scene.data, image, skin_size, len(data))
     if moving:
-        data += _moves(scene.data, moving, holds[used], len(data))
+        data += _moves(scene.data, moving, holds, len(data))
         facts["moves"] = moving
     return Scene(facts, data)
 
@@ -163,14 +200,21 @@ def _smaller(data: bytes, image: dict[str, int], longest: int, at: int) -> bytes
 
 
 def _moves(data: bytes, moves: dict[str, Any], held: Floats, at: int) -> bytes:
-    """The moves as they were, `moves` changed to say where they now are."""
-    out = held.tobytes()
-    still = moves["still"]
+    """The moves at no more than `LIGHT_RATE` moments a second, `moves` changed to say where they now are."""
+    still = np.frombuffer(data, "<f4", moves["bones"] * 12, moves["still"]).reshape(-1, 3, 4)
+    grid = Grid.of(held, still.astype(np.float64), BITS)
+    out = grid.held(held).tobytes()
     moves.update(held=at, still=at + len(out))
-    out += data[still : still + moves["bones"] * 48]
+    out += grid.bones(still).tobytes()
     for c in moves["clips"]:
-        size = c["frames"] * c["bones"] * 48
-        begins = c["at"]
-        c["at"] = at + len(out)
-        out += data[begins : begins + size]
+        count = c["frames"]
+        every: Floats = np.frombuffer(data, "<f4", count * c["bones"] * 12, c["at"]).reshape(count, -1)
+        fewer = min(count, max(2, math.ceil(c["seconds"] * LIGHT_RATE) + 1))
+        on = np.arange(fewer, dtype=np.float64) * ((count - 1) / max(fewer - 1, 1))
+        before = np.minimum(np.floor(on).astype(np.int64), count - 1)  # the last may come out a hair over
+        after = np.minimum(before + 1, count - 1)
+        share = (on - before).astype(np.float32)[:, None]
+        c.update(at=at + len(out), frames=fewer)
+        kept = every[before] + (every[after] - every[before]) * share
+        out += grid.bones(kept.reshape(fewer, -1, 3, 4), c["first"]).tobytes()
     return out

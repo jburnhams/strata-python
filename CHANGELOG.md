@@ -4,6 +4,17 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `model3d.slim` `slim(glb)`: the same model, materials and moves in a smaller file, with nothing dropped that shows: no keys for bones that stay still, a bone's pull in a byte, one copy of what is said twice. Core glTF, so every reader reads it. Make it the last step of anything that writes a GLB; `builder.SceneBuilder` now does.
+- `model3d.looks.light` `detailed(scene, "light" | "medium" | "full")` and `DETAILS`: the named levels of detail. Send a browser `medium`, and `light` for small pictures or to show first; `full` is for drawing on the server.
+- `model3d.gltf` `Glb.numbers(index)`: an accessor's rows.
+
+### Changed
+
+- `looks.scene.prepare` keeps each move at the fewest moments a second that show no difference (6 to 30, not always 30) and every number to what can be seen, in the same layout. Ten moving animals zip to 8.6 MB, not 13.3.
+- `looks.light.lighter` keeps a move at 15 moments a second at most, and its numbers a little shorter. `light.VERSION` is 2: make kept copies again.
+
 ## 1.7.7 (2026-12-27)
 
 ## 1.7.6 (2026-12-27)

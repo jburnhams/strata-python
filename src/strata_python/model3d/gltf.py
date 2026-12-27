@@ -202,7 +202,8 @@ class Glb:
     def image(self, index: int) -> bytes:
         return self.view(self.doc["images"][index]["bufferView"])
 
-    def _accessor(self, index: int) -> Floats:
+    def numbers(self, index: int) -> Floats:
+        """An accessor's rows, as numbers: whole ones that stand for parts of one are made so."""
         a = self.doc["accessors"][index]
         kind = np.dtype(COMPONENTS[a["componentType"]])
         width, count = WIDTHS[a["type"]], a["count"]
@@ -220,7 +221,7 @@ class Glb:
         out: list[tuple[str, float]] = []
         try:
             for i, a in enumerate(self.doc.get("animations", [])):
-                ends = [float(self._accessor(s["input"])[-1, 0]) for s in a.get("samplers", [])]
+                ends = [float(self.numbers(s["input"])[-1, 0]) for s in a.get("samplers", [])]
                 out.append((str(a.get("name") or f"clip{i}"), max(ends, default=0.0)))
         except (KeyError, IndexError, TypeError, ValueError) as e:
             raise ModelError("The model's animation cannot be read.") from e
@@ -245,8 +246,8 @@ class Glb:
             if node is None or path not in ("translation", "rotation", "scale"):
                 continue
             sampler = animation["samplers"][channel["sampler"]]
-            times = self._accessor(sampler["input"])[:, 0]
-            values = self._accessor(sampler["output"])
+            times = self.numbers(sampler["input"])[:, 0]
+            values = self.numbers(sampler["output"])
             out.append((node, path, times, values, sampler.get("interpolation", "LINEAR")))
         return out
 
@@ -259,7 +260,7 @@ class Glb:
             for node, count in self._holders():
                 for p in self._primitives(node):
                     attributes = p["attributes"]
-                    points = self._accessor(attributes["POSITION"])
+                    points = self.numbers(attributes["POSITION"])
                     which, weights = np.zeros((len(points), 4), np.int64), np.tile([1.0, 0, 0, 0], (len(points), 1))
                     if "skin" in node:
                         every, pull = self._pulls(attributes)
@@ -343,7 +344,7 @@ class Glb:
         skin = self.doc["skins"][index]
         joints: list[int] = skin["joints"]
         if "inverseBindMatrices" in skin:
-            inverse = self._accessor(skin["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1)
+            inverse = self.numbers(skin["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1)
         else:
             inverse = np.broadcast_to(np.eye(4), (len(joints), 4, 4))
         shape = np.broadcast_shapes(*(world[j].shape for j in joints))
@@ -352,24 +353,24 @@ class Glb:
     def _pulls(self, attributes: Json) -> tuple[NDArray[np.int64], Floats]:
         """Which joints pull each point and how hard, all of them."""
         sets = sorted(k.removeprefix("JOINTS_") for k in attributes if k.startswith("JOINTS_"))  # four joints each
-        which = np.hstack([self._accessor(attributes[f"JOINTS_{n}"]) for n in sets]).astype(np.int64)
-        weights = np.hstack([self._accessor(attributes[f"WEIGHTS_{n}"]) for n in sets])
+        which = np.hstack([self.numbers(attributes[f"JOINTS_{n}"]) for n in sets]).astype(np.int64)
+        weights = np.hstack([self.numbers(attributes[f"WEIGHTS_{n}"]) for n in sets])
         return which, weights / np.maximum(weights.sum(axis=1, keepdims=True), 1e-12)
 
     def _skinned(self, p: Json, joints: Floats) -> Surface:
         attributes = p["attributes"]
         which, weights = self._pulls(attributes)
         blend = np.einsum("nk,nkij->nij", weights, joints[which])
-        local = self._accessor(attributes["POSITION"])
+        local = self.numbers(attributes["POSITION"])
         points = np.einsum("nij,nj->ni", blend[:, :3, :3], local) + blend[:, :3, 3]
         flat = self._surface(p, np.eye(4))
         return replace(flat, points=points)
 
     def _surface(self, p: Json, place: Floats) -> Surface:
         attributes = p["attributes"]
-        local = self._accessor(attributes["POSITION"])
+        local = self.numbers(attributes["POSITION"])
         points = local @ place[:3, :3].T + place[:3, 3]
-        order = self._accessor(p["indices"])[:, 0] if "indices" in p else np.arange(len(points))
+        order = self.numbers(p["indices"])[:, 0] if "indices" in p else np.arange(len(points))
         faces: NDArray[np.int64] = order.astype(np.int64)[: len(order) // 3 * 3].reshape(-1, 3)
         if (faces >= len(points)).any():
             raise ModelError("The model's geometry cannot be read.")
@@ -383,14 +384,14 @@ class Glb:
         chosen = self.doc["textures"][slot["index"]].get("sampler") if slot else None
         sampler: Json = self.doc["samplers"][chosen] if chosen is not None else {}
         for name in (coord, "COLOR_0"):
-            if name in attributes and len(self._accessor(attributes[name])) != len(points):
+            if name in attributes and len(self.numbers(attributes[name])) != len(points):
                 raise ModelError("The model's geometry cannot be read.")
         r, g, b, a = pbr.get("baseColorFactor", [1, 1, 1, 1])
         return Surface(
             points=points,
             faces=faces,
-            uv=self._accessor(attributes[coord]) if texture is not None and coord in attributes else None,
-            colours=self._accessor(attributes["COLOR_0"])[:, :3] if "COLOR_0" in attributes else None,
+            uv=self.numbers(attributes[coord]) if texture is not None and coord in attributes else None,
+            colours=self.numbers(attributes["COLOR_0"])[:, :3] if "COLOR_0" in attributes else None,
             base=(r, g, b, a),
             texture=texture,
             double_sided=bool(material.get("doubleSided")),
@@ -452,11 +453,11 @@ def _sample(times: Floats, values: Floats, when: Floats, how: str, turn: bool) -
             (2 * t3 - 3 * t2 + 1) * a + (t3 - 2 * t2 + t) * leaving + (3 * t2 - 2 * t3) * b + (t3 - t2) * arriving
         )
     else:
-        out[between] = _slerp(a, b, t) if turn else a + (b - a) * t
+        out[between] = slerp(a, b, t) if turn else a + (b - a) * t
     return out
 
 
-def _slerp(a: Floats, b: Floats, t: Floats) -> Floats:
+def slerp(a: Floats, b: Floats, t: Floats) -> Floats:
     """Part of the way from each rotation to another at an even speed, the short way round."""
     dot = (a * b).sum(axis=1, keepdims=True)
     b, dot = np.where(dot < 0, -b, b), np.abs(dot)  # below nought it is the same turn written the other way round

@@ -14,11 +14,15 @@ from PIL import Image
 
 from strata_python.model3d import gltf
 from strata_python.model3d.gltf import Floats
+from strata_python.model3d.slim import short
 
 CREASE = math.cos(math.radians(50))  # a game model's facets are its budget, not its shape: only sharper corners stay
 STRIDE = 14  # floats a point: where, facing, skin at, where at rest, colour
 HELD = 12  # words a point that moves: where it is held, facing, its four bones in two, how hard each pulls
-RATE = 30  # moments a second a move is kept at: between two of them its bones are mixed
+RATE = 30  # moments a second a move is looked at: between two of them its bones are mixed
+RATES = (6, 8, 10, 12, 15, 20)  # and the fewer it is kept at, when that moves no point by more than NEAR
+NEAR = 1 / 1500  # of the scene, which fills a ball of radius 1: a third of a point of a picture 1,000 across
+FINE = 15  # bits a place is kept to: a sixtieth of a point of that picture
 SKIN = 2048  # a skin's longest side: finer ones only shimmer, as the looks read them without smaller copies
 
 
@@ -164,12 +168,15 @@ def prepare(
         parts.append({"first": first, "count": len(rows[-1]), **_material(p.surface, p.clear), "image": p.skin})
         first += len(rows[-1])
     every = np.vstack(rows)
-    # Points are matched rounded and kept as they are: rounding them would move edges.
+    # Points are matched rounded, and kept finer than that: no edge moves by what can be seen.
     near = every.copy()
     near[:, : STRIDE + 6] = np.round(every[:, : STRIDE + 6], 5) + 0.0  # not which bones hold it: that is no number
     near = near.view(f"V{every.shape[1] * 4}").ravel()
     _, at, order = np.unique(near, return_index=True, return_inverse=True)
-    data = every[at, :STRIDE].tobytes() + order.ravel().astype("<u4").tobytes()
+    kept = every[at]
+    kept[:, :3], kept[:, 3:6] = short(kept[:, :3], FINE), short(kept[:, 3:6], 10)
+    kept[:, 6:STRIDE] = short(kept[:, 6:STRIDE], 14)
+    data = kept[:, :STRIDE].tobytes() + order.ravel().astype("<u4").tobytes()
     images: dict[str, dict[str, int]] = {}
     for i, picture in enumerate(skins):
         images[str(i)] = {"at": len(data), "width": picture.width, "height": picture.height}
@@ -187,7 +194,7 @@ def prepare(
     if moving:
         fitted_by = np.diag([reach, reach, reach, 1.0])
         fitted_by[:3, 3] = -middle * reach
-        facts["moves"], more = _moves(movers, fitted_by, every[at, STRIDE:], len(data))
+        facts["moves"], more = _moves(movers, fitted_by, kept[:, STRIDE:], len(data))
         data += more
     return Scene(facts, data)
 
@@ -208,22 +215,98 @@ def _moves(
 ) -> tuple[dict[str, Any], bytes]:
     """The facts of the moves and their arrays, which go in the data from `at`. A bone is the top three rows of its matrix."""
 
-    def rows(m: Floats) -> bytes:
-        return m[..., :3, :].astype("<f4").tobytes()
-
-    still = rows(np.eye(4)) + b"".join(rows(fitted @ m.place @ m.still) for m in movers)
-    data = held.tobytes() + still
-    facts: dict[str, Any] = {"held": at, "still": at + len(data) - len(still), "bones": len(still) // 48, "clips": []}
+    still = np.concatenate([np.eye(4)[None], *(fitted @ m.place @ m.still for m in movers)])[:, :3]
+    boxes = _boxes(held, len(still))
+    grid = Grid.of(held, still, FINE)
+    data = grid.held(held).tobytes()
+    begins = len(data)
+    data += grid.bones(still).tobytes()
+    facts: dict[str, Any] = {"held": at, "still": at + begins, "bones": len(still), "clips": []}
     first = 1
     for i, m in enumerate(movers):
-        for name, seconds, frames in m.clips:
+        for name, seconds, every in m.clips:
+            frames = _fewer(fitted @ m.place @ every, seconds, boxes[first : first + len(m.still)])
             clip = {"name": name, "thing": i, "seconds": seconds, "frames": len(frames), "at": at + len(data)}
             facts["clips"].append({**clip, "first": first, "bones": len(m.still)})
-            data += rows(fitted @ m.place @ frames)
+            data += grid.bones(frames[..., :3, :], first).tobytes()
         first += len(m.still)
     if first > 65535:
         raise ValueError("The things here have too many bones to move together.")
     return facts, data
+
+
+@dataclass(frozen=True)
+class Grid:
+    """How many bits after the point the numbers of moving points are kept to, bone by bone. A model may be in millimetres
+    or lie far from its own middle, so what a bit is worth is told by where it puts a point in the scene."""
+
+    rest: NDArray[np.int64]  # of where a point it holds rests
+    turn: NDArray[np.int64]  # of its matrix's first three columns
+    place: int  # of the last one
+
+    @staticmethod
+    def of(held: NDArray[np.float32], still: Floats, bits: int) -> "Grid":
+        """For the held points and the bones (bones, 3, 4), to 1/2**bits of the scene."""
+
+        def log(x: Floats) -> NDArray[np.int64]:
+            return np.ceil(np.log2(np.maximum(x, 1e-12))).astype(np.int64)
+
+        size = np.linalg.norm(still[:, :, :3], axis=(1, 2))
+        far = np.abs(_boxes(held, len(still))[..., :3]).max(axis=(1, 2))
+        # The turn also says which way a point faces, which wants ten bits however near its bone the point lies.
+        return Grid(bits + log(size), np.maximum(bits + log(far), 11 - log(size)), bits)
+
+    def held(self, held: NDArray[np.float32]) -> NDArray[np.float32]:
+        """The held points with where they rest and how they face said shortly; which bones, and how hard, as they are."""
+        out = held.copy()
+        first = np.ascontiguousarray(held[:, 6:8]).view("<u2").reshape(-1, 4)[:, 0]
+        out[:, :3] = short(held[:, :3], self.rest[first][:, None])
+        out[:, 3:6] = short(held[:, 3:6], min(10, self.place - 6))
+        return out
+
+    def bones(self, frames: NDArray[Any], first: int = 0) -> NDArray[np.float32]:
+        """Matrices (..., bones, 3, 4) of the bones from `first` on."""
+        turn = short(frames[..., :3], self.turn[first : first + frames.shape[-3]][:, None, None])
+        return np.concatenate([turn, short(frames[..., 3:], self.place)], axis=-1)
+
+
+def _boxes(held: NDArray[np.float32], bones: int) -> Floats:
+    """The corners (bones, 8, 4) of the box round what each bone holds, where it is held."""
+    which = np.ascontiguousarray(held[:, 6:8]).view("<u2").reshape(-1, 4).astype(np.int64)
+    low, high = np.full((bones, 3), np.inf), np.full((bones, 3), -np.inf)
+    for i in range(4):
+        pulled = held[:, 8 + i] > 0
+        np.minimum.at(low, which[pulled, i], held[pulled, :3])
+        np.maximum.at(high, which[pulled, i], held[pulled, :3])
+    low, high = np.where(low <= high, low, 0), np.where(low <= high, high, 0)
+    ends = np.stack([low, high])
+    corners = [
+        np.stack([ends[x, :, 0], ends[y, :, 1], ends[z, :, 2]], axis=-1) for x in (0, 1) for y in (0, 1) for z in (0, 1)
+    ]
+    return np.concatenate([np.stack(corners, axis=1), np.ones((bones, 8, 1))], axis=-1)
+
+
+def _fewer(every: Floats, seconds: float, boxes: Floats) -> Floats:
+    """The fewest of `RATES`' moments that leave everything the bones hold within `NEAR` of where it was."""
+    count = len(every)
+    for rate in RATES:
+        frames = max(2, math.ceil(seconds * rate) + 1)
+        if frames >= count:
+            break
+        kept = _between(every, np.linspace(0, count - 1, frames))
+        off = _between(kept, np.linspace(0, frames - 1, count)) - every
+        moved = np.einsum("tbij,bcj->tbci", off[..., :3, :], boxes)
+        if float((moved**2).sum(axis=-1).max(initial=0)) <= NEAR**2:
+            return kept
+    return every
+
+
+def _between(every: Floats, on: Floats) -> Floats:
+    """The bones at each place `on` counts to among the moments, mixed as whatever plays them mixes them."""
+    before = np.minimum(np.floor(on).astype(np.int64), len(every) - 1)
+    after = np.minimum(before + 1, len(every) - 1)
+    share = (on - before).reshape(-1, *([1] * (every.ndim - 1)))
+    return every[before] + (every[after] - every[before]) * share
 
 
 def _stand(
