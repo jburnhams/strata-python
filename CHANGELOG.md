@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.7.3 (2026-12-27)
+
 ### Added
 
 - `looks.scene.prepare(..., moves=True)` (or the names of some) keeps the things' moves in the scene, and `Renderer.draw(..., move="walk", time=0.5)` draws any look at any moment of one without preparing the scene again. `Scene.moves` names them. `looks.text("move.wgsl")` is the shader that poses the points, which a browser runs too. A scene made without `moves` is as it was.
