@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-27 (grid mazes)
+
+**Mazes any game can use.** Jonathan asked to build the Treasure Maze with shared code in the libraries; the carving and the ways through are not that game's alone.
+
+- `src/strata_python/games/maze.py` (**new**), `games/__init__.py`.
+- `tests/unit/test_maze.py` (**new**).
+
 ## 2026-12-27 (flat glass in the looks)
 
 **Flat glass stays put.** Jonathan saw a framed picture's insides floating on Etch's review page: `lit.wgsl` bent everything behind glass by a fixed amount along the way the glass faced, which slides a flat pane's whole background.
