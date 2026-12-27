@@ -205,13 +205,13 @@ def _file_is_wide(path: str, mtime_ns: int, size: int) -> bool:
         return False
 
 
-def _colour_key(path: str) -> list[str]:
-    """What a wide-colour file's cache key has that others do not: their thumbnails made before the conversion are
-    stale, everyone else's are still right."""
-    if is_raw(path):
-        return []
-    stat = os.stat(path)
-    return ["srgb"] if _file_is_wide(path, stat.st_mtime_ns, stat.st_size) else []
+def _picture_key(path: str, *extra: object) -> str:
+    """`stat_key`, plus a mark for a wide-colour file: its thumbnails made before the conversion are stale, everyone
+    else's are still right. One stat serves both."""
+    p = os.path.normcase(os.path.abspath(path))
+    st = os.stat(p)
+    wide = not is_raw(p) and _file_is_wide(p, st.st_mtime_ns, st.st_size)
+    return stat_key(p, *extra, *(["srgb"] if wide else []), st=st)
 
 
 def open_upright(
@@ -316,7 +316,7 @@ def thumbnail(
     path = os.fspath(src)
     ext, encode = _format(fmt)
     # a JPEG keeps its old key, unless its colours are converted now
-    key = stat_key(path, px, quality, version, *([] if fmt == "jpeg" else [fmt]), *_colour_key(path))
+    key = _picture_key(path, px, quality, version, *([] if fmt == "jpeg" else [fmt]))
     out = os.path.join(os.fspath(cache_dir), key[:2], key + ext)
 
     def build() -> bytes:
@@ -355,7 +355,7 @@ def crop(
     path = os.fspath(src)
     ext, encode = _format(fmt)
     where = (round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1))
-    key = stat_key(path, "crop", *where, pad, square, px, quality, version, fmt, *_colour_key(path))
+    key = _picture_key(path, "crop", *where, pad, square, px, quality, version, fmt)
     out = os.path.join(os.fspath(cache_dir), key[:2], key + ext)
 
     def build() -> bytes:

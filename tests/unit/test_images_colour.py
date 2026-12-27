@@ -86,7 +86,8 @@ def test_a_wide_colour_picture_is_converted_once(tmp_path: Path, wide: bytes, wa
 def test_untagged_srgb_and_broken_profiles_are_left_alone(tmp_path: Path, tag: bytes | None) -> None:
     path = save(tmp_path / "a.png", **({} if tag is None else {"icc_profile": tag}))
     assert pixel(images.open_upright(path)) == (200, 60, 60)
-    assert not images._colour_key(path)  # pyright: ignore[reportPrivateUsage]
+    out = images.thumbnail(path, 16, cache_dir=tmp_path / "c")
+    assert os.path.basename(out) == images.stat_key(path, 16, 85, 1) + ".jpg"
 
 
 def test_alpha_palette_grey_and_cmyk(tmp_path: Path) -> None:
@@ -102,6 +103,28 @@ def test_alpha_palette_grey_and_cmyk(tmp_path: Path) -> None:
     assert grey.getpixel((0, 0)) == 128
     cmyk = images.open_upright(save(tmp_path / "c.jpg", (0, 128, 128, 0), "CMYK", icc_profile=wide))
     assert cmyk.mode == "CMYK"
+
+
+@pytest.mark.parametrize("space", [b"GRAY", b"CMYK"])
+def test_an_rgb_picture_with_another_kind_of_profile_is_left_alone(tmp_path: Path, space: bytes) -> None:
+    other = bytearray(profile(P3))
+    other[16:20] = space  # the header's colour space
+    im = images.open_upright(save(tmp_path / "a.png", icc_profile=bytes(other)))
+    assert pixel(im) == (200, 60, 60)
+    assert im.info["icc_profile"] == bytes(other)
+
+
+def test_a_transparent_palette_picture_keeps_its_transparency_as_alpha(tmp_path: Path) -> None:
+    pal = Image.new("P", (32, 24), 0)
+    pal.putpalette([200, 60, 60, 0, 0, 0])
+    pal.paste(1, (16, 0, 32, 24))
+    pal.save(tmp_path / "p.png", icc_profile=profile(P3), transparency=1)
+    im = images.open_upright(tmp_path / "p.png")
+    assert im.mode == "RGBA"
+    assert near(pixel(im), (218, 42, 52, 255))
+    assert im.getchannel("A").getpixel((20, 5)) == 0
+    assert "transparency" not in im.info
+    assert "icc_profile" not in im.info
 
 
 def test_turned_and_drafted_pictures_are_converted(tmp_path: Path) -> None:
