@@ -256,6 +256,19 @@ def test_a_hole_in_a_skin_lets_the_lamp_through(renderer: draw.Renderer):
     assert abs(floor(255) - bare).max() > 50
 
 
+def test_a_lamp_straight_overhead_casts_a_shadow(renderer: draw.Renderer):
+    slab = scene.Slab((-3, -0.1, -3), (3, 0, 3), (0.6, 0.6, 0.6))
+    s = scene.prepare([scene.Thing(glb(), at=(0, 0.5, 0), tall=1)], [slab])
+
+    def under(way):
+        look = looks.load("standard").having({"lamp_way": way})
+        return renderer.pixels(look, s, 120, scene.Camera(pitch=-40)).astype(int)
+
+    # As one a little to the side does, but for the grain of the shadow map. It was 9 and 1 with no way across the map.
+    for up, near in ((1.0, 3), (-1.0, 0.5)):
+        assert abs(under((0.0, up, 0.0)) - under((0.0, up, 0.03))).mean() < near
+
+
 def test_the_edge_of_glass_does_not_come_in_front_of_what_hides_it(renderer: draw.Renderer):
     def clear(doc):
         doc["materials"][0]["extensions"] = {"KHR_materials_transmission": {"transmissionFactor": 0.5}}

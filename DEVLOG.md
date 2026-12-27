@@ -8,6 +8,7 @@ Why each change was made and which files it touched, newest day first. For what 
 - `src/strata_python/model3d/looks/data/`: **new** looks from `shaders` 5.2.1 (MIT; `LICENCES.txt`). That package builds its WGSL as it runs, so they were taken from what it handed a browser, with its numbers put back as named constants.
 - The ones that move the picture move its outline too, so they can be cut out.
 - Checked against the browser program: with one graphics driver under both, all 59 came out the same over three scenes to within 1 level of 255.
+- `lit.wgsl`: the shadow map had no way across it with the lamp straight overhead (found in the review of strata-react 699, whose copy of the file has the same line).
 - `CHANGELOG.md`: the first 34 looks are in 1.6.8, not 1.6.7 as it said; a merge had put them under the release before.
 
 ## 2026-12-26 (looks as data)

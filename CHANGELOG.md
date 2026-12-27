@@ -8,6 +8,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 - 25 more looks in `strata_python.model3d.looks`, 59 in all, among them carved stone, felt, glass bricks, ribbed glass and video tape, brought in from the `shaders` package with their credits. `looks.names()` lists them.
 
+### Fixed
+
+- `model3d.looks`: a lamp put straight overhead or underneath (`lamp_way` of `(0, 1, 0)`) casts its shadow.
+
 ## 1.6.8 (2026-12-26)
 
 ### Added

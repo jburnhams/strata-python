@@ -8,7 +8,9 @@ struct Coat { colour: vec3f, height: f32 }
 const REACH = 1.6; // a limb leaves the ball a resting model fills
 
 fn by_lamp(seen: vec3f) -> vec3f { // where a point is on the shadow map, and how far from the lamp, all from 0 to 1
-  let back = normalize(lamp_way); let right = normalize(cross(vec3f(0.0, 1.0, 0.0), back)); let up = cross(back, right);
+  let back = normalize(lamp_way);
+  let aside = select(vec3f(0.0, 1.0, 0.0), vec3f(0.0, 0.0, 1.0), abs(back.y) > 0.9999); // a lamp straight overhead
+  let right = normalize(cross(aside, back)); let up = cross(back, right);
   let p = seen - (frame.view * vec4f(0.0, 0.0, 0.0, 1.0)).xyz;
   return vec3f(dot(p, right), -dot(p, up), -dot(p, back)) / REACH * 0.5 + 0.5;
 }
