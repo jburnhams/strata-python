@@ -230,5 +230,5 @@ def test_seed_sweep(mode: str, level: int) -> None:
 )
 def test_how_many_to_carry_on_for_is_said(shown: int, ask: int, said: str) -> None:
     row = {"unit": [_item("nut"), _item("pebble")], "shown": shown, "ask": ask}
-    params = GEN.ParamsModel.model_validate({"mode": "objects", "rows": [row], "input": "choose"})
+    params = PatternContinueParams.model_validate({"mode": "objects", "rows": [row], "input": "choose"})
     assert _build(params).prompt == said
