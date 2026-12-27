@@ -10,6 +10,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Fixed
 
+- `tasks.queue.Worker`: a thread that cannot claim a job (the database locked for too long, or away) logs it and tries again. It used to stop for good, and its jobs waited until the app restarted.
 - `model3d.looks`: a lamp put straight overhead or underneath (`lamp_way` of `(0, 1, 0)`) casts its shadow.
 
 ## 1.6.8 (2026-12-26)

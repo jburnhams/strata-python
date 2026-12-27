@@ -9,6 +9,7 @@ Why each change was made and which files it touched, newest day first. For what 
 - The ones that move the picture move its outline too, so they can be cut out.
 - Checked against the browser program: with one graphics driver under both, all 59 came out the same over three scenes to within 1 level of 255.
 - `lit.wgsl`: the shadow map had no way across it with the lamp straight overhead (found in the review of strata-react 699, whose copy of the file has the same line).
+- `tasks/queue.py`: a worker thread outlives a failed claim. Found while Etch drew looks on a busy machine: SQLite was locked too long once, and that thread was gone.
 - `CHANGELOG.md`: the first 34 looks are in 1.6.8, not 1.6.7 as it said; a merge had put them under the release before.
 
 ## 2026-12-26 (looks as data)
