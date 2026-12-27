@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.8.4 (2026-12-27)
+
 ### Added
 
 - `strata_python.games.maze`: seeded square grid mazes (`carve`, `open_walls`, `shortest_path`, `choices` for the turns a walker is asked at each split, and `design`, which anneals towards an `Aim` of splits, length and loops).
