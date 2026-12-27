@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Changed
+
+- `pattern_continue` says how many to carry on for; `position_ordinal` asks to tick everyone beside, and says "in the picture" for left and right; a random `calendar_days` relative question has no labelled wheel; `word_problem_story` items take `counters: false`.
+
 ## 1.7.8 (2026-12-27)
 
 ### Added

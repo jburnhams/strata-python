@@ -219,3 +219,16 @@ def test_seed_sweep(mode: str, level: int) -> None:
             v = GEN.check(built.key, trap.response)
             assert not v.correct
             assert v.reason == trap.misconception
+
+
+@pytest.mark.parametrize(
+    ("shown", "ask", "said"),
+    [
+        (6, 3, "Carry on the pattern for 3 more."),
+        (6, 1, "Carry on the pattern."),
+    ],
+)
+def test_how_many_to_carry_on_for_is_said(shown: int, ask: int, said: str) -> None:
+    row = {"unit": [_item("nut"), _item("pebble")], "shown": shown, "ask": ask}
+    params = PatternContinueParams.model_validate({"mode": "objects", "rows": [row], "input": "choose"})
+    assert _build(params).prompt == said

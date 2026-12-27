@@ -582,7 +582,11 @@ class PatternContinueGenerator:
             p = _generated_rows(p, rng)
         rows = cast("tuple[PatternRow, ...]", p.rows)
         ask = sum(r.ask for r in rows)
-        prompt = format_text(wording.prompt, _DEFAULT_PROMPT, {"ask": ask})
+        # How far to carry on is said when there is more than one box: one token is otherwise a fair answer.
+        default = (
+            "Carry on the pattern for {ask} more." if len(rows) == 1 and ask > 1 and rows[0].shown else _DEFAULT_PROMPT
+        )
+        prompt = format_text(wording.prompt, default, {"ask": ask})
         stimulus: dict[str, Any] = {
             "kind": "pattern_continue",
             "mode": p.mode,

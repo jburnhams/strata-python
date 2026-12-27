@@ -266,3 +266,8 @@ def test_bad_new_params(bad: dict[str, Any]) -> None:
 def test_device_date_outside_the_range_is_refused() -> None:
     with pytest.raises(ValidationError):
         resolve_today(P(op="today", today="device"), dt.date(2100, 1, 1))
+
+
+def test_a_random_relative_question_has_no_wheel_to_read_off() -> None:
+    built = _build(CalendarDaysGeneratorParams(op="relative"), 1)
+    assert "wheel" not in built.stimulus

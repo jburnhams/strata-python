@@ -107,6 +107,8 @@ class StoryParams(_Frozen):
     answer: int | None = Field(default=None, ge=0, le=MAX_VALUE)
     scene: tuple[SceneGroup, ...] = Field(default=(), max_length=4)
     follow_up: bool = False
+    counters: bool = True
+    """Whether the tray of counters is offered; a step that takes the aids away says no."""
     accept_forms: tuple[str, ...] = Field(default=(), max_length=4)
     level: Literal["reception", "y1"] = "y1"
     instruction: str = Field(default="Listen to the story, then answer.", max_length=200)
@@ -656,6 +658,9 @@ def build_stimulus(p: StoryParams) -> dict[str, Any]:
         "instruction": p.instruction,
         "follow_up": p.follow_up,
     }
+    # Said only when off, so a release without the field still reads the round.
+    if not p.counters:
+        out["counters"] = False
     if p.kind == "split":
         split = cast("Split", p.split)
         out["split"] = {"total": split.total, "fields": list(split.fields), "columns": split.columns}
@@ -729,7 +734,8 @@ class WordProblemStoryGenerator:
             say=format_text(wording.say, literal(" ".join(item.text)), {}),
             answer=str(example(item)),
             stimulus=stimulus,
-            key={"item": item.model_dump(mode="json")},
+            # The default is left out so an older release, which forbids fields it does not know, can still mark the round.
+            key={"item": item.model_dump(mode="json", exclude={"counters"} if item.counters else None)},
         )
 
     def check(self, key: Mapping[str, Any], response: Mapping[str, Any]) -> Verdict:

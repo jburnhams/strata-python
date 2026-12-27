@@ -719,7 +719,7 @@ def _random_params(rng: random.Random, op: Op | None) -> CalendarDaysParams:
                 return CalendarDaysParams(op=op, ask="weekend", show="week_strip")
             return CalendarDaysParams(op=op, n=rng.randint(1, 7), show="week_strip")
         case "relative":
-            return CalendarDaysParams(op=op, today=today, offset=rng.choice((-2, -1, 1, 2)), show="wheel")
+            return CalendarDaysParams(op=op, today=today, offset=rng.choice((-2, -1, 1, 2)), show="none")
         case "read_date" | "numeric_date":
             return CalendarDaysParams(op=op, date=today, year=year, show="month" if op == "read_date" else "none")
         case "month_facts":
