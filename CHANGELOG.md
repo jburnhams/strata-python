@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.8.2 (2026-12-27)
+
 ### Changed
 
 - `model3d.builder`: a scene's GLB is smaller for the same picture: alike vertices are written once.
