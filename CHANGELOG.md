@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.9.2 (2026-12-28)
+
 ### Added
 
 - `colours.Part` has `shaded`: set it for a GLB material whose vertex colours are only shading, and `recolour_glb` changes
