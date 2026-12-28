@@ -285,7 +285,7 @@ def count_item(story: Story, *, seed: int = 0) -> Item:
     value = int(q.value)
     near = [v for v in (value + 1, value - 1, value + 2, value - 2) if v >= 0 and v != value][:3]
     cards = tuple(Card(str(v), str(v)) for v in shuffled([value, *near], seed))
-    return Item("count", f"How many {_name(story, q.entity)}?", cards, value, (q.sentence,) if q.sentence else ())
+    return Item("count", f"How many {_plural(story, q.entity)}?", cards, value, (q.sentence,) if q.sentence else ())
 
 
 def hook_skills(story: Story, subject: str | None = None) -> tuple[str, ...]:
