@@ -4,6 +4,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `strata.maths.column_addition` takes `operation` (`add`, `subtract` or `mixed`): take-aways of up to 999, marked on the
+  answer digits, with `op: "-"` in the stimulus (`check_column_subtraction`). An app needs a strata-react that draws it.
+
 ## 1.9.7 (2026-12-28)
 
 ### Added

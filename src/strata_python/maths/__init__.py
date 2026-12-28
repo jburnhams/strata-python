@@ -28,6 +28,7 @@ from strata_python.maths.column_addition import (
     ColumnAdditionGenerator,
     ColumnAdditionParams,
     check_column_addition,
+    check_column_subtraction,
     compute_carries,
     sum_without_carries,
 )
@@ -346,6 +347,7 @@ __all__ = [
     "check_branching_arrows",
     "check_classification",
     "check_column_addition",
+    "check_column_subtraction",
     "check_comparison_signs",
     "check_fact_family",
     "check_factor_list",
