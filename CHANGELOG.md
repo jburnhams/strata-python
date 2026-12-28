@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.9.6 (2026-12-28)
+
 ### Changed
 
 - `model3d.textures`: `wood_grain`, `wood_planks`, `brick`, `cobblestone`, `leather` and `fabric_weave` draw finer
