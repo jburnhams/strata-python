@@ -107,3 +107,24 @@ def test_svg_uses_colours_kept_on_the_points():
     plain = stills.vector(gltf.Glb(gltf.join_glb(doc, binary)), 64)
     doc["meshes"][0]["primitives"][0]["attributes"]["COLOR_0"] = 0
     assert stills.vector(gltf.Glb(gltf.join_glb(doc, binary)), 64) != plain
+
+
+def _faces(metallic: float | None, rough: float) -> np.ndarray:
+    """A grey box drawn with that much metal; None says nothing about it."""
+
+    def change(doc):
+        pbr = doc["materials"][0]["pbrMetallicRoughness"]
+        pbr.pop("metallicFactor", None)
+        pbr["roughnessFactor"] = rough
+        if metallic is not None:
+            pbr["metallicFactor"] = metallic
+
+    return still(change=change, colour=(180, 180, 180))
+
+
+def test_a_metal_has_something_to_reflect_and_nothing_else_does():
+    plain, unsaid, metal = _faces(0, 0.2), _faces(None, 0.2), _faces(1, 0.2)
+    assert np.array_equal(plain, unsaid)  # saying nothing is not chrome, whatever the format's default
+    covered = plain[..., 3] == 255
+    spread = lambda picture: len(np.unique(picture[..., 0][covered]))  # noqa: E731
+    assert spread(metal) > 2 * spread(plain)  # a flat face of plain grey is one shade; of metal, a strip of light

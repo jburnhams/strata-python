@@ -4,6 +4,12 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-28
 
+**A still of metal shows a reflection.** Asked: steel's sample block reads as flat grey paint.
+
+- `src/strata_python/model3d/still.py`: a studio with a bright sky and two strips of light, reflected per pixel by
+  metals; a map of metal and roughness is taken as its mean; `VERSION` 2.
+- `tests/unit/test_model3d_still.py`: metal shades across a face, and an unsaid `metallicFactor` stays plain.
+
 **Painted models can be tinted.** Asked: recolour the hedge's leaves, whose shading is painted into vertex colours.
 
 - `colours.py`: `Part.shaded` opts a material with vertex colours into recolouring; the default still refuses.

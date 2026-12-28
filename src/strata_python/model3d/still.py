@@ -19,12 +19,12 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 
-from strata_python.model3d.gltf import Floats, Glb, Surface
+from strata_python.model3d.gltf import Floats, Glb, Json, Surface
 
 Look = Literal["realistic", "standard", "toon", "flat"]
 Drawn = Literal["standard", "toon", "flat"]  # the looks drawn here
 
-VERSION = 1  # in the cached file's name: raise it when the drawing changes, and old stills are left behind
+VERSION = 2  # in the cached file's name: raise it when the drawing changes, and old stills are left behind
 SIZE = 320
 SMOOTH = 2  # drawn this many times larger, then reduced: the cheapest anti-aliasing there is
 FOV = 30.0  # degrees; ModelViewer's
@@ -76,6 +76,36 @@ def _light(normals: Floats) -> Floats:
     return 0.38 + 0.08 * normals[:, 1] + 0.55 * np.clip(normals @ _sun(), 0, None)
 
 
+def _metal(model: Glb, material: Json) -> tuple[float, float]:
+    """How much of a material is metal, and how rough. A map is taken as one figure, its mean: a still is small.
+    Only a material that says so is metal: the format's default of 1 would turn every plain painted thing to chrome."""
+    pbr: Json = material.get("pbrMetallicRoughness", {})
+    slot: Json | None = pbr.get("metallicRoughnessTexture")
+    if slot is None:
+        return float(pbr.get("metallicFactor", 0)), float(pbr.get("roughnessFactor", 1))
+    source = model.doc["textures"][slot["index"]].get("source")
+    if source is None:
+        return 0.0, 1.0
+    with Image.open(io.BytesIO(model.image(source))) as im:
+        _, rough, metal = (np.asarray(im.convert("RGB"), dtype=np.float64) / 255).mean(axis=(0, 1))
+    return float(metal * pbr.get("metallicFactor", 1)), float(rough * pbr.get("roughnessFactor", 1))
+
+
+def _reflected(rays: Floats, normal: Floats, rough: float) -> Floats:
+    """What a metal shows along each line of sight: a studio of bright sky, darker floor and one long strip light.
+    Lit evenly, a metal is indistinguishable from grey paint; the strip is what reads as a shine. Rougher spreads it."""
+    rays = rays / np.linalg.norm(rays, axis=1)[:, None]
+    back: Floats = rays - 2 * (rays @ normal)[:, None] * normal
+    up: Floats = back[:, 1]
+    sky = 0.45 + 0.55 * np.clip(up * 0.8 + 0.4, 0, 1)
+    width = 0.06 + 0.25 * rough
+    # The camera looks down, so an upright face reflects the floor: the low strip is what crosses it, tilted so that
+    # it lies across the face and is not taken for a horizon.
+    low: Floats = np.exp(-(((up + 0.3 + 0.35 * back[:, 0]) / width) ** 2))
+    high: Floats = np.exp(-(((up - 0.55) / (2 * width)) ** 2))
+    return sky + (1 - rough) * (0.9 * low + 0.5 * high)
+
+
 def _scene(
     model: Glb, look: Drawn, view: tuple[Floats, Floats, Floats] | None
 ) -> tuple[Floats, float, tuple[Floats, Floats, Floats]]:
@@ -111,7 +141,8 @@ def draw(
         over = np.full_like(z, distance) if flat else z  # no perspective: everything as far as the middle
         screen = np.stack([side / 2 + scale * (seen @ right) / over, side / 2 - scale * (seen @ up) / over], axis=1)
         texture = textures[s.texture] if s.texture is not None else None
-        _fill(s, seen + forward * distance, screen, z, texture, depth, picture, facing, look, forward)
+        metal = _metal(model, s.material) if look == "standard" else (0.0, 1.0)
+        _fill(s, seen + forward * distance, screen, z, texture, depth, picture, facing, look, forward, metal)
     if look != "standard":
         _ink(picture, depth, facing, radius, max(1, round(side / 400)))
     drawn = picture[..., 3:] > 0
@@ -188,6 +219,7 @@ def _fill(
     facing: Floats,
     look: Drawn,
     forward: Floats,
+    metal: tuple[float, float],
 ) -> None:
     """Draws one surface into `picture`, nearest first by `depth`. One triangle at a time: they are few and small."""
     corners = from_eye[s.faces]
@@ -243,7 +275,13 @@ def _fill(
             ]
         if s.colours is not None:
             colour[:, :3] *= weights @ s.colours[face]
-        colour[:, :3] *= light[i]
+        shine, rough = metal
+        if shine > 0:
+            seen_along: Floats = weights @ corners[i]
+            lit = (1 - shine) * light[i] + shine * _reflected(seen_along, normals[i], rough)
+            colour[:, :3] *= lit[:, None]
+        else:
+            colour[:, :3] *= light[i]
         colour[:, 3] = 1.0  # see-through materials are drawn solid: a thumbnail has no sorting to blend them right
         here[inside] = near[inside]
         picture[y0:y1, x0:x1][inside] = colour
