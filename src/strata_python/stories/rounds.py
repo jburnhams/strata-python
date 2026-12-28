@@ -349,7 +349,7 @@ def _difference_pair(story: Story) -> tuple[Quantity, Quantity] | None:
     """Two counts of different things with different whole numbers, each at least one and twenty or fewer: the larger
     first, so the gap is how many more there are of it. Counts scoped to different owners (`of`) are never paired, and a
     thing counted twice is ambiguous, so neither of its counts is used."""
-    qs = [q for q in _counts(story) if sum(1 for r in _counts(story) if r.entity == q.entity) == 1]
+    qs = _counted_once(story)
     for i, a in enumerate(qs):
         for b in qs[i + 1 :]:
             if (
