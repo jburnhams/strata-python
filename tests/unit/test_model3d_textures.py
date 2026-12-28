@@ -157,7 +157,9 @@ def test_apply_pbr_textures_no_normal_uv_fallback_uses_triangle_normal(indexed: 
 def test_each_wood_has_its_own_grain() -> None:
     """In one colour the woods still differ, and each still tiles."""
     kinds = ["oak", "pine", "birch", "walnut", "cedar", "plywood"]
-    drawn = [textures.generate_pbr(k, 128, colour="#a08060", secondary_colour="#503820").albedo.astype(float) for k in kinds]
+    drawn = [
+        textures.generate_pbr(k, 128, colour="#a08060", secondary_colour="#503820").albedo.astype(float) for k in kinds
+    ]
     for i, one in enumerate(drawn):
         for other in drawn[i + 1 :]:
             assert abs(one - other).mean() > 4
