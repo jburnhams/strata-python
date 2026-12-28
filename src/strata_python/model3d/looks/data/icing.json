@@ -63,7 +63,7 @@
       "vertex": "picture_vs",
       "fragment": "finish_fs",
       "targets": ["rgba8unorm"],
-      "reads": ["shaded.0", "shaded.1", "solid.1"]
+      "reads": ["shaded.0", "shaded.1", "solid.1", "glass.1"]
     }
   ],
   "gives": {
