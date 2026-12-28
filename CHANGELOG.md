@@ -9,6 +9,13 @@ What each release adds or changes for an app that depends on strata-python, newe
 - `strata.maths.path_count` reach rounds: the roads that can and can't get to the flag are tangled together, so the
   answer can no longer be read from two separate blocks.
 
+## 1.9.4 (2026-12-28)
+
+### Changed
+
+- `model3d.still.draw`'s standard look draws a material's normal map, so grain, mortar and weave have depth in a still.
+  Kept stills are drawn again (`still.VERSION` 3).
+
 ## 1.9.3 (2026-12-28)
 
 ### Changed
