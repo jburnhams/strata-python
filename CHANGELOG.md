@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `model3d.looks` has `icing`: any model as if modelled in sugar paste, in early sun.
+
 ## 1.9.6 (2026-12-28)
 
 ### Changed

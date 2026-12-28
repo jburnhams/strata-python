@@ -4,6 +4,11 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-28
 
+**The icing look.** Asked: "create and add the icing look to etch" (Cube Cakes).
+
+- **New** `src/strata_python/model3d/looks/data/icing.json` and `icing.wgsl`, from the trial in learning-research `games/cube-cakes/icing/`; `CHANGELOG.md` (the line saying `model3d.looks` has `icing`); `AGENTS.md` (62 looks, not 61).
+- After review: the soft light in `icing.wgsl` takes samples by what is covered, at the depth of what is seen (glass too, so `icing.json` reads `glass.1`), inside the frame; a test in `tests/unit/test_model3d_looks.py` holds that it spreads.
+
 **Finer procedural textures.** Asked: "the procedural just looks very soft and low detail".
 
 - `src/strata_python/model3d/textures.py`: new `_grid`, `_speckle`, `_wood` helpers; six generators rewritten around

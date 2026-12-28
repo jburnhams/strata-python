@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import tracemalloc
+from dataclasses import fields
 
 import numpy as np
 import pytest
@@ -423,6 +424,21 @@ def test_every_look_draws_something_of_its_own(renderer: draw.Renderer):
         assert im.shape == (96, 96, 4)
         assert im[..., :3].std() > 1, name
         assert seen.setdefault(im.tobytes(), name) == name
+
+
+def test_icing_lets_light_spread(renderer: draw.Renderer):
+    class Sharp(looks.Look):
+        def code(self) -> str:
+            return super().code().replace("mix(c.rgb, max(c.rgb, soft), 0.4)", "c.rgb")
+
+    icing = looks.load("icing")
+    sharp = Sharp(
+        **{f.name: getattr(icing, f.name) for f in fields(icing)} | {"version": icing.version + 1000}
+    )  # its own pipelines
+    s = scene.prepare([scene.Thing(glb())])
+    soft, hard = (renderer.pixels(look, s, 96, ground=icing.ground).astype(int) for look in (icing, sharp))
+    assert (soft - hard).max() > 2  # light has been lent to somewhere
+    assert (soft - hard).min() >= -1  # and never taken away
 
 
 def test_it_is_cut_out_unless_it_is_given_a_ground(renderer: draw.Renderer):
