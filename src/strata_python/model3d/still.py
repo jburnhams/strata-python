@@ -114,6 +114,9 @@ def _relief(model: Glb, material: Json, maps: dict[int, Floats]) -> Floats | Non
     slot: Json | None = material.get("normalTexture")
     if slot is None:
         return None
+    colour: Json | None = material.get("pbrMetallicRoughness", {}).get("baseColorTexture")
+    if colour and colour.get("texCoord", 0) != slot.get("texCoord", 0):  # only the colour's places are read
+        return None
     source = model.doc["textures"][slot["index"]].get("source")
     if source is None:
         return None

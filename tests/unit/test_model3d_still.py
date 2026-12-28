@@ -164,7 +164,7 @@ def test_a_map_says_how_much_is_metal_in_blue_and_how_rough_in_green():
     assert np.array_equal(_mapped(green=40, blue=255, source=False), plain)  # a texture with no picture says nothing
 
 
-def _bumped(rgb: tuple[int, int, int] | None, source: bool = True) -> np.ndarray:
+def _bumped(rgb: tuple[int, int, int] | None, source: bool = True, coord: int = 0) -> np.ndarray:
     """The grey box, plain or with a normal map of one direction all over."""
     files = box(colour=(180, 180, 180))
     doc = json.loads(files["box.gltf"])
@@ -178,7 +178,7 @@ def _bumped(rgb: tuple[int, int, int] | None, source: bool = True) -> np.ndarray
         files["bump.png"] = png.getvalue()
         doc["images"].append({"uri": "bump.png"})
         doc["textures"].append({"source": len(doc["images"]) - 1})
-        doc["materials"][0]["normalTexture"] = {"index": len(doc["textures"]) - 1}
+        doc["materials"][0]["normalTexture"] = {"index": len(doc["textures"]) - 1, "texCoord": coord}
     packed, binary = gltf.split_glb(gltf.pack(json.dumps(doc).encode(), files.__getitem__))
     if not source:
         del packed["textures"][-1]["source"]
@@ -193,3 +193,4 @@ def test_a_normal_map_turns_the_light_and_a_flat_one_does_not() -> None:
     covered = plain[..., 3] == 255
     assert np.abs(up - down)[covered].max() > 20  # leaning one way or the other is lit differently
     assert np.array_equal(_bumped((128, 218, 182), source=False), plain)
+    assert np.array_equal(_bumped((128, 218, 182), coord=1), plain)  # laid out apart from the colour: left flat
