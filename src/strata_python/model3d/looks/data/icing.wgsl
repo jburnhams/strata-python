@@ -12,7 +12,7 @@ fn how_far(at: vec2i) -> f32 {
   let solid = select(0.0, s.w / length(s.xyz), length(s.xyz) > 0.01);
   if (length(g.xyz) <= 0.01) { return solid; }
   let glass = g.w / length(g.xyz);
-  return select(solid, glass, solid <= 0.0 || glass < solid + 0.001);
+  return select(solid, glass, length(s.xyz) < 0.5 || glass < solid + 0.001); // the choice shade_fs makes
 }
 @fragment fn finish_fs(@builtin(position) on: vec4f) -> @location(0) vec4f {
   let at = vec2i(on.xy); let c = first(at); let here = second(at).r; let far = how_far(at);
