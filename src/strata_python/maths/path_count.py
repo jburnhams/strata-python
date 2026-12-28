@@ -12,7 +12,7 @@ import heapq
 import math
 import random
 from collections.abc import Mapping, Sequence
-from itertools import pairwise
+from itertools import combinations, pairwise
 from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -619,6 +619,7 @@ def _random_reach(rng: random.Random) -> PathCountParams:
     w, h = rng.choice(((3, 3), (4, 3)))
     nodes, edges = _grid(w, h)
     at = {n.id: tuple(int(v) for v in n.id[1:].split("_")) for n in nodes}
+    shown = {n.id: (n.x, n.y) for n in nodes}
     near: dict[str, list[str]] = {n.id: [] for n in nodes}
     for e in edges:
         near[e.a].append(e.b)
@@ -631,24 +632,29 @@ def _random_reach(rng: random.Random) -> PathCountParams:
             side[b] = side[a]
         can = sorted(n for n in side if side[n] and n != goal)
         cannot = sorted(n for n in side if not side[n])
-        if len(can) < 2 or len(cannot) < 2 or _split_by_a_line(at, side):
+        if len(can) < 2 or len(cannot) < 2:
             continue
-        starts = [*rng.sample(can, 2), *rng.sample(cannot, 2)]
-        far = [abs(at[n][0] - at[goal][0]) + abs(at[n][1] - at[goal][1]) for n in starts]
-        if max(far[:2]) > min(far[2:]):  # "the near ones can" must not be enough
+        yes, no = rng.sample(can, 2), rng.sample(cannot, 2)
+        far = {n: math.dist(shown[n], shown[goal]) for n in (*yes, *no)}  # as drawn, not in grid steps
+        # Neither "the near ones can" nor "the far ones can't" gives it away, and no ruled line parts the marked places.
+        interleaved = min(far[n] for n in no) < max(far[n] for n in yes) - _EPS
+        interleaved = interleaved and min(far[n] for n in yes) < max(far[n] for n in no) - _EPS
+        if interleaved and not _split_by_a_line([at[n] for n in (goal, *yes)], [at[n] for n in no]):
+            starts = [*yes, *no]
             break
     rng.shuffle(starts)
     kept = tuple(e for e in edges if side[e.a] == side[e.b])
     return PathCountParams(task="reach", nodes=tuple(nodes), edges=kept, starts=tuple(starts), goals=(goal,))
 
 
-def _split_by_a_line(at: Mapping[str, tuple[int, ...]], side: Mapping[str, bool]) -> bool:
-    """Whether one straight line across the map has one part on each side of it."""
-    for axis in (0, 1):
-        yes = [at[n][axis] for n in side if side[n]]
-        no = [at[n][axis] for n in side if not side[n]]
-        if max(yes) < min(no) or max(no) < min(yes):
-            return True
+def _split_by_a_line(one: Sequence[tuple[int, ...]], other: Sequence[tuple[int, ...]]) -> bool:
+    """Whether one straight line, at any slope, has all of `one` on one side of it and all of `other` on the other."""
+    for (ax, ay), (bx, by) in combinations((*one, *other), 2):
+        for dx, dy in ((bx - ax, by - ay), (ay - by, bx - ax)):
+            first = [x * dx + y * dy for x, y in one]
+            second = [x * dx + y * dy for x, y in other]
+            if max(first) < min(second) or max(second) < min(first):
+                return True
     return False
 
 

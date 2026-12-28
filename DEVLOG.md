@@ -8,8 +8,8 @@ Why each change was made and which files it touched, newest day first. For what 
 
 Asked: fix what round reviews find. The reach map cut every road between two columns, so one block could reach the flag and the other could not.
 
-- `src/strata_python/maths/path_count.py`: `_random_reach` grows two tangled parts that no straight line separates.
-- `tests/unit/test_mep_path_count.py`: covers it over 200 seeds.
+- `src/strata_python/maths/path_count.py`: `_random_reach` grows two tangled parts; no straight line, at any slope, parts the flag and its starts from the others, and neither the nearest nor the farthest pair is the answer.
+- `tests/unit/test_mep_path_count.py`: covers it over 300 seeds.
 
 ## 2026-12-28
 

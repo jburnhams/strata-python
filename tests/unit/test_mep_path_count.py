@@ -264,15 +264,20 @@ def test_seed_sweep(task: str) -> None:
 
 
 def test_random_reach_is_not_read_off_the_layout() -> None:
-    for seed in range(200):
+    angles = [math.radians(d / 2) for d in range(360)]
+    for seed in range(300):
         p = path_count._random_reach(random.Random(seed))
         goal = p.goals[0]
-        assert sorted(path_count.reachable(p).values()) == [False, False, True, True]
+        answers = path_count.reachable(p)
+        assert sorted(answers.values()) == [False, False, True, True]
         at = {n.id: (n.x, n.y) for n in p.nodes}
-        every = p.model_copy(update={"starts": tuple(n for n in at if n != goal)})
-        side = path_count.reachable(every) | {goal: True}
-        for axis in (0, 1):
-            yes = [at[n][axis] for n in side if side[n]]
-            no = [at[n][axis] for n in side if not side[n]]
-            assert max(yes) >= min(no)
-            assert max(no) >= min(yes)
+        yes = [at[s] for s, ok in answers.items() if ok]
+        no = [at[s] for s, ok in answers.items() if not ok]
+        for a in angles:  # no ruled line parts the flag and its starts from the others
+            first = [x * math.cos(a) + y * math.sin(a) for x, y in (at[goal], *yes)]
+            second = [x * math.cos(a) + y * math.sin(a) for x, y in no]
+            assert max(first) >= min(second) - 1e-9
+        near = [math.dist(at[goal], q) for q in yes]
+        far = [math.dist(at[goal], q) for q in no]
+        assert min(far) < max(near)
+        assert min(near) < max(far)
