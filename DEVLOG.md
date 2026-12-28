@@ -2,12 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
-## 2026-12-28 (**Painted models can be tinted.** Asked: recolour the hedge's leaves, whose shading is painted into vertex colours.
+## 2026-12-28
+
+**Painted models can be tinted.** Asked: recolour the hedge's leaves, whose shading is painted into vertex colours.
 
 - `colours.py`: `Part.shaded` opts a material with vertex colours into recolouring; the default still refuses.
 - `tests/unit/test_colours.py`: the tint keeps the vertex colours.
 
-wasted and too-coarse triangles)
+## 2026-12-28 (wasted and too-coarse triangles)
 
 **Model generators should detect wasted triangles.** Asked for high-poly masters whose triangles are worth having.
 

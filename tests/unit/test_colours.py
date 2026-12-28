@@ -415,5 +415,5 @@ def test_a_shaded_part_is_tinted_under_its_vertex_colours() -> None:
     glb = struct.pack("<4sIII4s", b"glTF", 2, 20 + len(body), len(body), b"JSON") + body
     out = recolour_glb(glb, [PAINT.model_copy(update={"shaded": True})], {"body": "#ff0000"})
     document = json.loads(out[20 : 20 + struct.unpack_from("<I", out, 12)[0]])
-    assert document["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"][0] > 0.5
+    assert document["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] == pytest.approx([1, 0, 0, 1], abs=0.01)
     assert document["meshes"][0]["primitives"][0]["attributes"] == {"COLOR_0": 1}
