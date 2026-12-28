@@ -4,6 +4,14 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-28
 
+**Column subtraction.** An authoring agent could not practise written take-aways: only column addition existed.
+
+- `src/strata_python/maths/column_addition.py`: `operation` param, `check_column_subtraction`, its round and samples.
+- `src/strata_python/maths/__init__.py`: export the checker.
+- `tests/unit/test_maths_families.py`: its tests.
+
+## 2026-12-28
+
 **The icing look.** Asked: "create and add the icing look to etch" (Cube Cakes).
 
 - **New** `src/strata_python/model3d/looks/data/icing.json` and `icing.wgsl`, from the trial in learning-research `games/cube-cakes/icing/`; `CHANGELOG.md` (the line saying `model3d.looks` has `icing`); `AGENTS.md` (62 looks, not 61).

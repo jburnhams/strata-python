@@ -31,6 +31,7 @@ from strata_python.maths import (
     build_pyramid,
     check_bar_model,
     check_column_addition,
+    check_column_subtraction,
     check_comparison_signs,
     check_fact_family,
     check_fraction_shading,
@@ -800,3 +801,31 @@ def test_fraction_shading_checker_and_validation() -> None:
         )
         == 3
     )
+
+
+def test_column_subtraction_rounds_and_marking() -> None:
+    generator = ColumnAdditionGenerator()
+    for seed in range(100):
+        need = "always" if seed % 2 else "never"
+        params = ColumnAdditionParams(operation="subtract", min_term=10, max_term=999, require_carry=need)
+        rng = random.Random(seed)  # noqa: S311
+        built = generator.generate(
+            _ctx(), params, generator.DataModel(), Wording(), Step(label="columns", scaffolding="independent"), rng
+        )
+        top, bottom = built.stimulus["terms"]
+        assert built.stimulus["op"] == "-"
+        assert top >= bottom
+        assert any(top % 10**n < bottom % 10**n for n in (1, 2, 3)) == (need == "always")
+        samples = generator.sample_responses(built, built.key)
+        assert all(generator.check(built.key, r).correct for r in samples.valid)
+        assert not any(generator.check(built.key, r).correct for r in samples.invalid)
+        assert all(generator.check(built.key, t.response).reason == t.misconception for t in samples.traps)
+        assert not generator.verify_round(built, built.key)
+
+    assert check_column_subtraction([52, 27], [2, 5]).correct
+    assert check_column_subtraction([52, 47], [None, 5]).correct
+    assert check_column_subtraction([52, 27], [3, 5]).reason == "smaller_from_larger"
+    assert check_column_subtraction([52, 27], [None, 5]).reason == "invalid_value"
+    assert check_column_subtraction([52, 27], [5]).reason == "wrong_length"
+    with pytest.raises(ValueError, match="num_terms 2"):
+        ColumnAdditionParams(operation="mixed", num_terms=3)
