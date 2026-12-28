@@ -4,6 +4,11 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-28
 
+**The icing look.** Asked: "create and add the icing look to etch" (Cube Cakes).
+
+- **New** `src/strata_python/model3d/looks/data/icing.json` and `icing.wgsl`, from the trial in learning-research `games/cube-cakes/icing/`; `CHANGELOG.md`.
+
+
 **Path count reach rounds can't be read off the layout**
 
 Asked: fix what round reviews find. The reach map cut every road between two columns, so one block could reach the flag and the other could not.
