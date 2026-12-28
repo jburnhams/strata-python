@@ -4,6 +4,12 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-28
 
+**A still draws surface relief.** Asked: "the procedural just looks very soft and low detail".
+
+- `src/strata_python/model3d/still.py`: a material's normal map bends the light per pixel, on a frame found from each
+  triangle's corners and texture coordinates; `VERSION` 3.
+- `tests/unit/test_model3d_still.py`: a flat map changes nothing and a leaning one does.
+
 **A still of metal shows a reflection.** Asked: steel's sample block reads as flat grey paint.
 
 - `src/strata_python/model3d/still.py`: a studio with a bright sky and two strips of light, reflected per pixel by

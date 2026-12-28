@@ -137,6 +137,10 @@ def _mapped(green: int, blue: int, factor: float = 1.0, source: bool = True) -> 
     Image.new("RGB", (4, 4), (0, green, blue)).save(png, "PNG")
     files = box(colour=(180, 180, 180))
     doc = json.loads(files["box.gltf"])
+    # The box's corners share one place in its texture, which gives a map no direction to lie in: spread them out.
+    spread = np.tile(np.array([[0, 0], [1, 0], [1, 1], [0, 1]], dtype="<f4"), (6, 1)).tobytes()
+    start = doc["bufferViews"][1]["byteOffset"]
+    files["box.bin"] = files["box.bin"][:start] + spread + files["box.bin"][start + len(spread) :]
     files["map.png"] = png.getvalue()
     doc["images"].append({"uri": "map.png"})
     doc["textures"].append({"source": len(doc["images"]) - 1})
@@ -158,3 +162,35 @@ def test_a_map_says_how_much_is_metal_in_blue_and_how_rough_in_green():
     assert np.array_equal(_mapped(green=40, blue=0), plain)  # rough is not metal: the channels are not swapped
     assert np.array_equal(_mapped(green=40, blue=255, factor=0), plain)  # the factor scales the map
     assert np.array_equal(_mapped(green=40, blue=255, source=False), plain)  # a texture with no picture says nothing
+
+
+def _bumped(rgb: tuple[int, int, int] | None, source: bool = True, coord: int = 0) -> np.ndarray:
+    """The grey box, plain or with a normal map of one direction all over."""
+    files = box(colour=(180, 180, 180))
+    doc = json.loads(files["box.gltf"])
+    # The box's corners share one place in its texture, which gives a map no direction to lie in: spread them out.
+    spread = np.tile(np.array([[0, 0], [1, 0], [1, 1], [0, 1]], dtype="<f4"), (6, 1)).tobytes()
+    start = doc["bufferViews"][1]["byteOffset"]
+    files["box.bin"] = files["box.bin"][:start] + spread + files["box.bin"][start + len(spread) :]
+    if rgb is not None:
+        png = io.BytesIO()
+        Image.new("RGB", (4, 4), rgb).save(png, "PNG")
+        files["bump.png"] = png.getvalue()
+        doc["images"].append({"uri": "bump.png"})
+        doc["textures"].append({"source": len(doc["images"]) - 1})
+        doc["materials"][0]["normalTexture"] = {"index": len(doc["textures"]) - 1, "texCoord": coord}
+    packed, binary = gltf.split_glb(gltf.pack(json.dumps(doc).encode(), files.__getitem__))
+    if not source:
+        del packed["textures"][-1]["source"]
+    with Image.open(io.BytesIO(stills.draw(gltf.Glb(gltf.join_glb(packed, binary)), 64))) as im:
+        return np.asarray(im).astype(int)
+
+
+def test_a_normal_map_turns_the_light_and_a_flat_one_does_not() -> None:
+    plain = _bumped(None)
+    assert np.abs(_bumped((128, 128, 255)) - plain).max() <= 2  # straight out: as the face already is
+    up, down = _bumped((128, 218, 182)), _bumped((128, 38, 182))
+    covered = plain[..., 3] == 255
+    assert np.abs(up - down)[covered].max() > 20  # leaning one way or the other is lit differently
+    assert np.array_equal(_bumped((128, 218, 182), source=False), plain)
+    assert np.array_equal(_bumped((128, 218, 182), coord=1), plain)  # laid out apart from the colour: left flat

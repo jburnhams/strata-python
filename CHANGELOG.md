@@ -4,6 +4,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Changed
+
+- `model3d.still.draw`'s standard look draws a material's normal map, so grain, mortar and weave have depth in a still.
+  Kept stills are drawn again (`still.VERSION` 3).
+
 ## 1.9.3 (2026-12-28)
 
 ### Changed
