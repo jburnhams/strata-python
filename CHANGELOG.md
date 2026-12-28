@@ -4,6 +4,12 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Changed
+
+- `model3d.still.draw`'s standard look gives metal something to reflect, so a metal block reads as metal and not grey
+  paint. Only a material that says it is metal (`metallicFactor` or a metal map) changes. Kept stills are drawn again
+  (`still.VERSION` 2).
+
 ## 1.9.2 (2026-12-28)
 
 ### Added
