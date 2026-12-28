@@ -4,6 +4,15 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-28
 
+**Path count reach rounds can't be read off the layout**
+
+Asked: fix what round reviews find. The reach map cut every road between two columns, so one block could reach the flag and the other could not.
+
+- `src/strata_python/maths/path_count.py`: `_random_reach` grows two tangled parts; no straight line, at any slope, parts the flag and its starts from the others, and neither the nearest nor the farthest pair is the answer.
+- `tests/unit/test_mep_path_count.py`: covers it over 300 seeds.
+
+## 2026-12-28
+
 **A still draws surface relief.** Asked: "the procedural just looks very soft and low detail".
 
 - `src/strata_python/model3d/still.py`: a material's normal map bends the light per pixel, on a frame found from each

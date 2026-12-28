@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+from strata_python.maths import path_count
 from strata_python.maths.path_count import (
     PathCountGenerator,
     PathCountGeneratorParams,
@@ -260,3 +261,23 @@ def test_seed_sweep(task: str) -> None:
             assert GEN.check(built.key, trap.response).reason == trap.misconception
         if seed < 20:
             assert _build(params, seed) == built
+
+
+def test_random_reach_is_not_read_off_the_layout() -> None:
+    angles = [math.radians(d / 2) for d in range(360)]
+    for seed in range(300):
+        p = path_count._random_reach(random.Random(seed))
+        goal = p.goals[0]
+        answers = path_count.reachable(p)
+        assert sorted(answers.values()) == [False, False, True, True]
+        at = {n.id: (n.x, n.y) for n in p.nodes}
+        yes = [at[s] for s, ok in answers.items() if ok]
+        no = [at[s] for s, ok in answers.items() if not ok]
+        for a in angles:  # no ruled line parts the flag and its starts from the others
+            first = [x * math.cos(a) + y * math.sin(a) for x, y in (at[goal], *yes)]
+            second = [x * math.cos(a) + y * math.sin(a) for x, y in no]
+            assert max(first) >= min(second) - 1e-9
+        near = [math.dist(at[goal], q) for q in yes]
+        far = [math.dist(at[goal], q) for q in no]
+        assert min(far) < max(near)
+        assert min(near) < max(far)

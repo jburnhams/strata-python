@@ -4,6 +4,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Fixed
+
+- `strata.maths.path_count` reach rounds: the roads that can and can't get to the flag are tangled together, so the
+  answer can no longer be read from two separate blocks.
+
 ## 1.9.4 (2026-12-28)
 
 ### Changed
