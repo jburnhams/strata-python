@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.9.8 (2026-12-28)
+
 ### Added
 
 - `strata.maths.column_addition` takes `operation` (`add`, `subtract` or `mixed`): take-aways of up to 999, marked on the
