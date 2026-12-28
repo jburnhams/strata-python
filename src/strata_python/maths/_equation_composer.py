@@ -265,6 +265,9 @@ class _Shown:
         refined = [r for g in groupings for r in _refinements(p, g)]
         self.sums = {tuple(sorted(c)) for g in refined for c in _coarsenings(g)}
         self.values = {v for g in refined for v in _sub_sums(g)}
+        # Comparing one number with another compares two piles: their total is not on the board to be compared.
+        if p.operands_max == 1 and "=" not in p.relations:
+            self.values = {n for g in groupings for n in g} | ({0} & self.values)
         self.whole = max((sum(g) for g in groupings), default=0)
         self.removed = removed
         # With `splits`, one block on its own may be counted out as ones: "1+1" for a half showing 2.
