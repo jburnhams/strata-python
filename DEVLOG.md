@@ -10,6 +10,8 @@ Why each change was made and which files it touched, newest day first. For what 
 - `src/strata_python/model3d/detail.py`: the simplifier keeps faces of different shades apart; the levels were collapsing
   colour on flat sides (a correction to the vertex-colour support above, caught by the check before release).
 - `src/strata_python/model3d/gltf.py`: a surface carries its normals.
+- From review: `detail` keeps corners of two colours apart, takes only the corners a shape draws, measures areas as they are
+  stretched where drawn, and never returns a copy whose shown scene is empty.
 
 ## 2026-12-28 (coarser levels of a model)
 

@@ -1,8 +1,9 @@
 """What `model3d.waste` finds, on shapes where the right answer is known."""
 
 import numpy as np
+from numpy.typing import NDArray
 
-from strata_python.model3d import gltf, waste
+from strata_python.model3d import detail, gltf, waste
 from strata_python.model3d.builder import MaterialSpec, MeshBuilder, SceneBuilder
 
 
@@ -30,16 +31,22 @@ def _ball(segments: int, rings: int, radius: float = 0.5) -> MeshBuilder:
 def _painted(data: bytes) -> bytes:
     """`data` (one shape) with its corners in stripes of black and white."""
     model = gltf.Glb(data)
+    points = model.numbers(model.doc["meshes"][0]["primitives"][0]["attributes"]["POSITION"])
+    return _coloured(data, np.repeat(np.floor(points[:, :1] * 12) % 2, 3, axis=1).astype(np.float32))
+
+
+def _coloured(data: bytes, colours: NDArray[np.float32]) -> bytes:
+    """`data` (one shape) with a colour for each corner."""
+    model = gltf.Glb(data)
     doc = model.doc
-    points = model.numbers(doc["meshes"][0]["primitives"][0]["attributes"]["POSITION"])
-    stripes = np.repeat((np.floor(points[:, :1] * 12) % 2), 3, axis=1).astype(np.float32)
     binary = model.binary + b"\0" * (-len(model.binary) % 4)
-    doc["bufferViews"].append({"buffer": 0, "byteOffset": len(binary), "byteLength": stripes.nbytes})
+    doc["bufferViews"].append({"buffer": 0, "byteOffset": len(binary), "byteLength": colours.nbytes})
     doc["accessors"].append(
-        {"bufferView": len(doc["bufferViews"]) - 1, "componentType": 5126, "count": len(stripes), "type": "VEC3"}
+        {"bufferView": len(doc["bufferViews"]) - 1, "componentType": 5126, "count": len(colours), "type": "VEC3"}
     )
     doc["meshes"][0]["primitives"][0]["attributes"]["COLOR_0"] = len(doc["accessors"]) - 1
-    binary += stripes.tobytes()
+    doc["meshes"][0]["primitives"][0]["attributes"].pop("TEXCOORD_0", None)  # or the model has no lighter levels
+    binary += colours.tobytes()
     doc["buffers"] = [{"byteLength": len(binary)}]
     return gltf.join_glb(doc, binary)
 
@@ -87,3 +94,27 @@ def test_triangles_that_carry_a_change_of_colour_are_not_spare() -> None:
     striped.mesh("ball", "paint").merge(_ball(48, 32))
     painted = waste.total(waste.audit(_painted(striped.to_glb())))
     assert painted.spare < waste.total(waste.audit(plain)).spare / 2
+
+
+def test_a_lighter_copy_keeps_two_colours_that_meet_at_an_edge_apart() -> None:
+    cube = SceneBuilder()
+    cube.define_material(MaterialSpec("paint", "#808080"))
+    cube.add_node("box")
+    side = MeshBuilder()
+    for i in range(8):
+        for j in range(8):
+            x, y = -0.5 + i / 8, -0.5 + j / 8
+            side.add_quad((x, y, 0.5), (x + 0.125, y, 0.5), (x + 0.125, y + 0.125, 0.5), (x, y + 0.125, 0.5))
+    mesh = cube.mesh("box", "paint")
+    for turn in range(4):
+        mesh.merge(side, rotate_y=turn * np.pi / 2)
+    for turn in (1, -1):
+        mesh.merge(side, rotate_x=turn * np.pi / 2)
+    data = cube.to_glb()
+    normals = gltf.Glb(data).surfaces[0].normals
+    assert normals is not None
+    low = detail.lighten(_coloured(data, (np.abs(normals) > 0.5).astype(np.float32)), "low")
+    drawn = gltf.Glb(low).surfaces[0]
+    assert drawn.colours is not None
+    assert len(drawn.faces) < 100
+    assert set(np.unique(np.round(drawn.colours[:, :3], 3))) == {0.0, 1.0}

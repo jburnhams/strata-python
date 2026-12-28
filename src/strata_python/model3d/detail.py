@@ -12,6 +12,7 @@ smaller than a cell go."""
 
 # numpy and manifold3d type several functions as partly unknown; every array here is annotated instead.
 # pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false
+# pyright: reportPrivateUsage=false
 
 import math
 from typing import Any, Literal
@@ -42,6 +43,7 @@ SHADES = 16  # steps of each colour channel a simplified surface keeps apart
 CREASE = math.cos(math.radians(35))  # faces closer than this are one surface, sharper is an edge (the kit's own)
 
 Points = NDArray[np.float32]
+Floats = NDArray[np.float64]
 Faces = NDArray[np.uint32]
 
 
@@ -82,14 +84,27 @@ def _painted(doc: dict[str, Any], binary: bytes, p: dict[str, Any]) -> Points:
     return np.concatenate([points, colours.astype(np.float32) / most], axis=1)
 
 
+def _rounded(points: Points) -> Points:
+    """Places to a hundredth of a millimetre and colours to a thousandth, so that equal corners are found."""
+    out = points.copy()
+    out[:, :3] = np.round(out[:, :3], 5)
+    out[:, 3:] = np.round(out[:, 3:], 3)
+    return out
+
+
 def _simplify(points: Points, faces: Faces, steps: list[tuple[float, float]]) -> list[tuple[Points, Faces]]:
     """The lighter shapes `steps` (share, thin) give; `share` is already in the shape's own units. A level is given
     every step up to its own: a coarser simplify can collapse a shape to nothing or leave more than a finer one."""
-    # The file splits corners along sharp edges so they can be lit; welded, the shape is a solid again.
-    # Welded by place alone, or a change of colour would leave a hole; corners in one place share their mean colour.
-    unique, where = np.unique(np.round(points[:, :3], 5), axis=0, return_inverse=True)
+    # The file splits corners along sharp edges so they can be lit; welded, the shape is a solid again. Corners in
+    # one place but of two colours stay two, joined for the simplifier by its merge lists, or the colours would mix.
+    keys = _rounded(points)
+    both, where = np.unique(keys, axis=0, return_inverse=True)
     where = where.reshape(-1)
     welded = where[faces].astype(np.uint32)
+    unique = both[:, :3]
+    _, first, place = np.unique(unique, axis=0, return_index=True, return_inverse=True)
+    same = first[place.reshape(-1)]
+    seams = np.flatnonzero(same != np.arange(len(both)))
     corners = unique[welded]
     cross = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
     area = float(np.linalg.norm(cross, axis=1).sum()) / 2
@@ -97,11 +112,14 @@ def _simplify(points: Points, faces: Faces, steps: list[tuple[float, float]]) ->
     if not area or not volume:
         return []
     try:
-        colours = np.zeros((len(unique), points.shape[1] - 3))
-        np.add.at(colours, where, points[:, 3:])
-        colours /= np.bincount(where)[:, None]
-        properties = np.concatenate([unique, colours], axis=1).astype(np.float32)
-        solid = manifold3d.Manifold(manifold3d.Mesh(properties, welded, **_shades(colours[welded])))
+        mesh = manifold3d.Mesh(
+            both.astype(np.float32),
+            welded,
+            merge_from_vert=seams.astype(np.uint32),
+            merge_to_vert=same[seams].astype(np.uint32),
+            **_shades(both[welded, 3:]),
+        )
+        solid = manifold3d.Manifold(mesh)
     except manifold3d.ManifoldError:
         return []
     if solid.status() != manifold3d.Error.NoError:
@@ -124,7 +142,7 @@ def _shades(corners: NDArray[Any]) -> dict[str, Any]:
     return {"face_id": np.unique(keys, axis=0, return_inverse=True)[1].reshape(-1).astype(np.uint32)}
 
 
-def _area(points: Points, faces: Faces) -> float:
+def _area(points: NDArray[np.floating[Any]], faces: Faces) -> float:
     corners = points[faces][:, :, :3].astype(np.float64)
     cross = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
     return float(np.linalg.norm(cross, axis=1).sum()) / 2
@@ -231,6 +249,26 @@ def _scales(doc: dict[str, Any]) -> dict[int, float]:
     return out
 
 
+def _placed(model: gltf.Glb) -> dict[int, Floats]:
+    """How each drawn mesh is turned and stretched where it stands (3, 3), for areas as they are seen."""
+    world = model._world(model._nodes())
+    nodes: list[dict[str, Any]] = model.doc.get("nodes", [])
+    return {nodes[i]["mesh"]: at[:3, :3].T for i, at in world.items() if "mesh" in nodes[i]}
+
+
+def _drawn(doc: dict[str, Any]) -> bool:
+    """Whether the scene that is shown still has a shape in it."""
+    nodes: list[dict[str, Any]] = doc.get("nodes", [])
+    scenes: list[dict[str, Any]] = doc.get("scenes", [])
+    todo = list(scenes[doc.get("scene", 0)].get("nodes", [])) if scenes else list(range(len(nodes)))
+    while todo:
+        node = nodes[todo.pop()]
+        if "mesh" in node and doc["meshes"][node["mesh"]]["primitives"]:
+            return True
+        todo += node.get("children", [])
+    return False
+
+
 def lighten(data: bytes, level: Lighter) -> bytes:
     """`data`, a plain self-contained GLB, at a level of detail. ValueError for a model that has no levels."""
     model = gltf.Glb(data)
@@ -256,13 +294,11 @@ def lighten(data: bytes, level: Lighter) -> bytes:
         accessors.append(a | (extra or {}))
         return len(accessors) - 1
 
+    placed = _placed(model)
     total = sum(
-        _area(
-            _painted(doc, binary, p),
-            _read(doc, binary, p["indices"]).reshape(-1, 3).astype(np.uint32),
-        )
-        * (scales.get(m) or 1.0) ** 2
+        _area(_painted(doc, binary, p)[:, :3] @ placed[m], _read(doc, binary, p["indices"]).reshape(-1, 3))
         for m, mesh in enumerate(doc.get("meshes", []))
+        if m in placed
         for p in mesh["primitives"]
     )
     for m, mesh in enumerate(doc.get("meshes", [])):
@@ -274,6 +310,10 @@ def lighten(data: bytes, level: Lighter) -> bytes:
             normals: Points | None = None
             if "NORMAL" in p["attributes"]:
                 normals = _read(doc, binary, p["attributes"]["NORMAL"]).astype(np.float32)
+            # Arrays may be shared between shapes: the corners another one draws are not part of this one.
+            used, renamed = np.unique(faces, return_inverse=True)
+            points, faces = points[used], renamed.reshape(-1, 3).astype(np.uint32)
+            normals = None if normals is None else normals[used]
             steps = [(share * longest / scale, thin) for share, thin in (LEVELS[n] for n in upto) if thin]
             # Judged by bytes, not triangles: splitting corners along creases can make fewer triangles a larger file.
             count, size = len(faces), _bytes(points, normals, faces)
@@ -283,7 +323,7 @@ def lighten(data: bytes, level: Lighter) -> bytes:
                     points, normals, faces = made
                     size = _bytes(*made)
             if cell_share is not None:  # from the thinned shape: the grid can only take from what that left
-                main = _area(points, faces) * scale**2 >= total * MAIN
+                main = m in placed and _area(points[:, :3] @ placed[m], faces) >= total * MAIN
                 found = _coarse(points, faces, cell_share * longest / scale, main)
                 if found is None:
                     continue
@@ -301,7 +341,7 @@ def lighten(data: bytes, level: Lighter) -> bytes:
             left.append(p)
         mesh["primitives"] = left
 
-    if not any(mesh["primitives"] for mesh in doc.get("meshes", [])):
+    if not _drawn(doc):
         return lighten(data, names[names.index(level) - 1])  # nothing would be left to see
     _drop_empty(doc)
 
