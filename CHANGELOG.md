@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.8.5 (2026-12-28)
+
 ### Fixed
 
 - Comparing one number with another (`<`, `>`, `operands_max: 1`) no longer accepts the two piles' total.
