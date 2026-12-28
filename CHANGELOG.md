@@ -6,6 +6,9 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `model3d.waste.audit` counts the triangles of a GLB that are wasted (no area, doubled, never seen, or removable without
+  the surface or its colour moving) and those on curves cut too coarsely to look round, for a generator's test to hold to
+  a budget.
 - `model3d.detail` has two coarser levels, `tiny` and `speck`, for things a few points across or one of thousands. They also thin open surfaces, and drop pieces smaller than their grid. An app whose API types list the levels regenerates them.
 - A model with vertex colours now has levels, and keeps its colours in them.
 

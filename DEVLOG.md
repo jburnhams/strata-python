@@ -2,6 +2,15 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-28 (wasted and too-coarse triangles)
+
+**Model generators should detect wasted triangles.** Asked for high-poly masters whose triangles are worth having.
+
+- **new** `src/strata_python/model3d/waste.py`, `tests/unit/test_model3d_waste.py`: the check.
+- `src/strata_python/model3d/detail.py`: the simplifier keeps faces of different shades apart; the levels were collapsing
+  colour on flat sides (a correction to the vertex-colour support above, caught by the check before release).
+- `src/strata_python/model3d/gltf.py`: a surface carries its normals.
+
 ## 2026-12-28 (coarser levels of a model)
 
 **`tiny` and `speck` levels.** Asked: even coarser levels in the simplifier, for a hedge's leaves and other things later.

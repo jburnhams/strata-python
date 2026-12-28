@@ -38,6 +38,7 @@ LEVELS: dict[Lighter, tuple[float, float | None]] = {
 MAIN = 0.25  # a shape with this share of the model's surface or more is what the model looks like
 KEPT = 0.5  # and at least this much of its surface is kept, by a finer grid if need be
 TRIES = 3
+SHADES = 16  # steps of each colour channel a simplified surface keeps apart
 CREASE = math.cos(math.radians(35))  # faces closer than this are one surface, sharper is an edge (the kit's own)
 
 Points = NDArray[np.float32]
@@ -100,7 +101,7 @@ def _simplify(points: Points, faces: Faces, steps: list[tuple[float, float]]) ->
         np.add.at(colours, where, points[:, 3:])
         colours /= np.bincount(where)[:, None]
         properties = np.concatenate([unique, colours], axis=1).astype(np.float32)
-        solid = manifold3d.Manifold(manifold3d.Mesh(properties, welded))
+        solid = manifold3d.Manifold(manifold3d.Mesh(properties, welded, **_shades(colours[welded])))
     except manifold3d.ManifoldError:
         return []
     if solid.status() != manifold3d.Error.NoError:
@@ -112,6 +113,15 @@ def _simplify(points: Points, faces: Faces, steps: list[tuple[float, float]]) ->
         if len(light) and len(light) < len(faces):
             found.append((np.asarray(out.vert_properties, np.float32), light))
     return found
+
+
+def _shades(corners: NDArray[Any]) -> dict[str, Any]:
+    """Faces of one shade, told apart for the simplifier: it looks at the surface only, and would collapse a stripe or a
+    gradient on a flat side to two triangles. It keeps the line between faces with different ids."""
+    if not corners.size:
+        return {}
+    keys = np.round(corners.reshape(len(corners), -1) * SHADES).astype(np.int64)
+    return {"face_id": np.unique(keys, axis=0, return_inverse=True)[1].reshape(-1).astype(np.uint32)}
 
 
 def _area(points: Points, faces: Faces) -> float:
