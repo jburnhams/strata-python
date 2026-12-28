@@ -9,6 +9,7 @@ Why each change was made and which files it touched, newest day first. For what 
 - `src/strata_python/maths/column_addition.py`: `operation` param, `check_column_subtraction`, its round and samples.
 - `src/strata_python/maths/__init__.py`: export the checker.
 - `tests/unit/test_maths_families.py`: its tests.
+- `CHANGELOG.md`: the release note.
 
 ## 2026-12-28
 

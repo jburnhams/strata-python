@@ -827,5 +827,18 @@ def test_column_subtraction_rounds_and_marking() -> None:
     assert check_column_subtraction([52, 27], [3, 5]).reason == "smaller_from_larger"
     assert check_column_subtraction([52, 27], [None, 5]).reason == "invalid_value"
     assert check_column_subtraction([52, 27], [5]).reason == "wrong_length"
+    mixed = ColumnAdditionParams(operation="mixed")
+    drawn_ops: set[str] = set()
+    for seed in range(40):
+        rng = random.Random(seed)  # noqa: S311
+        step = Step(label="columns", scaffolding="independent")
+        built = generator.generate(_ctx(), mixed, generator.DataModel(), Wording(), step, rng)
+        drawn_ops.add(built.stimulus.get("op", "+"))
+        samples = generator.sample_responses(built, built.key)
+        assert all(generator.check(built.key, r).correct for r in samples.valid)
+    assert drawn_ops == {"+", "-"}
+
+    with pytest.raises(ValueError, match="more than one ten"):
+        ColumnAdditionParams(operation="subtract", min_term=10, max_term=19, require_carry="always")
     with pytest.raises(ValueError, match="num_terms 2"):
         ColumnAdditionParams(operation="mixed", num_terms=3)

@@ -55,6 +55,8 @@ class ColumnAdditionParams(PooledParams):
             raise ValueError("require_carry='always' needs max_term * num_terms >= 10.")
         if self.operation != "add" and (self.num_terms != 2 or self.max_term > 999):
             raise ValueError(f"operation={self.operation!r} needs num_terms 2 and max_term 999 or less.")
+        if self.operation != "add" and self.require_carry == "always" and self.min_term // 10 == self.max_term // 10:
+            raise ValueError("require_carry='always' needs a take-away's terms to span more than one ten.")
         return self
 
 
