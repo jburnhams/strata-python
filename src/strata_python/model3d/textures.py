@@ -726,7 +726,8 @@ def _timber(kind: str, size: int, p: PBRTextureParams, rng: np.random.Generator)
     knot = np.zeros((size, size), dtype=np.float32)
     halo = np.zeros((size, size), dtype=np.float32)
     for _ in range(t.knots):
-        cy, cx, r = rng.random(), rng.random(), rng.uniform(0.022, 0.04) / p.scale
+        # Knots shrink with a finer scale but never grow past this: a wide one would still be pushing where `dy` wraps.
+        cy, cx, r = rng.random(), rng.random(), rng.uniform(0.022, 0.04) / max(1.0, min(4.0, p.scale))
         dy = (yy - cy + 0.5) % 1.0 - 0.5
         dx = (xx - cx + 0.5) % 1.0 - 0.5
         d = np.sqrt(dy * dy + (dx * 0.55) ** 2) / r
@@ -746,15 +747,24 @@ def _timber(kind: str, size: int, p: PBRTextureParams, rng: np.random.Generator)
     columns = np.arange(size)[None, :]
     fine = tileable_fbm(size, 8, octaves=2, freq_x=_scale_freq(5, p.scale), freq_y=min(size // 4, 150), rng=rng)
     fibre = fine[shift, columns]
-    pores = _speckle(size, 45 if t.porous_ring else 70, 200 if t.porous_ring else 340, 0.7, rng)[shift, columns]
+    # A feature a wood does not have is not drawn: each of these is a full-size map of noise.
+    none = np.zeros((size, size), dtype=np.float32)
+    pores = cloud = rays = flecks = none
+    if t.pores:
+        fx, fy = (45, 200) if t.porous_ring else (70, 340)
+        pores = _speckle(size, fx, fy, 0.7, rng)[shift, columns]
     if t.porous_ring:
         pores = _clamp01(pores * (np.clip(1.0 - phase / 0.4, 0.0, 1.0) * 1.8 + 0.2))
-
-    cloud = tileable_fbm(size, 4, octaves=3, freq_x=_scale_freq(1, p.scale), freq_y=_scale_freq(5, p.scale), rng=rng)
-    cloud = _clamp01((cloud[shift, columns] - 0.5) * 2.4)  # positive only: the dark heartwood streaks
+    if t.cloud:
+        broad = tileable_fbm(
+            size, 4, octaves=3, freq_x=_scale_freq(1, p.scale), freq_y=_scale_freq(5, p.scale), rng=rng
+        )
+        cloud = _clamp01((broad[shift, columns] - 0.5) * 2.4)  # positive only: the dark heartwood streaks
     light = _clamp01((0.5 - wander) * 2.0)
-    rays = _speckle(size, 110, 240, 0.8, rng)
-    flecks = _speckle(size, 55, 220, 0.82, rng)[shift, columns]
+    if t.rays:
+        rays = _speckle(size, 220, 70, 0.8, rng)  # narrow along the grain, long across it
+    if t.flecks:
+        flecks = _speckle(size, 55, 220, 0.82, rng)[shift, columns]
 
     tone = 0.9 - late * t.late + (fibre - 0.5) * t.fibre - pores * t.pores * 0.7
     tone = tone - cloud * t.cloud + (light - 0.3) * t.cloud * 0.3 - flecks * t.flecks - halo * 0.45
