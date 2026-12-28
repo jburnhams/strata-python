@@ -8,6 +8,14 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 - `model3d.looks` has `icing`: any model as if modelled in sugar paste, in early sun.
 
+## 1.9.6 (2026-12-28)
+
+### Changed
+
+- `model3d.textures`: `wood_grain`, `wood_planks`, `brick`, `cobblestone`, `leather` and `fabric_weave` draw finer
+  detail (growth rings, fibres and pores, mottled and pitted stone, a smaller grain and weave). The names and parameters
+  are the same, the pictures are not: bake kept textures again.
+
 ## 1.9.5 (2026-12-28)
 
 ### Fixed
