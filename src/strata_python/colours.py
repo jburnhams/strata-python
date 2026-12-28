@@ -127,6 +127,9 @@ class Part(ApiModel):
     shapes: list[int] = Field(default_factory=list[int])
     materials: list[str] = Field(default_factory=list[str])
     swatches: list[Swatch] = Field(default_factory=list[Swatch])
+    # Says a GLB's vertex colours are shading over these materials (veins, darker rims, one leaf's own cast), so
+    # changing the material's colour under them is what is wanted. The colour asked for is then the unshaded one.
+    shaded: bool = False
 
     @model_validator(mode="after")
     def _patches(self) -> "Part":
@@ -485,7 +488,8 @@ def recolour_glb(glb: bytes, parts: Sequence[Part], chosen: Mapping[str, str]) -
     """`glb` with each chosen part repainted: a new base colour for its materials, or, for a part with `swatches`,
     those patches of their textures moved to it, shading kept. Geometry and everything else is kept byte for byte; a
     repainted texture is appended. A whole material painted from a picture, or by vertex colours, is refused: both
-    multiply the base colour, so tinting over them would not give the colour asked for. A ValueError when the parts no
+    multiply the base colour, so tinting over them would not give the colour asked for. A part marked `shaded` says its
+    vertex colours are only shading, and is tinted under them. A ValueError when the parts no
     longer fit the file or it is not a GLB."""
     check_parts(parts)
     changing = {p.id: hex_value(chosen[p.id]) for p in parts if p.id in chosen and hex_value(chosen[p.id]) != p.default}
@@ -513,7 +517,7 @@ def recolour_glb(glb: bytes, parts: Sequence[Part], chosen: Mapping[str, str]) -
         for index, material in found:
             pbr: dict[str, Any] = material.get("pbrMetallicRoughness") or {}
             material["pbrMetallicRoughness"] = pbr
-            if index in vertex_coloured:
+            if index in vertex_coloured and not part.shaded:
                 raise ValueError(f"{part.id} has vertex colours, so its colour cannot be changed yet.")
             if part.swatches:
                 image = _image_of(document, part, pbr)

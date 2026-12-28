@@ -402,3 +402,18 @@ def test_swatches_must_be_apart_and_inside_the_texture() -> None:
         check_parts([BODY, CUSHIONS.model_copy(update={"swatches": [(0.25, 0, 1, 1)]})])
     with pytest.raises(ValueError, match="same material"):
         check_parts([BODY, CUSHIONS.model_copy(update={"swatches": []})])
+
+
+def test_a_shaded_part_is_tinted_under_its_vertex_colours() -> None:
+    body = json.dumps(
+        {
+            "materials": [{"name": "paint"}],
+            "meshes": [{"primitives": [{"material": 0, "attributes": {"COLOR_0": 1}}]}],
+        }
+    ).encode()
+    body += b" " * (-len(body) % 4)
+    glb = struct.pack("<4sIII4s", b"glTF", 2, 20 + len(body), len(body), b"JSON") + body
+    out = recolour_glb(glb, [PAINT.model_copy(update={"shaded": True})], {"body": "#ff0000"})
+    document = json.loads(out[20 : 20 + struct.unpack_from("<I", out, 12)[0]])
+    assert document["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"][0] > 0.5
+    assert document["meshes"][0]["primitives"][0]["attributes"] == {"COLOR_0": 1}
