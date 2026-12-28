@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import difflib
 import random
+import re
 from collections import Counter
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
@@ -269,11 +270,17 @@ def route_item(story: Story, *, seed: int = 0) -> Item:
     )
 
 
+def _counted_once(story: Story) -> list[Quantity]:
+    every = _counts(story)
+    return [q for q in every if sum(r.entity == q.entity for r in every) == 1]
+
+
 def count_item(story: Story, *, seed: int = 0) -> Item:
-    """How many: the first count quantity, with the key and wrong answers one or two away (never below zero)."""
-    qs = _counts(story)
+    """How many: the first thing counted only once, with the key and wrong answers one or two away (never below zero).
+    A thing counted twice (two eggs, then five) has no one answer to "how many"."""
+    qs = _counted_once(story)
     if not qs:
-        raise CannotBuild("needs a count quantity")
+        raise CannotBuild("needs a thing counted once")
     q = qs[0]
     value = int(q.value)
     near = [v for v in (value + 1, value - 1, value + 2, value - 2) if v >= 0 and v != value][:3]
@@ -293,8 +300,13 @@ def hook_skills(story: Story, subject: str | None = None) -> tuple[str, ...]:
 
 
 def _sum_pair(story: Story) -> tuple[Quantity, Quantity] | None:
-    """Two counts of the same thing, each at least one, that add to twenty or fewer (small enough to hold in mind)."""
-    qs = _counts(story)
+    """Two counts of the same thing, each at least one, that add to twenty or fewer (small enough to hold in mind).
+    Only the thing's two counts, in a story where nothing is shared: a third may be their total, and a share is part of
+    what was already counted."""
+    if any(re.search(r"\bshar(e|es|ed|ing)\b", s.text, re.IGNORECASE) for s in story.sentences):
+        return None
+    every = _counts(story)
+    qs = [q for q in every if sum(r.entity == q.entity for r in every) == 2]
     return next(
         (
             (a, b)
@@ -674,7 +686,7 @@ def affordances(story: Story) -> frozenset[str]:
     if len(_positions(story)) >= 2:
         tags.add("positions")
     counts = _counts(story)
-    if counts:
+    if _counted_once(story):
         tags.add("counts")
     if _sum_pair(story):
         tags.add("sums")

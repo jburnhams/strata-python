@@ -137,9 +137,9 @@ def test_route_visits_the_places_in_order() -> None:
 
 def test_counts_and_comparisons() -> None:
     counted = count_item(STORY)
-    assert counted.key == 3
-    assert "cakes" in counted.prompt
-    assert {c.text for c in counted.cards} >= {"3"}
+    assert counted.key == 2  # the cakes are counted twice, so "how many cakes" has no one answer
+    assert "ball" in counted.prompt
+    assert {c.text for c in counted.cards} >= {"2"}
     assert all(int(c.text) >= 0 for c in counted.cards)
     assert counted.evidence == ("s4",)
     more = compare_item(STORY)
@@ -467,6 +467,15 @@ def test_sum_asks_in_the_plural_and_refuses_fractions() -> None:
     with pytest.raises(CannotBuild):
         sum_item(half)
     assert "sums" not in affordances(half)
+
+
+def test_sum_is_not_built_from_a_total_or_a_share() -> None:
+    three = tuple(Quantity(f"q{i}", "count", "cakes", v) for i, v in enumerate((2, 3, 5)))
+    with pytest.raises(CannotBuild):
+        sum_item(replace(STORY, quantities=three))
+    shared = replace(STORY, sentences=(*STORY.sentences, Sentence("s9", "Mia shares the cakes.")))
+    with pytest.raises(CannotBuild):
+        sum_item(shared)
 
 
 def test_sum_names_a_shared_sentence_once() -> None:
