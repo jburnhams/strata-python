@@ -24,7 +24,7 @@ from strata_python.model3d.gltf import Floats, Glb, Json, Surface
 Look = Literal["realistic", "standard", "toon", "flat"]
 Drawn = Literal["standard", "toon", "flat"]  # the looks drawn here
 
-VERSION = 2  # in the cached file's name: raise it when the drawing changes, and old stills are left behind
+VERSION = 3  # in the cached file's name: raise it when the drawing changes, and old stills are left behind
 SIZE = 320
 SMOOTH = 2  # drawn this many times larger, then reduced: the cheapest anti-aliasing there is
 FOV = 30.0  # degrees; ModelViewer's
@@ -109,6 +109,39 @@ def _reflected(rays: Floats, normal: Floats, rough: float) -> Floats:
     return sky + (1 - rough) * (0.9 * low + 0.5 * high)
 
 
+def _relief(model: Glb, material: Json, maps: dict[int, Floats]) -> Floats | None:
+    """The material's normal map as directions, if it has one: what gives grain and mortar their depth."""
+    slot: Json | None = material.get("normalTexture")
+    if slot is None:
+        return None
+    source = model.doc["textures"][slot["index"]].get("source")
+    if source is None:
+        return None
+    if source not in maps:
+        with Image.open(io.BytesIO(model.image(source))) as im:
+            bent = np.asarray(im.convert("RGB"), dtype=np.float64) / 127.5 - 1
+        bent[..., :2] *= slot.get("scale", 1.0)
+        maps[source] = bent
+    return maps[source]
+
+
+def _bent(normals: Floats, corners: Floats, uv: Floats, relief: Floats, at: Floats) -> Floats:
+    """Where a triangle's surface faces at each of the places `at` in its texture. The map's x runs with `u` and its y
+    against `v` (glTF's up), so those two directions are found from how the corners lie in space and in the texture."""
+    edges = corners[1:] - corners[0]
+    steps = uv[1:] - uv[0]
+    area = steps[0, 0] * steps[1, 1] - steps[1, 0] * steps[0, 1]
+    if abs(area) < 1e-12:  # no direction to lay the map along
+        return np.tile(normals, (len(at), 1))
+    along = (edges[0] * steps[1, 1] - edges[1] * steps[0, 1]) / area
+    down = (edges[1] * steps[0, 0] - edges[0] * steps[1, 0]) / area
+    frame = np.stack([v - normals * (v @ normals) for v in (along, -down)] + [normals])
+    frame /= np.maximum(np.linalg.norm(frame, axis=1), 1e-12)[:, None]
+    high, wide = relief.shape[:2]
+    bent = relief[np.floor(at[:, 1] * high).astype(int) % high, np.floor(at[:, 0] * wide).astype(int) % wide] @ frame
+    return bent / np.maximum(np.linalg.norm(bent, axis=1), 1e-12)[:, None]
+
+
 def _scene(
     model: Glb, look: Drawn, view: tuple[Floats, Floats, Floats] | None
 ) -> tuple[Floats, float, tuple[Floats, Floats, Floats]]:
@@ -137,6 +170,7 @@ def draw(
     facing = np.zeros((side, side, 3))  # the surface each pixel shows, by its normal: what the ink follows
     textures: dict[int, Floats] = {}
     maps: dict[int, tuple[float, float]] = {}
+    reliefs: dict[int, Floats] = {}
     for s in model.surfaces:
         if s.texture is not None and s.texture not in textures:
             textures[s.texture] = _texture(model, s.texture)
@@ -146,7 +180,8 @@ def draw(
         screen = np.stack([side / 2 + scale * (seen @ right) / over, side / 2 - scale * (seen @ up) / over], axis=1)
         texture = textures[s.texture] if s.texture is not None else None
         metal = _metal(model, s.material, maps) if look == "standard" else (0.0, 1.0)
-        _fill(s, seen + forward * distance, screen, z, texture, depth, picture, facing, look, forward, metal)
+        relief = _relief(model, s.material, reliefs) if look == "standard" else None
+        _fill(s, seen + forward * distance, screen, z, texture, depth, picture, facing, look, forward, metal, relief)
     if look != "standard":
         _ink(picture, depth, facing, radius, max(1, round(side / 400)))
     drawn = picture[..., 3:] > 0
@@ -224,6 +259,7 @@ def _fill(
     look: Drawn,
     forward: Floats,
     metal: tuple[float, float],
+    relief: Floats | None,
 ) -> None:
     """Draws one surface into `picture`, nearest first by `depth`. One triangle at a time: they are few and small."""
     corners = from_eye[s.faces]
@@ -280,12 +316,13 @@ def _fill(
         if s.colours is not None:
             colour[:, :3] *= weights @ s.colours[face]
         shine, rough = metal
+        bright = np.full(len(weights), light[i])
+        if relief is not None and s.uv is not None:
+            bright = _light(_bent(normals[i], corners[i], s.uv[face], relief, weights @ s.uv[face]))
         if shine > 0:
             seen_along: Floats = weights @ corners[i]
-            lit = (1 - shine) * light[i] + shine * _reflected(seen_along, normals[i], rough)
-            colour[:, :3] *= lit[:, None]
-        else:
-            colour[:, :3] *= light[i]
+            bright = (1 - shine) * bright + shine * _reflected(seen_along, normals[i], rough)
+        colour[:, :3] *= bright[:, None]
         colour[:, 3] = 1.0  # see-through materials are drawn solid: a thumbnail has no sorting to blend them right
         here[inside] = near[inside]
         picture[y0:y1, x0:x1][inside] = colour

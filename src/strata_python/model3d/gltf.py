@@ -381,7 +381,8 @@ class Glb:
         pbr = material.get("pbrMetallicRoughness", {})
         slot = pbr.get("baseColorTexture")
         texture = self.doc["textures"][slot["index"]].get("source") if slot else None
-        coord = f"TEXCOORD_{slot.get('texCoord', 0)}" if slot else ""
+        laid = slot or material.get("normalTexture")  # a plain colour can still have relief, which needs places too
+        coord = f"TEXCOORD_{laid.get('texCoord', 0)}" if laid else ""
         chosen = self.doc["textures"][slot["index"]].get("sampler") if slot else None
         sampler: Json = self.doc["samplers"][chosen] if chosen is not None else {}
         for name in (coord, "COLOR_0"):
@@ -392,7 +393,7 @@ class Glb:
             normals=self.numbers(attributes["NORMAL"]) if "NORMAL" in attributes else None,
             points=points,
             faces=faces,
-            uv=self.numbers(attributes[coord]) if texture is not None and coord in attributes else None,
+            uv=self.numbers(attributes[coord]) if coord in attributes else None,
             colours=self.numbers(attributes["COLOR_0"])[:, :3] if "COLOR_0" in attributes else None,
             base=(r, g, b, a),
             texture=texture,
