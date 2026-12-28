@@ -162,6 +162,7 @@ class Surface:
     double_sided: bool
     wrap: tuple[int, int] = (REPEAT, REPEAT)  # the texture sampler's, across and down
     material: Json = field(default_factory=dict[str, Any])  # as the file has it
+    normals: Floats | None = None  # per point as the file has them, in the mesh's own space
 
 
 @dataclass(frozen=True)
@@ -388,6 +389,7 @@ class Glb:
                 raise ModelError("The model's geometry cannot be read.")
         r, g, b, a = pbr.get("baseColorFactor", [1, 1, 1, 1])
         return Surface(
+            normals=self.numbers(attributes["NORMAL"]) if "NORMAL" in attributes else None,
             points=points,
             faces=faces,
             uv=self.numbers(attributes[coord]) if texture is not None and coord in attributes else None,
