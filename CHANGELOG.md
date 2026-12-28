@@ -14,6 +14,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 - `model3d.detail` has two coarser levels, `tiny` and `speck`, for things a few points across or one of thousands. They also thin open surfaces, and drop pieces smaller than their grid. An app whose API types list the levels regenerates them.
 - A model with vertex colours now has levels, and keeps its colours in them.
 
+### Fixed
+
+- Story "altogether" rounds are built again from two counts whose total the story then states; 1.8.6 refused them, which left too few stories to ask about.
+- A story "how many" question names the thing in the plural ("How many eggs?", not "How many egg?").
+
 ## 1.8.6 (2026-12-28)
 
 ### Fixed
