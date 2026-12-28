@@ -127,3 +127,60 @@ def test_a_model_placed_by_a_matrix_is_simplified_and_one_with_nothing_to_give_i
         accessor["count"] = 3  # one triangle
     data = gltf.join_glb(*flat)
     assert triangles(detail.lighten(data, "low")) == triangles(data)
+
+
+def test_the_coarse_levels_thin_any_shape_and_keep_its_size_clips_and_nodes():
+    doc, binary = gltf.split_glb(a_toy())
+    for mesh in doc["meshes"]:  # open: `low` could do nothing with this
+        doc["accessors"][mesh["primitives"][0]["indices"]]["count"] -= 3
+    data = gltf.join_glb(doc, binary)
+    low, tiny, speck = (detail.lighten(data, level) for level in ("low", "tiny", "speck"))
+    assert triangles(speck) < triangles(tiny) < triangles(low)
+    assert triangles(speck) < triangles(low) / 2
+    full = gltf.Glb(data)
+    for copy in (tiny, speck):
+        read = gltf.Glb(copy)
+        assert read.size[:2] == pytest.approx(full.size[:2], rel=0.15)  # the rod, thinner than a cell, may go
+        assert [n.get("name") for n in read.doc["nodes"]] == [n.get("name") for n in full.doc["nodes"]]
+        assert read.clips == full.clips
+    assert detail.lighten(data, "speck") == speck
+
+
+def test_a_piece_too_small_to_see_goes_and_a_model_of_nothing_else_keeps_the_finer_level(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    doc, binary = gltf.split_glb(a_toy())
+    doc["nodes"][1]["scale"] = [0.01, 0.01, 0.01]  # the rod: a speck beside the ball
+    data = gltf.join_glb(doc, binary)
+    speck = gltf.Glb(detail.lighten(data, "speck"))
+    assert len(speck.doc["meshes"]) == 1
+    assert [("mesh" in n) for n in speck.doc["nodes"]] == [True, False]
+    monkeypatch.setitem(detail.LEVELS, "speck", (10.0, None))  # one cell holds everything
+    monkeypatch.setattr(detail, "TRIES", 1)
+    monkeypatch.setattr(detail, "MAIN", 2.0)  # and nothing is worth keeping for itself
+    assert detail.lighten(data, "speck") == detail.lighten(data, "tiny")
+
+
+def test_vertex_colours_are_carried_into_every_level():
+    doc, binary = gltf.split_glb(a_toy())
+    out = bytearray(binary)
+    for mesh in doc["meshes"]:  # red at the bottom to green at the top, as bytes, the way many exporters write it
+        attributes = mesh["primitives"][0]["attributes"]
+        count = doc["accessors"][attributes["POSITION"]]["count"]
+        up = np.linspace(0, 255, count).astype(np.uint8)
+        colours = np.stack([255 - up, up, np.zeros_like(up), np.full_like(up, 255)], axis=1)
+        out.extend(b"\0" * (-len(out) % 4))
+        doc["bufferViews"].append({"buffer": 0, "byteOffset": len(out), "byteLength": colours.nbytes})
+        out.extend(colours.tobytes())
+        accessor = {"bufferView": len(doc["bufferViews"]) - 1, "componentType": 5121, "count": count, "type": "VEC4"}
+        doc["accessors"].append(accessor | {"normalized": True})
+        attributes["COLOR_0"] = len(doc["accessors"]) - 1
+    doc["buffers"][0]["byteLength"] = len(out)
+    data = gltf.join_glb(doc, bytes(out))
+    for level in detail.LEVELS:
+        read = gltf.Glb(detail.lighten(data, level))
+        assert read.triangles < triangles(data)
+        for surface in read.surfaces:
+            assert surface.colours is not None
+            assert len(surface.colours) == len(surface.points)
+            assert surface.colours[:, :2].max() > 0.5

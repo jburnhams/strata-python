@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-28 (coarser levels of a model)
+
+**`tiny` and `speck` levels.** Asked: even coarser levels in the simplifier, for a hedge's leaves and other things later.
+
+- `src/strata_python/model3d/detail.py`: the two levels cluster the `low` shape on a grid, since manifold only moves a surface within its own thickness and leaves open ones alone. A shape with a quarter of the model's surface keeps half of it, by a finer grid if need be.
+- `tests/unit/test_model3d_detail.py`, `CHANGELOG.md`.
+
 ## 2026-12-27 (grid mazes)
 
 **Mazes any game can use.** Asked: build a maze game with shared code in the libraries; the carving and the ways through are not that game's alone.

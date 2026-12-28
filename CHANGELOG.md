@@ -4,6 +4,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `model3d.detail` has two coarser levels, `tiny` and `speck`, for things a few points across or one of thousands. They also thin open surfaces, and drop pieces smaller than their grid. An app whose API types list the levels regenerates them.
+- A model with vertex colours now has levels, and keeps its colours in them.
+
 ## 1.8.6 (2026-12-28)
 
 ### Fixed
