@@ -1,4 +1,5 @@
 import io
+import json
 
 import numpy as np
 from PIL import Image
@@ -128,3 +129,32 @@ def test_a_metal_has_something_to_reflect_and_nothing_else_does():
     covered = plain[..., 3] == 255
     spread = lambda picture: len(np.unique(picture[..., 0][covered]))  # noqa: E731
     assert spread(metal) > 2 * spread(plain)  # a flat face of plain grey is one shade; of metal, a strip of light
+
+
+def _mapped(green: int, blue: int, factor: float = 1.0, source: bool = True) -> np.ndarray:
+    """The grey box with its metal and roughness said by a map: green is roughness, blue is metal."""
+    png = io.BytesIO()
+    Image.new("RGB", (4, 4), (0, green, blue)).save(png, "PNG")
+    files = box(colour=(180, 180, 180))
+    doc = json.loads(files["box.gltf"])
+    files["map.png"] = png.getvalue()
+    doc["images"].append({"uri": "map.png"})
+    doc["textures"].append({"source": len(doc["images"]) - 1})
+    pbr = doc["materials"][0]["pbrMetallicRoughness"]
+    pbr["metallicRoughnessTexture"] = {"index": len(doc["textures"]) - 1}
+    pbr["metallicFactor"] = factor
+    pbr["roughnessFactor"] = 1.0
+    packed, binary = gltf.split_glb(gltf.pack(json.dumps(doc).encode(), files.__getitem__))
+    if not source:
+        del packed["textures"][-1]["source"]
+    with Image.open(io.BytesIO(stills.draw(gltf.Glb(gltf.join_glb(packed, binary)), 64))) as im:
+        return np.asarray(im).astype(int)
+
+
+def test_a_map_says_how_much_is_metal_in_blue_and_how_rough_in_green():
+    plain = _faces(0, 1)
+    shining = _mapped(green=40, blue=255)
+    assert not np.array_equal(shining, plain)
+    assert np.array_equal(_mapped(green=40, blue=0), plain)  # rough is not metal: the channels are not swapped
+    assert np.array_equal(_mapped(green=40, blue=255, factor=0), plain)  # the factor scales the map
+    assert np.array_equal(_mapped(green=40, blue=255, source=False), plain)  # a texture with no picture says nothing

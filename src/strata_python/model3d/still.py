@@ -76,7 +76,7 @@ def _light(normals: Floats) -> Floats:
     return 0.38 + 0.08 * normals[:, 1] + 0.55 * np.clip(normals @ _sun(), 0, None)
 
 
-def _metal(model: Glb, material: Json) -> tuple[float, float]:
+def _metal(model: Glb, material: Json, maps: dict[int, tuple[float, float]]) -> tuple[float, float]:
     """How much of a material is metal, and how rough. A map is taken as one figure, its mean: a still is small.
     Only a material that says so is metal: the format's default of 1 would turn every plain painted thing to chrome."""
     pbr: Json = material.get("pbrMetallicRoughness", {})
@@ -86,8 +86,11 @@ def _metal(model: Glb, material: Json) -> tuple[float, float]:
     source = model.doc["textures"][slot["index"]].get("source")
     if source is None:
         return 0.0, 1.0
-    with Image.open(io.BytesIO(model.image(source))) as im:
-        _, rough, metal = (np.asarray(im.convert("RGB"), dtype=np.float64) / 255).mean(axis=(0, 1))
+    if source not in maps:  # many surfaces share one material
+        with Image.open(io.BytesIO(model.image(source))) as im:
+            _, green, blue = (np.asarray(im.convert("RGB"), dtype=np.float64) / 255).mean(axis=(0, 1))
+        maps[source] = (float(blue), float(green))
+    metal, rough = maps[source]
     return float(metal * pbr.get("metallicFactor", 1)), float(rough * pbr.get("roughnessFactor", 1))
 
 
@@ -133,6 +136,7 @@ def draw(
     picture = np.zeros((side, side, 4))
     facing = np.zeros((side, side, 3))  # the surface each pixel shows, by its normal: what the ink follows
     textures: dict[int, Floats] = {}
+    maps: dict[int, tuple[float, float]] = {}
     for s in model.surfaces:
         if s.texture is not None and s.texture not in textures:
             textures[s.texture] = _texture(model, s.texture)
@@ -141,7 +145,7 @@ def draw(
         over = np.full_like(z, distance) if flat else z  # no perspective: everything as far as the middle
         screen = np.stack([side / 2 + scale * (seen @ right) / over, side / 2 - scale * (seen @ up) / over], axis=1)
         texture = textures[s.texture] if s.texture is not None else None
-        metal = _metal(model, s.material) if look == "standard" else (0.0, 1.0)
+        metal = _metal(model, s.material, maps) if look == "standard" else (0.0, 1.0)
         _fill(s, seen + forward * distance, screen, z, texture, depth, picture, facing, look, forward, metal)
     if look != "standard":
         _ink(picture, depth, facing, radius, max(1, round(side / 400)))
