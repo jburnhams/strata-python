@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Fixed
+
+- Story "how many" rounds no longer ask about a thing the story counts twice, and "altogether" rounds are not built from a total or a share.
+
 ## 1.8.5 (2026-12-28)
 
 ### Fixed
