@@ -323,21 +323,65 @@ def _pack(
     )
 
 
+def _grid(size: int) -> tuple[FloatArr, FloatArr]:
+    """Where each pixel is in the tile, `(y, x)` in `[0, 1)`."""
+    axis = np.arange(size, dtype=np.float32) / size
+    yy, xx = np.meshgrid(axis, axis, indexing="ij")
+    return yy, xx
+
+
+def _speckle(size: int, fx: int, fy: int, over: float, rng: np.random.Generator) -> FloatArr:
+    """Small separate marks, `0..1`: where noise of `fx` by `fy` places passes `over`. Pores, pits and grit; a period
+    finer than the pixels would only shimmer, so it is held at half the size."""
+    noise = tileable_value_noise(size, min(fx, size // 2), min(fy, size // 2), rng)
+    return _clamp01((noise - over) / max(1.0 - over, 1e-6) * 2.0)
+
+
+def _wood(
+    size: int, yy: FloatArr, xx: FloatArr, rings: int, scale: float, rng: np.random.Generator
+) -> tuple[FloatArr, FloatArr, FloatArr]:
+    """Grain running along `x` as `(late, fibre, pores)`, each `0..1`: the thin dark line each growth ring ends in, the
+    fine streaks between the lines and the open pores. A wandering of the whole board bends the rings into arches, and
+    a second, slower one spaces them unevenly, which is what tells wood from stripes."""
+    wander = tileable_fbm(size, 3, octaves=3, freq_x=_scale_freq(2, scale), freq_y=_scale_freq(3, scale), rng=rng)
+    spacing = tileable_value_noise(size, 1, _scale_freq(7, scale), rng)
+    ripple = tileable_fbm(size, 8, octaves=3, freq_x=_scale_freq(6, scale), freq_y=_scale_freq(24, scale), rng=rng)
+    phase = (yy * rings + wander * 5.0 + spacing * 1.6 + ripple * 0.35) % 1.0
+    late = (np.clip(phase / 0.82, 0.0, 1.0) ** 5 * np.clip((1.0 - phase) / 0.18, 0.0, 1.0)).astype(np.float32)
+    # Streaks are many times longer than wide, and bend with the rings they lie beside.
+    fine = tileable_fbm(size, 8, octaves=2, freq_x=_scale_freq(5, scale), freq_y=min(size // 4, 150), rng=rng)
+    shift = ((yy + (wander - 0.5) * 5.0 / rings) % 1.0 * size).astype(np.int32) % size
+    columns = np.arange(size)[None, :]
+    fibre = fine[shift, columns]
+    pores = _speckle(size, 70, 340, 0.72, rng)[shift, columns]
+    return late, fibre, pores
+
+
 def _gen_brick(size: int, p: PBRTextureParams, rng: np.random.Generator) -> PBRMaps:
     base = _hex_rgb(p.colour or "#a4503a")
     mortar_c = _hex_rgb(p.secondary_colour or "#c8c0b4")
-    warp = tileable_fbm(size, 6, octaves=2, rng=rng)
+    # Wandering courses, and edges chipped on a much finer scale.
+    warp = tileable_fbm(size, 6, octaves=2, rng=rng) * 0.6 + tileable_fbm(size, 40, octaves=2, rng=rng) * 0.4
     bid, mask, bevel = brick_grid(
         size, _scale_freq(8, p.scale), _scale_freq(4, p.scale), mortar=0.09, warp=warp, rng=rng
     )
-    shade = rng.uniform(0.76, 1.18, size=int(bid.max()) + 1).astype(np.float32)[bid]
-    grain = tileable_fbm(size, _scale_freq(12, p.scale), octaves=4, rng=rng)
+    count = int(bid.max()) + 1
+    shade = rng.uniform(0.74, 1.2, size=count).astype(np.float32)[bid]
+    fired = rng.uniform(-1.0, 1.0, size=count).astype(np.float32)[bid]  # redder or browner from the kiln
+    hue = np.stack((1.0 + fired * 0.07, 1.0 - fired * 0.04, 1.0 - fired * 0.09), axis=-1)
+    mottle = tileable_fbm(size, _scale_freq(14, p.scale), octaves=4, persistence=0.65, rng=rng)
+    grit = tileable_fbm(size, min(size // 4, 110), octaves=2, rng=rng)
+    pits = _speckle(size, 90, 90, 0.74, rng)
+    flecks = _speckle(size, 130, 130, 0.8, rng)
     wear_n = tileable_fbm(size, 5, octaves=3, rng=rng)
-    brick_col = np.clip(base[None, None, :] * (shade[..., None] * (0.86 + grain[..., None] * 0.26)), 0.0, 1.0)
+    tone = shade * (0.66 + mottle * 0.68) * (0.82 + grit * 0.36) * (1.0 - pits * 0.45)
+    brick_col = np.clip(base[None, None, :] * hue * tone[..., None], 0.0, 1.0)
+    brick_col = _lerp_rgb(brick_col, np.clip(base[None, None, :] * 1.7, 0.0, 1.0), flecks * 0.55)
     brick_col = _lerp_rgb(brick_col, mortar_c, np.clip((wear_n - 0.58) * p.wear * 1.4, 0.0, 0.5))
-    albedo = _lerp_rgb(mortar_c[None, None, :] * (0.9 + grain[..., None] * 0.16), brick_col, mask)
-    height = bevel * 0.72 + mask * grain * 0.22 + (1.0 - mask) * grain * 0.08
-    rough = _clamp01(0.86 + (1.0 - mask) * 0.08 + (grain - 0.5) * 0.12 - bevel * 0.04)
+    sand = 0.72 + grit * 0.5 - flecks * 0.3
+    albedo = _lerp_rgb(np.clip(mortar_c[None, None, :] * sand[..., None], 0.0, 1.0), brick_col, mask)
+    height = bevel * 0.62 + mask * (mottle * 0.3 + grit * 0.14 - pits * 0.2) + (1.0 - mask) * grit * 0.22
+    rough = _clamp01(0.86 + (1.0 - mask) * 0.08 + (grit - 0.5) * 0.12 - bevel * 0.04)
     return _pack(size, albedo, rough, np.zeros_like(rough), height, p, 3.0)
 
 
@@ -345,14 +389,24 @@ def _gen_cobblestone(size: int, p: PBRTextureParams, rng: np.random.Generator) -
     base = _hex_rgb(p.colour or "#787a7e")
     grout = _hex_rgb(p.secondary_colour or "#4e4d49")
     cid, f1, edge = tileable_voronoi(size, _scale_freq(7, p.scale), _scale_freq(7, p.scale), jitter=0.68, rng=rng)
-    shade = rng.uniform(0.78, 1.20, size=int(cid.max()) + 1).astype(np.float32)[cid]
-    speck = tileable_fbm(size, _scale_freq(16, p.scale), octaves=3, rng=rng)
-    stone = np.clip((edge - 0.06) / 0.16, 0.0, 1.0)
+    count = int(cid.max()) + 1
+    shade = rng.uniform(0.78, 1.20, size=count).astype(np.float32)[cid]
+    warmth = rng.uniform(-1.0, 1.0, size=count).astype(np.float32)[cid]
+    hue = np.stack((1.0 + warmth * 0.05, np.ones_like(warmth), 1.0 - warmth * 0.06), axis=-1)
+    mottle = tileable_fbm(size, _scale_freq(16, p.scale), octaves=4, persistence=0.65, rng=rng)
+    grit = tileable_fbm(size, min(size // 4, 110), octaves=2, rng=rng)
+    flecks = _speckle(size, 110, 110, 0.76, rng)
+    pits = _speckle(size, 80, 80, 0.76, rng)
+    # A ragged rim: each stone's outline wanders with the mottling.
+    stone = np.clip((edge - 0.06 + (mottle - 0.5) * 0.16) / 0.14, 0.0, 1.0)
     dome = np.clip(1.0 - f1 * 0.75, 0.0, 1.0) * stone
-    stone_col = np.clip(base[None, None, :] * (shade[..., None] * (0.85 + speck[..., None] * 0.28)), 0.0, 1.0)
-    albedo = _lerp_rgb(grout[None, None, :] * (0.85 + speck[..., None] * 0.25), stone_col, stone)
-    height = dome * 0.78 + stone * speck * 0.18
-    rough = _clamp01(0.72 + (1.0 - stone) * 0.24 + (speck - 0.5) * 0.14 - p.wear * 0.08)
+    tone = shade * (0.68 + mottle * 0.64) * (0.8 + grit * 0.4) * (1.0 - pits * 0.4)
+    stone_col = np.clip(base[None, None, :] * hue * tone[..., None], 0.0, 1.0)
+    stone_col = _lerp_rgb(stone_col, np.clip(base[None, None, :] * 1.75, 0.0, 1.0), flecks * 0.6)
+    gravel = 0.6 + grit * 0.8 + flecks * 0.6 - pits * 0.3
+    albedo = _lerp_rgb(np.clip(grout[None, None, :] * gravel[..., None], 0.0, 1.0), stone_col, stone)
+    height = dome * 0.72 + stone * (mottle * 0.24 + grit * 0.1 - pits * 0.14) + (1.0 - stone) * grit * 0.18
+    rough = _clamp01(0.72 + (1.0 - stone) * 0.24 + (grit - 0.5) * 0.14 - p.wear * 0.08)
     return _pack(size, albedo, rough, np.zeros_like(rough), height, p, 3.8)
 
 
@@ -595,38 +649,35 @@ def _gen_wood_planks(size: int, p: PBRTextureParams, rng: np.random.Generator) -
     base = _hex_rgb(p.colour or "#9a6c40")
     dark_c = _hex_rgb(p.secondary_colour or "#593820")
     planks = _scale_freq(6, p.scale)
-    yy, xx = np.meshgrid(
-        np.arange(size, dtype=np.float32) / size,
-        np.arange(size, dtype=np.float32) / size,
-        indexing="ij",
-    )
+    yy, xx = _grid(size)
     row_i = np.floor(yy * planks).astype(np.int32) % planks
     v = (yy * planks) - np.floor(yy * planks)
     seam = np.minimum(v, 1.0 - v)
-    mask = (seam > 0.035).astype(np.float32)
-    shade = rng.uniform(0.82, 1.16, size=planks).astype(np.float32)[row_i]
-    grain_n = tileable_fbm(size, 6, octaves=4, freq_x=_scale_freq(3, p.scale), freq_y=_scale_freq(22, p.scale), rng=rng)
-    rings = (np.sin((yy * 28.0 + xx * 0.0 + grain_n * 3.5) * math.pi) * 0.5 + 0.5).astype(np.float32)
-    plank_c = _lerp_rgb(dark_c[None, None, :], base[None, None, :] * shade[..., None], 0.45 + rings * 0.55)
-    albedo = _lerp_rgb(dark_c[None, None, :] * 0.65, plank_c, mask)
-    height = mask * (0.55 + rings * 0.25 + grain_n * 0.20)
-    rough = _clamp01(0.68 + (1.0 - rings) * 0.16 + (1.0 - mask) * 0.22 + p.wear * 0.08)
+    # Each board is cut from its own place in the tree, and ends somewhere along the run.
+    slide = rng.random(planks, dtype=np.float32)[row_i]
+    butt = np.abs(((xx + slide) % 1.0) - 0.5)
+    mask = ((seam > 0.022) & (butt < 0.4975)).astype(np.float32)
+    edge = np.clip((seam - 0.022) / 0.05, 0.0, 1.0)
+    late, fibre, pores = _wood(size, (yy + slide * 3.0) % 1.0, xx, _scale_freq(34, p.scale), p.scale, rng)
+    shade = rng.uniform(0.8, 1.18, size=planks).astype(np.float32)[row_i]
+    tone = _clamp01(0.88 - late * 0.7 + (fibre - 0.5) * 0.9 - pores * 0.45)
+    plank_c = _lerp_rgb(dark_c[None, None, :], np.clip(base[None, None, :] * shade[..., None], 0.0, 1.0), tone)
+    albedo = _lerp_rgb(dark_c[None, None, :] * 0.45, plank_c, mask)
+    height = mask * (0.45 + edge * 0.35 + fibre * 0.14 - pores * 0.12 + late * 0.06)
+    rough = _clamp01(0.62 + late * 0.12 + pores * 0.2 + (1.0 - mask) * 0.22 + p.wear * 0.08)
     return _pack(size, albedo, rough, np.zeros_like(rough), height, p, 2.2)
 
 
 def _gen_wood_grain(size: int, p: PBRTextureParams, rng: np.random.Generator) -> PBRMaps:
     base = _hex_rgb(p.colour or "#7a5233")
     dark_c = _hex_rgb(p.secondary_colour or "#432a18")
-    yy, _ = np.meshgrid(
-        np.arange(size, dtype=np.float32) / size,
-        np.arange(size, dtype=np.float32) / size,
-        indexing="ij",
-    )
-    turb = tileable_fbm(size, 4, octaves=4, freq_x=_scale_freq(2, p.scale), freq_y=_scale_freq(12, p.scale), rng=rng)
-    rings = (np.sin((yy * 14.0 + turb * 3.0) * math.pi) * 0.5 + 0.5).astype(np.float32)
-    albedo = _lerp_rgb(dark_c[None, None, :], base[None, None, :], 0.35 + rings * 0.65)
-    height = rings * 0.55 + turb * 0.45
-    rough = _clamp01(0.62 + (1.0 - rings) * 0.18)
+    yy, xx = _grid(size)
+    late, fibre, pores = _wood(size, yy, xx, _scale_freq(26, p.scale), p.scale, rng)
+    flame = tileable_fbm(size, 3, octaves=3, freq_x=_scale_freq(3, p.scale), freq_y=_scale_freq(9, p.scale), rng=rng)
+    tone = _clamp01(0.86 - late * 0.68 + (fibre - 0.5) * 0.85 + (flame - 0.5) * 0.5 - pores * 0.4)
+    albedo = _lerp_rgb(dark_c[None, None, :], base[None, None, :], tone)
+    height = 0.6 + fibre * 0.2 - pores * 0.18 + late * 0.08
+    rough = _clamp01(0.56 + late * 0.14 + pores * 0.2)
     return _pack(size, albedo, rough, np.zeros_like(rough), height, p, 1.5)
 
 
@@ -734,31 +785,46 @@ def _gen_glass(size: int, p: PBRTextureParams, rng: np.random.Generator) -> PBRM
 def _gen_fabric_weave(size: int, p: PBRTextureParams, rng: np.random.Generator) -> PBRMaps:
     base = _hex_rgb(p.colour or "#d8cfc0")
     alt_c = _hex_rgb(p.secondary_colour or "#a89d8b")
-    yy, xx = np.meshgrid(
-        np.arange(size, dtype=np.float32) / size,
-        np.arange(size, dtype=np.float32) / size,
-        indexing="ij",
-    )
-    freq = _scale_freq(24, p.scale)
-    warp_h = (np.sin(xx * freq * (2.0 * math.pi)) * 0.5 + 0.5).astype(np.float32)
-    weft_h = (np.sin(yy * freq * (2.0 * math.pi)) * 0.5 + 0.5).astype(np.float32)
-    checker = ((np.floor(xx * freq).astype(np.int32) + np.floor(yy * freq).astype(np.int32)) % 2).astype(np.float32)
-    thread = np.where(checker > 0.5, warp_h, weft_h)
-    fuzz = tileable_fbm(size, _scale_freq(12, p.scale), octaves=2, rng=rng)
-    albedo = _lerp_rgb(alt_c[None, None, :], base[None, None, :], 0.35 + thread * 0.55 + (fuzz - 0.5) * 0.12)
+    yy, xx = _grid(size)
+    # A whole even number of threads, so the over-and-under meets itself at the edges; at least four pixels to each.
+    freq = max(2, min(_scale_freq(56, p.scale), size // 4) // 2 * 2)
+    # Hand-made cloth: the threads wander a little and are spun thicker in places.
+    sway = tileable_fbm(size, 10, octaves=3, rng=rng) - 0.5
+    u = xx * freq + sway * 0.5
+    v = yy * freq - sway * 0.5
+    col = np.floor(u).astype(np.int32) % freq
+    row = np.floor(v).astype(np.int32) % freq
+    over = ((col + row) % 2).astype(np.float32)
+    across = np.sin(math.pi * (u - np.floor(u))).astype(np.float32)
+    along = np.sin(math.pi * (v - np.floor(v))).astype(np.float32)
+    # On top the warp is rounded across and humps along; the weft the other way about.
+    warp_h = across * (0.55 + along * 0.45)
+    weft_h = along * (0.55 + across * 0.45)
+    thread = np.where(over > 0.5, warp_h, weft_h).astype(np.float32)
+    slub = rng.uniform(0.86, 1.14, size=(2, freq)).astype(np.float32)
+    dye = np.where(over > 0.5, slub[0, col], slub[1, row]).astype(np.float32)
+    hairs = _speckle(size, 150, 150, 0.62, rng)
+    tone = _clamp01(0.3 + thread * 0.7 + hairs * 0.18)
+    albedo = np.clip(_lerp_rgb(alt_c[None, None, :] * 0.8, base[None, None, :], tone) * dye[..., None], 0.0, 1.0)
     rough = _clamp01(0.92 + (1.0 - thread) * 0.08)
-    return _pack(size, albedo, rough, np.zeros_like(rough), thread * 0.75 + fuzz * 0.20, p, 2.2)
+    return _pack(size, albedo, rough, np.zeros_like(rough), thread * 0.8 + hairs * 0.12, p, 2.2)
 
 
 def _gen_leather(size: int, p: PBRTextureParams, rng: np.random.Generator) -> PBRMaps:
     base = _hex_rgb(p.colour or "#7a4a2b")
     dark_c = _hex_rgb(p.secondary_colour or "#4a2a16")
-    _, f1, edge = tileable_voronoi(size, _scale_freq(20, p.scale), _scale_freq(20, p.scale), jitter=0.9, rng=rng)
-    macro = tileable_fbm(size, _scale_freq(5, p.scale), octaves=3, rng=rng)
+    cells = _scale_freq(38, p.scale)
+    _, f1, edge = tileable_voronoi(size, cells, cells, jitter=0.95, rng=rng)
+    macro = tileable_fbm(size, _scale_freq(5, p.scale), octaves=4, rng=rng)
+    creases = tileable_ridged(size, _scale_freq(6, p.scale), octaves=4, rng=rng)
+    fine = tileable_fbm(size, min(size // 4, 120), octaves=2, rng=rng)
+    crack = 1.0 - np.clip(edge / 0.22, 0.0, 1.0)  # the fine lines between the grain's pebbles
+    fold = np.clip((creases - 0.72) / 0.28, 0.0, 1.0)  # and the longer creases across them
     pebble = np.clip(1.0 - f1 * 0.85, 0.0, 1.0)
-    albedo = _lerp_rgb(dark_c[None, None, :], base[None, None, :], pebble * 0.5 + macro * 0.5)
-    height = pebble * 0.55 + edge * 0.20 + macro * 0.25
-    rough = _clamp01(0.46 + (1.0 - pebble) * 0.22 + (macro - 0.5) * 0.12)
+    tone = _clamp01(0.3 + macro * 0.8 + (fine - 0.5) * 0.5 - crack * 0.4 - fold * 0.35)
+    albedo = _lerp_rgb(dark_c[None, None, :], base[None, None, :], tone)
+    height = pebble * 0.45 - crack * 0.2 - fold * 0.25 + macro * 0.25 + fine * 0.14 + 0.2
+    rough = _clamp01(0.44 + crack * 0.24 + (macro - 0.5) * 0.16)
     return _pack(size, albedo, rough, np.zeros_like(rough), height, p, 1.7)
 
 
