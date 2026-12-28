@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+from strata_python.maths import path_count
 from strata_python.maths.path_count import (
     PathCountGenerator,
     PathCountGeneratorParams,
@@ -260,3 +261,18 @@ def test_seed_sweep(task: str) -> None:
             assert GEN.check(built.key, trap.response).reason == trap.misconception
         if seed < 20:
             assert _build(params, seed) == built
+
+
+def test_random_reach_is_not_read_off_the_layout() -> None:
+    for seed in range(200):
+        p = path_count._random_reach(random.Random(seed))
+        goal = p.goals[0]
+        assert sorted(path_count.reachable(p).values()) == [False, False, True, True]
+        at = {n.id: (n.x, n.y) for n in p.nodes}
+        every = p.model_copy(update={"starts": tuple(n for n in at if n != goal)})
+        side = path_count.reachable(every) | {goal: True}
+        for axis in (0, 1):
+            yes = [at[n][axis] for n in side if side[n]]
+            no = [at[n][axis] for n in side if not side[n]]
+            assert max(yes) >= min(no)
+            assert max(no) >= min(yes)

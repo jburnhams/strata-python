@@ -615,20 +615,41 @@ def _random_extreme(rng: random.Random, want: Literal["shortest", "longest"]) ->
 
 
 def _random_reach(rng: random.Random) -> PathCountParams:
+    """A grid split into two tangled parts, so only following the roads says which starts reach the flag."""
     w, h = rng.choice(((3, 3), (4, 3)))
     nodes, edges = _grid(w, h)
-    # Cut every road between two columns: the left part can never reach a goal on the right.
-    cut = rng.randrange(1, w)
-    col = {n.id: int(n.id[1:].split("_")[0]) for n in nodes}
-    kept = [e for e in edges if (col[e.a] < cut) == (col[e.b] < cut)]
-    right = [n.id for n in nodes if col[n.id] >= cut]
-    left = [n.id for n in nodes if col[n.id] < cut]
-    goal = rng.choice(right)
-    can = rng.sample([i for i in right if i != goal], 2)
-    cannot = rng.sample(left, min(2, len(left)))
-    starts = [*can, *cannot]
+    at = {n.id: tuple(int(v) for v in n.id[1:].split("_")) for n in nodes}
+    near: dict[str, list[str]] = {n.id: [] for n in nodes}
+    for e in edges:
+        near[e.a].append(e.b)
+        near[e.b].append(e.a)
+    while True:
+        goal, other = rng.sample(sorted(at), 2)
+        side = {goal: True, other: False}
+        while len(side) < len(at):  # grow both parts a node at a time, from one already in it
+            a, b = rng.choice([(a, b) for a in side for b in near[a] if b not in side])
+            side[b] = side[a]
+        can = sorted(n for n in side if side[n] and n != goal)
+        cannot = sorted(n for n in side if not side[n])
+        if len(can) < 2 or len(cannot) < 2 or _split_by_a_line(at, side):
+            continue
+        starts = [*rng.sample(can, 2), *rng.sample(cannot, 2)]
+        far = [abs(at[n][0] - at[goal][0]) + abs(at[n][1] - at[goal][1]) for n in starts]
+        if max(far[:2]) > min(far[2:]):  # "the near ones can" must not be enough
+            break
     rng.shuffle(starts)
-    return PathCountParams(task="reach", nodes=tuple(nodes), edges=tuple(kept), starts=tuple(starts), goals=(goal,))
+    kept = tuple(e for e in edges if side[e.a] == side[e.b])
+    return PathCountParams(task="reach", nodes=tuple(nodes), edges=kept, starts=tuple(starts), goals=(goal,))
+
+
+def _split_by_a_line(at: Mapping[str, tuple[int, ...]], side: Mapping[str, bool]) -> bool:
+    """Whether one straight line across the map has one part on each side of it."""
+    for axis in (0, 1):
+        yes = [at[n][axis] for n in side if side[n]]
+        no = [at[n][axis] for n in side if not side[n]]
+        if max(yes) < min(no) or max(no) < min(yes):
+            return True
+    return False
 
 
 def _random_exits(rng: random.Random) -> PathCountParams:

@@ -4,6 +4,15 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-28
 
+**Path count reach rounds can't be read off the layout**
+
+Asked: fix what round reviews find. The reach map cut every road between two columns, so one block could reach the flag and the other could not.
+
+- `src/strata_python/maths/path_count.py`: `_random_reach` grows two tangled parts that no straight line separates.
+- `tests/unit/test_mep_path_count.py`: covers it over 200 seeds.
+
+## 2026-12-28
+
 **A still of metal shows a reflection.** Asked: steel's sample block reads as flat grey paint.
 
 - `src/strata_python/model3d/still.py`: a studio with a bright sky and two strips of light, reflected per pixel by
