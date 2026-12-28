@@ -4,6 +4,11 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-28
 
+**Finer procedural textures.** Asked: "the procedural just looks very soft and low detail".
+
+- `src/strata_python/model3d/textures.py`: new `_grid`, `_speckle`, `_wood` helpers; six generators rewritten around
+  detail down to a few pixels.
+
 **Path count reach rounds can't be read off the layout**
 
 Asked: fix what round reviews find. The reach map cut every road between two columns, so one block could reach the flag and the other could not.

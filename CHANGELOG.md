@@ -4,6 +4,12 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Changed
+
+- `model3d.textures`: `wood_grain`, `wood_planks`, `brick`, `cobblestone`, `leather` and `fabric_weave` draw finer
+  detail (growth rings, fibres and pores, mottled and pitted stone, a smaller grain and weave). The names and parameters
+  are the same, the pictures are not: bake kept textures again.
+
 ## 1.9.5 (2026-12-28)
 
 ### Fixed

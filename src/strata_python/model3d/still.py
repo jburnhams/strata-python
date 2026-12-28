@@ -110,7 +110,8 @@ def _reflected(rays: Floats, normal: Floats, rough: float) -> Floats:
 
 
 def _relief(model: Glb, material: Json, maps: dict[int, Floats]) -> Floats | None:
-    """The material's normal map as directions, if it has one: what gives grain and mortar their depth."""
+    """The material's normal map as directions, if it has one laid out as its colour is: what gives grain and mortar
+    their depth."""
     slot: Json | None = material.get("normalTexture")
     if slot is None:
         return None
