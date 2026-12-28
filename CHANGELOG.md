@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Fixed
+
+- Story "altogether" rounds are built again from two counts whose total the story then states; 1.8.6 refused them, which left too few stories to ask about.
+
 ## 1.8.6 (2026-12-28)
 
 ### Fixed

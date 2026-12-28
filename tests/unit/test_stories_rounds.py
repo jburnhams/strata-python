@@ -469,8 +469,13 @@ def test_sum_asks_in_the_plural_and_refuses_fractions() -> None:
     assert "sums" not in affordances(half)
 
 
-def test_sum_is_not_built_from_a_total_or_a_share() -> None:
+def test_sum_adds_the_two_parts_when_the_story_states_their_total() -> None:
     three = tuple(Quantity(f"q{i}", "count", "cakes", v) for i, v in enumerate((2, 3, 5)))
+    assert sum_item(replace(STORY, quantities=three)).key == 5
+
+
+def test_sum_is_not_built_from_three_unrelated_counts_or_a_share() -> None:
+    three = tuple(Quantity(f"q{i}", "count", "cakes", v) for i, v in enumerate((5, 1, 2)))
     with pytest.raises(CannotBuild):
         sum_item(replace(STORY, quantities=three))
     shared = replace(STORY, sentences=(*STORY.sentences, Sentence("s9", "Mia shares the cakes.")))

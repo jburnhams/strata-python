@@ -301,26 +301,26 @@ def hook_skills(story: Story, subject: str | None = None) -> tuple[str, ...]:
 
 def _sum_pair(story: Story) -> tuple[Quantity, Quantity] | None:
     """Two counts of the same thing, each at least one, that add to twenty or fewer (small enough to hold in mind).
-    Only the thing's two counts, in a story where nothing is shared: a third may be their total, and a share is part of
-    what was already counted."""
+    The thing is counted only those two times, or a third time as their stated total (four ducklings, two more, so
+    six). In a story where something is shared nothing is added up, as a share is part of what was already counted."""
     if any(re.search(r"\bshar(e|es|ed|ing)\b", s.text, re.IGNORECASE) for s in story.sentences):
         return None
-    every = _counts(story)
-    qs = [q for q in every if sum(r.entity == q.entity for r in every) == 2]
-    return next(
-        (
-            (a, b)
-            for i, a in enumerate(qs)
-            for b in qs[i + 1 :]
-            if a.entity == b.entity
-            and float(a.value).is_integer()
+    by_thing: dict[str, list[Quantity]] = {}
+    for q in _counts(story):
+        by_thing.setdefault(q.entity, []).append(q)
+    for qs in by_thing.values():
+        if len(qs) != 2 and not (len(qs) == 3 and qs[2].value == qs[0].value + qs[1].value):
+            continue
+        a, b = qs[0], qs[1]
+        if (
+            float(a.value).is_integer()
             and float(b.value).is_integer()
             and a.value >= 1
             and b.value >= 1
             and a.value + b.value <= 20
-        ),
-        None,
-    )
+        ):
+            return a, b
+    return None
 
 
 def sum_item(story: Story, *, seed: int = 0) -> Item:
