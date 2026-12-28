@@ -488,7 +488,7 @@ def _prompt(p: SequenceRuleParams) -> str:
     if p.mode == "alternate":
         return "Two steps take turns. Say what each one does."
     if p.mode == "between":
-        return f"Count the numbers in this pattern between {p.low} and {p.high}."
+        return f"Count the numbers in this pattern between {p.low} and {p.high}, not counting {p.low} or {p.high}."
     if p.mode == "until":
         step = " then ".join(str(s.n) for s in p.rule)
         if p.min:
