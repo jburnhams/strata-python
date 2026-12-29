@@ -41,7 +41,7 @@ def _rooms() -> list[RoomSpec]:
     ]
 
 
-def test_rectangular_floorplan_walls_openings_portals_and_roundtrip() -> None:
+def test_rectangular_floorplan_walls_openings_doorways_and_roundtrip() -> None:
     plan = rectangular_floorplan(
         plan_id="house_42",
         name="42 Market Row",
@@ -64,10 +64,11 @@ def test_rectangular_floorplan_walls_openings_portals_and_roundtrip() -> None:
     assert len(openings) == 9
     assert {o.kind for o in openings} == {"door", "window"}
 
-    portals = plan.portals()
-    assert len(portals) == 2
-    ext = next(p for p in portals if p.kind == "exterior_door")
-    intr = next(p for p in portals if p.kind == "interior_door")
+    doorways = plan.doorways()
+    assert len(doorways) == 2
+    assert plan.portals() == doorways  # the old name
+    ext = next(p for p in doorways if p.kind == "exterior_door")
+    intr = next(p for p in doorways if p.kind == "interior_door")
     assert ext.local_pos == (0.0, 0.0, 3.8)
     assert ext.normal == (0.0, 0.0, 1.0)
     assert intr.local_pos == (0.0, 0.0, 0.0)
@@ -114,7 +115,7 @@ def test_diagonal_wall_and_validation_errors() -> None:
     assert len(boxes) == 2
     assert boxes[0].yaw_deg == pytest.approx(-45.0)
     assert not any(b.is_lintel for b in boxes)
-    assert diag.portals()[0].kind == "exterior_door"
+    assert diag.doorways()[0].kind == "exterior_door"
 
     # Reversed exterior wall normal flips outward away from origin.
     rev = FloorplanDocument(
@@ -135,7 +136,7 @@ def test_diagonal_wall_and_validation_errors() -> None:
         exit_door_pos=(0.0, 0.0, 3.0),
         spawn_pos=(0.0, 1.55, 2.0),
     )
-    assert rev.portals()[0].normal == (0.0, 0.0, 1.0)
+    assert rev.doorways()[0].normal == (0.0, 0.0, 1.0)
 
     with pytest.raises(ValidationError, match="positive length"):
         WallSpec(id="zero", start=(1.0, 1.0), end=(1.0, 1.0))
@@ -308,7 +309,7 @@ def test_offset_room_normals_and_recessed_exterior_openings() -> None:
         spawn_pos=(4.0, 1.55, 0.0),
     )
     # West wall of room centred at x=4 faces -X even though x=2 is positive in world coordinates.
-    assert plan.portals()[0].normal == (-1.0, 0.0, 0.0)
+    assert plan.doorways()[0].normal == (-1.0, 0.0, 0.0)
     assert [o.id for o in plan.exterior_openings("nx")] == ["side_door"]
     assert [o.id for o in plan.exterior_openings("pz")] == ["recessed_win"]
 
