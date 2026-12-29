@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.10.0 (2026-12-29)
+
 ### Added
 
 - `model3d.floorplan`: pure stdlib + Pydantic unified floorplan schema (`FloorplanDocument`, `RoomSpec`, `WallSpec`,
