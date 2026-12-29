@@ -9,6 +9,13 @@ What each release adds or changes for an app that depends on strata-python, newe
 - `model3d.textures`: `oak`, `pine`, `birch`, `walnut`, `cedar` and `plywood` generators, each with its own grain
   (ring spacing, pores, knots, figure), taking the same parameters as `wood_grain`.
 
+## 1.9.8 (2026-12-28)
+
+### Added
+
+- `strata.maths.column_addition` takes `operation` (`add`, `subtract` or `mixed`): take-aways of up to 999, marked on the
+  answer digits, with `op: "-"` in the stimulus (`check_column_subtraction`). An app needs a strata-react that draws it.
+
 ## 1.9.7 (2026-12-28)
 
 ### Added
