@@ -152,3 +152,26 @@ def test_apply_pbr_textures_no_normal_uv_fallback_uses_triangle_normal(indexed: 
     uv_acc = parsed.doc["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"]
     uvs = parsed.numbers(uv_acc)
     assert np.allclose(uvs, [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])
+
+
+def test_each_wood_has_its_own_grain() -> None:
+    """In one colour the woods still differ, and each still tiles."""
+    kinds = ["oak", "pine", "birch", "walnut", "cedar", "plywood"]
+    drawn = [
+        textures.generate_pbr(k, 128, colour="#a08060", secondary_colour="#503820").albedo.astype(float) for k in kinds
+    ]
+    # Brightness aside: a plain tile of another shade is not another grain.
+    grain = [one - one.mean(axis=(0, 1)) for one in drawn]
+    for i, one in enumerate(grain):
+        assert one.std() > 5
+        for other in grain[i + 1 :]:
+            assert abs(one - other).mean() > 4
+        # The join of one tile with the next is no sharper than the grain inside it.
+        assert abs(one[0] - one[-1]).mean() < 2 * abs(one[1:] - one[:-1]).mean() + 4
+        assert abs(one[:, 0] - one[:, -1]).mean() < 2 * abs(one[:, 1:] - one[:, :-1]).mean() + 4
+
+
+@pytest.mark.parametrize("scale", [0.0, 0.25, 20.0])
+def test_woods_take_any_scale(scale: float) -> None:
+    for kind in ["pine", "cedar"]:
+        assert textures.generate_pbr(kind, 64, scale=scale).albedo.shape == (64, 64, 3)

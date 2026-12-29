@@ -4,6 +4,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `model3d.textures`: `oak`, `pine`, `birch`, `walnut`, `cedar` and `plywood` generators, each with its own grain
+  (ring spacing, pores, knots, figure), taking the same parameters as `wood_grain`.
+
 ## 1.9.8 (2026-12-28)
 
 ### Added

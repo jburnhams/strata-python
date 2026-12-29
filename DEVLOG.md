@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-28 (one grain per wood)
+
+**Each drawn wood gets its own grain.** Asked: oak, pine, birch, walnut, plywood and cedar differed only by colour.
+
+- `src/strata_python/model3d/textures.py`: **new** `_timber` and `_TIMBERS`, registered as six generators;
+  `wood_grain` is unchanged.
+- `tests/unit/test_model3d_textures.py`: **new** test that they differ in one colour and tile.
+
 ## 2026-12-28
 
 **Column subtraction.** An authoring agent could not practise written take-aways: only column addition existed.

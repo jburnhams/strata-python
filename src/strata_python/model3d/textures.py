@@ -10,6 +10,7 @@ import io
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Literal
 
 import numpy as np
@@ -681,6 +682,100 @@ def _gen_wood_grain(size: int, p: PBRTextureParams, rng: np.random.Generator) ->
     return _pack(size, albedo, rough, np.zeros_like(rough), height, p, 1.5)
 
 
+@dataclass(frozen=True)
+class _Timber:
+    """What tells one wood from another at a glance, colour aside."""
+
+    base: str
+    dark: str
+    rings: int  # growth rings across the tile
+    bend: float  # how far the rings wander, in rings
+    late: float  # how dark the line each ring ends in is
+    width: float  # how much of its ring that line fills
+    fibre: float  # contrast of the fine streaks
+    pores: float  # darkness of the open pores
+    porous_ring: bool = False  # pores gathered where each year's growth starts, as in oak
+    knots: int = 0
+    cloud: float = 0.0  # broad streaks of darker and lighter heartwood
+    rays: float = 0.0  # short pale flecks across the rings (oak's silver grain)
+    flecks: float = 0.0  # small brown marks along the grain (birch's pith flecks)
+
+
+_TIMBERS = {
+    "oak": _Timber("#b58a55", "#6f4c28", 22, 4.0, 0.34, 0.2, 0.8, 0.85, porous_ring=True, rays=0.3),
+    "pine": _Timber("#d9b97c", "#9c6a35", 9, 2.2, 0.82, 0.42, 0.35, 0.0, knots=3),
+    "birch": _Timber("#e3c9a0", "#a98a60", 12, 3.0, 0.16, 0.25, 0.3, 0.14, cloud=0.22, flecks=0.45),
+    "walnut": _Timber("#6b4a38", "#24160f", 14, 9.0, 0.3, 0.3, 0.75, 0.45, cloud=0.85),
+    "cedar": _Timber("#a8603a", "#4f2414", 38, 1.0, 0.72, 0.16, 0.45, 0.0, knots=1, cloud=0.45),
+    "plywood": _Timber("#d3b077", "#94713f", 7, 7.5, 0.5, 0.3, 0.55, 0.2),
+}
+
+
+def _timber(kind: str, size: int, p: PBRTextureParams, rng: np.random.Generator) -> PBRMaps:
+    t = _TIMBERS[kind]
+    base = _hex_rgb(p.colour or t.base)
+    dark_c = _hex_rgb(p.secondary_colour or t.dark)
+    yy, xx = _grid(size)
+    rings = _scale_freq(t.rings, p.scale)
+    wander = tileable_fbm(size, 3, octaves=3, freq_x=_scale_freq(2, p.scale), freq_y=_scale_freq(3, p.scale), rng=rng)
+    spacing = tileable_value_noise(size, 1, _scale_freq(7, p.scale), rng)
+    ripple = tileable_fbm(size, 8, octaves=3, freq_x=_scale_freq(6, p.scale), freq_y=_scale_freq(24, p.scale), rng=rng)
+
+    # A knot pushes the rings aside, so they flow round it. Distances wrap, so the tile still repeats.
+    push = np.zeros((size, size), dtype=np.float32)
+    knot = np.zeros((size, size), dtype=np.float32)
+    halo = np.zeros((size, size), dtype=np.float32)
+    for _ in range(t.knots):
+        # Knots shrink with a finer scale but never grow past this: a wide one would still be pushing where `dy` wraps.
+        cy, cx, r = rng.random(), rng.random(), rng.uniform(0.022, 0.04) / max(1.0, min(4.0, p.scale))
+        dy = (yy - cy + 0.5) % 1.0 - 0.5
+        dx = (xx - cx + 0.5) % 1.0 - 0.5
+        d = np.sqrt(dy * dy + (dx * 0.55) ** 2) / r
+        push += (np.tanh(dy / r) * np.exp(-((d / 3.0) ** 2)) * r * 2.2).astype(np.float32)
+        knot = np.maximum(knot, np.clip((1.25 - d) * 3.0, 0.0, 1.0)).astype(np.float32)
+        halo = np.maximum(halo, np.sin(d * 9.0) * 0.5 * (d < 1.2) + np.exp(-(((d - 1.2) * 3.0) ** 2))).astype(
+            np.float32
+        )
+
+    phase = ((yy - push) * rings + wander * t.bend + spacing * 1.4 + ripple * 0.3) % 1.0
+    start = 1.0 - t.width
+    late = (np.clip((phase - start * 0.3) / (1.0 - start * 0.3), 0.0, 1.0) ** (1.5 + start * 4.0)).astype(np.float32)
+    late *= np.clip((1.0 - phase) / 0.1, 0.0, 1.0)
+
+    # Streaks and pores are laid along the rings, so they bend with them.
+    shift = ((yy - push + (wander - 0.5) * t.bend / rings) % 1.0 * size).astype(np.int32) % size
+    columns = np.arange(size)[None, :]
+    fine = tileable_fbm(size, 8, octaves=2, freq_x=_scale_freq(5, p.scale), freq_y=min(size // 4, 150), rng=rng)
+    fibre = fine[shift, columns]
+    # A feature a wood does not have is not drawn: each of these is a full-size map of noise.
+    none = np.zeros((size, size), dtype=np.float32)
+    pores = cloud = rays = flecks = none
+    if t.pores:
+        fx, fy = (45, 200) if t.porous_ring else (70, 340)
+        pores = _speckle(size, fx, fy, 0.7, rng)[shift, columns]
+    if t.porous_ring:
+        pores = _clamp01(pores * (np.clip(1.0 - phase / 0.4, 0.0, 1.0) * 1.8 + 0.2))
+    if t.cloud:
+        broad = tileable_fbm(
+            size, 4, octaves=3, freq_x=_scale_freq(1, p.scale), freq_y=_scale_freq(5, p.scale), rng=rng
+        )
+        cloud = _clamp01((broad[shift, columns] - 0.5) * 2.4)  # positive only: the dark heartwood streaks
+    light = _clamp01((0.5 - wander) * 2.0)
+    if t.rays:
+        rays = _speckle(size, 220, 70, 0.8, rng)  # narrow along the grain, long across it
+    if t.flecks:
+        flecks = _speckle(size, 55, 220, 0.82, rng)[shift, columns]
+
+    tone = 0.9 - late * t.late + (fibre - 0.5) * t.fibre - pores * t.pores * 0.7
+    tone = tone - cloud * t.cloud + (light - 0.3) * t.cloud * 0.3 - flecks * t.flecks - halo * 0.45
+    albedo = _lerp_rgb(dark_c[None, None, :], base[None, None, :], _clamp01(tone))
+    albedo = _lerp_rgb(albedo, np.clip(base * 1.3, 0.0, 1.0)[None, None, :], rays * t.rays)
+    albedo = _lerp_rgb(albedo, dark_c[None, None, :] * (0.45 + fibre * 0.35)[..., None], knot)
+    height = _clamp01(0.6 + (fibre - 0.5) * 0.25 - pores * t.pores * 0.3 + late * t.late * 0.12 - knot * 0.1)
+    rough = _clamp01(0.56 + late * 0.12 + pores * t.pores * 0.25 - knot * 0.1)
+    return _pack(size, albedo, rough, np.zeros_like(rough), height, p, 1.5)
+
+
 def _gen_thatch(size: int, p: PBRTextureParams, rng: np.random.Generator) -> PBRMaps:
     base = _hex_rgb(p.colour or "#b69658")
     dark_c = _hex_rgb(p.secondary_colour or "#6e552c")
@@ -867,6 +962,12 @@ PROCEDURAL_MATERIALS: dict[str, GeneratorFn] = {
     "hedge_foliage": _gen_hedge_foliage,
     "wood_planks": _gen_wood_planks,
     "wood_grain": _gen_wood_grain,
+    "oak": partial(_timber, "oak"),
+    "pine": partial(_timber, "pine"),
+    "birch": partial(_timber, "birch"),
+    "walnut": partial(_timber, "walnut"),
+    "cedar": partial(_timber, "cedar"),
+    "plywood": partial(_timber, "plywood"),
     "thatch": _gen_thatch,
     "cardboard": _gen_cardboard,
     "brushed_metal": _gen_brushed_metal,
