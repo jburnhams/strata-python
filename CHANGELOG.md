@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.11.0 (2026-12-29)
+
 ### Added
 
 - Optional `usd` extra (`usd-core>=25,<27`, `numpy>=2,<3`, `pillow>=13,<14`) in `pyproject.toml`.
