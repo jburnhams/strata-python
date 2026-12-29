@@ -442,11 +442,11 @@ def test_icing_lets_light_spread(renderer: draw.Renderer):
 
 
 def test_turn_the_day_looks_render_cutouts_and_grounds(renderer: draw.Renderer):
-    # Two adjacent boxes with equal-luminance red vs green hues, rendered at 1024px so every filter taps neighbours.
+    # Two adjacent boxes whose shaded sRGB luminances match (red vs ~125 green), rendered at 1024px so every filter taps neighbours.
     split = scene.prepare(
         [
             scene.Thing(glb(colour=(255, 0, 0)), at=(-0.5, 0, 0), tall=1),
-            scene.Thing(glb(colour=(0, 189, 0)), at=(0.5, 0, 0), tall=1),
+            scene.Thing(glb(colour=(0, 125, 0)), at=(0.5, 0, 0), tall=1),
         ],
         camera=scene.Camera(yaw=180, pitch=0),
     )
@@ -472,17 +472,19 @@ def test_turn_the_day_looks_render_cutouts_and_grounds(renderer: draw.Renderer):
             green_px = cutout[512, green_start, :3].astype(int)
             assert red_px[0] > red_px[1] * 2
             assert green_px[1] > green_px[0] * 2
-    # Tiny isolated covered details far apart in watercolour-wash must not collapse into dark blots from empty rings.
+    # Single-pixel isolated covered detail in watercolour-wash must not collapse into a dark blot from empty rings.
     tiny = scene.prepare(
         [
-            scene.Thing(glb(colour=(230, 180, 110)), at=(-2.0, 0, 0), tall=0.008),
-            scene.Thing(glb(colour=(230, 180, 110)), at=(2.0, 0, 0), tall=0.008),
+            scene.Thing(glb(colour=(230, 180, 110)), at=(-2.0, 0, 0), tall=0.005),
+            scene.Thing(glb(colour=(230, 180, 110)), at=(2.0, 0, 0), tall=0.005),
         ]
     )
     wash = renderer.pixels(looks.load("watercolour-wash"), tiny, 1024)
-    lit_px = wash[..., :3][wash[..., 3] > 200]
-    assert lit_px.size > 0
-    assert float(lit_px.mean()) > 100.0
+    ys, xs = np.where(wash[..., 3] > 200)
+    assert len(xs) >= 1
+    y, x = int(ys[0]), int(xs[0])
+    assert all(wash[y + dy, x + dx, 3] < 128 for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)))
+    assert float(wash[y, x, :3].mean()) > 100.0
 
 
 def test_it_is_cut_out_unless_it_is_given_a_ground(renderer: draw.Renderer):
