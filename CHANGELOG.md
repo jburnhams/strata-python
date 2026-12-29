@@ -8,6 +8,16 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 - `model3d.looks`: `luminous`, `impressionist`, and `watercolour-wash` looks for models and scenes (Turn the Day's candidate looks, alongside existing `watercolour`).
 
+## 1.10.0 (2026-12-29)
+
+### Added
+
+- `model3d.floorplan`: pure stdlib + Pydantic unified floorplan schema (`FloorplanDocument`, `RoomSpec`, `WallSpec`,
+  `OpeningSpec`, `WallBox`, `OpeningBox`, `PortalSpec`, `rectangular_floorplan`) emitting wall piers/sills/lintels,
+  opening bounds, semantic door/archway portals, and exterior openings per facade from one source.
+- `model3d.town`: `AssetRef.part_colours` and `AssetRef.part_materials` for Etch per-part overrides, plus
+  `DistrictChunk`, `TownDocument.chunks(chunk_size_m=32.0)`, and `TownDocument.slice_chunks(chunk_coords, chunk_size_m=32.0)`.
+
 ## 1.9.9 (2026-12-29)
 
 ### Added
