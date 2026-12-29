@@ -2,16 +2,17 @@
 
 Pass 1 (`generalize_materials`) detects generic, tiling, or near-uniform materials via explicit
 `material_hints` (e.g. `SemanticsLabelsAPI:material`), `*_tile_*` naming cues, or low pixel variance
-(uniform albedo RGB std and flat normals near `(128, 128, 255)`). It replaces their textures with baked
-mean `baseColorFactor`, `metallicFactor`, and `roughnessFactor` scalars, records `extras.strata_material`,
-prunes unreferenced images/textures/samplers and `TEXCOORD_*`/`TANGENT` attributes on untextured
-primitives, and leaves the immutable master file untouched. When every material is generalized on a
-non-skinned mesh, `strata_python.model3d.detail.plain(doc)` becomes `True`, unlocking `manifold3d` LODs.
+(uniform RGBA albedo std, flat normals near `(128, 128, 255)`, uniform ORM, and uniform occlusion).
+It replaces their textures with baked mean linear `baseColorFactor`, `metallicFactor`, and
+`roughnessFactor` scalars, records `extras.strata_material`, prunes unreferenced images/textures/samplers
+(preserving extension texture references) and unused `TEXCOORD_*`/`TANGENT` attributes, and leaves the
+immutable master file untouched. When every material is generalized on a non-skinned mesh, the output
+satisfies `detail.plain(doc) == True` without importing `manifold3d` at module load time.
 
 Pass 2 (`compress_textures`) downsamples remaining bespoke textures into `128 / 256 / 512 / 1024` tiers
 based on `physical_size_m` (clamped by `max_texture_size`), encodes opaque albedo as JPEG, keeps alpha
-albedo and non-flat normal maps as PNG, and collapses low-variance ORM (`metallicRoughnessTexture`) maps
-to scalar metallic/roughness factors."""
+albedo (any alpha < 255) and non-flat normal maps as PNG, and collapses low-variance ORM
+(`metallicRoughnessTexture`) maps to scalar metallic/roughness factors."""
 
 # numpy and Pillow expose partial typing; array operations are annotated cleanly.
 # pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false
@@ -28,8 +29,7 @@ from PIL import Image
 from pydantic import Field
 
 from strata_python.contracts import ApiModel
-from strata_python.film_looks import srgb_to_linear
-from strata_python.model3d import detail, gltf
+from strata_python.model3d import gltf
 
 Json = dict[str, Any]
 _FLAT_NORMAL = np.array([128.0, 128.0, 255.0], dtype=np.float32)
@@ -52,6 +52,20 @@ class NormalizationResult:
 
     glb: bytes
     report: NormalizationReport
+
+
+def _is_plain_doc(doc: Json) -> bool:
+    """Pure-dict equivalent of `detail.plain(doc)` so `strata-python[usd]` needs no `manifold3d`."""
+    if doc.get("images") or doc.get("skins"):
+        return False
+    return all(
+        p.get("mode", 4) == 4
+        and "indices" in p
+        and "targets" not in p
+        and set(p["attributes"]) <= {"POSITION", "NORMAL", "COLOR_0"}
+        for mesh in doc.get("meshes", [])
+        for p in mesh["primitives"]
+    )
 
 
 def texture_tier_for_size(physical_size_m: float | None, max_texture_size: int = 512) -> int:
@@ -101,13 +115,18 @@ def _is_flat_normal(img: Image.Image, threshold: float) -> bool:
     return float(diff.max()) <= threshold
 
 
+def _srgb_array_to_linear(rgb: np.ndarray[Any, Any]) -> np.ndarray[Any, Any]:
+    return np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+
+
 def _albedo_stats(img: Image.Image) -> tuple[list[float], float]:
     rgba = np.asarray(img.convert("RGBA"), dtype=np.float32) / 255.0
-    rgb_mean = rgba[..., :3].mean(axis=(0, 1))
+    rgb_linear = _srgb_array_to_linear(rgba[..., :3])
+    rgb_mean = rgb_linear.mean(axis=(0, 1))
     alpha_mean = float(rgba[..., 3].mean())
-    rgb_std = float((rgba[..., :3] * 255.0).std(axis=(0, 1)).max())
-    linear = [round(float(srgb_to_linear(float(c))), 4) for c in rgb_mean]
-    return [*linear, round(alpha_mean, 4)], rgb_std
+    rgba_std = float((rgba * 255.0).std(axis=(0, 1)).max())
+    linear = [round(float(c), 4) for c in rgb_mean]
+    return [*linear, round(alpha_mean, 4)], rgba_std
 
 
 def _orm_stats(img: Image.Image) -> tuple[float, float, float]:
@@ -117,6 +136,11 @@ def _orm_stats(img: Image.Image) -> tuple[float, float, float]:
     metal_mean = float(rgb[..., 2].mean() / 255.0)
     gb_std = float(rgb[..., 1:3].std(axis=(0, 1)).max())
     return round(rough_mean, 4), round(metal_mean, 4), gb_std
+
+
+def _occlusion_std(img: Image.Image) -> float:
+    rgb = np.asarray(img.convert("RGB"), dtype=np.float32)
+    return float(rgb[..., 0].std())
 
 
 def _infer_material_tag(mat_name: str, tex_name: str, hints: Mapping[str, str] | None) -> str | None:
@@ -141,7 +165,7 @@ def _has_alpha(img: Image.Image) -> bool:
     if img.mode != "RGBA":
         return False
     arr = np.asarray(img.getchannel("A"), dtype=np.uint8)
-    return bool(arr.min() < 250)
+    return bool(arr.min() < 255)
 
 
 def _encode_image(img: Image.Image, *, as_jpeg: bool, jpeg_quality: int) -> tuple[bytes, str]:
@@ -151,6 +175,21 @@ def _encode_image(img: Image.Image, *, as_jpeg: bool, jpeg_quality: int) -> tupl
         return buf.getvalue(), "image/jpeg"
     img.save(buf, format="PNG", optimize=True)
     return buf.getvalue(), "image/png"
+
+
+def _iter_texture_refs(obj: Any) -> list[Json]:
+    """Recursively locate every glTF textureInfo dict (`*Texture` keys) inside core slots and extensions."""
+    found: list[Json] = []
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            if key.endswith("Texture") and isinstance(value, dict) and "index" in value:
+                found.append(value)
+            elif isinstance(value, (dict, list)):
+                found.extend(_iter_texture_refs(value))
+    elif isinstance(obj, list):
+        for item in obj:
+            found.extend(_iter_texture_refs(item))
+    return found
 
 
 def _prune_and_repack(
@@ -166,20 +205,10 @@ def _prune_and_repack(
     materials: list[Json] = doc.get("materials", [])
     textured_mat_indices: set[int] = set()
     for mid, mat in enumerate(materials):
-        pbr = mat.get("pbrMetallicRoughness", {})
-        refs = (
-            pbr.get("baseColorTexture"),
-            pbr.get("metallicRoughnessTexture"),
-            mat.get("normalTexture"),
-            mat.get("occlusionTexture"),
-            mat.get("emissiveTexture"),
-        )
-        mat_has_tex = False
+        refs = _iter_texture_refs(mat)
         for ref in refs:
-            if isinstance(ref, dict) and "index" in ref:
-                used_tex_indices.add(int(ref["index"]))
-                mat_has_tex = True
-        if mat_has_tex:
+            used_tex_indices.add(int(ref["index"]))
+        if refs:
             textured_mat_indices.add(mid)
 
     old_textures: list[Json] = doc.get("textures", [])
@@ -280,18 +309,8 @@ def _prune_and_repack(
         new_textures.append(tex)
 
     for mat in materials:
-        pbr = mat.get("pbrMetallicRoughness", {})
-        for holder in (pbr, mat):
-            for key in (
-                "baseColorTexture",
-                "metallicRoughnessTexture",
-                "normalTexture",
-                "occlusionTexture",
-                "emissiveTexture",
-            ):
-                ref = holder.get(key)
-                if isinstance(ref, dict) and "index" in ref:
-                    ref["index"] = tex_remap[int(ref["index"])]
+        for ref in _iter_texture_refs(mat):
+            ref["index"] = tex_remap[int(ref["index"])]
 
     if new_views:
         doc["bufferViews"] = new_views
@@ -358,7 +377,10 @@ def _pass1(
             if orm_idx is not None:
                 _, _, gb_std = _orm_stats(load_img(orm_idx))
                 orm_flat = gb_std <= variance_threshold
-            if not (alb_low_var and nor_flat and orm_flat):
+            occ_flat = True
+            if occ_idx is not None:
+                occ_flat = _occlusion_std(load_img(occ_idx)) <= variance_threshold
+            if not (alb_low_var and nor_flat and orm_flat and occ_flat):
                 continue
             tag = "generic"
 
@@ -403,15 +425,11 @@ def _pass2(
 
     normal_images: set[int] = set()
     orm_images: set[int] = set()
-    albedo_images: set[int] = set()
     for mid, mat in enumerate(doc.get("materials", [])):
         pbr = mat.get("pbrMetallicRoughness", {})
         n_idx = _image_index_for_tex_ref(doc, mat.get("normalTexture"))
         if n_idx is not None:
             normal_images.add(n_idx)
-        a_idx = _image_index_for_tex_ref(doc, pbr.get("baseColorTexture"))
-        if a_idx is not None:
-            albedo_images.add(a_idx)
         o_idx = _image_index_for_tex_ref(doc, pbr.get("metallicRoughnessTexture"))
         if o_idx is not None:
             img = _decode_image(_image_bytes(doc, binary, o_idx))
@@ -427,14 +445,7 @@ def _pass2(
 
     still_used: set[int] = set()
     for mat in doc.get("materials", []):
-        pbr = mat.get("pbrMetallicRoughness", {})
-        for ref in (
-            pbr.get("baseColorTexture"),
-            pbr.get("metallicRoughnessTexture"),
-            mat.get("normalTexture"),
-            mat.get("occlusionTexture"),
-            mat.get("emissiveTexture"),
-        ):
+        for ref in _iter_texture_refs(mat):
             idx = _image_index_for_tex_ref(doc, ref)
             if idx is not None:
                 still_used.add(idx)
@@ -484,7 +495,7 @@ def generalize_materials(
         bytes_before=len(glb_bytes),
         bytes_after=len(out),
         stripped_materials=stripped,
-        now_plain=detail.plain(doc),
+        now_plain=_is_plain_doc(doc),
     )
     return NormalizationResult(glb=out, report=report)
 
@@ -513,7 +524,7 @@ def compress_textures(
         bytes_after=len(out),
         resized_textures=resized,
         collapsed_orm=collapsed_orm,
-        now_plain=detail.plain(doc),
+        now_plain=_is_plain_doc(doc),
     )
     return NormalizationResult(glb=out, report=report)
 
@@ -555,6 +566,6 @@ def normalize_glb(
         stripped_materials=stripped,
         resized_textures=resized,
         collapsed_orm=collapsed_orm,
-        now_plain=detail.plain(doc),
+        now_plain=_is_plain_doc(doc),
     )
     return NormalizationResult(glb=out, report=report)

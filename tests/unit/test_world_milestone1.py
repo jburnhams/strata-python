@@ -172,7 +172,17 @@ def test_m1_3_semantic_binding_unique_under_instancing(tmp_path: Path) -> None:
     assert len(set(fork_ids)) == 6
 
 
-def test_m1_4_swap_generator_backends() -> None:
+def test_m1_4_swap_generator_backends(monkeypatch: pytest.MonkeyPatch) -> None:
+    import importlib
+
+    real_import = importlib.import_module
+    monkeypatch.setattr(
+        importlib,
+        "import_module",
+        lambda name, package=None: (
+            (_ for _ in ()).throw(ImportError("absent")) if name == "scene_synthesizer" else real_import(name, package)
+        ),
+    )
     items = _fork_items(6)
     req = PlacementRequest(
         request_id="swap-gen",

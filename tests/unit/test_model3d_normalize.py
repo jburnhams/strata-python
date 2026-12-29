@@ -238,3 +238,47 @@ def test_pass2_compresses_bespoke_textures_and_collapses_flat_orm() -> None:
     plain_only = gltf.join_glb(plain_doc, plain_bin)
     assert generalize_materials(plain_only).report.stripped_materials == []
     assert compress_textures(plain_only).report.resized_textures == []
+
+    # Linear-before-average: equal black & white halves average to ~0.5 linear (not srgb_to_linear(0.5)=0.214).
+    bw = np.zeros((16, 16, 3), dtype=np.uint8)
+    bw[:, 8:, :] = 255
+    bw_res = generalize_materials(_make_textured_glb(mat_name="bw", albedo=bw), material_hints={"bw": "paint"})
+    bw_bc = gltf.split_glb(bw_res.glb)[0]["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"]
+    assert bw_bc[0] == pytest.approx(0.5, abs=0.01)
+
+    # White texture with alternating alpha 0 / 255 has zero RGB variance but high alpha variance -> NOT stripped unhinted.
+    alpha_mask = np.full((16, 16, 4), 255, dtype=np.uint8)
+    alpha_mask[:, 8:, 3] = 0
+    mask_res = generalize_materials(_make_textured_glb(mat_name="cutout", albedo=alpha_mask, albedo_mode="RGBA"))
+    assert mask_res.report.stripped_materials == []
+
+    # Alpha value 252 (< 255) stays PNG in Pass 2 (never JPEG-discarded).
+    near_opaque = np.full((32, 32, 4), 255, dtype=np.uint8)
+    near_opaque[0, 0, 3] = 252
+    no_res = compress_textures(
+        _make_textured_glb(mat_name="soft", albedo=near_opaque, albedo_mode="RGBA"), max_texture_size=32
+    )
+    assert gltf.split_glb(no_res.glb)[0]["images"][0]["mimeType"] == "image/png"
+
+    # High-variance occlusion-only map is NOT stripped unhinted.
+    occ_only_doc, occ_only_bin = gltf.split_glb(_make_textured_glb(mat_name="ao", albedo=noisy_albedo[:32, :32]))
+    occ_only_doc["materials"][0]["pbrMetallicRoughness"].pop("baseColorTexture")
+    occ_only_doc["materials"][0]["occlusionTexture"] = {"index": 0}
+    occ_only_res = generalize_materials(gltf.join_glb(occ_only_doc, occ_only_bin))
+    assert occ_only_res.report.stripped_materials == []
+
+    # Extension texture references (KHR_materials_clearcoat) are preserved and remapped.
+    ext_doc, ext_bin = gltf.split_glb(
+        _make_textured_glb(
+            mat_name="clearcoat_m",
+            albedo=np.full((16, 16, 3), 180, dtype=np.uint8),
+            normal=noisy_albedo[:16, :16],
+        )
+    )
+    ext_doc["materials"][0].pop("normalTexture")
+    ext_doc["materials"][0]["extensions"] = {"KHR_materials_clearcoat": {"clearcoatTexture": {"index": 1}}}
+    ext_res = generalize_materials(gltf.join_glb(ext_doc, ext_bin))
+    ext_out = gltf.split_glb(ext_res.glb)[0]
+    assert len(ext_out["images"]) == 1
+    assert ext_out["materials"][0]["extensions"]["KHR_materials_clearcoat"]["clearcoatTexture"]["index"] == 0
+    assert "TEXCOORD_0" in ext_out["meshes"][0]["primitives"][0]["attributes"]

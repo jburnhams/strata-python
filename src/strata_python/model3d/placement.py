@@ -3,8 +3,8 @@
 Pure stdlib + Pydantic (`strata_python.contracts.ApiModel`) so database/API apps can import it without
 heavy geometry extras. Implements the Milestone 1 interoperability operations:
 - `DeterministicPlacementBackend` and optional `SceneSynthesizerAdapter` sharing `PlacementRequest` / `PlacementResult`;
-- `swap_cabinet` preserving contained instances and normalised openness `[0, 1]` (or raising `CapacityShortfallError`);
-- `move_item` producing a new immutable `WorldStateSnapshot` revision with zero duplicate instance IDs;
+- `swap_cabinet` preserving contained instances, per-item relations, and normalised openness `[0, 1]` (or raising `CapacityShortfallError`);
+- `move_item` producing a new isolated immutable `WorldStateSnapshot` revision with zero duplicate instance IDs;
 - `evaluate_bddl` evaluating `(inside ...)`, `(ontop ...)`, `(open ...)`, and `(not ...)` while reporting unsupported predicates."""
 
 from __future__ import annotations
@@ -14,12 +14,17 @@ import re
 from collections.abc import Callable, Sequence
 from typing import Literal, Protocol
 
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, model_validator
 
 from strata_python.contracts import ApiModel
 
 Vec3 = tuple[float, float, float]
 RelationKind = Literal["inside", "ontop"]
+
+
+def _require_positive_dims(dims: Vec3, field_name: str) -> None:
+    if any(v <= 0.0 for v in dims):
+        raise ValueError(f"{field_name} must have strictly positive dimensions; got {dims}.")
 
 
 class _PlacementModel(ApiModel):
@@ -29,10 +34,15 @@ class _PlacementModel(ApiModel):
 
 
 class UsableVolume(_PlacementModel):
-    """Axis-aligned inner box of a container in the container's own local RH Y-up metre frame."""
+    """Axis-aligned inner box of a container in the container's own local frame units."""
 
     center: Vec3
     size: Vec3
+
+    @model_validator(mode="after")
+    def _validate_size(self) -> UsableVolume:
+        _require_positive_dims(self.size, "size")
+        return self
 
     def contains(self, local_pos: Vec3, *, eps: float = 1e-9) -> bool:
         """Return `True` when `local_pos` lies inside (or on the boundary of) this volume."""
@@ -50,6 +60,11 @@ class PlacementItemSpec(_PlacementModel):
     name: str
     size_m: Vec3
     colour: str = "#c6ced6"
+
+    @model_validator(mode="after")
+    def _validate_size(self) -> PlacementItemSpec:
+        _require_positive_dims(self.size_m, "size_m")
+        return self
 
 
 class PlacementConstraint(_PlacementModel):
@@ -84,6 +99,11 @@ class PlacedItemSpec(_PlacementModel):
     local_pos: Vec3
     size_m: Vec3
     colour: str = "#c6ced6"
+
+    @model_validator(mode="after")
+    def _validate_size(self) -> PlacedItemSpec:
+        _require_positive_dims(self.size_m, "size_m")
+        return self
 
 
 class PlacementShortfall(_PlacementModel):
@@ -211,8 +231,51 @@ class PlacementBackend(Protocol):
     def place(self, request: PlacementRequest) -> PlacementResult: ...
 
 
+def _item_clearance(item_id: str, request: PlacementRequest) -> float:
+    return max(
+        (
+            c.min_clearance_m
+            for c in request.constraints
+            if c.item_instance_id == item_id
+            and c.target_container_id == request.container_id
+            and c.relation == request.relation
+        ),
+        default=0.0,
+    )
+
+
+def _clearance_satisfied(
+    item: PlacedItemSpec, req: PlacementRequest, clearance: float, others: Sequence[PlacedItemSpec]
+) -> bool:
+    if clearance <= 0.0:
+        return True
+    cx, cy, cz = req.usable_volume.center
+    vx, vy, vz = req.usable_volume.size
+    ix, iy, iz = item.local_pos
+    iw, ih, idp = item.size_m
+    if (
+        ix - iw * 0.5 < cx - vx * 0.5 + clearance - 1e-9
+        or ix + iw * 0.5 > cx + vx * 0.5 - clearance + 1e-9
+        or iz - idp * 0.5 < cz - vz * 0.5 + clearance - 1e-9
+        or iz + idp * 0.5 > cz + vz * 0.5 - clearance + 1e-9
+        or iy - ih * 0.5 < cy - vy * 0.5 - 1e-9
+        or iy + ih * 0.5 > cy + vy * 0.5 - clearance + 1e-9
+    ):
+        return False
+    for other in others:
+        if other.instance_id == item.instance_id:
+            continue
+        ox, _oy, oz = other.local_pos
+        ow, _oh, od = other.size_m
+        gap_x = max(0.0, abs(ix - ox) - (iw + ow) * 0.5)
+        gap_z = max(0.0, abs(iz - oz) - (idp + od) * 0.5)
+        if max(gap_x, gap_z) < clearance - 1e-9:
+            return False
+    return True
+
+
 class DeterministicPlacementBackend:
-    """In-house row packer respecting `usable_volume` dimensions and per-item spacing."""
+    """In-house row packer respecting `usable_volume` dimensions, spacing, and `min_clearance_m`."""
 
     name = "strata-deterministic"
 
@@ -220,11 +283,15 @@ class DeterministicPlacementBackend:
         cx, cy, cz = request.usable_volume.center
         vx, vy, vz = request.usable_volume.size
         spacing = request.spacing_m
+        max_clearance = max((_item_clearance(item.instance_id, request) for item in request.items), default=0.0)
+        eff_spacing = max(spacing, max_clearance)
 
-        min_x = cx - vx * 0.5
-        max_x = cx + vx * 0.5
-        min_z = cz - vz * 0.5
-        max_z = cz + vz * 0.5
+        min_x = cx - vx * 0.5 + max_clearance
+        max_x = cx + vx * 0.5 - max_clearance
+        min_z = cz - vz * 0.5 + max_clearance
+        max_z = cz + vz * 0.5 - max_clearance
+        avail_x = max(0.0, max_x - min_x)
+        avail_z = max(0.0, max_z - min_z)
 
         cursor_x = min_x
         cursor_z = min_z
@@ -234,7 +301,8 @@ class DeterministicPlacementBackend:
 
         for item in request.items:
             iw, ih, idp = item.size_m
-            if iw > vx + 1e-9 or ih > vy + 1e-9 or idp > vz + 1e-9:
+            clearance = _item_clearance(item.instance_id, request)
+            if iw > avail_x + 1e-9 or ih > vy - clearance + 1e-9 or idp > avail_z + 1e-9:
                 shortfalls.append(
                     PlacementShortfall(
                         instance_id=item.instance_id,
@@ -245,7 +313,7 @@ class DeterministicPlacementBackend:
 
             if cursor_x + iw > max_x + 1e-9 and cursor_x > min_x + 1e-9:
                 cursor_x = min_x
-                cursor_z += row_depth + spacing
+                cursor_z += row_depth + eff_spacing
                 row_depth = 0.0
 
             if cursor_z + idp > max_z + 1e-9:
@@ -257,10 +325,11 @@ class DeterministicPlacementBackend:
                 )
                 continue
 
+            # Preserve exact float coordinates so tight-fitting items never round outside `usable_volume`.
             local_pos: Vec3 = (
-                round(cursor_x + iw * 0.5, 4),
-                round(cy - vy * 0.5 + ih * 0.5, 4),
-                round(cursor_z + idp * 0.5, 4),
+                cursor_x + iw * 0.5,
+                cy - vy * 0.5 + ih * 0.5,
+                cursor_z + idp * 0.5,
             )
             placements.append(
                 PlacedItemSpec(
@@ -274,17 +343,20 @@ class DeterministicPlacementBackend:
                     colour=item.colour,
                 )
             )
-            cursor_x += iw + spacing
+            cursor_x += iw + eff_spacing
             row_depth = max(row_depth, idp)
 
-        placed_ids = {p.instance_id for p in placements}
-        unresolved = [
-            c
-            for c in request.constraints
-            if c.item_instance_id not in placed_ids
-            or c.target_container_id != request.container_id
-            or c.relation != request.relation
-        ]
+        placed_by_id = {p.instance_id: p for p in placements}
+        unresolved: list[PlacementConstraint] = []
+        for c in request.constraints:
+            placed = placed_by_id.get(c.item_instance_id)
+            if (
+                placed is None
+                or c.target_container_id != request.container_id
+                or c.relation != request.relation
+                or not _clearance_satisfied(placed, request, c.min_clearance_m, placements)
+            ):
+                unresolved.append(c)
         return PlacementResult(
             backend=self.name,
             placements=placements,
@@ -326,7 +398,6 @@ class SceneSynthesizerAdapter:
                     for item in request.items
                 ],
             )
-        # Fallback deterministic packing when package is installed without custom callback binding.
         res = DeterministicPlacementBackend().place(request)
         return res.model_copy(update={"backend": self.name})
 
@@ -348,6 +419,23 @@ def _item_to_spec(item: PlacedItemSpec) -> PlacementItemSpec:
     )
 
 
+def _verify_complete_placements(request: PlacementRequest, result: PlacementResult) -> None:
+    if result.shortfalls:
+        raise CapacityShortfallError(
+            f"Container {request.container_id!r} cannot fit {len(result.shortfalls)} item(s).",
+            result.shortfalls,
+        )
+    expected_ids = [item.instance_id for item in request.items]
+    actual_ids = [p.instance_id for p in result.placements]
+    if len(actual_ids) != len(expected_ids) or set(actual_ids) != set(expected_ids):
+        missing = [iid for iid in expected_ids if iid not in set(actual_ids)]
+        extra = [iid for iid in actual_ids if iid not in set(expected_ids)]
+        raise CapacityShortfallError(
+            f"Placement backend {result.backend!r} returned incomplete/mismatched placements (missing={missing}, extra={extra}).",
+            [PlacementShortfall(instance_id=iid, reason="Backend did not place this item.") for iid in missing],
+        )
+
+
 def swap_cabinet(
     snapshot: WorldStateSnapshot,
     building_id: str,
@@ -357,36 +445,43 @@ def swap_cabinet(
     backend: PlacementBackend | None = None,
     revision: str | None = None,
 ) -> WorldStateSnapshot:
-    """Replace `old_container_id` with `new_container`, preserving items and normalised openness if feasible."""
+    """Replace `old_container_id` with `new_container`, preserving items, relations, and normalised openness."""
+    copied = snapshot.model_copy(deep=True)
     packer = DeterministicPlacementBackend() if backend is None else backend
-    building = snapshot.buildings[building_id]
+    building = copied.buildings[building_id]
+    if new_container.instance_id != old_container_id and new_container.instance_id in building.containers:
+        raise ValueError(
+            f"Replacement container ID {new_container.instance_id!r} collides with another container in {building_id!r}."
+        )
     old = building.containers[old_container_id]
-    contained = [i for i in snapshot.items if i.container_id == old_container_id]
-    others = [i for i in snapshot.items if i.container_id != old_container_id]
+    inside_items = [i for i in copied.items if i.container_id == old_container_id and i.relation == "inside"]
+    ontop_items = [
+        i.model_copy(update={"container_id": new_container.instance_id})
+        for i in copied.items
+        if i.container_id == old_container_id and i.relation == "ontop"
+    ]
+    others = [i for i in copied.items if i.container_id != old_container_id]
 
     request = PlacementRequest(
         request_id=f"swap-{old_container_id}-to-{new_container.instance_id}",
         container_id=new_container.instance_id,
         relation="inside",
         usable_volume=new_container.usable_volume,
-        items=[_item_to_spec(i) for i in contained],
+        items=[_item_to_spec(i) for i in inside_items],
     )
     result = packer.place(request)
-    if result.shortfalls:
-        raise CapacityShortfallError(
-            f"Replacement container {new_container.instance_id!r} cannot fit {len(result.shortfalls)} item(s).",
-            result.shortfalls,
-        )
+    _verify_complete_placements(request, result)
 
-    preserved = new_container.model_copy(update={"openness": old.openness, "contents_known": old.contents_known})
+    preserved = new_container.model_copy(
+        deep=True, update={"openness": old.openness, "contents_known": old.contents_known}
+    )
     next_containers = {k: v for k, v in building.containers.items() if k != old_container_id}
     next_containers[preserved.instance_id] = preserved
-    next_buildings = dict(snapshot.buildings)
-    next_buildings[building_id] = building.model_copy(update={"containers": next_containers})
+    copied.buildings[building_id] = building.model_copy(update={"containers": next_containers})
     return WorldStateSnapshot(
-        revision=_next_revision(snapshot.revision) if revision is None else revision,
-        buildings=next_buildings,
-        items=[*others, *result.placements],
+        revision=_next_revision(copied.revision) if revision is None else revision,
+        buildings=copied.buildings,
+        items=[*others, *result.placements, *ontop_items],
     )
 
 
@@ -396,43 +491,51 @@ def move_item(
     target_building_id: str,
     target_container_id: str,
     *,
+    relation: RelationKind | None = None,
     backend: PlacementBackend | None = None,
     revision: str | None = None,
 ) -> WorldStateSnapshot:
-    """Move `item_instance_id` into `target_container_id`, returning a new revision with zero duplicate IDs."""
+    """Move `item_instance_id` into/onto `target_container_id`, returning an isolated revision with zero duplicate IDs."""
+    copied = snapshot.model_copy(deep=True)
     packer = DeterministicPlacementBackend() if backend is None else backend
-    target_building = snapshot.buildings[target_building_id]
+    target_building = copied.buildings[target_building_id]
     target_container = target_building.containers[target_container_id]
-    item = next((i for i in snapshot.items if i.instance_id == item_instance_id), None)
+    item = next((i for i in copied.items if i.instance_id == item_instance_id), None)
     if item is None:
-        raise KeyError(f"Item instance {item_instance_id!r} not found in revision {snapshot.revision!r}.")
+        raise KeyError(f"Item instance {item_instance_id!r} not found in revision {copied.revision!r}.")
+    target_rel: RelationKind = item.relation if relation is None else relation
 
-    existing_in_target = [
-        i for i in snapshot.items if i.container_id == target_container_id and i.instance_id != item_instance_id
+    others = [i for i in copied.items if i.container_id != target_container_id and i.instance_id != item_instance_id]
+    same_rel_existing = [
+        i
+        for i in copied.items
+        if i.container_id == target_container_id and i.instance_id != item_instance_id and i.relation == target_rel
     ]
-    others = [i for i in snapshot.items if i.container_id != target_container_id and i.instance_id != item_instance_id]
-    request = PlacementRequest(
-        request_id=f"move-{item_instance_id}-to-{target_container_id}",
-        container_id=target_container_id,
-        relation="inside",
-        usable_volume=target_container.usable_volume,
-        items=[_item_to_spec(i) for i in [*existing_in_target, item]],
-    )
-    result = packer.place(request)
-    if result.shortfalls:
-        raise CapacityShortfallError(
-            f"Target container {target_container_id!r} cannot fit {item_instance_id!r}.",
-            result.shortfalls,
-        )
+    other_rel_existing = [
+        i
+        for i in copied.items
+        if i.container_id == target_container_id and i.instance_id != item_instance_id and i.relation != target_rel
+    ]
 
-    next_containers = dict(target_building.containers)
-    next_containers[target_container_id] = target_container.model_copy(update={"contents_known": True})
-    next_buildings = dict(snapshot.buildings)
-    next_buildings[target_building_id] = target_building.model_copy(update={"containers": next_containers})
+    if target_rel == "inside":
+        request = PlacementRequest(
+            request_id=f"move-{item_instance_id}-to-{target_container_id}",
+            container_id=target_container_id,
+            relation="inside",
+            usable_volume=target_container.usable_volume,
+            items=[_item_to_spec(i) for i in [*same_rel_existing, item]],
+        )
+        result = packer.place(request)
+        _verify_complete_placements(request, result)
+        placed_group = result.placements
+    else:
+        moved_item = item.model_copy(update={"container_id": target_container_id, "relation": "ontop"})
+        placed_group = [*same_rel_existing, moved_item]
+
     next_snapshot = WorldStateSnapshot(
-        revision=_next_revision(snapshot.revision) if revision is None else revision,
-        buildings=next_buildings,
-        items=[*others, *result.placements],
+        revision=_next_revision(copied.revision) if revision is None else revision,
+        buildings=copied.buildings,
+        items=[*others, *other_rel_existing, *placed_group],
     )
     dups = next_snapshot.find_duplicate_ids()
     if dups:

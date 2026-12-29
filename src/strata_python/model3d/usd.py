@@ -5,17 +5,18 @@ Uses lazy `pxr` imports so `strata-python` keeps working without the optional `u
 - `instanceable = true` prototypes are traversed via `Usd.TraverseInstanceProxies()`;
 - `.usd`/`.usdz` paths are resolved with `Path(...).resolve()` before opening;
 - `Z-up` robotics/CAD stages convert cleanly to Strata's canonical RH `Y-up` metre frame (`+Z` front);
-- `approx = sdf` drawer colliders expand into 5-box compound colliders + `UsableVolume` for Havok;
-- `validate_stage` rejects leaked absolute asset paths, unresolvable relative refs, and duplicate `strata:instanceId`s."""
+- `approx = sdf` drawer colliders expand into offset-preserving 5-box compound colliders + `UsableVolume`;
+- `validate_stage` rejects leaked absolute asset paths (including `AssetArray` and time-sampled attrs),
+  unresolvable relative refs, and duplicate `strata:instanceId`s;
+- `glb_to_usd` / `write_world_stage` build stages in memory and export atomically only after validation passes."""
 
 # pxr (OpenUSD) ships C++ bindings without full stubs; boundaries are typed cleanly.
-# pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false, reportMissingImports=false, reportMissingTypeStubs=false, reportAttributeAccessIssue=false
+# pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false, reportMissingImports=false, reportMissingTypeStubs=false, reportAttributeAccessIssue=false, reportPrivateUsage=false
 
 from __future__ import annotations
 
 import math
 import re
-import struct
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -75,12 +76,22 @@ def from_canonical_pos(pos: Vec3, target: CoordinateFrame) -> Vec3:
 
 
 def to_canonical_axis(axis: Vec3, source: CoordinateFrame) -> Vec3:
-    """Rotate/mirror a direction vector from `source` into canonical RH `Y-up`."""
+    """Rotate/mirror a direction vector from `source` into canonical RH `Y-up` (no unit scaling)."""
     x, y, z = axis
     if source.handedness == "left":
         x = -x
     if source.up_axis == "Z":
         return (x, z, -y)
+    return (x, y, z)
+
+
+def from_canonical_axis(axis: Vec3, target: CoordinateFrame) -> Vec3:
+    """Rotate/mirror a direction vector from canonical RH `Y-up` into `target` (no unit scaling)."""
+    x, y, z = axis
+    if target.up_axis == "Z":
+        x, y, z = (x, -z, y)
+    if target.handedness == "left":
+        x = -x
     return (x, y, z)
 
 
@@ -105,7 +116,7 @@ def to_engine_hinge_limits(lower: float, upper: float) -> tuple[float, float]:
 
 
 class ColliderBox(ApiModel):
-    """Axis-aligned solid collider box in local RH `Y-up` metres."""
+    """Axis-aligned solid collider box in `UsdBindings.frame` units."""
 
     id: str
     center: Vec3
@@ -113,24 +124,36 @@ class ColliderBox(ApiModel):
 
 
 def hollow_drawer_boxes(
-    width_m: float, height_m: float, depth_m: float, wall_thickness_m: float = 0.02
+    width_m: float,
+    height_m: float,
+    depth_m: float,
+    wall_thickness_m: float = 0.02,
+    *,
+    offset: Vec3 = (0.0, 0.0, 0.0),
 ) -> tuple[list[ColliderBox], UsableVolume]:
-    """Build 5-box compound collider geometry (bottom + 4 walls) and inner `UsableVolume` for a hollow drawer."""
+    """Build 5-box compound collider geometry (bottom + 4 walls) and inner `UsableVolume` in frame units.
+
+    `offset` specifies `(center_x, bottom_y, center_z)` so off-center drawers retain their local bounds."""
     if min(width_m, height_m, depth_m, wall_thickness_m) <= 0.0:
         raise ValueError("Drawer dimensions and wall_thickness_m must be positive.")
+    ox, oy, oz = offset
     t = min(wall_thickness_m, min(width_m, depth_m) * 0.25, height_m * 0.4)
     inner_w = width_m - 2.0 * t
     inner_d = depth_m - 2.0 * t
     inner_h = height_m - t
     boxes = [
-        ColliderBox(id="bottom", center=(0.0, t * 0.5, 0.0), size=(width_m, t, depth_m)),
-        ColliderBox(id="left", center=(-(width_m - t) * 0.5, height_m * 0.5, 0.0), size=(t, height_m, depth_m)),
-        ColliderBox(id="right", center=((width_m - t) * 0.5, height_m * 0.5, 0.0), size=(t, height_m, depth_m)),
-        ColliderBox(id="back", center=(0.0, height_m * 0.5, -(depth_m - t) * 0.5), size=(inner_w, height_m, t)),
-        ColliderBox(id="front", center=(0.0, height_m * 0.5, (depth_m - t) * 0.5), size=(inner_w, height_m, t)),
+        ColliderBox(id="bottom", center=(ox, oy + t * 0.5, oz), size=(width_m, t, depth_m)),
+        ColliderBox(id="left", center=(ox - (width_m - t) * 0.5, oy + height_m * 0.5, oz), size=(t, height_m, depth_m)),
+        ColliderBox(
+            id="right", center=(ox + (width_m - t) * 0.5, oy + height_m * 0.5, oz), size=(t, height_m, depth_m)
+        ),
+        ColliderBox(id="back", center=(ox, oy + height_m * 0.5, oz - (depth_m - t) * 0.5), size=(inner_w, height_m, t)),
+        ColliderBox(
+            id="front", center=(ox, oy + height_m * 0.5, oz + (depth_m - t) * 0.5), size=(inner_w, height_m, t)
+        ),
     ]
     volume = UsableVolume(
-        center=(0.0, round(t + inner_h * 0.5, 6), 0.0),
+        center=(round(ox, 6), round(oy + t + inner_h * 0.5, 6), round(oz, 6)),
         size=(round(inner_w, 6), round(inner_h, 6), round(inner_d, 6)),
     )
     return boxes, volume
@@ -188,8 +211,25 @@ def _open_stage(stage_path: str | Path) -> Any:
     return stage
 
 
+def _iter_asset_values(attr: Any, Sdf: Any) -> list[str]:
+    tname = attr.GetTypeName()
+    if tname not in {Sdf.ValueTypeNames.Asset, Sdf.ValueTypeNames.AssetArray}:
+        return []
+    times: list[Any] = [None, *attr.GetTimeSamples()]
+    paths: list[str] = []
+    for t in times:
+        val = attr.Get() if t is None else attr.Get(t)
+        if val is None:
+            continue
+        if tname == Sdf.ValueTypeNames.AssetArray:
+            paths.extend(str(item.path) for item in val if item is not None and str(item.path))
+        elif str(val.path):
+            paths.append(str(val.path))
+    return paths
+
+
 def validate_stage(stage_or_path: Any) -> StageValidationReport:
-    """Validate portability, unit/axis metadata, relative refs, and unique `strata:instanceId`s."""
+    """Validate portability, unit/axis metadata, relative refs (incl. arrays & time samples), and unique IDs."""
     Usd, UsdGeom, _UsdPhysics, _UsdShade, _UsdSemantics, Sdf, _Gf = _pxr()
     stage = _open_stage(stage_or_path) if isinstance(stage_or_path, (str, Path)) else stage_or_path
 
@@ -201,7 +241,6 @@ def validate_stage(stage_or_path: Any) -> StageValidationReport:
     if not math.isfinite(mpu) or mpu <= 0.0:
         issues.append(StageIssue(path="/", code="bad_units", message=f"Invalid metersPerUnit: {mpu}."))
 
-    # Inspect layer references/payloads authored on every local layer.
     for layer in stage.GetUsedLayers():
         ldir = _layer_dir(layer)
         for sub in layer.subLayerPaths:
@@ -222,15 +261,15 @@ def validate_stage(stage_or_path: Any) -> StageValidationReport:
                 for pay in spec.payloadList.GetAddedOrExplicitItems():
                     _check_asset_ref(str(pay.assetPath), ldir, prim_path, issues)
         for attr in prim.GetAttributes():
-            if attr.GetTypeName() == Sdf.ValueTypeNames.Asset:
-                val = attr.Get()
-                if val is not None and str(val.path):
-                    owner = None
-                    for prop_spec in attr.GetPropertyStack():
-                        owner = _layer_dir(prop_spec.layer)
-                        if owner is not None:
-                            break
-                    _check_asset_ref(str(val.path), owner, f"{prim_path}.{attr.GetName()}", issues)
+            asset_paths = _iter_asset_values(attr, Sdf)
+            if asset_paths:
+                owner = None
+                for prop_spec in attr.GetPropertyStack():
+                    owner = _layer_dir(prop_spec.layer)
+                    if owner is not None:
+                        break
+                for raw_path in asset_paths:
+                    _check_asset_ref(raw_path, owner, f"{prim_path}.{attr.GetName()}", issues)
         inst_attr = prim.GetAttribute("strata:instanceId")
         if inst_attr and inst_attr.HasValue():
             inst_id = str(inst_attr.Get())
@@ -271,6 +310,58 @@ def _safe_usd_name(raw: str, fallback: str) -> str:
     return clean
 
 
+def _contains_texture_ref(obj: Any) -> bool:
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            if key.endswith("Texture") and isinstance(value, dict) and "index" in value:
+                return True
+            if isinstance(value, (dict, list)) and _contains_texture_ref(value):
+                return True
+    elif isinstance(obj, list):
+        return any(_contains_texture_ref(item) for item in obj)
+    return False
+
+
+def _has_textured_materials(doc: Json) -> bool:
+    return any(_contains_texture_ref(mat) for mat in doc.get("materials", []))
+
+
+def _iter_scene_mesh_nodes(doc: Json) -> list[tuple[int, int, np.ndarray[Any, Any]]]:
+    """Return `(node_idx, mesh_idx, world_matrix_4x4)` traversing `scenes`/`nodes`, or identity per mesh."""
+    nodes: list[Json] = doc.get("nodes", [])
+    if not nodes:
+        return [(i, i, np.eye(4, dtype=np.float64)) for i in range(len(doc.get("meshes", [])))]
+
+    out: list[tuple[int, int, np.ndarray[Any, Any]]] = []
+
+    def walk(node_idx: int, parent_mat: np.ndarray[Any, Any]) -> None:
+        node = nodes[node_idx]
+        world = parent_mat @ gltf._matrix(node)
+        if "mesh" in node:
+            out.append((node_idx, int(node["mesh"]), world))
+        for child_idx in node.get("children", []):
+            walk(int(child_idx), world)
+
+    scenes: list[Json] = doc.get("scenes", [])
+    scene_idx = int(doc.get("scene", 0))
+    roots = scenes[scene_idx].get("nodes", []) if 0 <= scene_idx < len(scenes) else list(range(len(nodes)))
+    for root_idx in roots:
+        walk(int(root_idx), np.eye(4, dtype=np.float64))
+    return out
+
+
+def _transform_normal(vec: Vec3, mat3: np.ndarray[Any, Any]) -> Vec3:
+    try:
+        inv_t = np.linalg.inv(mat3).T
+        transformed = inv_t @ np.asarray(vec, dtype=np.float64)
+    except np.linalg.LinAlgError:
+        transformed = mat3 @ np.asarray(vec, dtype=np.float64)
+    norm = float(np.linalg.norm(transformed))
+    if norm > 1e-12:
+        transformed = transformed / norm
+    return (float(transformed[0]), float(transformed[1]), float(transformed[2]))
+
+
 def glb_to_usd(
     glb_bytes: bytes,
     usd_path: str | Path,
@@ -279,17 +370,22 @@ def glb_to_usd(
     instance_id: str | None = None,
     material_semantics: Mapping[str, str] | None = None,
     frame: CoordinateFrame | None = None,
+    allow_drop_textures: bool = False,
 ) -> Path:
-    """Convert a GLB asset into a standalone OpenUSD stage with `UsdPreviewSurface` and `UsdSemantics`."""
+    """Convert a plain/scalar GLB into an OpenUSD stage atomically (rejecting left-handed frames & textures by default)."""
     Usd, UsdGeom, _UsdPhysics, UsdShade, UsdSemantics, Sdf, Gf = _pxr()
     out_frame = CoordinateFrame() if frame is None else frame
-    out_path = Path(usd_path).resolve()
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    if out_path.exists():
-        out_path.unlink()
+    if out_frame.handedness != "right":
+        raise ValueError("OpenUSD stages must be right-handed; convert left-handed coordinates at runtime.")
 
     doc, binary = gltf.split_glb(glb_bytes)
-    stage = Usd.Stage.CreateNew(str(out_path))
+    if not allow_drop_textures and _has_textured_materials(doc):
+        raise ValueError(
+            "GLB contains textured materials; run normalize.generalize_materials() first or pass allow_drop_textures=True."
+        )
+
+    out_path = Path(usd_path).resolve()
+    stage = Usd.Stage.CreateInMemory()
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.y if out_frame.up_axis == "Y" else UsdGeom.Tokens.z)
     UsdGeom.SetStageMetersPerUnit(stage, out_frame.meters_per_unit)
 
@@ -310,13 +406,14 @@ def glb_to_usd(
         shader = UsdShade.Shader.Define(stage, f"{mpath}/PreviewSurface")
         shader.CreateIdAttr("UsdPreviewSurface")
         pbr = mat.get("pbrMetallicRoughness", {})
-        bc = pbr.get("baseColorFactor", [0.8, 0.8, 0.8, 1.0])
+        # glTF 2.0 specification defaults for omitted scalar factors.
+        bc = pbr.get("baseColorFactor", [1.0, 1.0, 1.0, 1.0])
         shader.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).Set(
             Gf.Vec3f(float(bc[0]), float(bc[1]), float(bc[2]))
         )
         shader.CreateInput("opacity", Sdf.ValueTypeNames.Float).Set(float(bc[3]))
-        shader.CreateInput("metallic", Sdf.ValueTypeNames.Float).Set(float(pbr.get("metallicFactor", 0.0)))
-        shader.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(float(pbr.get("roughnessFactor", 0.5)))
+        shader.CreateInput("metallic", Sdf.ValueTypeNames.Float).Set(float(pbr.get("metallicFactor", 1.0)))
+        shader.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(float(pbr.get("roughnessFactor", 1.0)))
         usd_mat.CreateSurfaceOutput().ConnectToSource(shader.ConnectableAPI(), "surface")
         sem_tag = (material_semantics or {}).get(str(mat.get("name") or "")) or (mat.get("extras") or {}).get(
             "strata_material"
@@ -327,41 +424,57 @@ def glb_to_usd(
         usd_mats.append(usd_mat)
 
     geom_scope = UsdGeom.Scope.Define(stage, "/RootNode/Geometry")
-    for mesh_i, mesh in enumerate(doc.get("meshes", [])):
+    meshes = doc.get("meshes", [])
+    for node_i, mesh_i, world_mat in _iter_scene_mesh_nodes(doc):
+        mesh = meshes[mesh_i]
+        lin3 = world_mat[:3, :3]
         for prim_i, prim in enumerate(mesh.get("primitives", [])):
+            mode = int(prim.get("mode", 4))
+            if mode != 4:
+                raise ValueError(f"Unsupported glTF primitive mode {mode}; expected TRIANGLES (4).")
             attrs = prim.get("attributes", {})
             if "POSITION" not in attrs:
                 continue
             pts_raw = _read_accessor(doc, binary, int(attrs["POSITION"])).astype(np.float64)
-            pts = [Gf.Vec3f(*from_canonical_pos((float(p[0]), float(p[1]), float(p[2])), out_frame)) for p in pts_raw]
+            ones = np.ones((pts_raw.shape[0], 1), dtype=np.float64)
+            pts_world = (np.hstack([pts_raw, ones]) @ world_mat.T)[:, :3]
+            pts = [Gf.Vec3f(*from_canonical_pos((float(p[0]), float(p[1]), float(p[2])), out_frame)) for p in pts_world]
             if "indices" in prim:
                 idx = _read_accessor(doc, binary, int(prim["indices"])).reshape(-1).astype(int)
             else:
                 idx = np.arange(len(pts), dtype=int)
             tri_count = len(idx) // 3
             face_indices = idx[: tri_count * 3].tolist()
-            mesh_name = _safe_usd_name(str(mesh.get("name") or ""), f"mesh_{mesh_i}")
-            usd_mesh = UsdGeom.Mesh.Define(stage, f"{geom_scope.GetPath()}/{mesh_name}_{prim_i}")
+            if float(np.linalg.det(lin3)) < 0.0:
+                flipped: list[int] = []
+                for k in range(0, len(face_indices), 3):
+                    flipped.extend((face_indices[k], face_indices[k + 2], face_indices[k + 1]))
+                face_indices = flipped
+
+            mesh_name = _safe_usd_name(str(mesh.get("name") or ""), "mesh")
+            usd_mesh = UsdGeom.Mesh.Define(stage, f"{geom_scope.GetPath()}/{mesh_name}_n{node_i}_m{mesh_i}_p{prim_i}")
             usd_mesh.CreatePointsAttr(pts)
             usd_mesh.CreateFaceVertexCountsAttr([3] * tri_count)
             usd_mesh.CreateFaceVertexIndicesAttr(face_indices)
             if "NORMAL" in attrs:
                 nrm_raw = _read_accessor(doc, binary, int(attrs["NORMAL"])).astype(np.float64)
-                nrms = [
-                    Gf.Vec3f(*from_canonical_pos((float(n[0]), float(n[1]), float(n[2])), out_frame)) for n in nrm_raw
-                ]
+                nrms: list[Any] = []
+                for n in nrm_raw:
+                    world_n = _transform_normal((float(n[0]), float(n[1]), float(n[2])), lin3)
+                    nrms.append(Gf.Vec3f(*from_canonical_axis(world_n, out_frame)))
                 usd_mesh.CreateNormalsAttr(nrms)
                 usd_mesh.SetNormalsInterpolation(UsdGeom.Tokens.vertex)
             mat_idx = prim.get("material")
             if mat_idx is not None and 0 <= int(mat_idx) < len(usd_mats):
                 UsdShade.MaterialBindingAPI.Apply(usd_mesh.GetPrim()).Bind(usd_mats[int(mat_idx)])
 
-    stage.GetRootLayer().Save()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    stage.GetRootLayer().Export(str(out_path))
     return out_path
 
 
 class JointSpec(ApiModel):
-    """Articulated physics joint extracted from an OpenUSD stage into canonical RH `Y-up` metres."""
+    """Articulated physics joint extracted from an OpenUSD stage (axes and prismatic limits in `UsdBindings.frame` units)."""
 
     joint_id: str
     path: str
@@ -374,7 +487,7 @@ class JointSpec(ApiModel):
 
 
 class InstanceBinding(ApiModel):
-    """Semantic and physical metadata accompanying a converted OpenUSD instance."""
+    """Semantic and physical metadata accompanying a converted OpenUSD instance (lengths in `UsdBindings.frame` units)."""
 
     instance_id: str | None = None
     concept_id: str | None = None
@@ -385,7 +498,7 @@ class InstanceBinding(ApiModel):
 
 
 class UsdBindings(ApiModel):
-    """Companion manifest emitted beside GLB bytes by `usd_to_glb`."""
+    """Companion manifest emitted beside GLB bytes by `usd_to_glb`; all lengths/limits use `frame` units."""
 
     frame: CoordinateFrame = Field(default_factory=CoordinateFrame)
     instances: list[InstanceBinding] = Field(default_factory=list[InstanceBinding])
@@ -421,13 +534,15 @@ def _read_labels(prim: Any, UsdSemantics: Any) -> dict[str, list[str]]:
     return out
 
 
-def _extract_material_pbr(prim: Any, UsdShade: Any) -> tuple[str, list[float], float, float]:
+def _extract_material_pbr(prim: Any, UsdShade: Any) -> tuple[str, str, list[float], float, float]:
+    """Return `(prim_path_key, leaf_name, baseColorFactor, metallicFactor, roughnessFactor)`."""
     mat = UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial()[0]
     if not mat:
-        return "default", [0.8, 0.8, 0.8, 1.0], 0.0, 0.5
+        return "__default__", "default", [1.0, 1.0, 1.0, 1.0], 1.0, 1.0
+    mat_path = str(mat.GetPrim().GetPath())
     name = str(mat.GetPrim().GetName())
     surface = mat.GetSurfaceOutput().GetConnectedSource()
-    color = [0.8, 0.8, 0.8, 1.0]
+    color = [1.0, 1.0, 1.0, 1.0]
     metallic = 0.0
     roughness = 0.5
     if surface and surface[0]:
@@ -445,23 +560,87 @@ def _extract_material_pbr(prim: Any, UsdShade: Any) -> tuple[str, list[float], f
         rg = shader.GetInput("roughness")
         if rg and rg.Get() is not None and not rg.HasConnectedSource():
             roughness = float(rg.Get())
-    return name, color, metallic, roughness
+    return mat_path, name, color, metallic, roughness
 
 
-def _triangulate(counts: Sequence[int], indices: Sequence[int]) -> list[int]:
+def _ear_clip_polygon(face_indices: Sequence[int], pts: np.ndarray[Any, Any]) -> list[int]:
+    """Ear-clip a possibly concave 3D polygon projected onto its best-fit plane."""
+    if len(face_indices) == 3:
+        return [int(face_indices[0]), int(face_indices[1]), int(face_indices[2])]
+    poly = pts[list(face_indices)].astype(np.float64)
+    # Newell normal for projection plane selection.
+    nx = ny = nz = 0.0
+    m = len(poly)
+    for i in range(m):
+        p0, p1 = poly[i], poly[(i + 1) % m]
+        nx += (p0[1] - p1[1]) * (p0[2] + p1[2])
+        ny += (p0[2] - p1[2]) * (p0[0] + p1[0])
+        nz += (p0[0] - p1[0]) * (p0[1] + p1[1])
+    anx, any_, anz = abs(nx), abs(ny), abs(nz)
+    if anz >= anx and anz >= any_:
+        p2d = poly[:, :2]
+    elif anx >= any_:
+        p2d = poly[:, [1, 2]]
+    else:
+        p2d = poly[:, [0, 2]]
+
+    area = 0.0
+    for i in range(m):
+        j = (i + 1) % m
+        area += float(p2d[i, 0] * p2d[j, 1] - p2d[j, 0] * p2d[i, 1])
+    sign = 1.0 if area >= 0.0 else -1.0
+
+    def cross2(a: np.ndarray[Any, Any], b: np.ndarray[Any, Any], c: np.ndarray[Any, Any]) -> float:
+        return float((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) * sign
+
+    def inside_tri(
+        p: np.ndarray[Any, Any], a: np.ndarray[Any, Any], b: np.ndarray[Any, Any], c: np.ndarray[Any, Any]
+    ) -> bool:
+        return cross2(a, b, p) >= -1e-12 and cross2(b, c, p) >= -1e-12 and cross2(c, a, p) >= -1e-12
+
+    order = list(range(m))
+    tris: list[int] = []
+    guard = m * m
+    while len(order) > 3 and guard > 0:
+        guard -= 1
+        clipped = False
+        n = len(order)
+        for i in range(n):
+            i_prev = order[(i - 1) % n]
+            i_curr = order[i]
+            i_next = order[(i + 1) % n]
+            a, b, c = p2d[i_prev], p2d[i_curr], p2d[i_next]
+            if cross2(a, b, c) <= 1e-12:
+                continue
+            if any(inside_tri(p2d[k], a, b, c) for k in order if k not in {i_prev, i_curr, i_next}):
+                continue
+            tris.extend((int(face_indices[i_prev]), int(face_indices[i_curr]), int(face_indices[i_next])))
+            order.pop(i)
+            clipped = True
+            break
+        if not clipped:
+            break
+    if len(order) == 3:
+        tris.extend((int(face_indices[order[0]]), int(face_indices[order[1]]), int(face_indices[order[2]])))
+    elif not tris:
+        v0 = int(face_indices[0])
+        for k in range(1, m - 1):
+            tris.extend((v0, int(face_indices[k]), int(face_indices[k + 1])))
+    return tris
+
+
+def _triangulate(counts: Sequence[int], indices: Sequence[int], pts: np.ndarray[Any, Any]) -> list[int]:
     tris: list[int] = []
     pos = 0
     for count in counts:
         if count >= 3 and pos + count <= len(indices):
-            v0 = int(indices[pos])
-            for k in range(1, count - 1):
-                tris.extend((v0, int(indices[pos + k]), int(indices[pos + k + 1])))
+            tris.extend(_ear_clip_polygon(indices[pos : pos + count], pts))
         pos += count
     return tris
 
 
 def usd_to_glb(usd_path: str | Path, *, target_frame: CoordinateFrame | None = None) -> ConvertedGlb:
-    """Read an OpenUSD stage (including `instanceable=true` prototypes) and emit canonical GLB + bindings."""
+    """Read an OpenUSD stage (including `instanceable=true` prototypes) and emit GLB + companion bindings."""
     Usd, UsdGeom, UsdPhysics, UsdShade, UsdSemantics, _Sdf, _Gf = _pxr()
     out_frame = CoordinateFrame() if target_frame is None else target_frame
     stage = _open_stage(usd_path)
@@ -478,10 +657,11 @@ def usd_to_glb(usd_path: str | Path, *, target_frame: CoordinateFrame | None = N
     buffer_views: list[Json] = []
     accessors: list[Json] = []
     materials: list[Json] = []
-    mat_index_by_name: dict[str, int] = {}
+    mat_index_by_key: dict[str, int] = {}
     meshes: list[Json] = []
     nodes: list[Json] = []
     instances: list[InstanceBinding] = []
+    binding_by_path: dict[str, int] = {}
     joints: list[JointSpec] = []
     all_mat_semantics: dict[str, list[str]] = {}
 
@@ -508,7 +688,7 @@ def usd_to_glb(usd_path: str | Path, *, target_frame: CoordinateFrame | None = N
         prim_path = str(prim.GetPath())
         labels = _read_labels(prim, UsdSemantics)
         if "material" in labels:
-            all_mat_semantics[prim.GetName()] = labels["material"]
+            all_mat_semantics[prim_path] = labels["material"]
 
         inst_attr = prim.GetAttribute("strata:instanceId")
         inst_id = str(inst_attr.Get()) if inst_attr and inst_attr.HasValue() else None
@@ -516,6 +696,7 @@ def usd_to_glb(usd_path: str | Path, *, target_frame: CoordinateFrame | None = N
         concept_id = concept_list[0] if concept_list else None
 
         if inst_id is not None or concept_id is not None or prim.IsInstance():
+            binding_by_path[prim_path] = len(instances)
             instances.append(
                 InstanceBinding(
                     instance_id=inst_id,
@@ -531,6 +712,7 @@ def usd_to_glb(usd_path: str | Path, *, target_frame: CoordinateFrame | None = N
             axis_token = str(joint_obj.GetAxisAttr().Get() or "X")
             src_axis = _axis_token_vec(axis_token)
             canon_axis = to_canonical_axis(src_axis, src_frame)
+            out_axis = from_canonical_axis(canon_axis, out_frame)
             raw_lo = joint_obj.GetLowerLimitAttr().Get()
             raw_hi = joint_obj.GetUpperLimitAttr().Get()
             lo = float(raw_lo) if raw_lo is not None else 0.0
@@ -545,7 +727,7 @@ def usd_to_glb(usd_path: str | Path, *, target_frame: CoordinateFrame | None = N
                     joint_id=prim.GetName(),
                     path=prim_path,
                     kind="prismatic" if is_prismatic else "revolute",
-                    axis=canon_axis,
+                    axis=out_axis,
                     lower_limit=lo,
                     upper_limit=hi,
                     body0=b0[0] if b0 else None,
@@ -564,15 +746,24 @@ def usd_to_glb(usd_path: str | Path, *, target_frame: CoordinateFrame | None = N
             continue
 
         world_xform = xform_cache.GetLocalToWorldTransform(prim)
+        lin3 = np.array([[world_xform[r][c] for c in range(3)] for r in range(3)], dtype=np.float64).T
         converted_pts: list[Vec3] = []
         for p in pts_attr:
             wp = world_xform.Transform(p)
             canon = to_canonical_pos((float(wp[0]), float(wp[1]), float(wp[2])), src_frame)
             converted_pts.append(from_canonical_pos(canon, out_frame))
         pts_arr = np.asarray(converted_pts, dtype=np.float32)
-        tris = _triangulate(list(counts_attr), list(indices_attr))
+        tris = _triangulate(list(counts_attr), list(indices_attr), pts_arr)
         if not tris:
             continue
+
+        is_left_mesh = str(usd_mesh.GetOrientationAttr().Get() or UsdGeom.Tokens.rightHanded) == "leftHanded"
+        flip_winding = (
+            is_left_mesh ^ (float(world_xform.GetDeterminant()) < 0.0) ^ (src_frame.handedness != out_frame.handedness)
+        )
+        if flip_winding:
+            for k in range(0, len(tris), 3):
+                tris[k + 1], tris[k + 2] = tris[k + 2], tris[k + 1]
         idx_arr = np.asarray(tris, dtype=np.uint32)
 
         approx_attr = prim.GetAttribute("physics:approximation")
@@ -581,22 +772,37 @@ def usd_to_glb(usd_path: str | Path, *, target_frame: CoordinateFrame | None = N
             lo_b = pts_arr.min(axis=0)
             hi_b = pts_arr.max(axis=0)
             dims = hi_b - lo_b
+            offset: Vec3 = (
+                float((lo_b[0] + hi_b[0]) * 0.5),
+                float(lo_b[1]),
+                float((lo_b[2] + hi_b[2]) * 0.5),
+            )
             boxes, vol = hollow_drawer_boxes(
-                max(float(dims[0]), 0.05), max(float(dims[1]), 0.05), max(float(dims[2]), 0.05)
+                max(float(dims[0]), 0.05),
+                max(float(dims[1]), 0.05),
+                max(float(dims[2]), 0.05),
+                offset=offset,
             )
-            instances.append(
-                InstanceBinding(
-                    instance_id=inst_id,
-                    concept_id=concept_id or "urn:strata:concept:drawer",
-                    prim_path=prim_path,
-                    usable_volume=vol,
-                    colliders=boxes,
+            if prim_path in binding_by_path:
+                existing = instances[binding_by_path[prim_path]]
+                instances[binding_by_path[prim_path]] = existing.model_copy(
+                    update={"usable_volume": vol, "colliders": boxes}
                 )
-            )
+            else:
+                binding_by_path[prim_path] = len(instances)
+                instances.append(
+                    InstanceBinding(
+                        instance_id=inst_id,
+                        concept_id=concept_id or "urn:strata:concept:drawer",
+                        prim_path=prim_path,
+                        usable_volume=vol,
+                        colliders=boxes,
+                    )
+                )
 
-        mat_name, bc, metallic, roughness = _extract_material_pbr(prim, UsdShade)
-        if mat_name not in mat_index_by_name:
-            mat_index_by_name[mat_name] = len(materials)
+        mat_key, mat_name, bc, metallic, roughness = _extract_material_pbr(prim, UsdShade)
+        if mat_key not in mat_index_by_key:
+            mat_index_by_key[mat_key] = len(materials)
             materials.append(
                 {
                     "name": mat_name,
@@ -607,15 +813,22 @@ def usd_to_glb(usd_path: str | Path, *, target_frame: CoordinateFrame | None = N
                     },
                 }
             )
-        pos_acc = push_array(pts_arr, 5126, "VEC3", 34962)
+        prim_attrs: Json = {"POSITION": push_array(pts_arr, 5126, "VEC3", 34962)}
+        nrm_attr = usd_mesh.GetNormalsAttr().Get()
+        if nrm_attr and len(nrm_attr) == len(pts_arr) and usd_mesh.GetNormalsInterpolation() == UsdGeom.Tokens.vertex:
+            out_nrms: list[Vec3] = []
+            for n in nrm_attr:
+                wn = _transform_normal((float(n[0]), float(n[1]), float(n[2])), lin3)
+                cn = to_canonical_axis(wn, src_frame)
+                out_nrms.append(from_canonical_axis(cn, out_frame))
+            prim_attrs["NORMAL"] = push_array(np.asarray(out_nrms, dtype=np.float32), 5126, "VEC3", 34962)
+
         idx_acc = push_array(idx_arr.reshape(-1, 1), 5125, "SCALAR", 34963)
         mesh_idx = len(meshes)
         meshes.append(
             {
                 "name": prim.GetName(),
-                "primitives": [
-                    {"attributes": {"POSITION": pos_acc}, "indices": idx_acc, "material": mat_index_by_name[mat_name]}
-                ],
+                "primitives": [{"attributes": prim_attrs, "indices": idx_acc, "material": mat_index_by_key[mat_key]}],
             }
         )
         nodes.append({"name": prim.GetName(), "mesh": mesh_idx})
@@ -670,15 +883,29 @@ def write_world_stage(
     buildings: Sequence[WorldStageBuilding],
     frame: CoordinateFrame | None = None,
 ) -> Path:
-    """Write a portable layered OpenUSD master stage with relative asset refs, payloads, and unique instance IDs."""
+    """Write a portable layered OpenUSD master stage atomically with relative refs and unique instance/prim IDs."""
     Usd, UsdGeom, _UsdPhysics, _UsdShade, UsdSemantics, Sdf, Gf = _pxr()
     out_frame = CoordinateFrame() if frame is None else frame
-    out_path = Path(stage_path).resolve()
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    if out_path.exists():
-        out_path.unlink()
+    if out_frame.handedness != "right":
+        raise ValueError("OpenUSD stages must be right-handed; convert left-handed coordinates at runtime.")
 
-    stage = Usd.Stage.CreateNew(str(out_path))
+    seen_inst: set[str] = set()
+    seen_prims: set[str] = set()
+    for b in buildings:
+        if b.instance_id in seen_inst:
+            raise ValueError(f"Duplicate instance_id {b.instance_id!r} in world stage.")
+        seen_inst.add(b.instance_id)
+        bname = _safe_usd_name(b.building_id, "building")
+        if bname in seen_prims:
+            raise ValueError(f"Colliding USD prim name {bname!r} for building {b.building_id!r}.")
+        seen_prims.add(bname)
+        if _is_forbidden_asset_path(b.asset_rel_path):
+            raise ValueError(f"Asset path must be relative: {b.asset_rel_path!r}.")
+        if b.payload_rel_path and _is_forbidden_asset_path(b.payload_rel_path):
+            raise ValueError(f"Payload path must be relative: {b.payload_rel_path!r}.")
+
+    out_path = Path(stage_path).resolve()
+    stage = Usd.Stage.CreateInMemory()
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.y if out_frame.up_axis == "Y" else UsdGeom.Tokens.z)
     UsdGeom.SetStageMetersPerUnit(stage, out_frame.meters_per_unit)
 
@@ -689,7 +916,8 @@ def write_world_stage(
         xform = UsdGeom.Xform.Define(stage, f"/World/{bname}")
         xform.AddTranslateOp().Set(Gf.Vec3d(*b.position))
         prim = xform.GetPrim()
-        # Store unique strata:instanceId and concept label on the placement wrapper OUTSIDE the shared reference.
+        # Store unique IDs and concept labels on the placement wrapper OUTSIDE the shared reference.
+        prim.CreateAttribute("strata:buildingId", Sdf.ValueTypeNames.String).Set(b.building_id)
         prim.CreateAttribute("strata:instanceId", Sdf.ValueTypeNames.String).Set(b.instance_id)
         sem = UsdSemantics.LabelsAPI.Apply(prim, "strata")
         sem.CreateLabelsAttr().Set([b.concept_id])
@@ -697,12 +925,13 @@ def write_world_stage(
         if b.payload_rel_path:
             prim.GetPayloads().AddPayload(b.payload_rel_path)
 
-    stage.GetRootLayer().Save()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    stage.GetRootLayer().Export(str(out_path))
     return out_path
 
 
 def slice_world_stage(stage_path: str | Path, *, building_ids: Sequence[str] | None = None) -> StageSliceManifest:
-    """Read an OpenUSD master stage and emit a lightweight slice manifest for selected buildings."""
+    """Read an OpenUSD master stage and emit a lightweight slice manifest filtered by original `building_id`."""
     _Usd, UsdGeom, _UsdPhysics, _UsdShade, UsdSemantics, _Sdf, _Gf = _pxr()
     stage = _open_stage(stage_path)
     wanted = set(building_ids) if building_ids is not None else None
@@ -715,9 +944,11 @@ def slice_world_stage(stage_path: str | Path, *, building_ids: Sequence[str] | N
     world = stage.GetPrimAtPath("/World")
     if world:
         for child in world.GetChildren():
-            if wanted is not None and child.GetName() not in wanted:
+            bldg_attr = child.GetAttribute("strata:buildingId")
+            orig_id = str(bldg_attr.Get()) if bldg_attr and bldg_attr.HasValue() else str(child.GetName())
+            if wanted is not None and orig_id not in wanted and child.GetName() not in wanted:
                 continue
-            kept_ids.append(child.GetName())
+            kept_ids.append(orig_id)
             inst_attr = child.GetAttribute("strata:instanceId")
             labels = _read_labels(child, UsdSemantics)
             instances.append(
@@ -802,4 +1033,4 @@ def pack_minimal_glb_box(
         ],
         "buffers": [{"byteLength": len(raw)}],
     }
-    return gltf.join_glb(doc, struct.pack(f"{len(raw)}s", bytes(raw)))
+    return gltf.join_glb(doc, bytes(raw))
