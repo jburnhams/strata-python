@@ -473,17 +473,22 @@ def test_turn_the_day_looks_render_cutouts_and_grounds(renderer: draw.Renderer):
             assert red_px[0] > red_px[1] * 2
             assert green_px[1] > green_px[0] * 2
     # Single-pixel isolated covered detail in watercolour-wash must not collapse into a dark blot from empty rings.
+    # Sizing each box to ~0.82px and offsetting by half a pixel lands dead-centre on a pixel across GPUs (all 8 neighbours 0).
     tiny = scene.prepare(
         [
-            scene.Thing(glb(colour=(230, 180, 110)), at=(-2.0, 0, 0), tall=0.005),
-            scene.Thing(glb(colour=(230, 180, 110)), at=(2.0, 0, 0), tall=0.005),
-        ]
+            scene.Thing(glb(colour=(230, 180, 110)), at=(-1.0, -0.001095, 0), tall=0.0018),
+            scene.Thing(glb(colour=(230, 180, 110)), at=(1.0, 0.001095, 0), tall=0.0018),
+            scene.Thing(glb(colour=(230, 180, 110)), at=(0.001095, 0.001095, 0), tall=0.0018),
+        ],
+        camera=scene.Camera(yaw=180, pitch=0),
     )
     wash = renderer.pixels(looks.load("watercolour-wash"), tiny, 1024)
     ys, xs = np.where(wash[..., 3] > 200)
     assert len(xs) >= 1
     y, x = int(ys[0]), int(xs[0])
-    assert all(wash[y + dy, x + dx, 3] < 128 for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)))
+    neighbours = wash[y - 1 : y + 2, x - 1 : x + 2, 3].copy()
+    neighbours[1, 1] = 0
+    assert int(neighbours.max()) == 0
     assert float(wash[y, x, :3].mean()) > 100.0
 
 

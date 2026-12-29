@@ -7,6 +7,17 @@ What each release adds or changes for an app that depends on strata-python, newe
 ### Added
 
 - `model3d.looks`: `luminous`, `impressionist`, and `watercolour-wash` looks for models and scenes (Turn the Day's candidate looks, alongside existing `watercolour`).
+- Optional `usd` extra (`usd-core>=25,<27`, `numpy>=2,<3`, `pillow>=13,<14`) in `pyproject.toml`.
+- `model3d.normalize`: two-pass GLB normalization — Pass 1 (`generalize_materials`) strips generic/tiling/near-uniform
+  textures into scalar PBR factors + `extras.strata_material` tags and unused UV attributes so `detail.plain()` becomes
+  `True`; Pass 2 (`compress_textures`) downsamples retained bespoke textures into `128 / 256 / 512 / 1024` tiers
+  (JPEG opaque albedo, PNG alpha albedo & normals, scalar collapse for low-variance ORM); `normalize_glb` runs both.
+- `model3d.usd`: lazy-`pxr` OpenUSD adapters (`CoordinateFrame`, `to_canonical_pos`/`from_canonical_pos`/`to_engine_*`,
+  `hollow_drawer_boxes`, `validate_stage`, `glb_to_usd`, `usd_to_glb` handling `instanceable=true` via
+  `Usd.TraverseInstanceProxies()`, `write_world_stage`, `slice_world_stage`).
+- `model3d.placement`: pure stdlib + Pydantic placement contracts (`PlacementRequest`, `PlacementResult`,
+  `PlacementShortfall`, `DeterministicPlacementBackend`, `SceneSynthesizerAdapter`, `swap_cabinet`, `move_item`,
+  `evaluate_bddl`).
 
 ## 1.10.0 (2026-12-29)
 
