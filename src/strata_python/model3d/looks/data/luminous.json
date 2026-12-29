@@ -2,7 +2,7 @@
   "name": "luminous",
   "version": 1,
   "title": "Luminous",
-  "about": "Low golden sunlight and cool twilight fill: smooth shading, a soft halo spilling off bright forms, indigo shadows, and a faint canvas weave.",
+  "about": "Low golden sunlight and cool twilight fill: smooth shading, a soft halo on bright forms (spilling onto the ground when grounded), indigo shadows, and a faint canvas weave.",
   "collection": "Ours",
   "ground": "#2a3552",
   "shader": ["common.wgsl", "lit.wgsl", "luminous.wgsl"],

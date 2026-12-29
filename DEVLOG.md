@@ -2,6 +2,18 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-29 (Turn the Day looks)
+
+**Three looks for Turn the Day.** Asked: "add each look to etch but lets go with luminous". Existing `watercolour` is
+untouched, so our softer storybook wash is added as `watercolour-wash`.
+
+- **New** `src/strata_python/model3d/looks/data/{luminous,impressionist,watercolour-wash}.{json,wgsl}`; `CHANGELOG.md`
+  (unreleased note); `AGENTS.md` (65 looks, not 62); `tests/unit/test_model3d_looks.py`.
+- After review: `watercolour-wash.wgsl` (and `luminous.wgsl`) fall back to the centre texel when a sampling ring has zero
+  coverage; `impressionist.wgsl` uses RGB colour distance instead of luminance so equal-luminance hue seams stay crisp;
+  `luminous.json` clarifies that the off-model halo shows on grounded renders; the test compares silhouette pixels over one
+  common ground and exercises the filters at `1024` pixels.
+
 ## 2026-12-28 (one grain per wood)
 
 **Each drawn wood gets its own grain.** Asked: oak, pine, birch, walnut, plywood and cedar differed only by colour.

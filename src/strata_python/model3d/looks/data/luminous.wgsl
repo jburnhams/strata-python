@@ -22,7 +22,7 @@ fn coated(rest: vec3f, across: f32, own: vec3f) -> Coat {
     ring += first(o).rgb * w;
     wsum += w;
   }
-  let calm = ring / max(wsum, 1e-4);
+  let calm = select(centre, ring / wsum, wsum > 1e-4);
   let edge = abs(dot(calm - centre, GREY));
   var col = mix(centre, calm, 0.55 * (1.0 - smoothstep(0.02, 0.09, edge)));
 

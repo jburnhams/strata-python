@@ -34,8 +34,8 @@ fn coated(rest: vec3f, across: f32, own: vec3f) -> Coat {
     wide += first(wq).rgb * ww;
     wide_w += ww;
   }
-  near /= max(near_w, 1e-4);
-  wide /= max(wide_w, 1e-4);
+  near = select(centre, near / near_w, near_w > 1e-4);
+  wide = select(centre, wide / wide_w, wide_w > 1e-4);
   let edge = abs(dot(near - centre, GREY)) + abs(dot(wide - centre, GREY)) * 0.5 + first(base).a * 0.14;
   var col = mix(mix(centre, near, 0.65), wide, 0.32 * (1.0 - smoothstep(0.015, 0.07, edge)));
 

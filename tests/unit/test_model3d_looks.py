@@ -442,16 +442,47 @@ def test_icing_lets_light_spread(renderer: draw.Renderer):
 
 
 def test_turn_the_day_looks_render_cutouts_and_grounds(renderer: draw.Renderer):
-    s = scene.prepare([scene.Thing(glb())])
+    # Two adjacent boxes with equal-luminance red vs green hues, rendered at 1024px so every filter taps neighbours.
+    split = scene.prepare(
+        [
+            scene.Thing(glb(colour=(255, 0, 0)), at=(-0.5, 0, 0), tall=1),
+            scene.Thing(glb(colour=(0, 189, 0)), at=(0.5, 0, 0), tall=1),
+        ],
+        camera=scene.Camera(yaw=180, pitch=0),
+    )
+    common_ground = (0.2, 0.25, 0.35)
     seen: dict[bytes, str] = {}
     for name in ("luminous", "impressionist", "watercolour-wash"):
         assert name in looks.names()
         look = looks.load(name)
-        cutout = renderer.pixels(look, s, 96)
-        assert (cutout[0, 0, 3], cutout[48, 48, 3]) == (0, 255)
-        grounded = renderer.pixels(look, s, 96, ground=look.ground)
+        cutout = renderer.pixels(look, split, 1024)
+        assert (cutout[0, 0, 3], cutout[512, 420, 3]) == (0, 255)
+        grounded = renderer.pixels(look, split, 1024, ground=common_ground)
         assert grounded[0, 0, 3] == 255
-        assert seen.setdefault(grounded.tobytes(), name) == name
+        inside = grounded[..., :3][cutout[..., 3] > 200]
+        assert inside.size > 0
+        assert seen.setdefault(inside.tobytes(), name) == name
+        if name == "impressionist":
+            # On both sides of the vertical equal-luminance seam, red and green must stay crisp rather than bleeding together.
+            row = cutout[512, :, 0].astype(int) - cutout[512, :, 1].astype(int)
+            red_end = int(np.where(row[350:670] > 50)[0][-1]) + 350
+            green_start = int(np.where(row[350:670] < -50)[0][0]) + 350
+            assert 0 < green_start - red_end <= 3
+            red_px = cutout[512, red_end, :3].astype(int)
+            green_px = cutout[512, green_start, :3].astype(int)
+            assert red_px[0] > red_px[1] * 2
+            assert green_px[1] > green_px[0] * 2
+    # Tiny isolated covered details far apart in watercolour-wash must not collapse into dark blots from empty rings.
+    tiny = scene.prepare(
+        [
+            scene.Thing(glb(colour=(230, 180, 110)), at=(-2.0, 0, 0), tall=0.008),
+            scene.Thing(glb(colour=(230, 180, 110)), at=(2.0, 0, 0), tall=0.008),
+        ]
+    )
+    wash = renderer.pixels(looks.load("watercolour-wash"), tiny, 1024)
+    lit_px = wash[..., :3][wash[..., 3] > 200]
+    assert lit_px.size > 0
+    assert float(lit_px.mean()) > 100.0
 
 
 def test_it_is_cut_out_unless_it_is_given_a_ground(renderer: draw.Renderer):

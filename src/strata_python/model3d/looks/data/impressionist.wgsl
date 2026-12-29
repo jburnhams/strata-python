@@ -11,9 +11,8 @@ fn coated(rest: vec3f, across: f32, own: vec3f) -> Coat {
   let centre = first(at).rgb;
   let here = second(at).r;
   let scale = stroke();
-  let cl = dot(centre, GREY);
 
-  // Soft diagonal edge-preserving brushwork across covered pixels.
+  // Soft diagonal edge-preserving brushwork across covered pixels using colour distance so equal-luminance hue seams stay crisp.
   let dir = vec2f(0.88, 0.47);
   let perp = vec2f(-0.47, 0.88);
   var sum = centre * 1.4;
@@ -26,14 +25,14 @@ fn coated(rest: vec3f, across: f32, own: vec3f) -> Coat {
     let cov = second(o).r;
     if (cov < 0.05) { continue; }
     let s = first(o).rgb;
-    let dl = dot(s, GREY) - cl;
-    contrast += abs(dl);
-    let w = cov * exp(-dl * dl * 200.0);
+    let dl = length(s - centre);
+    contrast += dl;
+    let w = cov * exp(-dl * dl * 80.0);
     sum += s * w;
     wsum += w;
   }
   var col = sum / wsum;
-  let calm = 1.0 - smoothstep(0.03, 0.14, contrast / 12.0);
+  let calm = 1.0 - smoothstep(0.06, 0.28, contrast / 12.0);
 
   // Subtle broken-colour warm/cool shimmer on calm broad planes.
   let p = on.xy / max(scale, 0.2);
