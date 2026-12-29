@@ -93,6 +93,12 @@ vision = [
 audio = [
     "numpy>=2,<3",
 ]
+# strata_python.model3d.usd and model3d.normalize: OpenUSD stage IO/validation and GLB material/texture normalization.
+usd = [
+    "usd-core>=25,<27",
+    "numpy>=2,<3",
+    "pillow>=13,<14",
+]
 
 [project.urls]
 Homepage = "https://github.com/jburnhams/strata-python"
@@ -110,7 +116,7 @@ strata_python = "strata_python.pytest_plugin"
 strata_python_db = "strata_python.db.pytest_plugin"   # inert unless the db extra is installed and the project has [tool.strata-db]
 
 [dependency-groups]
-dev = ["strata-python[dev,db,pdf,images,vision,audio,svg,model3d,looks]"]   # the same tools the apps get, and the extras so their tests run
+dev = ["strata-python[dev,db,pdf,images,vision,audio,svg,model3d,looks,usd]"]   # the same tools the apps get, and the extras so their tests run
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/strata_python"]

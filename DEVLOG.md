@@ -2,6 +2,25 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-29 (Phase W3: OpenUSD, normalization, placement, Milestone 1)
+
+**Two-pass GLB normalization, OpenUSD adapters, placement contracts, and all 8 Milestone 1 interoperability tests.**
+Market World (W3) needs portable OpenUSD scenes, browser-ready normalized GLBs, interchangeable placement backends, and
+verified semantic/physical round-trips across `Z-up`, canonical RH `Y-up`, and `ignifx` LH `Y-up`.
+
+- `pyproject.toml`: added optional `usd` extra (`usd-core>=25,<27`, `numpy>=2,<3`, `pillow>=13,<14`) and included it
+  in `[dependency-groups].dev` (`usd-core==26.11`).
+- **New** `src/strata_python/model3d/normalize.py` and `tests/unit/test_model3d_normalize.py`: Pass 1 material
+  generalization (unlocking `detail.plain(doc) == True`) and Pass 2 texture compression/ORM collapse.
+- **New** `src/strata_python/model3d/usd.py` and `tests/unit/test_model3d_usd.py`: lazy `pxr`, `Usd.TraverseInstanceProxies()`,
+  `hollow_drawer_boxes`, `validate_stage`, `glb_to_usd`, `usd_to_glb`, `write_world_stage`, `slice_world_stage`.
+  Smoke-tested against local CC BY 4.0 NVIDIA SimReady samples (fork: `6.1 MB` raw textures → `129 KB` GLB, `plain=True`,
+  3 instances, `steel`; filing cabinet: `5.3 MB` raw `*_tile_*` textures → `1.35 MB` GLB, `plain=True`, 52 instances,
+  10 joints extracted: 6 prismatic drawers + 4 revolute doors).
+- **New** `src/strata_python/model3d/placement.py` and `tests/unit/test_model3d_placement.py`: pure stdlib + Pydantic
+  placement-request contracts, `SceneSynthesizerAdapter`, `swap_cabinet`, `move_item`, and `evaluate_bddl`.
+- **New** `tests/unit/test_world_milestone1.py`: all 8 Milestone 1 interoperability tests passing offline.
+
 ## 2026-12-28 (one grain per wood)
 
 **Each drawn wood gets its own grain.** Asked: oak, pine, birch, walnut, plywood and cedar differed only by colour.
