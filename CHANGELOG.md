@@ -4,6 +4,10 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `model3d.looks`: `luminous`, `impressionist`, and `watercolour-wash` looks for models and scenes (Turn the Day's candidate looks, alongside existing `watercolour`).
+
 ## 1.9.9 (2026-12-29)
 
 ### Added

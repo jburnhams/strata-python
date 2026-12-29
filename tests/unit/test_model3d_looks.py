@@ -441,6 +441,19 @@ def test_icing_lets_light_spread(renderer: draw.Renderer):
     assert (soft - hard).min() >= -1  # and never taken away
 
 
+def test_turn_the_day_looks_render_cutouts_and_grounds(renderer: draw.Renderer):
+    s = scene.prepare([scene.Thing(glb())])
+    seen: dict[bytes, str] = {}
+    for name in ("luminous", "impressionist", "watercolour-wash"):
+        assert name in looks.names()
+        look = looks.load(name)
+        cutout = renderer.pixels(look, s, 96)
+        assert (cutout[0, 0, 3], cutout[48, 48, 3]) == (0, 255)
+        grounded = renderer.pixels(look, s, 96, ground=look.ground)
+        assert grounded[0, 0, 3] == 255
+        assert seen.setdefault(grounded.tobytes(), name) == name
+
+
 def test_it_is_cut_out_unless_it_is_given_a_ground(renderer: draw.Renderer):
     s = scene.prepare([scene.Thing(glb())])
     with Image.open(io.BytesIO(renderer.draw(looks.load("lamplit"), s, 100))) as im:

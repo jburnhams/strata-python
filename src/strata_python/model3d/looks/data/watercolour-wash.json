@@ -1,0 +1,76 @@
+{
+  "name": "watercolour-wash",
+  "version": 1,
+  "title": "Watercolour wash",
+  "about": "Soft storybook washes on cold-press paper: gentle wandering edges, subtle pigment pooling where colours meet, paper granulation in the darks, and wet-indigo shadows.",
+  "collection": "Ours",
+  "ground": "#faf6ec",
+  "shader": ["common.wgsl", "lit.wgsl", "watercolour-wash.wgsl"],
+  "numbers": {
+    "lamp_way": [-0.6, 0.7, 0.65],
+    "lamp_light": [4.0, 3.6, 3.1],
+    "lamp_softness": 0.032,
+    "moon_way": [0.85, 0.35, -0.4],
+    "moon_light": [0.55, 0.68, 1.05],
+    "room_light": [0.48, 0.5, 0.6],
+    "darkest_corner": 0.68,
+    "corner_reach": 0.24,
+    "least_rough": 0.5,
+    "ridge": 0.003,
+    "glass_bend": 0.22,
+    "empty_glass": [0.55, 0.6, 0.68],
+    "paper": [0.985, 0.972, 0.94],
+    "ink": [0.12, 0.13, 0.24],
+    "wander": 2.4,
+    "rim_strength": 0.26
+  },
+  "passes": [
+    {
+      "name": "shadow",
+      "draws": "solid",
+      "vertex": "shadow_vs",
+      "fragment": "shadow_fs",
+      "size": 1024,
+      "depth": true
+    },
+    {
+      "name": "solid",
+      "draws": "solid",
+      "vertex": "lit_vs",
+      "fragment": "lit_fs",
+      "samples": 4,
+      "depth": true,
+      "targets": ["rgba16float", "rgba16float"],
+      "reads": ["shadow"]
+    },
+    {
+      "name": "glass",
+      "draws": "glass",
+      "vertex": "lit_vs",
+      "fragment": "lit_fs",
+      "samples": 4,
+      "depth": true,
+      "targets": ["rgba16float", "rgba16float"],
+      "reads": ["shadow"]
+    },
+    {
+      "name": "shaded",
+      "draws": "picture",
+      "vertex": "picture_vs",
+      "fragment": "shade_fs",
+      "targets": ["rgba16float", "rgba16float"],
+      "reads": ["solid.0", "solid.1", "glass.0", "glass.1"]
+    },
+    {
+      "name": "painted",
+      "draws": "picture",
+      "vertex": "picture_vs",
+      "fragment": "finish_fs",
+      "targets": ["rgba8unorm"],
+      "reads": ["shaded.0", "shaded.1"]
+    }
+  ],
+  "gives": {
+    "shape": "solid.1"
+  }
+}
