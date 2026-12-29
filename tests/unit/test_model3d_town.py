@@ -218,3 +218,97 @@ def test_town_document_to_json_enforces_integrity_after_mutation() -> None:
     doc.lots.clear()
     with pytest.raises(ValueError, match="unknown lot"):
         doc.to_json()
+
+
+def test_town_asset_ref_overrides_and_district_chunking() -> None:
+    doc = _sample_doc()
+    bldg = doc.building("bakery").model_copy(
+        update={
+            "asset": doc.building("bakery").asset.model_copy(
+                update={"part_colours": {"walls": "#c47a5e"}, "part_materials": {"walls": "brick material"}}
+            )
+        }
+    )
+    far_bldg = PlacedBuilding(
+        id="theatre",
+        label="Theatre",
+        building_type="theatre",
+        x=40.0,
+        z=-10.0,
+        size_m=(8.0, 8.0, 8.0),
+        asset=AssetRef(etch_name="theatre"),
+        door_world=(40.0, 0.0, -6.0),
+        stand_spot=(40.0, 0.0, -5.0),
+        camera_spot=(40.0, 5.0, 2.0),
+    )
+    far_prop = PlacedProp(
+        id="lamp_far",
+        label="Far Lamp",
+        prop_type="lamp",
+        x=42.0,
+        z=-8.0,
+        edge_id="r1",
+    )
+    expanded = doc.model_copy(update={"buildings": [bldg, far_bldg], "props": [*doc.props, far_prop]})
+    assert expanded.building("bakery").asset.part_colours == {"walls": "#c47a5e"}
+    assert expanded.building("bakery").asset.part_materials == {"walls": "brick material"}
+
+    chunks = expanded.chunks(chunk_size_m=32.0)
+    assert [(c.chunk_x, c.chunk_z) for c in chunks] == [(-1, -1), (-1, 0), (0, -1), (0, 0), (1, -1)]
+    c_bakery = next(c for c in chunks if (c.chunk_x, c.chunk_z) == (-1, -1))
+    assert c_bakery.building_ids == ["bakery"]
+    assert "square" in c_bakery.patch_names
+    c_far = next(c for c in chunks if (c.chunk_x, c.chunk_z) == (1, -1))
+    assert c_far.building_ids == ["theatre"]
+    assert c_far.prop_ids == ["lamp_far"]
+
+    sliced = expanded.slice_chunks([(1, -1)], chunk_size_m=32.0)
+    assert [b.id for b in sliced.buildings] == ["theatre"]
+    assert [p.id for p in sliced.props] == ["lamp_far"]
+    assert sliced.props[0].edge_id is None  # `r1` was outside the sliced chunk
+
+    bakery_slice = expanded.slice_chunks([(-1, -1)], chunk_size_m=32.0)
+    assert [b.id for b in bakery_slice.buildings] == ["bakery"]
+    assert "bakery" in bakery_slice.places
+    assert bakery_slice.lots[0].id == "lot_bakery"
+
+    with pytest.raises(ValueError, match="greater than zero"):
+        expanded.chunks(chunk_size_m=0.0)
+    with pytest.raises(ValueError, match="greater than zero"):
+        expanded.slice_chunks([(0, 0)], chunk_size_m=-4.0)
+
+
+def test_town_chunk_edge_cases() -> None:
+    # Tiny patch at the origin must be included (no -1e-6 underflow dropping it).
+    tiny_patch = TerrainPatch(name="pebble", surface="cobble", x=0.0, z=0.0, width_m=1e-7, depth_m=1e-7)
+    huge_patch = TerrainPatch(name="world_sea", surface="water", x=0.0, z=0.0, width_m=2000.0, depth_m=2000.0)
+    # Place whose approach node is in chunk (1, 0) while its lot is in chunk (-1, -1).
+    doc = TownDocument(
+        id="edge_town",
+        name="Edge Town",
+        grid=TownGrid(patches=[tiny_patch, huge_patch]),
+        network=TownNetwork(
+            nodes=[
+                NetworkNode(id="lot_node", x=-10.0, z=-10.0),
+                NetworkNode(id="remote_approach", x=40.0, z=4.0),
+            ]
+        ),
+        lots=[TownLot(id="lot_far", x=-10.0, z=-10.0, width_m=4.0, depth_m=4.0, approach_node_id="lot_node")],
+        places={
+            "far_place": TownPlace(
+                id="far_place",
+                label="Far Place",
+                target_id="far_place",
+                lot_id="lot_far",
+                approach_node_id="remote_approach",
+            )
+        },
+    )
+    chunks = doc.chunks(chunk_size_m=32.0)
+    assert any(c.chunk_x == 0 and c.chunk_z == 0 and "pebble" in c.patch_names for c in chunks)
+
+    sliced = doc.slice_chunks([(1, 0)], chunk_size_m=32.0)
+    assert "far_place" in sliced.places
+    assert [lot.id for lot in sliced.lots] == ["lot_far"]
+    assert {n.id for n in sliced.network.nodes} == {"lot_node", "remote_approach"}
+    assert [p.name for p in sliced.grid.patches] == ["world_sea"]

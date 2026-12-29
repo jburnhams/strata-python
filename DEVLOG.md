@@ -12,6 +12,17 @@ Why each change was made and which files it touched, newest day first. For what 
 
 ## 2026-12-28
 
+**Unified floorplans and district chunking.** Market World (W2b) needs one floorplan source driving walls, window openings,
+lintels, and door portals, plus sparse square chunks and per-part Etch material/colour refs on `TownDocument`.
+
+- **New** `src/strata_python/model3d/floorplan.py` and `tests/unit/test_model3d_floorplan.py`: stdlib + Pydantic only so
+  `strata-python[db]` apps can import without `[model3d]`/`numpy`.
+- `src/strata_python/model3d/town.py` and `tests/unit/test_model3d_town.py`: added `AssetRef.part_colours`,
+  `AssetRef.part_materials`, `DistrictChunk`, `TownDocument.chunks()`, and `TownDocument.slice_chunks()`.
+- `CHANGELOG.md`: unreleased note.
+
+## 2026-12-28
+
 **Column subtraction.** An authoring agent could not practise written take-aways: only column addition existed.
 
 - `src/strata_python/maths/column_addition.py`: `operation` param, `check_column_subtraction`, its round and samples.

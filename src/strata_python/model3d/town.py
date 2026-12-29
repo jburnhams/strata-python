@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import heapq
 import math
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Any, Literal
 
 from pydantic import ConfigDict, Field, model_validator
@@ -201,6 +201,21 @@ class AssetRef(_TownModel):
     generator_type: str | None = None
     seed: int = 0
     params: dict[str, Any] = Field(default_factory=dict[str, Any])
+    part_colours: dict[str, str] = Field(default_factory=dict[str, str])
+    part_materials: dict[str, str] = Field(default_factory=dict[str, str])
+
+
+class DistrictChunk(_TownModel):
+    """One sparse square world chunk indexing the buildings, props, and terrain patches inside it."""
+
+    chunk_x: int
+    chunk_z: int
+    origin_x: float
+    origin_z: float
+    size_m: float = Field(gt=0.0)
+    building_ids: list[str] = Field(default_factory=list[str])
+    prop_ids: list[str] = Field(default_factory=list[str])
+    patch_names: list[str] = Field(default_factory=list[str])
 
 
 class PlacedBuilding(_TownModel):
@@ -266,6 +281,15 @@ class TownEnvironment(_TownModel):
     overview_camera_look_at: Vec3 = (0.0, 2.0, 0.0)
     sun_azimuth_offset_deg: float = 0.0
     river_flow_dir: tuple[float, float] = (1.0, 0.0)
+
+
+def _patch_chunk_bounds(patch: TerrainPatch, chunk_size_m: float) -> tuple[int, int, int, int]:
+    """Return inclusive `(min_cx, max_cx, min_cz, max_cz)` chunk bounds overlapping `patch`."""
+    min_cx = math.floor((patch.x - patch.width_m * 0.5) / chunk_size_m)
+    max_cx = max(min_cx, math.ceil((patch.x + patch.width_m * 0.5) / chunk_size_m) - 1)
+    min_cz = math.floor((patch.z - patch.depth_m * 0.5) / chunk_size_m)
+    max_cz = max(min_cz, math.ceil((patch.z + patch.depth_m * 0.5) / chunk_size_m) - 1)
+    return (min_cx, max_cx, min_cz, max_cz)
 
 
 class TownDocument(_TownModel):
@@ -339,6 +363,103 @@ class TownDocument(_TownModel):
     def places_for_job(self, job: str) -> list[TownPlace]:
         """Return every place serving `job` (case-sensitive match against `TownPlace.jobs`)."""
         return [p for p in self.places.values() if job in p.jobs]
+
+    def chunks(self, chunk_size_m: float = 32.0) -> list[DistrictChunk]:
+        """Bucket buildings, props, and overlapping terrain patches into sparse square chunks."""
+        if chunk_size_m <= 0.0:
+            raise ValueError("chunk_size_m must be greater than zero.")
+        buckets: dict[tuple[int, int], DistrictChunk] = {}
+
+        def bucket(cx: int, cz: int) -> DistrictChunk:
+            key = (cx, cz)
+            if key not in buckets:
+                buckets[key] = DistrictChunk(
+                    chunk_x=cx,
+                    chunk_z=cz,
+                    origin_x=cx * chunk_size_m,
+                    origin_z=cz * chunk_size_m,
+                    size_m=chunk_size_m,
+                )
+            return buckets[key]
+
+        for b in self.buildings:
+            cx, cz = math.floor(b.x / chunk_size_m), math.floor(b.z / chunk_size_m)
+            bucket(cx, cz).building_ids.append(b.id)
+        for prop in self.props:
+            cx, cz = math.floor(prop.x / chunk_size_m), math.floor(prop.z / chunk_size_m)
+            bucket(cx, cz).prop_ids.append(prop.id)
+        for patch in self.grid.patches:
+            min_cx, max_cx, min_cz, max_cz = _patch_chunk_bounds(patch, chunk_size_m)
+            for cx in range(min_cx, max_cx + 1):
+                for cz in range(min_cz, max_cz + 1):
+                    bucket(cx, cz).patch_names.append(patch.name)
+        return [buckets[key] for key in sorted(buckets)]
+
+    def slice_chunks(self, chunk_coords: Iterable[tuple[int, int]], *, chunk_size_m: float = 32.0) -> TownDocument:
+        """Return a validated sub-document containing only entities in or overlapping `chunk_coords`."""
+        if chunk_size_m <= 0.0:
+            raise ValueError("chunk_size_m must be greater than zero.")
+        coords = set(chunk_coords)
+
+        def in_coords(x: float, z: float) -> bool:
+            return (math.floor(x / chunk_size_m), math.floor(z / chunk_size_m)) in coords
+
+        def overlaps(patch: TerrainPatch) -> bool:
+            min_cx, max_cx, min_cz, max_cz = _patch_chunk_bounds(patch, chunk_size_m)
+            return any(min_cx <= cx <= max_cx and min_cz <= cz <= max_cz for cx, cz in coords)
+
+        kept_buildings = [b for b in self.buildings if in_coords(b.x, b.z)]
+        kept_bldg_ids = {b.id for b in kept_buildings}
+        kept_props = [p for p in self.props if in_coords(p.x, p.z)]
+        kept_patches = [patch for patch in self.grid.patches if overlaps(patch)]
+
+        referenced_lot_ids = {b.lot_id for b in kept_buildings if b.lot_id is not None} | {
+            p.lot_id for p in kept_props if p.lot_id is not None
+        }
+        kept_lot_ids = {lot.id for lot in self.lots if lot.id in referenced_lot_ids or in_coords(lot.x, lot.z)}
+        node_by_id = self.network.node_map()
+
+        kept_places = {
+            pid: place
+            for pid, place in self.places.items()
+            if (place.target_id in kept_bldg_ids)
+            or (place.lot_id in kept_lot_ids)
+            or (
+                place.approach_node_id is not None
+                and in_coords(node_by_id[place.approach_node_id].x, node_by_id[place.approach_node_id].z)
+            )
+        }
+
+        kept_lot_ids |= {place.lot_id for place in kept_places.values() if place.lot_id is not None}
+        kept_lots = [lot for lot in self.lots if lot.id in kept_lot_ids]
+
+        referenced_node_ids = {lot.approach_node_id for lot in kept_lots if lot.approach_node_id is not None} | {
+            place.approach_node_id for place in kept_places.values() if place.approach_node_id is not None
+        }
+        kept_nodes = [n for n in self.network.nodes if n.id in referenced_node_ids or in_coords(n.x, n.z)]
+        kept_node_ids = {n.id for n in kept_nodes}
+        kept_edges = [e for e in self.network.edges if e.start in kept_node_ids and e.end in kept_node_ids]
+        kept_edge_ids = {e.id for e in kept_edges}
+
+        sanitised_props = [
+            p if (p.edge_id is None or p.edge_id in kept_edge_ids) else p.model_copy(update={"edge_id": None})
+            for p in kept_props
+        ]
+        return TownDocument(
+            schema_version=self.schema_version,
+            id=self.id,
+            name=self.name,
+            seed=self.seed,
+            style_region=self.style_region,
+            grid=self.grid.model_copy(update={"patches": kept_patches}),
+            network=TownNetwork(nodes=kept_nodes, edges=kept_edges),
+            lots=kept_lots,
+            buildings=kept_buildings,
+            props=sanitised_props,
+            places=kept_places,
+            environment=self.environment.model_copy(deep=True),
+            sim=dict(self.sim),
+        )
 
     def to_json(self, *, indent: int | None = 1) -> str:
         validated = type(self).model_validate(self.model_dump(mode="python"))
