@@ -1,0 +1,75 @@
+{
+  "name": "impressionist",
+  "version": 1,
+  "title": "Impressionist",
+  "about": "En plein air colour and soft diagonal brushwork: lavender-blue shadows, sunlit peach-gold highlights, gentle broken-colour shimmer, and fine linen tooth.",
+  "collection": "Ours",
+  "ground": "#e7dfd0",
+  "shader": ["common.wgsl", "lit.wgsl", "impressionist.wgsl"],
+  "numbers": {
+    "lamp_way": [-0.68, 0.52, 0.52],
+    "lamp_light": [5.4, 4.3, 3.0],
+    "lamp_softness": 0.028,
+    "moon_way": [0.8, 0.45, -0.4],
+    "moon_light": [0.65, 0.75, 1.55],
+    "room_light": [0.34, 0.35, 0.56],
+    "darkest_corner": 0.55,
+    "corner_reach": 0.26,
+    "least_rough": 0.48,
+    "ridge": 0.008,
+    "glass_bend": 0.22,
+    "empty_glass": [0.35, 0.38, 0.52],
+    "brush_reach": 3.4,
+    "shimmer": 0.055,
+    "richness": 1.18
+  },
+  "passes": [
+    {
+      "name": "shadow",
+      "draws": "solid",
+      "vertex": "shadow_vs",
+      "fragment": "shadow_fs",
+      "size": 1024,
+      "depth": true
+    },
+    {
+      "name": "solid",
+      "draws": "solid",
+      "vertex": "lit_vs",
+      "fragment": "lit_fs",
+      "samples": 4,
+      "depth": true,
+      "targets": ["rgba16float", "rgba16float"],
+      "reads": ["shadow"]
+    },
+    {
+      "name": "glass",
+      "draws": "glass",
+      "vertex": "lit_vs",
+      "fragment": "lit_fs",
+      "samples": 4,
+      "depth": true,
+      "targets": ["rgba16float", "rgba16float"],
+      "reads": ["shadow"]
+    },
+    {
+      "name": "shaded",
+      "draws": "picture",
+      "vertex": "picture_vs",
+      "fragment": "shade_fs",
+      "targets": ["rgba16float", "rgba16float"],
+      "reads": ["solid.0", "solid.1", "glass.0", "glass.1"]
+    },
+    {
+      "name": "painted",
+      "draws": "picture",
+      "vertex": "picture_vs",
+      "fragment": "finish_fs",
+      "targets": ["rgba8unorm"],
+      "reads": ["shaded.0", "shaded.1"]
+    }
+  ],
+  "gives": {
+    "shape": "solid.1"
+  }
+}

@@ -8,6 +8,7 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `model3d.looks`: `luminous`, `impressionist`, and `watercolour-wash` looks for models and scenes (Turn the Day's candidate looks, alongside existing `watercolour`).
 - Optional `usd` extra (`usd-core>=25,<27`, `numpy>=2,<3`, `pillow>=13,<14`) in `pyproject.toml`.
 - `model3d.normalize`: two-pass GLB normalization — Pass 1 (`generalize_materials`) strips generic/tiling/near-uniform
   textures into scalar PBR factors + `extras.strata_material` tags and unused UV attributes so `detail.plain()` becomes
