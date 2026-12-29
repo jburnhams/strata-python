@@ -2,6 +2,18 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-29 (The agreed words for a town)
+
+**The town and floor plan formats use the `world` glossary's names.** Asked: "use the new names", once the glossary was
+agreed. The old names still work, because a major version would lock out every app on `<2` for a rename two apps see.
+
+- `src/strata_python/model3d/town.py`, `floorplan.py`: the renames. `_TownModel` reads old field names in documents,
+  constructors and `model_copy`; old attributes are properties and old classes are aliases. `place`, `node` and `patches`
+  stay: each is the short form of its heading word inside a town. Etch's generator kind `street_prop` stays, as that is
+  Etch's own identifier.
+- `tests/unit/test_model3d_town.py`, `test_model3d_floorplan.py`: the new names, and that the old ones still load.
+- `CHANGELOG.md`.
+
 ## 2026-12-29 (Turn the Day looks)
 
 **Three looks for Turn the Day.** Asked: "add each look to etch but lets go with luminous". Existing `watercolour` is

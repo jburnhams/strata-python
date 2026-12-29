@@ -4,6 +4,17 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Changed
+
+- `model3d.town` and `model3d.floorplan` use the words of the
+  [`world` glossary](https://github.com/jburnhams/taxonomies/blob/main/domains/world/glossary.md): `TownPlot`
+  (was `TownLot`), `NetworkLink` (`NetworkEdge`), `GroundPatch` (`TerrainPatch`), `PlacedFixture` (`PlacedProp`),
+  `DoorwaySpec` and `doorways()` (`PortalSpec`, `portals()`), and the fields `plots`, `plot_id`, `links`, `link_id`,
+  `fixtures`, `fixture_type`, `fixture_ids` (were `lots`, `lot_id`, `edges`, `edge_id`, `props`, `prop_type`,
+  `prop_ids`). The old class names, attributes, constructor arguments and saved documents still work. What an app will
+  see: JSON is written with the new names, a doorway's id starts `doorway_` and not `portal_`, and a type checker
+  refuses the old constructor arguments, so rename those when you upgrade.
+
 ## 1.11.1 (2026-12-29)
 
 ## 1.11.0 (2026-12-29)

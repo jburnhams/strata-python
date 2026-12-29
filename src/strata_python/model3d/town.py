@@ -1,20 +1,24 @@
 """Shared 6-layer `TownDocument` schema for hand-authored towns, procedural generators, and future city builders.
 
 Layers:
-  0. `grid`: tile scale, dimensions, chunk size, and terrain surface patches
+  0. `grid`: tile scale, dimensions, chunk size, and ground surface patches
   1. `network`: graph of roads, footpaths, rail, water, and bridges with A* `find_path()`
-  2. `lots`: building parcels with zoning, approach node, and progressive `unlock_level`
-  3. `buildings` & `props`: asset references (`etch_name` or generator params), bounds, anchors, and runtime state
+  2. `plots`: plots of land with zoning, approach node, and progressive `unlock_level`
+  3. `buildings` & `fixtures`: asset references (`etch_name` or generator params), bounds, anchors, and runtime state
   4. `places`: semantic game locations (`bakery`, `landing`, `owl_tree`, ...) mapping to targets, cameras, and jobs
   5. `environment` & optional `sim`: look/camera/sun defaults plus optional city-builder simulation state
+
+Names follow the `world` glossary in jburnhams/taxonomies (plot, network link, ground patch, fixture). A document
+written with the names used up to 1.11 (`lots`, `edges`, `props`, ...) still loads, and the old class and attribute
+names still read; only the new names are written.
 """
 
 from __future__ import annotations
 
 import heapq
 import math
-from collections.abc import Iterable, Sequence
-from typing import Any, Literal
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any, Literal, Self, cast
 
 from pydantic import ConfigDict, Field, model_validator
 
@@ -23,9 +27,20 @@ from strata_python.contracts import ApiModel
 GridSurface = Literal["grass", "cobble", "road", "water", "bridge", "park", "plaza", "sand", "cliff", "pitch"]
 ZoneKind = Literal["none", "residential", "commercial", "civic", "industrial", "park"]
 NetworkNodeKind = Literal["junction", "crossing", "stop", "door", "landing", "portal"]
-NetworkEdgeKind = Literal["road", "footpath", "rail", "water", "bridge"]
+NetworkLinkKind = Literal["road", "footpath", "rail", "water", "bridge"]
 
 Vec3 = tuple[float, float, float]
+
+
+_OLD_FIELD_NAMES = {
+    "lots": "plots",
+    "lot_id": "plot_id",
+    "edges": "links",
+    "edge_id": "link_id",
+    "props": "fixtures",
+    "prop_type": "fixture_type",
+    "prop_ids": "fixture_ids",
+}
 
 
 class _TownModel(ApiModel):
@@ -33,9 +48,30 @@ class _TownModel(ApiModel):
 
     model_config = ConfigDict(allow_inf_nan=False)
 
+    @classmethod
+    def _new_names(cls, data: Mapping[str, Any]) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for key, value in data.items():
+            new = _OLD_FIELD_NAMES.get(key, key)
+            name = new if new in cls.model_fields else key
+            if name in out:
+                raise ValueError(f"{cls.__name__} was given {name!r} twice, once by its old name.")
+            out[name] = value
+        return out
 
-class TerrainPatch(_TownModel):
-    """Rectangular terrain surface patch on layer 0."""
+    @model_validator(mode="before")
+    @classmethod
+    def _read_old_names(cls, data: Any) -> Any:
+        """Accept the field names used up to 1.11, so saved towns load; naming a field both ways is refused."""
+        return cls._new_names(cast("dict[str, Any]", data)) if isinstance(data, dict) else data
+
+    def model_copy(self, *, update: Mapping[str, Any] | None = None, deep: bool = False) -> Self:
+        """As pydantic's, which checks no names: an old one would otherwise be stored where nothing reads it."""
+        return super().model_copy(update=self._new_names(update) if update else None, deep=deep)
+
+
+class GroundPatch(_TownModel):
+    """Rectangular ground surface patch on layer 0."""
 
     name: str
     surface: GridSurface
@@ -49,13 +85,13 @@ class TerrainPatch(_TownModel):
 
 
 class TownGrid(_TownModel):
-    """Layer 0: world tile grid, optional chunk size for large cities, and terrain patches."""
+    """Layer 0: world tile grid, optional chunk size for large cities, and ground patches."""
 
     tile_m: float = Field(default=4.0, gt=0.0)
     width_tiles: int = Field(default=18, ge=1)
     depth_tiles: int = Field(default=15, ge=1)
     chunk_size: int = Field(default=16, ge=1)
-    patches: list[TerrainPatch] = Field(default_factory=list[TerrainPatch])
+    patches: list[GroundPatch] = Field(default_factory=list[GroundPatch])
 
     def size_m(self) -> tuple[float, float]:
         """Return total `(width_m, depth_m)` extent of the grid."""
@@ -82,13 +118,13 @@ class NetworkNode(_TownModel):
     tags: tuple[str, ...] = ()
 
 
-class NetworkEdge(_TownModel):
-    """One navigable or infrastructure edge connecting two `NetworkNode`s."""
+class NetworkLink(_TownModel):
+    """One navigable or infrastructure link connecting two `NetworkNode`s."""
 
     id: str
     start: str
     end: str
-    kind: NetworkEdgeKind
+    kind: NetworkLinkKind
     width_m: float = Field(default=4.0, gt=0.0)
     kerb: bool = False
     bidirectional: bool = True
@@ -99,7 +135,7 @@ class TownNetwork(_TownModel):
     """Layer 1: graph of footpaths, roads, railway tracks, rivers, and bridges."""
 
     nodes: list[NetworkNode] = Field(default_factory=list[NetworkNode])
-    edges: list[NetworkEdge] = Field(default_factory=list[NetworkEdge])
+    links: list[NetworkLink] = Field(default_factory=list[NetworkLink])
 
     @model_validator(mode="after")
     def _validate_graph(self) -> TownNetwork:
@@ -108,15 +144,15 @@ class TownNetwork(_TownModel):
             if node.id in node_ids:
                 raise ValueError(f"Duplicate network node id: {node.id!r}.")
             node_ids.add(node.id)
-        edge_ids: set[str] = set()
-        for edge in self.edges:
-            if edge.id in edge_ids:
-                raise ValueError(f"Duplicate network edge id: {edge.id!r}.")
-            edge_ids.add(edge.id)
-            if edge.start not in node_ids:
-                raise ValueError(f"Network edge {edge.id!r} references unknown start node {edge.start!r}.")
-            if edge.end not in node_ids:
-                raise ValueError(f"Network edge {edge.id!r} references unknown end node {edge.end!r}.")
+        link_ids: set[str] = set()
+        for link in self.links:
+            if link.id in link_ids:
+                raise ValueError(f"Duplicate network link id: {link.id!r}.")
+            link_ids.add(link.id)
+            if link.start not in node_ids:
+                raise ValueError(f"Network link {link.id!r} references unknown start node {link.start!r}.")
+            if link.end not in node_ids:
+                raise ValueError(f"Network link {link.id!r} references unknown end node {link.end!r}.")
         return self
 
     def node_map(self) -> dict[str, NetworkNode]:
@@ -138,14 +174,14 @@ class TownNetwork(_TownModel):
 
         allowed = set(allowed_kinds)
         adj: dict[str, list[tuple[str, float]]] = {nid: [] for nid in by_id}
-        for edge in self.edges:
-            if edge.kind not in allowed:
+        for link in self.links:
+            if link.kind not in allowed:
                 continue
-            a, b = by_id[edge.start], by_id[edge.end]
+            a, b = by_id[link.start], by_id[link.end]
             dist = math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2)
-            adj[edge.start].append((edge.end, dist))
-            if edge.bidirectional:
-                adj[edge.end].append((edge.start, dist))
+            adj[link.start].append((link.end, dist))
+            if link.bidirectional:
+                adj[link.end].append((link.start, dist))
 
         goal = by_id[goal_id]
 
@@ -176,9 +212,14 @@ class TownNetwork(_TownModel):
                     heapq.heappush(open_heap, (tentative + heuristic(nxt), tentative, nxt))
         return []
 
+    @property
+    def edges(self) -> list[NetworkLink]:
+        """The old name of `links`."""
+        return self.links
 
-class TownLot(_TownModel):
-    """Layer 2: buildable or assigned parcel on the town map."""
+
+class TownPlot(_TownModel):
+    """Layer 2: buildable or assigned plot on the town map."""
 
     id: str
     x: float
@@ -206,7 +247,7 @@ class AssetRef(_TownModel):
 
 
 class DistrictChunk(_TownModel):
-    """One sparse square world chunk indexing the buildings, props, and terrain patches inside it."""
+    """One sparse square world chunk indexing the buildings, fixtures, and ground patches inside it."""
 
     chunk_x: int
     chunk_z: int
@@ -214,8 +255,13 @@ class DistrictChunk(_TownModel):
     origin_z: float
     size_m: float = Field(gt=0.0)
     building_ids: list[str] = Field(default_factory=list[str])
-    prop_ids: list[str] = Field(default_factory=list[str])
+    fixture_ids: list[str] = Field(default_factory=list[str])
     patch_names: list[str] = Field(default_factory=list[str])
+
+    @property
+    def prop_ids(self) -> list[str]:
+        """The old name of `fixture_ids`."""
+        return self.fixture_ids
 
 
 class PlacedBuilding(_TownModel):
@@ -224,7 +270,7 @@ class PlacedBuilding(_TownModel):
     id: str
     label: str
     building_type: str
-    lot_id: str | None = None
+    plot_id: str | None = None
     x: float
     y: float = 0.0
     z: float
@@ -239,15 +285,20 @@ class PlacedBuilding(_TownModel):
     unlock_level: int = Field(default=1, ge=1)
     state: dict[str, Any] = Field(default_factory=dict[str, Any])
 
+    @property
+    def lot_id(self) -> str | None:
+        """The old name of `plot_id`."""
+        return self.plot_id
 
-class PlacedProp(_TownModel):
-    """Layer 3b: one street-furniture, signage, park, rail, or riverside prop."""
+
+class PlacedFixture(_TownModel):
+    """Layer 3b: one street-furniture, signage, park, rail, or riverside fixture."""
 
     id: str
     label: str
-    prop_type: str
-    lot_id: str | None = None
-    edge_id: str | None = None
+    fixture_type: str
+    plot_id: str | None = None
+    link_id: str | None = None
     x: float
     y: float = 0.0
     z: float
@@ -256,6 +307,21 @@ class PlacedProp(_TownModel):
     asset: AssetRef | None = None
     state: dict[str, Any] = Field(default_factory=dict[str, Any])
 
+    @property
+    def lot_id(self) -> str | None:
+        """The old name of `plot_id`."""
+        return self.plot_id
+
+    @property
+    def edge_id(self) -> str | None:
+        """The old name of `link_id`."""
+        return self.link_id
+
+    @property
+    def prop_type(self) -> str:
+        """The old name of `fixture_type`."""
+        return self.fixture_type
+
 
 class TownPlace(_TownModel):
     """Layer 4: semantic location referenced by games (`bakery`, `landing`, `owl_tree`, ...)."""
@@ -263,7 +329,7 @@ class TownPlace(_TownModel):
     id: str
     label: str
     target_id: str | None = None
-    lot_id: str | None = None
+    plot_id: str | None = None
     approach_node_id: str | None = None
     stand_spots: tuple[Vec3, ...] = ()
     camera_spot: Vec3 | None = None
@@ -271,6 +337,11 @@ class TownPlace(_TownModel):
     bell_note: str | None = None
     jobs: tuple[str, ...] = ()
     game: str | None = None
+
+    @property
+    def lot_id(self) -> str | None:
+        """The old name of `plot_id`."""
+        return self.plot_id
 
 
 class TownEnvironment(_TownModel):
@@ -283,7 +354,7 @@ class TownEnvironment(_TownModel):
     river_flow_dir: tuple[float, float] = (1.0, 0.0)
 
 
-def _patch_chunk_bounds(patch: TerrainPatch, chunk_size_m: float) -> tuple[int, int, int, int]:
+def _patch_chunk_bounds(patch: GroundPatch, chunk_size_m: float) -> tuple[int, int, int, int]:
     """Return inclusive `(min_cx, max_cx, min_cz, max_cz)` chunk bounds overlapping `patch`."""
     min_cx = math.floor((patch.x - patch.width_m * 0.5) / chunk_size_m)
     max_cx = max(min_cx, math.ceil((patch.x + patch.width_m * 0.5) / chunk_size_m) - 1)
@@ -302,9 +373,9 @@ class TownDocument(_TownModel):
     style_region: str = "market_town"
     grid: TownGrid = Field(default_factory=TownGrid)
     network: TownNetwork = Field(default_factory=TownNetwork)
-    lots: list[TownLot] = Field(default_factory=list[TownLot])
+    plots: list[TownPlot] = Field(default_factory=list[TownPlot])
     buildings: list[PlacedBuilding] = Field(default_factory=list[PlacedBuilding])
-    props: list[PlacedProp] = Field(default_factory=list[PlacedProp])
+    fixtures: list[PlacedFixture] = Field(default_factory=list[PlacedFixture])
     places: dict[str, TownPlace] = Field(default_factory=dict[str, TownPlace])
     environment: TownEnvironment = Field(default_factory=TownEnvironment)
     sim: dict[str, Any] = Field(default_factory=dict[str, Any])
@@ -312,39 +383,39 @@ class TownDocument(_TownModel):
     @model_validator(mode="after")
     def _validate_refs(self) -> TownDocument:
         node_ids = {n.id for n in self.network.nodes}
-        edge_ids = {e.id for e in self.network.edges}
+        link_ids = {e.id for e in self.network.links}
 
-        lot_ids: set[str] = set()
-        for lot in self.lots:
-            if lot.id in lot_ids:
-                raise ValueError(f"Duplicate lot id: {lot.id!r}.")
-            lot_ids.add(lot.id)
-            if lot.approach_node_id is not None and lot.approach_node_id not in node_ids:
-                raise ValueError(f"Lot {lot.id!r} references unknown approach node {lot.approach_node_id!r}.")
+        plot_ids: set[str] = set()
+        for plot in self.plots:
+            if plot.id in plot_ids:
+                raise ValueError(f"Duplicate plot id: {plot.id!r}.")
+            plot_ids.add(plot.id)
+            if plot.approach_node_id is not None and plot.approach_node_id not in node_ids:
+                raise ValueError(f"Plot {plot.id!r} references unknown approach node {plot.approach_node_id!r}.")
 
         building_ids: set[str] = set()
         for b in self.buildings:
             if b.id in building_ids:
                 raise ValueError(f"Duplicate building id: {b.id!r}.")
             building_ids.add(b.id)
-            if b.lot_id is not None and b.lot_id not in lot_ids:
-                raise ValueError(f"Building {b.id!r} references unknown lot {b.lot_id!r}.")
+            if b.plot_id is not None and b.plot_id not in plot_ids:
+                raise ValueError(f"Building {b.id!r} references unknown plot {b.plot_id!r}.")
 
-        prop_ids: set[str] = set()
-        for prop in self.props:
-            if prop.id in prop_ids:
-                raise ValueError(f"Duplicate prop id: {prop.id!r}.")
-            prop_ids.add(prop.id)
-            if prop.lot_id is not None and prop.lot_id not in lot_ids:
-                raise ValueError(f"Prop {prop.id!r} references unknown lot {prop.lot_id!r}.")
-            if prop.edge_id is not None and prop.edge_id not in edge_ids:
-                raise ValueError(f"Prop {prop.id!r} references unknown edge {prop.edge_id!r}.")
+        fixture_ids: set[str] = set()
+        for fixture in self.fixtures:
+            if fixture.id in fixture_ids:
+                raise ValueError(f"Duplicate fixture id: {fixture.id!r}.")
+            fixture_ids.add(fixture.id)
+            if fixture.plot_id is not None and fixture.plot_id not in plot_ids:
+                raise ValueError(f"Fixture {fixture.id!r} references unknown plot {fixture.plot_id!r}.")
+            if fixture.link_id is not None and fixture.link_id not in link_ids:
+                raise ValueError(f"Fixture {fixture.id!r} references unknown link {fixture.link_id!r}.")
 
         for key, place in self.places.items():
             if place.id != key:
                 raise ValueError(f"Place key {key!r} does not match place.id {place.id!r}.")
-            if place.lot_id is not None and place.lot_id not in lot_ids:
-                raise ValueError(f"Place {key!r} references unknown lot {place.lot_id!r}.")
+            if place.plot_id is not None and place.plot_id not in plot_ids:
+                raise ValueError(f"Place {key!r} references unknown plot {place.plot_id!r}.")
             if place.approach_node_id is not None and place.approach_node_id not in node_ids:
                 raise ValueError(f"Place {key!r} references unknown approach node {place.approach_node_id!r}.")
         return self
@@ -365,7 +436,7 @@ class TownDocument(_TownModel):
         return [p for p in self.places.values() if job in p.jobs]
 
     def chunks(self, chunk_size_m: float = 32.0) -> list[DistrictChunk]:
-        """Bucket buildings, props, and overlapping terrain patches into sparse square chunks."""
+        """Bucket buildings, fixtures, and overlapping ground patches into sparse square chunks."""
         if chunk_size_m <= 0.0:
             raise ValueError("chunk_size_m must be greater than zero.")
         buckets: dict[tuple[int, int], DistrictChunk] = {}
@@ -385,9 +456,9 @@ class TownDocument(_TownModel):
         for b in self.buildings:
             cx, cz = math.floor(b.x / chunk_size_m), math.floor(b.z / chunk_size_m)
             bucket(cx, cz).building_ids.append(b.id)
-        for prop in self.props:
-            cx, cz = math.floor(prop.x / chunk_size_m), math.floor(prop.z / chunk_size_m)
-            bucket(cx, cz).prop_ids.append(prop.id)
+        for fixture in self.fixtures:
+            cx, cz = math.floor(fixture.x / chunk_size_m), math.floor(fixture.z / chunk_size_m)
+            bucket(cx, cz).fixture_ids.append(fixture.id)
         for patch in self.grid.patches:
             min_cx, max_cx, min_cz, max_cz = _patch_chunk_bounds(patch, chunk_size_m)
             for cx in range(min_cx, max_cx + 1):
@@ -404,46 +475,46 @@ class TownDocument(_TownModel):
         def in_coords(x: float, z: float) -> bool:
             return (math.floor(x / chunk_size_m), math.floor(z / chunk_size_m)) in coords
 
-        def overlaps(patch: TerrainPatch) -> bool:
+        def overlaps(patch: GroundPatch) -> bool:
             min_cx, max_cx, min_cz, max_cz = _patch_chunk_bounds(patch, chunk_size_m)
             return any(min_cx <= cx <= max_cx and min_cz <= cz <= max_cz for cx, cz in coords)
 
         kept_buildings = [b for b in self.buildings if in_coords(b.x, b.z)]
         kept_bldg_ids = {b.id for b in kept_buildings}
-        kept_props = [p for p in self.props if in_coords(p.x, p.z)]
+        kept_fixtures = [p for p in self.fixtures if in_coords(p.x, p.z)]
         kept_patches = [patch for patch in self.grid.patches if overlaps(patch)]
 
-        referenced_lot_ids = {b.lot_id for b in kept_buildings if b.lot_id is not None} | {
-            p.lot_id for p in kept_props if p.lot_id is not None
+        referenced_plot_ids = {b.plot_id for b in kept_buildings if b.plot_id is not None} | {
+            p.plot_id for p in kept_fixtures if p.plot_id is not None
         }
-        kept_lot_ids = {lot.id for lot in self.lots if lot.id in referenced_lot_ids or in_coords(lot.x, lot.z)}
+        kept_plot_ids = {plot.id for plot in self.plots if plot.id in referenced_plot_ids or in_coords(plot.x, plot.z)}
         node_by_id = self.network.node_map()
 
         kept_places = {
             pid: place
             for pid, place in self.places.items()
             if (place.target_id in kept_bldg_ids)
-            or (place.lot_id in kept_lot_ids)
+            or (place.plot_id in kept_plot_ids)
             or (
                 place.approach_node_id is not None
                 and in_coords(node_by_id[place.approach_node_id].x, node_by_id[place.approach_node_id].z)
             )
         }
 
-        kept_lot_ids |= {place.lot_id for place in kept_places.values() if place.lot_id is not None}
-        kept_lots = [lot for lot in self.lots if lot.id in kept_lot_ids]
+        kept_plot_ids |= {place.plot_id for place in kept_places.values() if place.plot_id is not None}
+        kept_plots = [plot for plot in self.plots if plot.id in kept_plot_ids]
 
-        referenced_node_ids = {lot.approach_node_id for lot in kept_lots if lot.approach_node_id is not None} | {
+        referenced_node_ids = {plot.approach_node_id for plot in kept_plots if plot.approach_node_id is not None} | {
             place.approach_node_id for place in kept_places.values() if place.approach_node_id is not None
         }
         kept_nodes = [n for n in self.network.nodes if n.id in referenced_node_ids or in_coords(n.x, n.z)]
         kept_node_ids = {n.id for n in kept_nodes}
-        kept_edges = [e for e in self.network.edges if e.start in kept_node_ids and e.end in kept_node_ids]
-        kept_edge_ids = {e.id for e in kept_edges}
+        kept_links = [e for e in self.network.links if e.start in kept_node_ids and e.end in kept_node_ids]
+        kept_link_ids = {e.id for e in kept_links}
 
-        sanitised_props = [
-            p if (p.edge_id is None or p.edge_id in kept_edge_ids) else p.model_copy(update={"edge_id": None})
-            for p in kept_props
+        sanitised_fixtures = [
+            p if (p.link_id is None or p.link_id in kept_link_ids) else p.model_copy(update={"link_id": None})
+            for p in kept_fixtures
         ]
         return TownDocument(
             schema_version=self.schema_version,
@@ -452,10 +523,10 @@ class TownDocument(_TownModel):
             seed=self.seed,
             style_region=self.style_region,
             grid=self.grid.model_copy(update={"patches": kept_patches}),
-            network=TownNetwork(nodes=kept_nodes, edges=kept_edges),
-            lots=kept_lots,
+            network=TownNetwork(nodes=kept_nodes, links=kept_links),
+            plots=kept_plots,
             buildings=kept_buildings,
-            props=sanitised_props,
+            fixtures=sanitised_fixtures,
             places=kept_places,
             environment=self.environment.model_copy(deep=True),
             sim=dict(self.sim),
@@ -468,3 +539,21 @@ class TownDocument(_TownModel):
     @classmethod
     def from_json(cls, text: str) -> TownDocument:
         return cls.model_validate_json(text)
+
+    @property
+    def lots(self) -> list[TownPlot]:
+        """The old name of `plots`."""
+        return self.plots
+
+    @property
+    def props(self) -> list[PlacedFixture]:
+        """The old name of `fixtures`."""
+        return self.fixtures
+
+
+# The class names used up to 1.11, kept so an app can move when it is ready.
+TownLot = TownPlot
+NetworkEdge = NetworkLink
+NetworkEdgeKind = NetworkLinkKind
+TerrainPatch = GroundPatch
+PlacedProp = PlacedFixture

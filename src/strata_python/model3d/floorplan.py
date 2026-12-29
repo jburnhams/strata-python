@@ -3,7 +3,7 @@
 One `FloorplanDocument` defines rooms, wall segments, and openings (doors, windows, archways), emitting:
 - `wall_boxes()` — solid wall piers, window sills, and doorway lintels for collision and rendering;
 - `opening_boxes()` — exact opening bounds (for glazing panes, door frames, and exterior facade alignment);
-- `portals()` — semantic exterior/interior door portals with outward normals;
+- `doorways()` — semantic exterior/interior doorways with outward normals;
 - `exterior_openings(facing)` — openings per facade (`pz`, `nz`, `px`, `nx`).
 
 Uses only stdlib (`math`) and `pydantic` so `strata-python[db]` apps can import it without `[model3d]`/`numpy`."""
@@ -23,7 +23,7 @@ Vec2 = tuple[float, float]
 Vec3 = tuple[float, float, float]
 OpeningKind = Literal["door", "window", "archway"]
 Facing = Literal["pz", "nz", "px", "nx"]
-PortalKind = Literal["exterior_door", "interior_door"]
+DoorwayKind = Literal["exterior_door", "interior_door"]
 
 _EPS = 1e-4
 
@@ -139,13 +139,13 @@ class RoomSpec(_FloorplanModel):
     wall_colour: str
 
 
-class PortalSpec(_FloorplanModel):
-    """Navigable doorway or archway portal derived from a wall opening."""
+class DoorwaySpec(_FloorplanModel):
+    """Doorway or open archway people can walk through, derived from a wall opening."""
 
     id: str
     wall_id: str
     opening_id: str
-    kind: PortalKind
+    kind: DoorwayKind
     local_pos: Vec3
     normal: Vec3
     width_m: float = Field(gt=0.0)
@@ -181,7 +181,7 @@ def _wall_point(wall: WallSpec, offset_m: float) -> Vec2:
 
 
 class FloorplanDocument(_FloorplanModel):
-    """Unified building-local floorplan driving exterior openings, interior walls, and portals."""
+    """Unified building-local floorplan driving exterior openings, interior walls, and doorways."""
 
     schema_version: int = 1
     id: str
@@ -353,9 +353,9 @@ class FloorplanDocument(_FloorplanModel):
                 )
         return out
 
-    def portals(self) -> list[PortalSpec]:
-        """Return navigable doorway and archway portals with outward normals on exterior walls."""
-        out: list[PortalSpec] = []
+    def doorways(self) -> list[DoorwaySpec]:
+        """Return navigable doorways and open archways with outward normals on exterior walls."""
+        out: list[DoorwaySpec] = []
         for wall in self.walls:
             length = wall.length_m()
             dx = wall.end[0] - wall.start[0]
@@ -369,8 +369,8 @@ class FloorplanDocument(_FloorplanModel):
                 else:
                     nx, nz = -dz / length, dx / length
                 out.append(
-                    PortalSpec(
-                        id=f"portal_{wall.id}_{op.id}",
+                    DoorwaySpec(
+                        id=f"doorway_{wall.id}_{op.id}",
                         wall_id=wall.id,
                         opening_id=op.id,
                         kind="exterior_door" if wall.exterior else "interior_door",
@@ -382,6 +382,10 @@ class FloorplanDocument(_FloorplanModel):
                     )
                 )
         return out
+
+    def portals(self) -> list[DoorwaySpec]:
+        """The old name of `doorways()`."""
+        return self.doorways()
 
     def room_at(self, x: float, z: float) -> RoomSpec | None:
         """Return the room containing `(x, z)` in building-local metres, or `None` if outside."""
@@ -565,3 +569,8 @@ def rectangular_floorplan(
         spawn_pos=default_spawn if spawn_pos is None else spawn_pos,
         spawn_yaw_deg=spawn_yaw_deg,
     )
+
+
+# The class names used up to 1.11, kept so an app can move when it is ready.
+PortalSpec = DoorwaySpec
+PortalKind = DoorwayKind

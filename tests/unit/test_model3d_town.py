@@ -1,20 +1,24 @@
 from __future__ import annotations
 
+import json
+from typing import Any, cast
+
 import pytest
 
+from strata_python.model3d import town
 from strata_python.model3d.town import (
     AssetRef,
-    NetworkEdge,
+    GroundPatch,
+    NetworkLink,
     NetworkNode,
     PlacedBuilding,
-    PlacedProp,
-    TerrainPatch,
+    PlacedFixture,
     TownDocument,
     TownEnvironment,
     TownGrid,
-    TownLot,
     TownNetwork,
     TownPlace,
+    TownPlot,
 )
 
 
@@ -28,7 +32,7 @@ def _sample_doc() -> TownDocument:
             width_tiles=18,
             depth_tiles=15,
             chunk_size=16,
-            patches=[TerrainPatch(name="square", surface="cobble", x=0.0, z=0.0, width_m=24.0, depth_m=20.0)],
+            patches=[GroundPatch(name="square", surface="cobble", x=0.0, z=0.0, width_m=24.0, depth_m=20.0)],
         ),
         network=TownNetwork(
             nodes=[
@@ -38,15 +42,15 @@ def _sample_doc() -> TownDocument:
                 NetworkNode(id="far_bank", x=0.0, z=28.0, kind="landing"),
                 NetworkNode(id="island", x=40.0, z=40.0, kind="stop"),
             ],
-            edges=[
-                NetworkEdge(id="p1", start="sq", end="bakery_door", kind="footpath", width_m=2.0),
-                NetworkEdge(id="r1", start="sq", end="landing", kind="road", width_m=4.5, kerb=True),
-                NetworkEdge(id="w1", start="landing", end="far_bank", kind="water", width_m=7.5, bidirectional=False),
+            links=[
+                NetworkLink(id="p1", start="sq", end="bakery_door", kind="footpath", width_m=2.0),
+                NetworkLink(id="r1", start="sq", end="landing", kind="road", width_m=4.5, kerb=True),
+                NetworkLink(id="w1", start="landing", end="far_bank", kind="water", width_m=7.5, bidirectional=False),
             ],
         ),
-        lots=[
-            TownLot(
-                id="lot_bakery",
+        plots=[
+            TownPlot(
+                id="plot_bakery",
                 x=-10.0,
                 z=-14.0,
                 width_m=8.0,
@@ -61,7 +65,7 @@ def _sample_doc() -> TownDocument:
                 id="bakery",
                 label="Bakery",
                 building_type="bakery",
-                lot_id="lot_bakery",
+                plot_id="plot_bakery",
                 x=-10.0,
                 z=-14.0,
                 size_m=(8.0, 7.5, 6.5),
@@ -71,12 +75,12 @@ def _sample_doc() -> TownDocument:
                 camera_spot=(-10.0, 5.0, -2.0),
             )
         ],
-        props=[
-            PlacedProp(
+        fixtures=[
+            PlacedFixture(
                 id="lamp_1",
                 label="Lamp",
-                prop_type="street_lamp",
-                edge_id="r1",
+                fixture_type="street_lamp",
+                link_id="r1",
                 x=3.0,
                 z=6.0,
                 size_m=(0.5, 3.4, 0.5),
@@ -87,7 +91,7 @@ def _sample_doc() -> TownDocument:
                 id="bakery",
                 label="Bakery",
                 target_id="bakery",
-                lot_id="lot_bakery",
+                plot_id="plot_bakery",
                 approach_node_id="bakery_door",
                 stand_spots=((-10.0, 0.0, -9.4),),
                 bell_note="C5",
@@ -129,55 +133,55 @@ def test_town_network_find_path() -> None:
 def test_town_document_validation_errors() -> None:
     with pytest.raises(ValueError, match="Duplicate network node id"):
         TownNetwork(nodes=[NetworkNode(id="a", x=0.0, z=0.0), NetworkNode(id="a", x=1.0, z=1.0)])
-    with pytest.raises(ValueError, match="Duplicate network edge id"):
+    with pytest.raises(ValueError, match="Duplicate network link id"):
         TownNetwork(
             nodes=[NetworkNode(id="a", x=0.0, z=0.0), NetworkNode(id="b", x=1.0, z=0.0)],
-            edges=[
-                NetworkEdge(id="e1", start="a", end="b", kind="road"),
-                NetworkEdge(id="e1", start="a", end="b", kind="road"),
+            links=[
+                NetworkLink(id="e1", start="a", end="b", kind="road"),
+                NetworkLink(id="e1", start="a", end="b", kind="road"),
             ],
         )
     with pytest.raises(ValueError, match="unknown start node"):
         TownNetwork(
-            nodes=[NetworkNode(id="b", x=0.0, z=0.0)], edges=[NetworkEdge(id="e", start="a", end="b", kind="road")]
+            nodes=[NetworkNode(id="b", x=0.0, z=0.0)], links=[NetworkLink(id="e", start="a", end="b", kind="road")]
         )
     with pytest.raises(ValueError, match="unknown end node"):
         TownNetwork(
-            nodes=[NetworkNode(id="a", x=0.0, z=0.0)], edges=[NetworkEdge(id="e", start="a", end="b", kind="road")]
+            nodes=[NetworkNode(id="a", x=0.0, z=0.0)], links=[NetworkLink(id="e", start="a", end="b", kind="road")]
         )
 
     base = _sample_doc()
-    with pytest.raises(ValueError, match="Duplicate lot id"):
-        TownDocument(id="t", name="T", network=base.network, lots=[base.lots[0], base.lots[0]])
+    with pytest.raises(ValueError, match="Duplicate plot id"):
+        TownDocument(id="t", name="T", network=base.network, plots=[base.plots[0], base.plots[0]])
     with pytest.raises(ValueError, match="unknown approach node"):
         TownDocument(
-            id="t", name="T", lots=[TownLot(id="l", x=0.0, z=0.0, width_m=4.0, depth_m=4.0, approach_node_id="nope")]
+            id="t", name="T", plots=[TownPlot(id="l", x=0.0, z=0.0, width_m=4.0, depth_m=4.0, approach_node_id="nope")]
         )
     with pytest.raises(ValueError, match="Duplicate building id"):
         TownDocument(
-            id="t", name="T", network=base.network, lots=base.lots, buildings=[base.buildings[0], base.buildings[0]]
+            id="t", name="T", network=base.network, plots=base.plots, buildings=[base.buildings[0], base.buildings[0]]
         )
-    with pytest.raises(ValueError, match="unknown lot"):
+    with pytest.raises(ValueError, match="unknown plot"):
         TownDocument(id="t", name="T", network=base.network, buildings=base.buildings)
-    with pytest.raises(ValueError, match="Duplicate prop id"):
-        TownDocument(id="t", name="T", network=base.network, props=[base.props[0], base.props[0]])
-    with pytest.raises(ValueError, match="unknown lot"):
+    with pytest.raises(ValueError, match="Duplicate fixture id"):
+        TownDocument(id="t", name="T", network=base.network, fixtures=[base.fixtures[0], base.fixtures[0]])
+    with pytest.raises(ValueError, match="unknown plot"):
         TownDocument(
             id="t",
             name="T",
-            props=[PlacedProp(id="p", label="P", prop_type="bollard", lot_id="nope", x=0.0, z=0.0)],
+            fixtures=[PlacedFixture(id="p", label="P", fixture_type="bollard", plot_id="nope", x=0.0, z=0.0)],
         )
-    with pytest.raises(ValueError, match="unknown edge"):
-        TownDocument(id="t", name="T", props=base.props)
+    with pytest.raises(ValueError, match="unknown link"):
+        TownDocument(id="t", name="T", fixtures=base.fixtures)
     with pytest.raises(ValueError, match=r"does not match place\.id"):
-        TownDocument(id="t", name="T", network=base.network, lots=base.lots, places={"wrong": base.places["bakery"]})
-    with pytest.raises(ValueError, match="unknown lot"):
+        TownDocument(id="t", name="T", network=base.network, plots=base.plots, places={"wrong": base.places["bakery"]})
+    with pytest.raises(ValueError, match="unknown plot"):
         TownDocument(id="t", name="T", network=base.network, places={"bakery": base.places["bakery"]})
     with pytest.raises(ValueError, match="unknown approach node"):
         TownDocument(
             id="t",
             name="T",
-            lots=base.lots,
+            plots=base.plots,
             places={"bakery": base.places["bakery"].model_copy(update={"approach_node_id": "nope"})},
         )
 
@@ -187,13 +191,13 @@ def test_town_models_reject_non_finite_values(bad: float) -> None:
     with pytest.raises(ValueError, match="finite"):
         TownGrid(tile_m=bad)
     with pytest.raises(ValueError, match="finite"):
-        TerrainPatch(name="p", surface="grass", x=bad, z=0.0, width_m=4.0, depth_m=4.0)
+        GroundPatch(name="p", surface="grass", x=bad, z=0.0, width_m=4.0, depth_m=4.0)
     with pytest.raises(ValueError, match="finite"):
-        TerrainPatch(name="p", surface="grass", x=0.0, z=0.0, width_m=bad, depth_m=4.0)
+        GroundPatch(name="p", surface="grass", x=0.0, z=0.0, width_m=bad, depth_m=4.0)
     with pytest.raises(ValueError, match="finite"):
         NetworkNode(id="n", x=0.0, y=bad, z=0.0)
     with pytest.raises(ValueError, match="finite"):
-        PlacedProp(id="pr", label="P", prop_type="bollard", x=0.0, z=0.0, size_m=(1.0, bad, 1.0))
+        PlacedFixture(id="pr", label="P", fixture_type="bollard", x=0.0, z=0.0, size_m=(1.0, bad, 1.0))
     with pytest.raises(ValueError, match="finite"):
         TownEnvironment(overview_camera_pos=(0.0, bad, 10.0))
     with pytest.raises(ValueError, match="finite"):
@@ -215,8 +219,8 @@ def test_town_models_reject_non_finite_values(bad: float) -> None:
 
 def test_town_document_to_json_enforces_integrity_after_mutation() -> None:
     doc = _sample_doc()
-    doc.lots.clear()
-    with pytest.raises(ValueError, match="unknown lot"):
+    doc.plots.clear()
+    with pytest.raises(ValueError, match="unknown plot"):
         doc.to_json()
 
 
@@ -241,15 +245,15 @@ def test_town_asset_ref_overrides_and_district_chunking() -> None:
         stand_spot=(40.0, 0.0, -5.0),
         camera_spot=(40.0, 5.0, 2.0),
     )
-    far_prop = PlacedProp(
+    far_prop = PlacedFixture(
         id="lamp_far",
         label="Far Lamp",
-        prop_type="lamp",
+        fixture_type="lamp",
         x=42.0,
         z=-8.0,
-        edge_id="r1",
+        link_id="r1",
     )
-    expanded = doc.model_copy(update={"buildings": [bldg, far_bldg], "props": [*doc.props, far_prop]})
+    expanded = doc.model_copy(update={"buildings": [bldg, far_bldg], "fixtures": [*doc.fixtures, far_prop]})
     assert expanded.building("bakery").asset.part_colours == {"walls": "#c47a5e"}
     assert expanded.building("bakery").asset.part_materials == {"walls": "brick material"}
 
@@ -260,17 +264,17 @@ def test_town_asset_ref_overrides_and_district_chunking() -> None:
     assert "square" in c_bakery.patch_names
     c_far = next(c for c in chunks if (c.chunk_x, c.chunk_z) == (1, -1))
     assert c_far.building_ids == ["theatre"]
-    assert c_far.prop_ids == ["lamp_far"]
+    assert c_far.fixture_ids == ["lamp_far"]
 
     sliced = expanded.slice_chunks([(1, -1)], chunk_size_m=32.0)
     assert [b.id for b in sliced.buildings] == ["theatre"]
-    assert [p.id for p in sliced.props] == ["lamp_far"]
-    assert sliced.props[0].edge_id is None  # `r1` was outside the sliced chunk
+    assert [p.id for p in sliced.fixtures] == ["lamp_far"]
+    assert sliced.fixtures[0].link_id is None  # `r1` was outside the sliced chunk
 
     bakery_slice = expanded.slice_chunks([(-1, -1)], chunk_size_m=32.0)
     assert [b.id for b in bakery_slice.buildings] == ["bakery"]
     assert "bakery" in bakery_slice.places
-    assert bakery_slice.lots[0].id == "lot_bakery"
+    assert bakery_slice.plots[0].id == "plot_bakery"
 
     with pytest.raises(ValueError, match="greater than zero"):
         expanded.chunks(chunk_size_m=0.0)
@@ -280,26 +284,26 @@ def test_town_asset_ref_overrides_and_district_chunking() -> None:
 
 def test_town_chunk_edge_cases() -> None:
     # Tiny patch at the origin must be included (no -1e-6 underflow dropping it).
-    tiny_patch = TerrainPatch(name="pebble", surface="cobble", x=0.0, z=0.0, width_m=1e-7, depth_m=1e-7)
-    huge_patch = TerrainPatch(name="world_sea", surface="water", x=0.0, z=0.0, width_m=2000.0, depth_m=2000.0)
-    # Place whose approach node is in chunk (1, 0) while its lot is in chunk (-1, -1).
+    tiny_patch = GroundPatch(name="pebble", surface="cobble", x=0.0, z=0.0, width_m=1e-7, depth_m=1e-7)
+    huge_patch = GroundPatch(name="world_sea", surface="water", x=0.0, z=0.0, width_m=2000.0, depth_m=2000.0)
+    # Place whose approach node is in chunk (1, 0) while its plot is in chunk (-1, -1).
     doc = TownDocument(
         id="edge_town",
         name="Edge Town",
         grid=TownGrid(patches=[tiny_patch, huge_patch]),
         network=TownNetwork(
             nodes=[
-                NetworkNode(id="lot_node", x=-10.0, z=-10.0),
+                NetworkNode(id="plot_node", x=-10.0, z=-10.0),
                 NetworkNode(id="remote_approach", x=40.0, z=4.0),
             ]
         ),
-        lots=[TownLot(id="lot_far", x=-10.0, z=-10.0, width_m=4.0, depth_m=4.0, approach_node_id="lot_node")],
+        plots=[TownPlot(id="plot_far", x=-10.0, z=-10.0, width_m=4.0, depth_m=4.0, approach_node_id="plot_node")],
         places={
             "far_place": TownPlace(
                 id="far_place",
                 label="Far Place",
                 target_id="far_place",
-                lot_id="lot_far",
+                plot_id="plot_far",
                 approach_node_id="remote_approach",
             )
         },
@@ -309,6 +313,50 @@ def test_town_chunk_edge_cases() -> None:
 
     sliced = doc.slice_chunks([(1, 0)], chunk_size_m=32.0)
     assert "far_place" in sliced.places
-    assert [lot.id for lot in sliced.lots] == ["lot_far"]
-    assert {n.id for n in sliced.network.nodes} == {"lot_node", "remote_approach"}
+    assert [plot.id for plot in sliced.plots] == ["plot_far"]
+    assert {n.id for n in sliced.network.nodes} == {"plot_node", "remote_approach"}
     assert [p.name for p in sliced.grid.patches] == ["world_sea"]
+
+
+def _renamed(value: Any, names: dict[str, str]) -> Any:
+    if isinstance(value, dict):
+        return {names.get(k, k): _renamed(v, names) for k, v in cast("dict[str, Any]", value).items()}
+    if isinstance(value, list):
+        return [_renamed(v, names) for v in cast("list[Any]", value)]
+    return value
+
+
+def test_a_town_saved_with_the_old_names_loads_and_is_written_with_the_new() -> None:
+    doc = _sample_doc()
+    saved = json.loads(doc.to_json())
+    old = _renamed(saved, {new: was for was, new in town._OLD_FIELD_NAMES.items()})
+    assert "lots" in old
+    assert "edges" in old["network"]
+    loaded = TownDocument.from_json(json.dumps(old))
+    assert loaded == doc
+    assert json.loads(loaded.to_json()) == saved
+
+
+def test_the_old_names_still_read() -> None:
+    doc = _sample_doc()
+    assert doc.lots is doc.plots
+    assert doc.props is doc.fixtures
+    assert doc.network.edges is doc.network.links
+    assert doc.buildings[0].lot_id == doc.buildings[0].plot_id == "plot_bakery"
+    assert doc.places["bakery"].lot_id == "plot_bakery"
+    fixture = doc.fixtures[0]
+    assert (fixture.lot_id, fixture.edge_id, fixture.prop_type) == (None, fixture.link_id, fixture.fixture_type)
+    assert [c.prop_ids for c in doc.chunks()] == [c.fixture_ids for c in doc.chunks()]
+    assert town.TownLot is TownPlot
+    assert town.NetworkEdge is NetworkLink
+
+
+def test_a_field_named_both_ways_is_refused() -> None:
+    with pytest.raises(ValueError, match="'plots' twice"):
+        TownDocument.model_validate({"id": "t", "name": "T", "lots": [], "plots": []})
+
+
+def test_a_copy_takes_the_old_names_too() -> None:
+    doc = _sample_doc()
+    assert doc.model_copy(update={"props": []}).fixtures == []
+    assert doc.fixtures[0].model_copy(update={"prop_type": "tree"}).fixture_type == "tree"
