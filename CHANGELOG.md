@@ -7,8 +7,9 @@ What each release adds or changes for an app that depends on strata-python, newe
 ### Added
 
 - `model3d.detail.lighten_all(data)`: builds the `medium`, `low`, `tiny`, and `speck` lighter levels in a single pass.
-- `model3d.simplify.SIGNIFICANT` (`0.005`) and `mesh_scales(doc)`: shared surface-area threshold and mesh-scale helper
-  reused across `simplify`, `detail`, and `looks.light`.
+- `model3d.simplify.SIGNIFICANT` (`0.005`): shared surface-area threshold reused across `simplify`, `detail`, and
+  `looks.light`.
+- `model3d.simplify.mesh_scales(doc)`: shared mesh-scale helper used by `detail._scales`.
 
 ### Changed
 

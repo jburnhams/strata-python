@@ -11,6 +11,7 @@ hard-normal exports simplify cleanly, and clean creased normals are recomputed a
 from __future__ import annotations
 
 import copy
+import hashlib
 import math
 from dataclasses import dataclass
 from typing import Any
@@ -84,10 +85,13 @@ def _normalize_colors(raw: NDArray[Any]) -> Points:
     return (raw.astype(np.float32) / most).astype(np.float32, copy=False)
 
 
-def _surface_area(positions: Points, faces: Faces) -> float:
+def _surface_area(positions: Points, faces: Faces, transform: NDArray[np.float64] | None = None) -> float:
     if len(faces) == 0:
         return 0.0
-    corners = positions[faces].astype(np.float64)
+    pts = positions.astype(np.float64)
+    if transform is not None:
+        pts = pts @ transform
+    corners = pts[faces]
     cross = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
     return float(np.linalg.norm(cross, axis=1).sum()) * 0.5
 
@@ -214,7 +218,7 @@ def creased_normals(
                         for off_c in range(len(sim_rows)):
                             i_c = start_c + off_c
                             row_m = sim_rows[off_c]
-                            key = row_m.tobytes()
+                            key = hashlib.blake2b(row_m.tobytes(), digest_size=16).digest()
                             slot = made.get(key, -1)
                             if slot < 0:
                                 slot = next_slot
@@ -310,7 +314,8 @@ def weld_attributes(
                     for members, vid in clusters:
                         if all(float(np.dot(ui, member)) >= -0.5 for member in members):
                             matched = vid
-                            members.append(ui)
+                            if all(float(np.dot(ui, member)) < 0.9999 for member in members):
+                                members.append(ui)
                             break
                     if matched < 0:
                         if not clusters:
@@ -367,6 +372,7 @@ def simplify_primitive(
     recompute_normals: bool = True,
     allow_drop: bool = False,
     min_area_ratio: float | None = None,
+    area_transform: NDArray[np.float64] | None = None,
 ) -> SimplifiedPrimitive | None:
     """Simplify one indexed triangle primitive using `meshoptimizer`.
 
@@ -407,7 +413,7 @@ def simplify_primitive(
             )
         return _meshopt.simplify(flat_idx, wpos, target_ic, cur_error, options=options)
 
-    area_before = _surface_area(wpos, wfaces) if min_area_ratio is not None else 0.0
+    area_before = _surface_area(wpos, wfaces, area_transform) if min_area_ratio is not None else 0.0
     out_idx = np.empty(0, dtype=np.uint32)
     achieved = 0.0
     for attempt in range(7):
@@ -420,7 +426,7 @@ def simplify_primitive(
                 break
             continue
         if min_area_ratio is not None and area_before > 0.0:
-            area_after = _surface_area(wpos, out_idx.reshape(-1, 3).astype(np.uint32))
+            area_after = _surface_area(wpos, out_idx.reshape(-1, 3).astype(np.uint32), area_transform)
             if area_after < area_before * min_area_ratio:
                 out_idx = np.empty(0, dtype=np.uint32)
                 if error == 0.0:
@@ -482,33 +488,39 @@ def simplify_glb(
 
     skinned_meshes = {int(n["mesh"]) for n in doc.get("nodes", []) if "skin" in n and "mesh" in n}
     world_mats = model._world(model._nodes())  # pyright: ignore[reportPrivateUsage]
-    placed_linear: dict[int, NDArray[np.float64]] = {}
+    placed_linears: dict[int, list[NDArray[np.float64]]] = {}
     for node_idx, at in world_mats.items():
         node = doc["nodes"][node_idx]
         if "mesh" in node:
-            mid = int(node["mesh"])
-            if mid not in placed_linear:
-                placed_linear[mid] = at[:3, :3].T
+            placed_linears.setdefault(int(node["mesh"]), []).append(at[:3, :3].T)
 
-    # Pre-scan simplifiable primitives for world-transformed surface area so anisotropic transforms match baked positions.
+    # Pre-scan simplifiable primitives using their largest world-transformed placement (order-independent).
     prim_areas: dict[tuple[int, int], float] = {}
+    prim_transforms: dict[tuple[int, int], NDArray[np.float64] | None] = {}
     total_area = 0.0
     if min_area_ratio is not None:
         for mesh_idx, mesh in enumerate(doc.get("meshes", [])):
             if mesh_idx in skinned_meshes:
                 continue
-            lin = placed_linear.get(mesh_idx)
+            lins = placed_linears.get(mesh_idx)
             for prim_idx, p in enumerate(mesh.get("primitives", [])):
                 attrs: Json = p.get("attributes", {})
                 if p.get("mode", 4) == 4 and "indices" in p and "targets" not in p and "POSITION" in attrs:
                     pos_a = read_accessor(doc, binary, int(attrs["POSITION"])).astype(np.float32)
                     idx_a = read_accessor(doc, binary, int(p["indices"])).reshape(-1, 3).astype(np.uint32)
-                    if lin is not None:
-                        pos_world = (pos_a.astype(np.float64) @ lin).astype(np.float32)
-                        area = _surface_area(pos_world, idx_a)
+                    if lins:
+                        best_lin: NDArray[np.float64] | None = None
+                        area = -1.0
+                        for lin in lins:
+                            cand_area = _surface_area(pos_a, idx_a, lin)
+                            if cand_area > area:
+                                area = cand_area
+                                best_lin = lin
                     else:
+                        best_lin = None
                         area = _surface_area(pos_a, idx_a)
                     prim_areas[(mesh_idx, prim_idx)] = area
+                    prim_transforms[(mesh_idx, prim_idx)] = best_lin
                     total_area += area
 
     out = bytearray()
@@ -602,6 +614,7 @@ def simplify_glb(
                 recompute_normals=recompute_normals,
                 allow_drop=False,
                 min_area_ratio=area_guard,
+                area_transform=prim_transforms.get((mesh_idx, prim_idx)),
             )
             if res is None:  # unreachable when allow_drop=False; satisfies strict typing
                 continue  # pragma: no cover

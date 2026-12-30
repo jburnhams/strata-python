@@ -527,7 +527,7 @@ def _reference_creased_normals(
 def test_creased_normals_matches_reference_smooth_sharp_and_high_valence() -> None:
     # Smooth sphere + sharp box corners + high-valence fan (d=32 > 24).
     sp, sf, _ = _sphere_mesh(16, 12)
-    fan_segs = 32
+    fan_segs = 80  # > 64 so chunked high-valence similarity exercises multiple chunks.
     fan_pts = [[0.0, 0.2, 0.0]] + [
         [math.cos(2 * math.pi * i / fan_segs), 0.35 * (i % 2), math.sin(2 * math.pi * i / fan_segs)]
         for i in range(fan_segs)
