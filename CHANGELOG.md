@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.12.0 (2026-12-30)
+
 ### Added
 
 - Native `EXT_texture_webp` support across `model3d.gltf` (`texture_source`, WebP detection in `pack`), `model3d.still`,
