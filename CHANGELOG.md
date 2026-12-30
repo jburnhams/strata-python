@@ -4,6 +4,31 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- Native `EXT_texture_webp` support across `model3d.gltf` (`texture_source`, WebP detection in `pack`), `model3d.still`,
+  and `model3d.normalize`.
+- `model3d.normalize`: WebP is now the default `texture_format="webp"` (lossy WebP for opaque and alpha albedos,
+  lossless WebP for normal and ORM maps; `texture_format="jpeg"` remains available). Added tag-only `material_labels`
+  so semantic labels tag stripped uniform/tileable materials without force-stripping bespoke textures.
+- `model3d.simplify`: error-bounded mesh simplification powered by bundled MIT `meshopt_simplifier.wasm` (v1.2.0) run
+  in-process via `wasmtime` (`simplify_glb`, defaulting to `error=0.002` for 0.2% hero ingest).
+- `model3d.detail`: `supported(doc)` predicate covering plain, open, and textured non-skinned models; raised `VERSION`
+  from 3 to 4 so downstream caches regenerate with the new simplifier.
+- `model3d.usd`: `UsdGeom.Subset` per-face material bindings, `UsdUVTexture` + `UsdTransform2d`, `OmniPBR`
+  (`mdl:surface`) fallback, `faceVarying` UVs/normals and indexed primvars, `guide`/`proxy`/invisible mesh skipping,
+  embedded textures, `SIMREADY_IGNORE_PATTERNS`, `find_simready_root_usd`, and `ingest_usd_hero`.
+
+### Changed
+
+- `strata-python[model3d]` now depends on `wasmtime` (running bundled MIT `meshopt_simplifier.wasm`) instead of
+  `manifold3d`. `model3d.detail` simplifies open and textured meshes as well as closed solids.
+
+### Fixed
+
+- `model3d.normalize`: switched image statistics (`_albedo_stats`, `_orm_stats`, `_occlusion_std`, `_is_flat_normal`)
+  from `float32` to `float64`, fixing precision overflow on 4096x4096 textures.
+
 ## 1.11.3 (2026-12-30)
 
 ### Added

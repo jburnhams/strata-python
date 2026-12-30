@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from strata_python.model3d import detail, gltf
+from strata_python.model3d import detail, gltf, slim, still
 from strata_python.model3d.normalize import (
     compress_textures,
     generalize_materials,
@@ -167,6 +167,16 @@ def test_pass1_generalizes_uniform_and_hinted_materials_to_plain() -> None:
     hint_doc, _ = gltf.split_glb(hint_res.glb)
     assert hint_doc["materials"][0]["extras"]["strata_material"] == "steel"
 
+    # material_labels tags stripped low-variance materials without force-stripping bespoke textures.
+    lbl_strip = generalize_materials(raw, material_labels={"steel_body": "steel"})
+    assert lbl_strip.report.now_plain is True
+    assert gltf.split_glb(lbl_strip.glb)[0]["materials"][0]["extras"]["strata_material"] == "steel"
+    lbl_keep = generalize_materials(
+        _make_textured_glb(mat_name="book_cover", albedo=noisy), material_labels={"book_cover": "paper"}
+    )
+    assert lbl_keep.report.stripped_materials == []
+    assert lbl_keep.report.now_plain is False
+
 
 def test_pass2_compresses_bespoke_textures_and_collapses_flat_orm() -> None:
     rng = np.random.default_rng(42)
@@ -182,16 +192,36 @@ def test_pass2_compresses_bespoke_textures_and_collapses_flat_orm() -> None:
     assert len(res.report.resized_textures) == 2
     assert res.report.bytes_after < res.report.bytes_before
 
+    # Default texture_format="webp" writes EXT_texture_webp (lossy albedo, lossless normal) readable everywhere.
     out_doc, _ = gltf.split_glb(res.glb)
     mimes = {img["mimeType"] for img in out_doc["images"]}
-    assert mimes == {"image/jpeg", "image/png"}  # opaque albedo -> JPEG, normal -> PNG
+    assert mimes == {"image/webp"}
+    assert "EXT_texture_webp" in out_doc["extensionsUsed"]
+    assert "EXT_texture_webp" in out_doc["extensionsRequired"]
+    for tex in out_doc["textures"]:
+        assert "source" not in tex
+        assert "source" in tex["extensions"]["EXT_texture_webp"]
     for entry in res.report.resized_textures:
         assert "128x128" in entry
+    assert still.draw(gltf.Glb(res.glb), 64)[:4] == b"\x89PNG"
+    assert gltf.Glb(slim.slim(res.glb)).doc["images"][0]["mimeType"] == "image/webp"
 
-    # Alpha-channel bespoke albedo stays PNG.
+    # Legacy texture_format="jpeg" keeps JPEG opaque albedo and PNG normal without EXT_texture_webp.
+    jpeg_res = normalize_glb(raw, generalize=True, max_texture_size=512, physical_size_m=0.18, texture_format="jpeg")
+    jpeg_doc, _ = gltf.split_glb(jpeg_res.glb)
+    assert {img["mimeType"] for img in jpeg_doc["images"]} == {"image/jpeg", "image/png"}
+    assert "EXT_texture_webp" not in jpeg_doc.get("extensionsUsed", [])
+    assert "EXT_texture_webp" not in jpeg_doc.get("extensionsRequired", [])
+
+    # Alpha-channel bespoke albedo becomes WebP preserving alpha under default, or PNG under jpeg mode.
     alpha_arr = np.dstack([noisy_albedo[:256, :256], np.full((256, 256), 120, dtype=np.uint8)])
     alpha_raw = _make_textured_glb(mat_name="decal", albedo=alpha_arr, albedo_mode="RGBA")
-    alpha_res = compress_textures(alpha_raw, max_texture_size=128)
+    alpha_webp_res = compress_textures(alpha_raw, max_texture_size=128)
+    alpha_webp_model = gltf.Glb(alpha_webp_res.glb)
+    assert alpha_webp_model.doc["images"][0]["mimeType"] == "image/webp"
+    with Image.open(io.BytesIO(alpha_webp_model.image(0))) as decoded:
+        assert np.asarray(decoded.getchannel("A")).min() < 255
+    alpha_res = compress_textures(alpha_raw, max_texture_size=128, texture_format="jpeg")
     alpha_doc, _ = gltf.split_glb(alpha_res.glb)
     assert alpha_doc["images"][0]["mimeType"] == "image/png"
 
@@ -252,13 +282,17 @@ def test_pass2_compresses_bespoke_textures_and_collapses_flat_orm() -> None:
     mask_res = generalize_materials(_make_textured_glb(mat_name="cutout", albedo=alpha_mask, albedo_mode="RGBA"))
     assert mask_res.report.stripped_materials == []
 
-    # Alpha value 252 (< 255) stays PNG in Pass 2 (never JPEG-discarded).
+    # Alpha value 252 (< 255) stays PNG under texture_format="jpeg" and preserves alpha under "webp".
     near_opaque = np.full((32, 32, 4), 255, dtype=np.uint8)
     near_opaque[0, 0, 3] = 252
-    no_res = compress_textures(
-        _make_textured_glb(mat_name="soft", albedo=near_opaque, albedo_mode="RGBA"), max_texture_size=32
-    )
+    near_glb = _make_textured_glb(mat_name="soft", albedo=near_opaque, albedo_mode="RGBA")
+    no_res = compress_textures(near_glb, max_texture_size=32, texture_format="jpeg")
     assert gltf.split_glb(no_res.glb)[0]["images"][0]["mimeType"] == "image/png"
+    no_webp = compress_textures(near_glb, max_texture_size=32, texture_format="webp")
+    no_webp_model = gltf.Glb(no_webp.glb)
+    if no_webp_model.doc["images"][0]["mimeType"] == "image/webp":
+        with Image.open(io.BytesIO(no_webp_model.image(0))) as decoded:
+            assert np.asarray(decoded.getchannel("A")).min() < 255
 
     # High-variance occlusion-only map is NOT stripped unhinted.
     occ_only_doc, occ_only_bin = gltf.split_glb(_make_textured_glb(mat_name="ao", albedo=noisy_albedo[:32, :32]))
@@ -282,3 +316,30 @@ def test_pass2_compresses_bespoke_textures_and_collapses_flat_orm() -> None:
     assert len(ext_out["images"]) == 1
     assert ext_out["materials"][0]["extensions"]["KHR_materials_clearcoat"]["clearcoatTexture"]["index"] == 0
     assert "TEXCOORD_0" in ext_out["meshes"][0]["primitives"][0]["attributes"]
+
+
+def test_4k_uniform_texture_does_not_overflow_float32() -> None:
+    """Regression test: 4096x4096 (16.77M pixels) hits float32 precision limits; stats must use float64."""
+    albedo_4k = np.full((4096, 4096, 3), [198, 197, 190], dtype=np.uint8)
+    raw = _make_textured_glb(mat_name="cabinet_body", albedo=albedo_4k)
+    res = generalize_materials(raw)
+    assert res.report.now_plain is True
+    bc = gltf.split_glb(res.glb)[0]["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"]
+    assert bc[0] == pytest.approx(0.5647, abs=0.005)
+    assert bc[1] == pytest.approx(0.5583, abs=0.005)
+    assert bc[2] == pytest.approx(0.5149, abs=0.005)
+
+
+def test_pass2_reencodes_existing_webp_to_jpeg_and_clears_extension() -> None:
+    rng = np.random.default_rng(7)
+    noisy = rng.integers(0, 256, size=(128, 128, 3), dtype=np.uint8)
+    raw = _make_textured_glb(mat_name="art", albedo=noisy)
+    webp_res = compress_textures(raw, max_texture_size=64, texture_format="webp")
+    webp_doc, _ = gltf.split_glb(webp_res.glb)
+    assert "EXT_texture_webp" in webp_doc["extensionsRequired"]
+
+    back_res = compress_textures(webp_res.glb, max_texture_size=32, texture_format="jpeg")
+    back_doc, _ = gltf.split_glb(back_res.glb)
+    assert back_doc["images"][0]["mimeType"] == "image/jpeg"
+    assert "EXT_texture_webp" not in back_doc.get("extensionsUsed", [])
+    assert "EXT_texture_webp" not in back_doc.get("extensionsRequired", [])

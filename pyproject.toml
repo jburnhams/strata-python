@@ -75,9 +75,9 @@ svg = [
 ]
 # strata_python.model3d: glTF read and written out as other formats (Quake 2 MD2, OBJ).
 model3d = [
-    "manifold3d>=4,<5",       # the lighter levels of detail (model3d.detail)
     "numpy>=2,<3",
     "pillow>=13,<14",
+    "wasmtime>=30,<52",       # runs bundled meshopt_simplifier.wasm (model3d.simplify, model3d.detail)
 ]
 # strata_python.model3d.looks.draw: WebGPU without a browser, so a look's shader draws a server's still too. wgpu 0.x renames
 # things in minor releases, hence the cap. Add `model3d`, which reads the models.

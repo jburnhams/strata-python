@@ -136,7 +136,12 @@ def pack(data: bytes, read: Read) -> bytes:
             continue
         uri = image.pop("uri")
         picture = _resource(uri, read)
-        image["mimeType"] = "image/png" if picture[:4] == b"\x89PNG" else "image/jpeg"
+        if picture[:4] == b"\x89PNG":
+            image["mimeType"] = "image/png"
+        elif picture[:4] == b"RIFF" and picture[8:12] == b"WEBP":
+            image["mimeType"] = "image/webp"
+        else:
+            image["mimeType"] = "image/jpeg"
         binary += b"\0" * (-len(binary) % 4)
         image["bufferView"] = len(views)
         views.append({"buffer": 0, "byteOffset": len(binary), "byteLength": len(picture)})
@@ -144,6 +149,17 @@ def pack(data: bytes, read: Read) -> bytes:
     binary += b"\0" * (-len(binary) % 4)  # a GLB's chunks end on four bytes, so the length said is the length there
     doc["buffers"] = [{"byteLength": len(binary)}]
     return join_glb(doc, bytes(binary))
+
+
+def texture_source(tex: Json) -> int | None:
+    """Image index for a glTF texture, preferring `EXT_texture_webp` over core `source`."""
+    ext = tex.get("extensions")
+    if isinstance(ext, dict):
+        webp = cast(Json, ext).get("EXT_texture_webp")
+        if isinstance(webp, dict) and "source" in webp:
+            return int(cast(Json, webp)["source"])
+    src = tex.get("source")
+    return int(src) if src is not None else None
 
 
 # ---- what is in it -----------------------------------------------------------------------------------------------------
@@ -380,7 +396,7 @@ class Glb:
         material: Json = self.doc["materials"][p["material"]] if "material" in p else {}
         pbr = material.get("pbrMetallicRoughness", {})
         slot = pbr.get("baseColorTexture")
-        texture = self.doc["textures"][slot["index"]].get("source") if slot else None
+        texture = texture_source(self.doc["textures"][slot["index"]]) if slot else None
         laid = slot or material.get("normalTexture")  # a plain colour can still have relief, which needs places too
         coord = f"TEXCOORD_{laid.get('texCoord', 0)}" if laid else ""
         chosen = self.doc["textures"][slot["index"]].get("sampler") if slot else None

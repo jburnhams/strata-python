@@ -16,7 +16,7 @@ it would stand off the edge by more than `SHOWS` of the model's size.
 
 The pose is the file's own, so what a clip would open up counts as hidden; see-through shapes hide nothing."""
 
-# numpy and manifold3d type several functions as partly unknown; every array here is annotated instead.
+# numpy exposes partially unknown array typing; every array here is annotated instead.
 # pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false
 # pyright: reportPrivateUsage=false
 
