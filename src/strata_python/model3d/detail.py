@@ -34,15 +34,12 @@ LEVELS: dict[Lighter, tuple[float, float | None]] = {
     "tiny": (0.03, None),
     "speck": (0.08, None),
 }
-AREA_KEPT: dict[Lighter, float] = {
+AREA_KEPT: dict[Literal["medium", "low"], float] = {
     "medium": 0.95,
     "low": 0.90,
-    "tiny": 0.5,
-    "speck": 0.5,
 }
 MAIN = 0.25  # a shape with this share of the model's surface or more is what the model looks like
 KEPT = 0.5  # and at least this much of its surface is kept, by a finer pass if need be
-SIGNIFICANT = 0.005  # primitives under 0.5% of total area skip the area guard so tiny dense specks simplify cleanly
 TRIES = 3
 CREASE = math.cos(math.radians(35))  # faces closer than this are one surface, sharper is an edge (the kit's own)
 
@@ -455,7 +452,9 @@ def _lighten_upto(data: bytes, upto: Lighter) -> dict[Lighter, bytes]:
                 if thick <= 0.0:
                     continue
                 p_tmpl, *_, cur_size = best_meshes[m][pi]
-                area_guard = AREA_KEPT[lvl] if placed_area >= total * SIGNIFICANT else None
+                area_guard = (
+                    AREA_KEPT[lvl] if lvl in ("medium", "low") and placed_area >= total * simplify.SIGNIFICANT else None
+                )
                 cand = simplify.simplify_primitive(
                     pos,
                     faces,

@@ -19,6 +19,7 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 
+from strata_python.model3d import simplify
 from strata_python.model3d.looks.scene import HELD, STRIDE, Grid, Scene
 from strata_python.model3d.slim import short
 
@@ -156,7 +157,7 @@ def _places(at: Floats, held: Floats, faces: Ints, grain: float) -> tuple[Ints, 
         good = left & (after >= before * KEPT)
         into = np.where(good[piece], moved, into)
         left &= ~good
-    speck = left & (piece_ext < grain) & (before < total_area * 0.005) & (piece_tris > 128)
+    speck = left & (piece_ext < grain) & (before < total_area * simplify.SIGNIFICANT) & (piece_tris > 128)
     if speck.any():
         into = np.where(speck[piece], first_moved, into)
         left &= ~speck

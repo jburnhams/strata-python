@@ -320,6 +320,20 @@ def test_weld_separates_opposing_sheets_and_preserves_area() -> None:
     assert simplify._surface_area(res.positions, res.faces) >= before * 0.95
 
 
+def test_weld_smooth_fan_consistent_above_128_corners() -> None:
+    # Identical open fans whose normals span ~116 deg stay unsplit at both <=128 and >128 corners.
+    for n in (128, 130):
+        pts: list[list[float]] = [[0.0, 0.5, 0.0]]
+        for i in range(n + 1):
+            ang = math.radians(116.0 * i / n - 58.0)
+            pts.append([math.cos(ang), 0.0, math.sin(ang)])
+        faces = np.asarray([[0, 1 + i, 2 + i] for i in range(n)], np.uint32)
+        pos = np.asarray(pts, np.float32)
+        wpos, wfaces, _, _, _ = simplify.weld_attributes(pos, faces)
+        assert len(wpos) == len(pos)
+        assert len(wfaces) == n
+
+
 def test_zero_tri_collapse_retries_halved_error_on_micro_specs() -> None:
     # Build 20 tiny high-poly spheres spread inside a 2m box (analogous to 3mm screws on a 2m locker).
     base_p, base_f, _ = _sphere_mesh(segments=16, rings=12, radius=0.001)

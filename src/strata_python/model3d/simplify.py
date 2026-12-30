@@ -30,6 +30,7 @@ CREASE = math.cos(math.radians(35))
 _HALF_CREASE = math.cos(math.radians(17.5))  # sufficient condition: all incident pairs within 35 deg
 _TEXCOORD_WEIGHT = 0.5
 _COLOR_WEIGHT = 1.0
+SIGNIFICANT = 0.005  # share of total surface area above which a primitive/piece is guarded from collapse
 
 
 class SimplifyReport(ApiModel):
@@ -299,7 +300,7 @@ def weld_attributes(
                 for ci_val, ui in zip(c_seg.tolist(), u_seg, strict=True):
                     matched = -1
                     for rep, vid in clusters:
-                        if float(np.dot(ui, rep)) >= -0.25:
+                        if float(np.dot(ui, rep)) >= -0.5:
                             matched = vid
                             break
                     if matched < 0:
@@ -565,7 +566,7 @@ def simplify_glb(
             tris_before += len(faces)
             area_guard = (
                 min_area_ratio
-                if min_area_ratio is not None and prim_areas.get((mesh_idx, prim_idx), 0.0) >= 0.005 * total_area
+                if min_area_ratio is not None and prim_areas.get((mesh_idx, prim_idx), 0.0) >= SIGNIFICANT * total_area
                 else None
             )
             res = simplify_primitive(

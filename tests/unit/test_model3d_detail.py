@@ -305,35 +305,44 @@ def test_vertex_colours_are_carried_into_every_level():
             assert surface.colours[:, :2].max() > 0.5
 
 
-def _thin_walled_open_box(nx: int = 8, ny: int = 12, wall: float = 0.0005) -> bytes:
-    """Two-sided back wall with 0.5 mm wall thickness and open front edges (mimicking a sheet-metal locker)."""
+def _thin_slats_open_glb() -> bytes:
+    """Twenty 0.5 mm thick slats plus one open frame strip so `_is_closed_welded` is False."""
     pts: list[list[float]] = []
     faces: list[list[int]] = []
-    for side in (0, 1):
-        x = 0.0 if side == 0 else wall
-        base = len(pts)
-        for j in range(ny + 1):
-            for i in range(nx + 1):
-                pts.append([x, j / ny * 2.0, i / nx * 1.0])
-        stride = nx + 1
-        for j in range(ny):
-            for i in range(nx):
-                a = base + j * stride + i
-                b = a + 1
-                c = a + stride
-                d = c + 1
-                if side == 0:
-                    faces.extend([[a, c, b], [b, c, d]])
-                else:
-                    faces.extend([[a, b, c], [b, d, c]])
-    # Add two side panels extending to x=0.5m (open front).
-    for z_val, flip in ((0.0, False), (1.0, True)):
-        base = len(pts)
-        pts.extend([[0.0, 0.0, z_val], [0.5, 0.0, z_val], [0.5, 2.0, z_val], [0.0, 2.0, z_val]])
-        if not flip:
-            faces.extend([[base, base + 1, base + 2], [base, base + 2, base + 3]])
-        else:
-            faces.extend([[base, base + 2, base + 1], [base, base + 3, base + 2]])
+    for k in range(20):
+        y0, y1 = k * 0.1, k * 0.1 + 0.0005
+        b = len(pts)
+        pts.extend(
+            [
+                [-0.9, y0, -0.025],
+                [0.9, y0, -0.025],
+                [0.9, y1, -0.025],
+                [-0.9, y1, -0.025],
+                [-0.9, y0, 0.025],
+                [0.9, y0, 0.025],
+                [0.9, y1, 0.025],
+                [-0.9, y1, 0.025],
+            ]
+        )
+        faces.extend(
+            [
+                [b + 0, b + 2, b + 1],
+                [b + 0, b + 3, b + 2],
+                [b + 4, b + 5, b + 6],
+                [b + 4, b + 6, b + 7],
+                [b + 0, b + 1, b + 5],
+                [b + 0, b + 5, b + 4],
+                [b + 2, b + 3, b + 7],
+                [b + 2, b + 7, b + 6],
+                [b + 1, b + 2, b + 6],
+                [b + 1, b + 6, b + 5],
+                [b + 0, b + 4, b + 7],
+                [b + 0, b + 7, b + 3],
+            ]
+        )
+    b = len(pts)
+    pts.extend([[-0.9, 0.0, -0.025], [-0.9, 2.0, -0.025], [-0.9, 2.0, 0.025], [-0.9, 0.0, 0.025]])
+    faces.extend([[b, b + 1, b + 2], [b, b + 2, b + 3]])
 
     pos = np.asarray(pts, np.float32)
     idx = np.asarray(faces, np.uint32).reshape(-1)
@@ -345,7 +354,7 @@ def _thin_walled_open_box(nx: int = 8, ny: int = 12, wall: float = 0.0005) -> by
         "asset": {"version": "2.0"},
         "scene": 0,
         "scenes": [{"nodes": [0]}],
-        "nodes": [{"name": "locker_body", "mesh": 0}],
+        "nodes": [{"name": "slats", "mesh": 0}],
         "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
         "accessors": [
             {
@@ -376,13 +385,25 @@ def _total_area(glb_bytes: bytes) -> float:
     return total
 
 
-def test_thin_walled_open_box_preserves_area_at_medium_and_low() -> None:
-    data = _thin_walled_open_box()
+def test_thin_walled_open_box_preserves_area_at_medium_and_low(monkeypatch: pytest.MonkeyPatch) -> None:
+    from strata_python.model3d import simplify
+
+    data = _thin_slats_open_glb()
     before = _total_area(data)
     med = detail.lighten(data, "medium")
     low = detail.lighten(data, "low")
     assert _total_area(med) >= before * 0.95
     assert _total_area(low) >= before * 0.90
+
+    # Confirm the unguarded simplifier collapses the thin slats well below 50% area at low.
+    real_sp = simplify.simplify_primitive
+
+    def unguarded(*args: object, **kwargs: object) -> object:
+        kwargs["min_area_ratio"] = None
+        return real_sp(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(simplify, "simplify_primitive", unguarded)
+    assert _total_area(detail.lighten(data, "low")) < before * 0.50
 
 
 def test_lighten_all_matches_individual_levels() -> None:
