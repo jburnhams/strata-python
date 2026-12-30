@@ -11,11 +11,12 @@ from __future__ import annotations
 
 import json
 import struct
+import urllib.parse
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import cast
+from typing import Literal, cast
 
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from strata_python.contracts import ApiModel
 
@@ -27,7 +28,7 @@ MAX_BUNDLE_PATHS = 256
 _HEADER_STRUCT = struct.Struct(">4sI")
 
 
-class BundleRequest(ApiModel):
+class BundleRequest(BaseModel):
     """Request body for bulk asset bundle endpoints."""
 
     paths: list[str] = Field(min_length=1, max_length=MAX_BUNDLE_PATHS)
@@ -36,7 +37,7 @@ class BundleRequest(ApiModel):
 class BundleItemMeta(ApiModel):
     """Header descriptor for one packed asset entry."""
 
-    path: str
+    path: str = Field(min_length=1)
     status: int = Field(ge=100, le=599)
     content_type: str
     offset: int = Field(ge=0)
@@ -47,7 +48,7 @@ class BundleItemMeta(ApiModel):
 class BundleManifest(ApiModel):
     """JSON manifest stored immediately after the 8-byte binary framing header."""
 
-    version: int = BUNDLE_VERSION
+    version: Literal[1] = BUNDLE_VERSION
     items: list[BundleItemMeta] = Field(default_factory=list[BundleItemMeta])
 
 
@@ -62,16 +63,41 @@ class BundleEntry:
     headers: Mapping[str, str] = field(default_factory=dict[str, str])
 
 
+def _is_strict_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _unquote_fully(text: str, *, rounds: int = 3) -> str:
+    current = text
+    for _ in range(rounds):
+        decoded = urllib.parse.unquote(current)
+        if decoded == current:
+            break
+        current = decoded
+    return current
+
+
+def _has_forbidden_chars(text: str) -> bool:
+    return ".." in text or "\\" in text or "#" in text or any(ord(ch) < 32 or ord(ch) == 127 for ch in text)
+
+
 def validate_bundle_path(path: str, *, prefix: str = "/api/v1/", max_length: int = 512) -> str:
     """Validate a bundle item path so callers cannot escape the read-only API prefix."""
     if not path or len(path) > max_length:
         raise ValueError("Invalid bundle path length.")
     if not path.startswith(prefix):
         raise ValueError(f"Bundle path must start with {prefix!r}.")
-    if ".." in path or "\\" in path or "#" in path:
+    if _has_forbidden_chars(path):
         raise ValueError("Invalid bundle path characters.")
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in path):
-        raise ValueError("Invalid control character in bundle path.")
+    parts = urllib.parse.urlsplit(path)
+    if parts.scheme or parts.netloc or parts.fragment:
+        raise ValueError("Bundle path must be a relative path without fragment.")
+    decoded_path = _unquote_fully(parts.path)
+    decoded_query = _unquote_fully(parts.query)
+    if not decoded_path.startswith(prefix):
+        raise ValueError(f"Bundle path must start with {prefix!r}.")
+    if _has_forbidden_chars(decoded_path) or _has_forbidden_chars(decoded_query):
+        raise ValueError("Invalid encoded bundle path characters.")
     return path
 
 
@@ -81,8 +107,10 @@ def pack_bundle(entries: Sequence[BundleEntry], *, max_bytes: int = DEFAULT_MAX_
     chunks: list[bytes] = []
     offset = 0
     for entry in entries:
-        if not 100 <= entry.status <= 599:
-            raise ValueError(f"Invalid HTTP status {entry.status} for bundle item {entry.path!r}.")
+        if not entry.path:
+            raise ValueError("Bundle entry 'path' must be a non-empty string.")
+        if not _is_strict_int(entry.status) or not 100 <= entry.status <= 599:
+            raise ValueError(f"Invalid HTTP status {entry.status!r} for bundle item {entry.path!r}.")
         body = bytes(entry.body)
         length = len(body)
         items.append(
@@ -106,7 +134,12 @@ def pack_bundle(entries: Sequence[BundleEntry], *, max_bytes: int = DEFAULT_MAX_
     return _HEADER_STRUCT.pack(BUNDLE_MAGIC, len(manifest)) + manifest + b"".join(chunks)
 
 
-def unpack_bundle(data: bytes) -> list[BundleEntry]:
+def unpack_bundle(
+    data: bytes,
+    *,
+    max_bytes: int = DEFAULT_MAX_BUNDLE_BYTES,
+    max_items: int = MAX_BUNDLE_PATHS,
+) -> list[BundleEntry]:
     """Decode and strictly validate an ``STBD`` binary bundle."""
     raw = bytes(data)
     if len(raw) < _HEADER_STRUCT.size:
@@ -125,14 +158,19 @@ def unpack_bundle(data: bytes) -> list[BundleEntry]:
         raise ValueError("Bundle manifest must be a JSON object.")
     manifest = cast("dict[str, object]", decoded)
     version = manifest.get("version")
-    if version != BUNDLE_VERSION:
+    if not _is_strict_int(version) or version != BUNDLE_VERSION:
         raise ValueError(f"Unsupported bundle version: {version!r}.")
     raw_items = manifest.get("items")
     if not isinstance(raw_items, list):
         raise ValueError("Bundle manifest 'items' must be a list.")
+    item_list = cast("list[object]", raw_items)
+    if len(item_list) > max_items:
+        raise ValueError(f"Bundle item count exceeded max_items ({max_items}).")
     payload_len = len(raw) - payload_start
+    expected_offset = 0
+    total_decoded = 0
     out: list[BundleEntry] = []
-    for candidate in cast("list[object]", raw_items):
+    for candidate in item_list:
         if not isinstance(candidate, dict):
             raise ValueError("Bundle item must be a JSON object.")
         raw_item = cast("dict[str, object]", candidate)
@@ -144,16 +182,23 @@ def unpack_bundle(data: bytes) -> list[BundleEntry]:
         raw_headers = raw_item.get("headers", {})
         if not isinstance(path, str) or not path:
             raise ValueError("Bundle item 'path' must be a non-empty string.")
-        if isinstance(status, bool) or not isinstance(status, int) or not 100 <= status <= 599:
+        if not _is_strict_int(status) or not 100 <= cast("int", status) <= 599:
             raise ValueError(f"Invalid bundle item status: {status!r}.")
         if not isinstance(content_type, str):
             raise ValueError("Bundle item 'content_type' must be a string.")
-        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        if not _is_strict_int(offset) or cast("int", offset) < 0:
             raise ValueError("Bundle item 'offset' must be a non-negative integer.")
-        if isinstance(length, bool) or not isinstance(length, int) or length < 0:
+        if not _is_strict_int(length) or cast("int", length) < 0:
             raise ValueError("Bundle item 'length' must be a non-negative integer.")
-        if offset + length > payload_len:
+        item_offset = cast("int", offset)
+        item_length = cast("int", length)
+        if item_offset != expected_offset:
+            raise ValueError("Bundle items must be sequential and non-overlapping.")
+        if item_offset + item_length > payload_len:
             raise ValueError("Bundle item byte range exceeds payload length.")
+        total_decoded += item_length
+        if total_decoded > max_bytes:
+            raise ValueError(f"Bundle decoded bytes exceeded max_bytes ({max_bytes}).")
         if not isinstance(raw_headers, dict):
             raise ValueError("Bundle item 'headers' must map strings to strings.")
         headers = cast("dict[object, object]", raw_headers)
@@ -162,13 +207,14 @@ def unpack_bundle(data: bytes) -> list[BundleEntry]:
             if not isinstance(k, str) or not isinstance(v, str):
                 raise ValueError("Bundle item 'headers' must map strings to strings.")
             clean_headers[k] = v
-        start = payload_start + offset
+        start = payload_start + item_offset
+        expected_offset = item_offset + item_length
         out.append(
             BundleEntry(
                 path=path,
-                status=status,
+                status=cast("int", status),
                 content_type=content_type,
-                body=raw[start : start + length],
+                body=raw[start : start + item_length],
                 headers=clean_headers,
             )
         )

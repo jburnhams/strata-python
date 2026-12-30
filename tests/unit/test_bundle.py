@@ -2,12 +2,16 @@ import json
 import struct
 
 import pytest
+from pydantic import ValidationError
 
 from strata_python.bundle import (
     BUNDLE_MAGIC,
     BUNDLE_MEDIA_TYPE,
     BUNDLE_VERSION,
+    MAX_BUNDLE_PATHS,
     BundleEntry,
+    BundleItemMeta,
+    BundleManifest,
     BundleRequest,
     pack_bundle,
     unpack_bundle,
@@ -54,19 +58,57 @@ def test_round_trip_mixed_statuses_and_headers() -> None:
     ]
 
 
-def test_empty_bundle_round_trip() -> None:
+def test_empty_bundle_and_omitted_headers() -> None:
     assert unpack_bundle(pack_bundle([])) == []
+    raw = _frame(
+        json.dumps(
+            {
+                "version": BUNDLE_VERSION,
+                "items": [{"path": "/api/v1/a", "status": 200, "content_type": "text/plain", "offset": 0, "length": 2}],
+            }
+        ).encode(),
+        b"hi",
+    )
+    assert unpack_bundle(raw) == [
+        BundleEntry(path="/api/v1/a", status=200, content_type="text/plain", body=b"hi", headers={})
+    ]
 
 
-def test_pack_limits_and_status_validation() -> None:
+def test_pack_limits_and_validation() -> None:
     entry = BundleEntry(path="/api/v1/a", status=200, content_type="application/octet-stream", body=b"12345")
     with pytest.raises(ValueError, match="max_bytes"):
         pack_bundle([entry], max_bytes=4)
     with pytest.raises(ValueError, match="max_bytes"):
         pack_bundle([entry], max_bytes=20)
-    bad_status = BundleEntry(path="/api/v1/a", status=99, content_type="text/plain", body=b"")
-    with pytest.raises(ValueError, match="Invalid HTTP status"):
-        pack_bundle([bad_status])
+    with pytest.raises(ValueError, match="non-empty string"):
+        pack_bundle([BundleEntry(path="", status=200, content_type="text/plain", body=b"")])
+    for bad_status in (99, 600, True, 200.5):
+        bad = BundleEntry(path="/api/v1/a", status=bad_status, content_type="text/plain", body=b"")  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="Invalid HTTP status"):
+            pack_bundle([bad])
+
+
+def test_unpack_limits_and_overlap_checks() -> None:
+    entry = BundleEntry(path="/api/v1/a", status=200, content_type="text/plain", body=b"12345")
+    raw = pack_bundle([entry])
+    with pytest.raises(ValueError, match="max_bytes"):
+        unpack_bundle(raw, max_bytes=4)
+    with pytest.raises(ValueError, match="max_items"):
+        unpack_bundle(raw, max_items=0)
+    overlap = _frame(
+        json.dumps(
+            {
+                "version": BUNDLE_VERSION,
+                "items": [
+                    {"path": "/a", "status": 200, "content_type": "x", "offset": 0, "length": 4},
+                    {"path": "/b", "status": 200, "content_type": "x", "offset": 0, "length": 4},
+                ],
+            }
+        ).encode(),
+        b"abcd",
+    )
+    with pytest.raises(ValueError, match="sequential and non-overlapping"):
+        unpack_bundle(overlap)
 
 
 def _frame(header: bytes, payload: bytes = b"") -> bytes:
@@ -82,6 +124,8 @@ def _frame(header: bytes, payload: bytes = b"") -> bytes:
         (_frame(b"\xff\xfe"), "UTF-8 JSON"),
         (_frame(b"[]"), "JSON object"),
         (_frame(json.dumps({"version": 2, "items": []}).encode()), "Unsupported bundle version"),
+        (_frame(json.dumps({"version": True, "items": []}).encode()), "Unsupported bundle version"),
+        (_frame(json.dumps({"version": 1.0, "items": []}).encode()), "Unsupported bundle version"),
         (_frame(json.dumps({"version": BUNDLE_VERSION, "items": {}}).encode()), "must be a list"),
         (_frame(json.dumps({"version": BUNDLE_VERSION, "items": [1]}).encode()), "JSON object"),
         (
@@ -101,6 +145,28 @@ def _frame(header: bytes, payload: bytes = b"") -> bytes:
                     {
                         "version": BUNDLE_VERSION,
                         "items": [{"path": "/a", "status": True, "content_type": "x", "offset": 0, "length": 0}],
+                    }
+                ).encode()
+            ),
+            "status",
+        ),
+        (
+            _frame(
+                json.dumps(
+                    {
+                        "version": BUNDLE_VERSION,
+                        "items": [{"path": "/a", "status": 99, "content_type": "x", "offset": 0, "length": 0}],
+                    }
+                ).encode()
+            ),
+            "status",
+        ),
+        (
+            _frame(
+                json.dumps(
+                    {
+                        "version": BUNDLE_VERSION,
+                        "items": [{"path": "/a", "status": 600, "content_type": "x", "offset": 0, "length": 0}],
                     }
                 ).encode()
             ),
@@ -163,6 +229,26 @@ def _frame(header: bytes, payload: bytes = b"") -> bytes:
                                 "content_type": "x",
                                 "offset": 0,
                                 "length": 0,
+                                "headers": [],
+                            }
+                        ],
+                    }
+                ).encode()
+            ),
+            "headers",
+        ),
+        (
+            _frame(
+                json.dumps(
+                    {
+                        "version": BUNDLE_VERSION,
+                        "items": [
+                            {
+                                "path": "/a",
+                                "status": 200,
+                                "content_type": "x",
+                                "offset": 0,
+                                "length": 0,
                                 "headers": {"k": 1},
                             }
                         ],
@@ -178,13 +264,19 @@ def test_unpack_rejects_corrupt_bundles(raw: bytes, match: str) -> None:
         unpack_bundle(raw)
 
 
-def test_validate_bundle_path_and_request() -> None:
+def test_validate_bundle_path_and_models() -> None:
     ok = "/api/v1/models/fox/model.glb?variant=shopper"
     assert validate_bundle_path(ok) == ok
     for bad in [
         "",
         "/api/models/1/model.glb",
         "/api/v1/models/../secret",
+        "/api/v1/%2e%2e/secret",
+        "/api/v1/%2E%2E/secret",
+        "/api/v1/.%2e/secret",
+        "/api/v1/%252e%252e/secret",
+        "/api/v1/models/fox%00.glb",
+        "/api/v1/models/fox%0d%0a",
         "/api/v1/models/a\\b",
         "/api/v1/models/fox#inst=1",
         "/api/v1/models/fox\n",
@@ -192,5 +284,15 @@ def test_validate_bundle_path_and_request() -> None:
     ]:
         with pytest.raises(ValueError, match=r"bundle path|Bundle path|control character"):
             validate_bundle_path(bad)
-    req = BundleRequest(paths=[ok])
-    assert req.paths == [ok]
+    assert BundleRequest(paths=[ok]).paths == [ok]
+    with pytest.raises(ValidationError):
+        BundleRequest(paths=[])
+    with pytest.raises(ValidationError):
+        BundleRequest(paths=[ok] * (MAX_BUNDLE_PATHS + 1))
+    with pytest.raises(ValidationError):
+        BundleManifest(version=2)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        BundleItemMeta(path="", status=200, content_type="x", offset=0, length=0)
+    assert (
+        BundleManifest(items=[BundleItemMeta(path=ok, status=200, content_type="x", offset=0, length=0)]).version == 1
+    )
