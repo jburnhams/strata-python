@@ -277,3 +277,146 @@ def test_simplify_validation_and_empty_fallbacks() -> None:
     empty_arr = simplify.read_accessor(empty_doc, b"", 0)
     assert empty_arr.shape == (0, 3)
     assert empty_arr.dtype == np.dtype("<f4")
+
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        simplify.simplify_glb(glb, min_area_ratio=1.5)
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        simplify.simplify_primitive(pts, faces, min_area_ratio=-0.1)
+
+
+def _double_sided_panel_grid(nx: int = 12, ny: int = 12, thickness: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
+    """Build a subdivided two-sided sheet (front +Z and back -Z) optionally sharing exact positions."""
+    pts: list[list[float]] = []
+    faces: list[list[int]] = []
+    for side in (0, 1):
+        z = thickness * 0.5 if side == 0 else -thickness * 0.5
+        base = len(pts)
+        for j in range(ny + 1):
+            for i in range(nx + 1):
+                pts.append([i / nx - 0.5, j / ny - 0.5, z])
+        stride = nx + 1
+        for j in range(ny):
+            for i in range(nx):
+                a = base + j * stride + i
+                b = a + 1
+                c = a + stride
+                d = c + 1
+                if side == 0:
+                    faces.extend([[a, b, c], [b, d, c]])
+                else:
+                    faces.extend([[a, c, b], [b, c, d]])
+    return np.asarray(pts, np.float32), np.asarray(faces, np.uint32)
+
+
+def test_weld_separates_opposing_sheets_and_preserves_area() -> None:
+    pts, faces = _double_sided_panel_grid(12, 12, thickness=0.0)
+    wpos, wfaces, _, _, _ = simplify.weld_attributes(pts, faces)
+    # Every vertex position is shared by front (+Z) and back (-Z), so opposing sheets must stay separate.
+    assert len(wpos) == 2 * 13 * 13
+    assert len(wfaces) == len(faces)
+    before = simplify._surface_area(pts, faces)
+    res = simplify.simplify_primitive(pts, faces, error=0.02, absolute_error=True, min_area_ratio=0.95)
+    assert res is not None
+    assert simplify._surface_area(res.positions, res.faces) >= before * 0.95
+
+
+def test_zero_tri_collapse_retries_halved_error_on_micro_specs() -> None:
+    # Build 20 tiny high-poly spheres spread inside a 2m box (analogous to 3mm screws on a 2m locker).
+    base_p, base_f, _ = _sphere_mesh(segments=16, rings=12, radius=0.001)
+    all_p: list[np.ndarray] = []
+    all_f: list[np.ndarray] = []
+    offset = 0
+    for k in range(20):
+        x = (k % 5) * 0.25
+        y = (k // 5) * 0.5
+        all_p.append(base_p + np.array([x, y, 0.0], np.float32))
+        all_f.append(base_f + offset)
+        offset += len(base_p)
+    pos = np.vstack(all_p)
+    faces = np.vstack(all_f).astype(np.uint32)
+    wpos, wfaces, _, _, _ = simplify.weld_attributes(pos, faces)
+    # Verify raw error=0.002 collapses to 0 in meshopt directly, yet simplify_primitive retries and reduces drastically.
+    raw_out, _ = _meshopt.simplify(wfaces.reshape(-1), wpos, 0, 0.002)
+    assert len(raw_out) == 0
+    res = simplify.simplify_primitive(pos, faces, error=0.002, allow_drop=False)
+    assert res is not None
+    assert 0 < len(res.faces) < len(faces) // 20
+
+
+def _reference_creased_normals(
+    positions: np.ndarray, faces: np.ndarray, crease_cos: float = simplify.CREASE
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    corners = positions[faces].astype(np.float64)
+    weighted = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    unit = weighted / np.maximum(np.linalg.norm(weighted, axis=1, keepdims=True), 1e-20)
+    around: list[list[int]] = [[] for _ in range(len(positions))]
+    for f, face in enumerate(faces.tolist()):
+        for v in face:
+            around[v].append(f)
+    made: dict[tuple[int, tuple[int, ...]], int] = {}
+    where: list[int] = []
+    normals: list[np.ndarray] = []
+    out_faces = np.empty_like(faces)
+    for f, face in enumerate(faces.tolist()):
+        for k, v in enumerate(face):
+            near = np.asarray(around[v], dtype=np.intp)
+            group = near[unit[near] @ unit[f] >= crease_cos]
+            key = (v, tuple(group.tolist()))
+            slot = made.get(key, -1)
+            if slot < 0:
+                slot = len(where)
+                made[key] = slot
+                n = weighted[group].sum(axis=0) if len(group) else unit[f]
+                normals.append(n / max(float(np.linalg.norm(n)), 1e-20))
+                where.append(v)
+            out_faces[f, k] = slot
+    return np.asarray(where, dtype=np.intp), np.asarray(normals, dtype=np.float32), out_faces
+
+
+def test_creased_normals_matches_reference_smooth_sharp_and_high_valence() -> None:
+    # Smooth sphere + sharp box corners + high-valence fan (d=32 > 24).
+    sp, sf, _ = _sphere_mesh(16, 12)
+    fan_segs = 32
+    fan_pts = [[0.0, 0.2, 0.0]] + [
+        [math.cos(2 * math.pi * i / fan_segs), 0.0, math.sin(2 * math.pi * i / fan_segs)] for i in range(fan_segs)
+    ]
+    fan_faces = [[0, 1 + i, 1 + (i + 1) % fan_segs] for i in range(fan_segs)]
+    box_pts = np.array(
+        [
+            [-1, -1, -1],
+            [1, -1, -1],
+            [1, 1, -1],
+            [-1, 1, -1],
+            [-1, -1, 1],
+            [1, -1, 1],
+            [1, 1, 1],
+            [-1, 1, 1],
+        ],
+        np.float32,
+    )
+    box_faces = np.array(
+        [
+            [0, 2, 1],
+            [0, 3, 2],
+            [4, 5, 6],
+            [4, 6, 7],
+            [0, 1, 5],
+            [0, 5, 4],
+            [2, 3, 7],
+            [2, 7, 6],
+            [1, 2, 6],
+            [1, 6, 5],
+            [0, 4, 7],
+            [0, 7, 3],
+        ],
+        np.uint32,
+    )
+    for pos, faces in (
+        (sp, sf),
+        (np.asarray(fan_pts, np.float32), np.asarray(fan_faces, np.uint32)),
+        (box_pts, box_faces),
+    ):
+        vm_vec, n_vec, f_vec = simplify.creased_normals(pos, faces)
+        vm_ref, n_ref, f_ref = _reference_creased_normals(pos, faces)
+        assert np.allclose(pos[vm_vec][f_vec], pos[vm_ref][f_ref], atol=1e-6)
+        assert np.allclose(n_vec[f_vec], n_ref[f_ref], atol=1e-5)

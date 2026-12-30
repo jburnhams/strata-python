@@ -303,3 +303,91 @@ def test_vertex_colours_are_carried_into_every_level():
             assert surface.colours is not None
             assert len(surface.colours) == len(surface.points)
             assert surface.colours[:, :2].max() > 0.5
+
+
+def _thin_walled_open_box(nx: int = 8, ny: int = 12, wall: float = 0.0005) -> bytes:
+    """Two-sided back wall with 0.5 mm wall thickness and open front edges (mimicking a sheet-metal locker)."""
+    pts: list[list[float]] = []
+    faces: list[list[int]] = []
+    for side in (0, 1):
+        x = 0.0 if side == 0 else wall
+        base = len(pts)
+        for j in range(ny + 1):
+            for i in range(nx + 1):
+                pts.append([x, j / ny * 2.0, i / nx * 1.0])
+        stride = nx + 1
+        for j in range(ny):
+            for i in range(nx):
+                a = base + j * stride + i
+                b = a + 1
+                c = a + stride
+                d = c + 1
+                if side == 0:
+                    faces.extend([[a, c, b], [b, c, d]])
+                else:
+                    faces.extend([[a, b, c], [b, d, c]])
+    # Add two side panels extending to x=0.5m (open front).
+    for z_val, flip in ((0.0, False), (1.0, True)):
+        base = len(pts)
+        pts.extend([[0.0, 0.0, z_val], [0.5, 0.0, z_val], [0.5, 2.0, z_val], [0.0, 2.0, z_val]])
+        if not flip:
+            faces.extend([[base, base + 1, base + 2], [base, base + 2, base + 3]])
+        else:
+            faces.extend([[base, base + 2, base + 1], [base, base + 3, base + 2]])
+
+    pos = np.asarray(pts, np.float32)
+    idx = np.asarray(faces, np.uint32).reshape(-1)
+    raw = bytearray(pos.tobytes())
+    raw.extend(b"\0" * (-len(raw) % 4))
+    idx_off = len(raw)
+    raw.extend(idx.tobytes())
+    doc = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "locker_body", "mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
+        "accessors": [
+            {
+                "bufferView": 0,
+                "componentType": 5126,
+                "count": len(pos),
+                "type": "VEC3",
+                "min": pos.min(axis=0).tolist(),
+                "max": pos.max(axis=0).tolist(),
+            },
+            {"bufferView": 1, "componentType": 5125, "count": len(idx), "type": "SCALAR"},
+        ],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": pos.nbytes},
+            {"buffer": 0, "byteOffset": idx_off, "byteLength": idx.nbytes},
+        ],
+        "buffers": [{"byteLength": len(raw)}],
+    }
+    return gltf.join_glb(doc, bytes(raw))
+
+
+def _total_area(glb_bytes: bytes) -> float:
+    total = 0.0
+    for s in gltf.Glb(glb_bytes).surfaces:
+        if len(s.faces):
+            c = s.points[s.faces].astype(np.float64)
+            total += float(np.linalg.norm(np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0]), axis=1).sum()) * 0.5
+    return total
+
+
+def test_thin_walled_open_box_preserves_area_at_medium_and_low() -> None:
+    data = _thin_walled_open_box()
+    before = _total_area(data)
+    med = detail.lighten(data, "medium")
+    low = detail.lighten(data, "low")
+    assert _total_area(med) >= before * 0.95
+    assert _total_area(low) >= before * 0.90
+
+
+def test_lighten_all_matches_individual_levels() -> None:
+    data = a_toy()
+    all_levels = detail.lighten_all(data)
+    assert list(all_levels) == list(detail.LEVELS)
+    for lvl in detail.LEVELS:
+        assert all_levels[lvl] == detail.lighten(data, lvl)

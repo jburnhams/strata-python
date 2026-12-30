@@ -220,3 +220,12 @@ def test_skins_are_made_to_fit_and_the_colours_stay():
             inside &= np.abs(np.roll(before, by, axis=way) - before).max(axis=-1) < 8
     assert inside.mean() > 0.1
     assert np.abs(after - before)[inside].max() <= 2
+
+
+def test_dense_sub_grain_specks_collapse_so_light_stays_smaller_than_medium() -> None:
+    # A main ball plus 8 dense (>128 tris each) microscopic specks smaller than GRAIN.
+    specks = [Thing(tube(10, 12, lambda u: 0.001, 0.001), at=(0.1 * i, 1.05, 0.0)) for i in range(8)]
+    whole = prepare([Thing(ball()), *specks])
+    medium, light = detailed(whole, "medium"), detailed(whole, "light")
+    assert light.facts["corners"] < medium.facts["corners"]
+    assert len(light.data) < len(medium.data)
