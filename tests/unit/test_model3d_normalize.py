@@ -735,7 +735,44 @@ def test_unwrapped_area_mixed_caps_budget_halving_and_min_texture_size() -> None
     pruned = compress_textures(with_unused, max_texture_size=1024, max_texture_bytes=b1024_bytes + 1, convert=True)
     pdoc, _ = gltf.split_glb(pruned.glb)
     assert len(pdoc["images"]) == 1
+    assert _images(pruned.glb) == _images(at_1024.glb)
     assert sum(pdoc["bufferViews"][im["bufferView"]]["byteLength"] for im in pdoc["images"]) <= b1024_bytes + 1
+
+    # Dual-source texture (core PNG fallback + EXT_texture_webp) keeps its fallback and stays optional.
+    dual_doc, dual_bin = gltf.split_glb(at_1024.glb)
+    fb_png = _png_bytes(_noisy_rgb(64, 64, 16), mode="RGB")
+    dual_bin_ext = bytearray(dual_bin)
+    dual_bin_ext.extend(b"\0" * (-len(dual_bin_ext) % 4))
+    fb_bv = len(dual_doc["bufferViews"])
+    dual_doc["bufferViews"].append({"buffer": 0, "byteOffset": len(dual_bin_ext), "byteLength": len(fb_png)})
+    dual_bin_ext.extend(fb_png)
+    dual_doc["images"].append({"bufferView": fb_bv, "mimeType": "image/png", "name": "fallback_png"})
+    dual_doc["textures"][0]["source"] = 1
+    dual_doc.pop("extensionsRequired", None)
+    dual_doc["buffers"][0]["byteLength"] = len(dual_bin_ext)
+    dual_glb = gltf.join_glb(dual_doc, bytes(dual_bin_ext))
+    dual_out = compress_textures(
+        dual_glb, max_texture_size=1024, max_texture_bytes=b1024_bytes + len(fb_png) + 1000, convert=True
+    )
+    dual_out_doc, _ = gltf.split_glb(dual_out.glb)
+    assert len(dual_out_doc["images"]) == 2
+    assert dual_out_doc["textures"][0]["source"] == 1
+    assert "EXT_texture_webp" not in dual_out_doc.get("extensionsRequired", [])
+
+    # Optional primitive extension buffer views (e.g. KHR_draco_mesh_compression) skip orphan-image repacking.
+    draco_doc, draco_bin = gltf.split_glb(with_unused)
+    draco_doc["meshes"][0]["primitives"][0]["extensions"] = {
+        "KHR_draco_mesh_compression": {"bufferView": 0, "attributes": {"POSITION": 0}}
+    }
+    draco_glb = gltf.join_glb(draco_doc, draco_bin)
+    draco_out = compress_textures(
+        draco_glb, max_texture_size=1024, max_texture_bytes=b1024_bytes + len(extra_png) + 1000, convert=True
+    )
+    assert (
+        gltf.split_glb(draco_out.glb)[0]["meshes"][0]["primitives"][0]["extensions"]
+        == draco_doc["meshes"][0]["primitives"][0]["extensions"]
+    )
+    assert len(gltf.split_glb(draco_out.glb)[0]["images"]) == 2
 
 
 def test_unwrapped_area_fallbacks_none_size_transforms_and_skinning() -> None:

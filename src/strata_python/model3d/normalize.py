@@ -619,6 +619,21 @@ def _pass1(
     return doc, binary, stripped
 
 
+def _has_ext_buffer_views(doc: Json) -> bool:
+    """Whether any mesh or primitive extension references buffer views that `_prune_and_repack` does not remap."""
+
+    def _mentions_view(obj: Any) -> bool:
+        if isinstance(obj, dict):
+            return any(k in ("bufferView", "bufferViews") or _mentions_view(v) for k, v in obj.items())
+        return isinstance(obj, list) and any(_mentions_view(item) for item in obj)
+
+    return any(
+        _mentions_view(p.get("extensions"))
+        for mesh in doc.get("meshes", [])
+        for p in (mesh, *mesh.get("primitives", []))
+    )
+
+
 def _pass2_at_cap(
     doc: Json,
     binary: bytes,
@@ -627,6 +642,7 @@ def _pass2_at_cap(
     default_cap: int,
     max_texture_size: int,
     budget_cap: int,
+    prune_unused: bool = False,
     texture_format: TextureFormat = "webp",
     jpeg_quality: int = 85,
     webp_quality: int = 82,
@@ -705,7 +721,23 @@ def _pass2_at_cap(
             if needs_resize:
                 resized.append(f"{img_name}:{w}x{h}->{img.size[0]}x{img.size[1]}")
 
-    has_unused = any(i not in still_used for i in range(len(images)))
+    has_unused = False
+    if prune_unused and not _has_ext_buffer_views(doc):
+        textures: list[Json] = doc.get("textures", [])
+        all_referenced: set[int] = set()
+        for mat in doc.get("materials", []):
+            for ref in _iter_texture_refs(mat):
+                tex_idx = int(ref["index"])
+                if not (0 <= tex_idx < len(textures)):
+                    continue
+                tex = textures[tex_idx]
+                if tex.get("source") is not None:
+                    all_referenced.add(int(tex["source"]))
+                ext = tex.get("extensions")
+                webp = ext.get("EXT_texture_webp") if isinstance(ext, dict) else None
+                if isinstance(webp, dict) and webp.get("source") is not None:
+                    all_referenced.add(int(webp["source"]))
+        has_unused = any(i not in all_referenced for i in range(len(images)))
     if replacements or collapsed_orm or has_unused:
         doc, binary = _prune_and_repack(doc, binary, replacement_images=replacements, strip_unused_texcoords=False)
     return doc, binary, resized, collapsed_orm, max_output_dim
@@ -743,6 +775,7 @@ def _pass2(
             default_cap=default_cap,
             max_texture_size=max_texture_size,
             budget_cap=budget_cap,
+            prune_unused=max_texture_bytes is not None,
             texture_format=texture_format,
             jpeg_quality=jpeg_quality,
             webp_quality=webp_quality,
