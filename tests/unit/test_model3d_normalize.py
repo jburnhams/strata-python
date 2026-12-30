@@ -290,9 +290,9 @@ def test_pass2_compresses_bespoke_textures_and_collapses_flat_orm() -> None:
     assert gltf.split_glb(no_res.glb)[0]["images"][0]["mimeType"] == "image/png"
     no_webp = compress_textures(near_glb, max_texture_size=32, texture_format="webp")
     no_webp_model = gltf.Glb(no_webp.glb)
-    if no_webp_model.doc["images"][0]["mimeType"] == "image/webp":
-        with Image.open(io.BytesIO(no_webp_model.image(0))) as decoded:
-            assert np.asarray(decoded.getchannel("A")).min() < 255
+    assert no_webp_model.doc["images"][0]["mimeType"] in {"image/webp", "image/png"}
+    with Image.open(io.BytesIO(no_webp_model.image(0))) as decoded:
+        assert np.asarray(decoded.getchannel("A")).min() < 255
 
     # High-variance occlusion-only map is NOT stripped unhinted.
     occ_only_doc, occ_only_bin = gltf.split_glb(_make_textured_glb(mat_name="ao", albedo=noisy_albedo[:32, :32]))

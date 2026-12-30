@@ -162,6 +162,20 @@ def texture_source(tex: Json) -> int | None:
     return int(src) if src is not None else None
 
 
+def is_plain_doc(doc: Json) -> bool:
+    """Whether a glTF doc has no images, skins, morphs, or texture attributes (pure scalar geometry)."""
+    if doc.get("images") or doc.get("skins"):
+        return False
+    return all(
+        p.get("mode", TRIANGLES) == TRIANGLES
+        and "indices" in p
+        and "targets" not in p
+        and set(p["attributes"]) <= {"POSITION", "NORMAL", "COLOR_0"}
+        for mesh in doc.get("meshes", [])
+        for p in mesh["primitives"]
+    )
+
+
 # ---- what is in it -----------------------------------------------------------------------------------------------------
 
 

@@ -46,18 +46,7 @@ Faces = NDArray[np.uint32]
 _read = simplify.read_accessor
 
 
-def plain(doc: dict[str, Any]) -> bool:
-    """Whether a model has no images, skins, morphs, or texture attributes (pure scalar geometry)."""
-    if doc.get("images") or doc.get("skins"):
-        return False
-    return all(
-        p.get("mode", 4) == 4
-        and "indices" in p
-        and "targets" not in p
-        and set(p["attributes"]) <= {"POSITION", "NORMAL", "COLOR_0"}
-        for mesh in doc.get("meshes", [])
-        for p in mesh["primitives"]
-    )
+plain = gltf.is_plain_doc
 
 
 def supported(doc: dict[str, Any]) -> bool:

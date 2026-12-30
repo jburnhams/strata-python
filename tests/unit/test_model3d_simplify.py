@@ -268,3 +268,12 @@ def test_simplify_validation_and_empty_fallbacks() -> None:
     )
     assert unsimplified is not None
     assert len(unsimplified.faces) == len(faces)
+
+    # Empty strided accessor returns shape (0, width) instead of negative-count ValueError.
+    empty_doc = {
+        "accessors": [{"bufferView": 0, "componentType": 5126, "count": 0, "type": "VEC3"}],
+        "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 0, "byteStride": 32}],
+    }
+    empty_arr = simplify.read_accessor(empty_doc, b"", 0)
+    assert empty_arr.shape == (0, 3)
+    assert empty_arr.dtype == np.dtype("<f4")

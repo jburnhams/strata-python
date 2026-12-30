@@ -69,6 +69,8 @@ def read_accessor(doc: Json, binary: bytes, index: int) -> NDArray[Any]:
     view = doc["bufferViews"][a["bufferView"]]
     width = gltf.WIDTHS[a["type"]]
     kind = np.dtype(gltf.COMPONENTS[a["componentType"]])
+    if a["count"] == 0:
+        return np.empty((0, width), kind)
     start = view.get("byteOffset", 0) + a.get("byteOffset", 0)
     stride = view.get("byteStride", width * kind.itemsize)
     raw = np.frombuffer(binary, np.uint8, count=stride * (a["count"] - 1) + width * kind.itemsize, offset=start)

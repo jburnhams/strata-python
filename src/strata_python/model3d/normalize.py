@@ -7,7 +7,7 @@ It replaces their textures with baked mean linear `baseColorFactor`, `metallicFa
 `roughnessFactor` scalars, records `extras.strata_material`, prunes unreferenced images/textures/samplers
 (preserving extension texture references) and unused `TEXCOORD_*`/`TANGENT` attributes, and leaves the
 immutable master file untouched. When every material is generalized on a non-skinned mesh, the output
-satisfies `detail.plain(doc) == True` without importing `manifold3d` at module load time.
+satisfies `detail.plain(doc) == True` (`gltf.is_plain_doc(doc)`).
 
 Pass 2 (`compress_textures`) downsamples remaining bespoke textures into `128 / 256 / 512 / 1024` tiers
 based on `physical_size_m` (clamped by `max_texture_size`). By default (`texture_format="webp"`) it encodes
@@ -56,18 +56,7 @@ class NormalizationResult:
     report: NormalizationReport
 
 
-def _is_plain_doc(doc: Json) -> bool:
-    """Pure-dict equivalent of `detail.plain(doc)` so `strata-python[usd]` needs no `manifold3d`."""
-    if doc.get("images") or doc.get("skins"):
-        return False
-    return all(
-        p.get("mode", 4) == 4
-        and "indices" in p
-        and "targets" not in p
-        and set(p["attributes"]) <= {"POSITION", "NORMAL", "COLOR_0"}
-        for mesh in doc.get("meshes", [])
-        for p in mesh["primitives"]
-    )
+_is_plain_doc = gltf.is_plain_doc
 
 
 def texture_tier_for_size(physical_size_m: float | None, max_texture_size: int = 512) -> int:
