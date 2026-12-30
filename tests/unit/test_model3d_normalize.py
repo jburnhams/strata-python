@@ -343,3 +343,57 @@ def test_pass2_reencodes_existing_webp_to_jpeg_and_clears_extension() -> None:
     assert back_doc["images"][0]["mimeType"] == "image/jpeg"
     assert "EXT_texture_webp" not in back_doc.get("extensionsUsed", [])
     assert "EXT_texture_webp" not in back_doc.get("extensionsRequired", [])
+
+
+def _images(glb: bytes) -> list[tuple[str, bytes]]:
+    doc, binary = gltf.split_glb(glb)
+    views = [doc["bufferViews"][i["bufferView"]] for i in doc["images"]]
+    parts = [binary[v["byteOffset"] : v["byteOffset"] + v["byteLength"]] for v in views]
+    return [(i["mimeType"], part) for i, part in zip(doc["images"], parts, strict=True)]
+
+
+def test_convert_puts_every_texture_in_the_format_asked_for() -> None:
+    noisy = np.random.default_rng(3).integers(0, 256, size=(64, 64, 3), dtype=np.uint8)
+    raw = _make_textured_glb(albedo=noisy, normal=noisy, orm=np.full((8, 8, 3), 90, dtype=np.uint8))
+    webp = compress_textures(raw, max_texture_size=64, convert=True, orm_variance_threshold=-1).glb
+    assert [mime for mime, _ in _images(webp)] == ["image/webp"] * 3  # the even map is kept too
+    # Twice changes nothing: a lossy picture is not encoded again.
+    assert compress_textures(webp, max_texture_size=64, convert=True, orm_variance_threshold=-1).glb == webp
+
+    png = compress_textures(
+        webp, max_texture_size=64, texture_format="png", convert=True, orm_variance_threshold=-1
+    ).glb
+    assert [mime for mime, _ in _images(png)] == ["image/png"] * 3  # though each is larger
+    assert all(part.startswith(b"\x89PNG") for _, part in _images(png))
+    assert "EXT_texture_webp" not in gltf.split_glb(png)[0].get("extensionsRequired", [])
+    with Image.open(io.BytesIO(_images(png)[1][1])) as normal:  # directions, not colours: exact all the way
+        assert np.array_equal(np.asarray(normal.convert("RGB")), noisy)
+
+    jpeg = compress_textures(webp, texture_format="jpeg", convert=True, orm_variance_threshold=-1).glb
+    assert [mime for mime, _ in _images(jpeg)] == ["image/jpeg", "image/png", "image/png"]
+
+
+def _with_albedo(picture: Image.Image, **save: Any) -> bytes:
+    """A triangle painted with a picture saved as given."""
+    buf = io.BytesIO()
+    picture.save(buf, format="PNG", **save)
+    doc, binary = gltf.split_glb(_make_textured_glb(albedo=np.zeros((4, 4, 3), dtype=np.uint8)))
+    doc["images"][0]["bufferView"] = len(doc["bufferViews"])
+    doc["bufferViews"].append({"buffer": 0, "byteOffset": len(binary), "byteLength": len(buf.getvalue())})
+    doc["buffers"][0]["byteLength"] = len(binary) + len(buf.getvalue())
+    return gltf.join_glb(doc, binary + buf.getvalue())
+
+
+def test_a_palettes_transparency_and_a_deep_grey_survive() -> None:
+    holed = Image.new("P", (16, 16), 0)
+    holed.putpalette([255, 0, 0, 0, 255, 0])
+    holed.paste(1, (0, 0, 8, 16))
+    out = compress_textures(_with_albedo(holed, transparency=0), convert=True).glb
+    with Image.open(io.BytesIO(_images(out)[0][1])) as img:
+        assert img.convert("RGBA").getpixel((12, 8))[3] == 0  # type: ignore[index]
+        assert img.convert("RGBA").getpixel((2, 8))[3] == 255  # type: ignore[index]
+
+    deep = Image.fromarray(np.full((16, 16), 32896, dtype=np.uint16))
+    out = compress_textures(_with_albedo(deep), convert=True).glb
+    with Image.open(io.BytesIO(_images(out)[0][1])) as img:
+        assert abs(img.convert("RGB").getpixel((8, 8))[0] - 128) <= 2  # type: ignore[index]
