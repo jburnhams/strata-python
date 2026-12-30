@@ -17,6 +17,7 @@ from strata_python.clients.taxonomy import (
     Concept,
     ConceptName,
     Found,
+    HolderStep,
     ListItem,
     ListSummary,
     Material,
@@ -26,8 +27,13 @@ from strata_python.clients.taxonomy import (
     Place,
     Pronunciation,
     Rejected,
+    Route,
+    RouteLeg,
     TaxonomyClient,
+    ThingContents,
+    ThingRef,
     Unavailable,
+    Whereabouts,
     WordLinks,
     WordList,
     WordListEntry,
@@ -178,6 +184,45 @@ def test_memory_taxonomy_and_http_serve_cover_all_routes() -> None:
     with pytest.raises(Unavailable):
         mem.colours()
     assert isinstance(ColourEntry("red", "#d32f2f"), ColourEntry)
+
+
+def test_a_game_world_is_read_and_asked_about() -> None:
+    fork, drawer = (
+        ThingRef("urn:strata:instance:fork-1", "item", "Fork"),
+        ThingRef("urn:strata:instance:drawer-1", "part"),
+    )
+    town = ThingRef("urn:strata:world:town", "world", "Town")
+    inside = Whereabouts(
+        fork, (HolderStep("inside", drawer), HolderStep("inside", town)), (1.0, 0.5, -2.0), "Fork: in."
+    )
+    held = ThingContents(drawer, "known", (fork,), True)
+    leg = RouteLeg(ThingRef("l", "network-link"), ThingRef("n", "network-node"), 5.0, "start", "footpath")
+    walk = Route(fork, drawer, "walking", True, 5.0, (leg,), "Go along the footpath for 5 m.")
+    mem = MemoryTaxonomy()
+    first: dict[str, Any] = {"id": town.id, "name": "Town", "revision": 1, "things": []}
+    mem.game_world_documents["town"] = [first, {**first, "revision": 2, "things": [{"id": fork.id, "type": "item"}]}]
+    mem.whereabouts_map["town", "Fork"] = inside
+    mem.whereabouts_map["town", "Town"] = Whereabouts(town, (), None, "")
+    mem.contents_map["town", "drawer-1"] = held
+    mem.route_map["town", "a", "b", "walking"] = walk
+    with mem.serve() as url:
+        client = TaxonomyClient(url)
+        assert client.game_worlds() == mem.game_worlds()
+        assert client.game_worlds()[0].revisions == (1, 2)
+        assert client.game_world("town")["things"][0]["id"] == fork.id
+        assert client.game_world("town", revision=1) == first
+        assert client.where_in_world("town", "Fork") == inside
+        assert client.where_in_world("town", "Town").position is None
+        assert client.contents_in_world("town", "drawer-1", revision=2) == held
+        assert client.route_in_world("town", "a", "b") == walk
+        for missing in (
+            lambda: client.game_world("atlantis"),
+            lambda: client.game_world("town", revision=3),
+            lambda: client.where_in_world("town", "spoon"),
+            lambda: client.route_in_world("town", "a", "b", mode="driving"),
+        ):
+            with pytest.raises(Rejected):
+                missing()
 
 
 def test_contract_helpers_detect_drift() -> None:

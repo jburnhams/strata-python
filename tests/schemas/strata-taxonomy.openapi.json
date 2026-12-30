@@ -907,6 +907,64 @@
     "title": "FoundPicture",
     "type": "object"
    },
+   "GameWorldSummary": {
+    "properties": {
+     "description": {
+      "title": "Description",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "revision": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Revision"
+     },
+     "revisions": {
+      "items": {
+       "type": "integer"
+      },
+      "title": "Revisions",
+      "type": "array"
+     },
+     "slug": {
+      "title": "Slug",
+      "type": "string"
+     },
+     "things": {
+      "title": "Things",
+      "type": "integer"
+     },
+     "unpublished": {
+      "title": "Unpublished",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "slug",
+     "id",
+     "name",
+     "description",
+     "things",
+     "revision",
+     "revisions",
+     "unpublished"
+    ],
+    "title": "GameWorldSummary",
+    "type": "object"
+   },
    "HTTPValidationError": {
     "properties": {
      "detail": {
@@ -998,6 +1056,23 @@
      "found_by"
     ],
     "title": "Hit",
+    "type": "object"
+   },
+   "HolderStep": {
+    "properties": {
+     "link": {
+      "title": "Link",
+      "type": "string"
+     },
+     "thing": {
+      "$ref": "#/components/schemas/ThingRef"
+     }
+    },
+    "required": [
+     "link",
+     "thing"
+    ],
+    "title": "HolderStep",
     "type": "object"
    },
    "Labelled": {
@@ -2017,6 +2092,93 @@
     "title": "Plausible",
     "type": "object"
    },
+   "Route": {
+    "description": "The shortest way from one place to another for one travel mode. With no way there, `legs` is empty and `sentence`\nsays how much of it was missing.",
+    "properties": {
+     "end": {
+      "$ref": "#/components/schemas/ThingRef"
+     },
+     "found": {
+      "title": "Found",
+      "type": "boolean"
+     },
+     "legs": {
+      "items": {
+       "$ref": "#/components/schemas/RouteLeg"
+      },
+      "title": "Legs",
+      "type": "array"
+     },
+     "metres": {
+      "title": "Metres",
+      "type": "number"
+     },
+     "mode": {
+      "enum": [
+       "walking",
+       "driving"
+      ],
+      "title": "Mode",
+      "type": "string"
+     },
+     "sentence": {
+      "title": "Sentence",
+      "type": "string"
+     },
+     "start": {
+      "$ref": "#/components/schemas/ThingRef"
+     }
+    },
+    "required": [
+     "start",
+     "end",
+     "mode",
+     "found",
+     "metres",
+     "legs",
+     "sentence"
+    ],
+    "title": "Route",
+    "type": "object"
+   },
+   "RouteLeg": {
+    "properties": {
+     "along": {
+      "title": "Along",
+      "type": "string"
+     },
+     "link": {
+      "$ref": "#/components/schemas/ThingRef"
+     },
+     "metres": {
+      "title": "Metres",
+      "type": "number"
+     },
+     "to": {
+      "$ref": "#/components/schemas/ThingRef"
+     },
+     "turn": {
+      "enum": [
+       "start",
+       "straight",
+       "left",
+       "right",
+       "back"
+      ],
+      "title": "Turn",
+      "type": "string"
+     }
+    },
+    "required": [
+     "link",
+     "to",
+     "metres",
+     "turn",
+     "along"
+    ],
+    "title": "RouteLeg",
+    "type": "object"
+   },
    "Said": {
     "description": "`ipa` is there only when every word of the text has one.",
     "properties": {
@@ -2241,6 +2403,65 @@
     "title": "TaxonomySettings",
     "type": "object"
    },
+   "ThingContents": {
+    "description": "What is inside a thing. `unknown` and `empty` are different answers: nobody has said, and there is nothing.",
+    "properties": {
+     "complete": {
+      "title": "Complete",
+      "type": "boolean"
+     },
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/ThingRef"
+      },
+      "title": "Items",
+      "type": "array"
+     },
+     "status": {
+      "enum": [
+       "unknown",
+       "empty",
+       "known"
+      ],
+      "title": "Status",
+      "type": "string"
+     },
+     "thing": {
+      "$ref": "#/components/schemas/ThingRef"
+     }
+    },
+    "required": [
+     "thing",
+     "status",
+     "items",
+     "complete"
+    ],
+    "title": "ThingContents",
+    "type": "object"
+   },
+   "ThingRef": {
+    "properties": {
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "kind",
+     "name"
+    ],
+    "title": "ThingRef",
+    "type": "object"
+   },
    "Understood": {
     "description": "`how` is \"name\" when the request is one of the concept's names, \"variant\" when it is a name with words that say\nwhich one (\"sliced apple\"), and \"\" when no name reads it: `nearest` is then the next best thing.",
     "properties": {
@@ -2359,6 +2580,33 @@
     "title": "Variation",
     "type": "object"
    },
+   "Vector": {
+    "additionalProperties": false,
+    "properties": {
+     "x": {
+      "default": 0.0,
+      "title": "X",
+      "type": "number"
+     },
+     "y": {
+      "default": 0.0,
+      "title": "Y",
+      "type": "number"
+     },
+     "z": {
+      "default": 0.0,
+      "title": "Z",
+      "type": "number"
+     }
+    },
+    "required": [
+     "x",
+     "y",
+     "z"
+    ],
+    "title": "Vector",
+    "type": "object"
+   },
    "Version": {
     "properties": {
      "version": {
@@ -2370,6 +2618,43 @@
      "version"
     ],
     "title": "Version",
+    "type": "object"
+   },
+   "Whereabouts": {
+    "description": "Where a thing is: what holds it, what holds that, and so on out to the world, and its place on the world's own\naxes when every step to it has been measured.",
+    "properties": {
+     "chain": {
+      "items": {
+       "$ref": "#/components/schemas/HolderStep"
+      },
+      "title": "Chain",
+      "type": "array"
+     },
+     "position": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Vector"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "sentence": {
+      "title": "Sentence",
+      "type": "string"
+     },
+     "thing": {
+      "$ref": "#/components/schemas/ThingRef"
+     }
+    },
+    "required": [
+     "thing",
+     "chain",
+     "position",
+     "sentence"
+    ],
+    "title": "Whereabouts",
     "type": "object"
    },
    "Word": {
@@ -3920,6 +4205,308 @@
      }
     },
     "summary": "Get Find"
+   }
+  },
+  "/api/v1/game-worlds": {
+   "get": {
+    "operationId": "get_game_worlds_api_v1_game_worlds_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/GameWorldSummary"
+         },
+         "title": "Response Get Game Worlds Api V1 Game Worlds Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Game Worlds"
+   }
+  },
+  "/api/v1/game-worlds/{slug}/contents": {
+   "get": {
+    "operationId": "get_contents_api_v1_game_worlds__slug__contents_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "slug",
+      "required": true,
+      "schema": {
+       "title": "Slug",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "thing",
+      "required": true,
+      "schema": {
+       "maxLength": 200,
+       "minLength": 1,
+       "title": "Thing",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "revision",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "minimum": 1,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Revision"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ThingContents"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Contents"
+   }
+  },
+  "/api/v1/game-worlds/{slug}/document": {
+   "get": {
+    "operationId": "get_game_world_api_v1_game_worlds__slug__document_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "slug",
+      "required": true,
+      "schema": {
+       "title": "Slug",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "revision",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "minimum": 1,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Revision"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Game World"
+   }
+  },
+  "/api/v1/game-worlds/{slug}/route": {
+   "get": {
+    "operationId": "get_route_api_v1_game_worlds__slug__route_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "slug",
+      "required": true,
+      "schema": {
+       "title": "Slug",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "start",
+      "required": true,
+      "schema": {
+       "maxLength": 200,
+       "minLength": 1,
+       "title": "Start",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "end",
+      "required": true,
+      "schema": {
+       "maxLength": 200,
+       "minLength": 1,
+       "title": "End",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "mode",
+      "required": false,
+      "schema": {
+       "default": "walking",
+       "enum": [
+        "walking",
+        "driving"
+       ],
+       "title": "Mode",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "revision",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "minimum": 1,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Revision"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Route"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Route"
+   }
+  },
+  "/api/v1/game-worlds/{slug}/where": {
+   "get": {
+    "operationId": "get_where_api_v1_game_worlds__slug__where_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "slug",
+      "required": true,
+      "schema": {
+       "title": "Slug",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "thing",
+      "required": true,
+      "schema": {
+       "maxLength": 200,
+       "minLength": 1,
+       "title": "Thing",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "revision",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "minimum": 1,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Revision"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Whereabouts"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Where"
    }
   },
   "/api/v1/lists": {
