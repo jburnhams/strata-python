@@ -13,7 +13,8 @@ Pass 2 (`compress_textures`) downsamples remaining bespoke textures into `128 / 
 based on `physical_size_m` (clamped by `max_texture_size`). By default (`texture_format="webp"`) it encodes
 opaque and alpha albedos as lossy WebP via `EXT_texture_webp` and non-flat normal/ORM maps as lossless WebP;
 with `texture_format="jpeg"` it encodes opaque albedo as JPEG and keeps alpha albedo and non-flat normal/ORM
-maps as PNG. Low-variance ORM (`metallicRoughnessTexture`) maps collapse to scalar metallic/roughness factors."""
+maps as PNG, and with `texture_format="png"` everything is PNG. A picture that would grow is left as it is, unless
+`convert=True` asks for every one in that format. Low-variance ORM (`metallicRoughnessTexture`) maps collapse to scalar metallic/roughness factors."""
 
 # numpy and Pillow expose partial typing; array operations are annotated cleanly.
 # pyright: reportUnknownMemberType=false, reportUnknownVariableType=false, reportUnknownArgumentType=false
@@ -33,7 +34,8 @@ from strata_python.contracts import ApiModel
 from strata_python.model3d import gltf
 
 Json = dict[str, Any]
-TextureFormat = Literal["webp", "jpeg"]
+TextureFormat = Literal["webp", "jpeg", "png"]
+FEW_COLOURS = 256  # a sheet of flat colours, not a photograph: smaller without loss, and its edges stay clean
 _FLAT_NORMAL = np.array([128.0, 128.0, 255.0], dtype=np.float64)
 
 
@@ -86,7 +88,23 @@ def _image_bytes(doc: Json, binary: bytes, image_idx: int) -> bytes:
 
 def _decode_image(raw: bytes) -> Image.Image:
     with Image.open(io.BytesIO(raw)) as loaded:
-        return loaded.convert("RGBA" if "A" in loaded.getbands() else "RGB").copy()
+        if loaded.mode.startswith("I"):  # a 16-bit grey: Pillow would clip it to white, not scale it
+            samples = np.asarray(loaded)
+            grey = np.clip(np.rint(samples.astype(np.float64) / 257.0), 0, 255).astype(np.uint8)
+            deep = Image.fromarray(grey).convert("RGB")
+            clear = loaded.info.get("transparency")
+            if clear is not None:  # the one value that is see-through, in the picture's own 16 bits
+                deep.putalpha(Image.fromarray(np.where(samples == clear, 0, 255).astype(np.uint8)))
+            return deep
+        # A palette or a grey keeps its transparency beside the pixels, not in a band.
+        alpha = "A" in loaded.getbands() or "transparency" in loaded.info
+        return loaded.convert("RGBA" if alpha else "RGB").copy()
+
+
+def _mime(raw: bytes) -> str:
+    """What the bytes are, whatever the document calls them."""
+    with Image.open(io.BytesIO(raw)) as loaded:
+        return Image.MIME.get(loaded.format or "", "")
 
 
 def _image_index_for_tex_ref(doc: Json, tex_ref: Json | None) -> int | None:
@@ -186,7 +204,7 @@ def _encode_image(
         else:
             converted.save(buf, format="WEBP", quality=webp_quality, method=4)
         return buf.getvalue(), "image/webp"
-    if not is_lossless:
+    if texture_format == "jpeg" and not is_lossless:
         img.convert("RGB").save(buf, format="JPEG", quality=jpeg_quality, optimize=True)
         return buf.getvalue(), "image/jpeg"
     img.save(buf, format="PNG", optimize=True)
@@ -493,6 +511,7 @@ def _pass2(
     jpeg_quality: int = 85,
     webp_quality: int = 82,
     orm_variance_threshold: float = 12.0,
+    convert: bool = False,
 ) -> tuple[Json, bytes, list[str], list[str]]:
     cap = texture_tier_for_size(physical_size_m, max_texture_size)
     images = doc.get("images", [])
@@ -530,6 +549,7 @@ def _pass2(
     for idx in sorted(still_used):
         raw = _image_bytes(doc, binary, idx)
         img = _decode_image(raw)
+        flat = img.getcolors(FEW_COLOURS) is not None  # before resizing, which blends new ones
         w, h = img.size
         img_name = str(images[idx].get("name") or f"image_{idx}")
         needs_resize = max(w, h) > cap
@@ -539,7 +559,14 @@ def _pass2(
             img = img.resize(new_size, Image.Resampling.LANCZOS)
         is_normal = idx in normal_images
         is_orm = idx in orm_images
-        is_lossless = is_normal or is_orm or (texture_format == "jpeg" and _has_alpha(img))
+        is_flat = texture_format == "webp" and flat
+        is_lossless = is_normal or is_flat or is_orm or (texture_format == "jpeg" and _has_alpha(img))
+        wanted = "image/webp" if texture_format == "webp" else "image/png"
+        if texture_format == "jpeg" and not is_lossless:
+            wanted = "image/jpeg"
+        already = _mime(raw) == wanted
+        if convert and already and not needs_resize:
+            continue  # encoding it again would only lose more of it
         encoded, mime = _encode_image(
             img,
             texture_format=texture_format,
@@ -547,7 +574,7 @@ def _pass2(
             jpeg_quality=jpeg_quality,
             webp_quality=webp_quality,
         )
-        if needs_resize or len(encoded) < len(raw):
+        if needs_resize or convert or len(encoded) < len(raw):
             replacements[idx] = (encoded, mime)
             if needs_resize:
                 resized.append(f"{img_name}:{w}x{h}->{img.size[0]}x{img.size[1]}")
@@ -597,8 +624,13 @@ def compress_textures(
     jpeg_quality: int = 85,
     webp_quality: int = 82,
     orm_variance_threshold: float = 12.0,
+    convert: bool = False,
 ) -> NormalizationResult:
-    """Pass 2: downsample and compress retained bespoke textures into `128 / 256 / 512 / 1024` tiers."""
+    """Pass 2: downsample and compress retained bespoke textures into `128 / 256 / 512 / 1024` tiers.
+
+    `convert` leaves every texture in `texture_format`, also one that grows by it, for a reader that opens no other (with
+    `jpeg`, see-through pictures and normal and roughness maps are PNG); one already in it and small enough is kept byte for byte, so doing it twice changes nothing. A negative
+    `orm_variance_threshold` keeps every metallic and roughness map."""
     doc, binary = gltf.split_glb(glb_bytes)
     doc, binary, resized, collapsed_orm = _pass2(
         doc,
@@ -609,6 +641,7 @@ def compress_textures(
         jpeg_quality=jpeg_quality,
         webp_quality=webp_quality,
         orm_variance_threshold=orm_variance_threshold,
+        convert=convert,
     )
     out = gltf.join_glb(doc, binary)
     report = NormalizationReport(
