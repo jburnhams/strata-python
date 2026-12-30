@@ -24,6 +24,14 @@ in the `light` preview.
   slats (guarded vs unguarded), zero-tri retry, sharp/high-valence normals, `lighten_all`, and dense sub-grain specks.
   `CHANGELOG.md`.
 
+## 2026-12-30
+
+**The taxonomy client reads the category tree.** Asked for so the asset library can be browsed by a hierarchy.
+
+- `clients/taxonomy.py`, `clients/taxonomy_memory.py`: `categories()`, `CategoryBook`, `CategoryNode`.
+- `clients/_taxonomy_types.py`, `tests/schemas/strata-taxonomy.openapi.json`: from the server's schema.
+- `tests/unit/test_taxonomy_client.py`: the round trip. `README.md`, `CHANGELOG.md`.
+
 ## 2026-12-30 (Textures in the format asked for)
 
 **`compress_textures` can convert, not only shrink.** Asked: Etch should keep every model's textures as WebP at a sensible

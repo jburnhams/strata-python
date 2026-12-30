@@ -6,6 +6,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Added
 
+- `clients.taxonomy`: `TaxonomyClient.categories()` answers the tree strata-taxonomy files concepts in and the node
+  of each (`CategoryBook`, `CategoryNode`), and `MemoryTaxonomy` does too (`category_nodes`, `category_of`).
 - `model3d.detail.lighten_all(data)`: builds the `medium`, `low`, `tiny`, and `speck` lighter levels in a single pass.
 - `model3d.simplify.SIGNIFICANT` (`0.005`): shared surface-area threshold reused across `simplify`, `detail`, and
   `looks.light`.

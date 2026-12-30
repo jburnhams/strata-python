@@ -44,6 +44,8 @@ __all__ = [
     "TAXONOMY_SCHEMA_MODELS",
     "TAXONOMY_V1_ROUTES",
     "ColourEntry",
+    "CategoryBook",
+    "CategoryNode",
     "Colouring",
     "Concept",
     "ConceptBook",
@@ -351,6 +353,25 @@ class ConceptName:
     text: str
     tags: str = ""
     source: str = "added"
+
+
+@dataclass(frozen=True)
+class CategoryNode:
+    """One node of the tree concepts are browsed by."""
+
+    key: str
+    label: str
+    parent: str = ""
+    synsets: tuple[str, ...] = ()  # the WordNet meanings that belong under it
+
+
+@dataclass(frozen=True)
+class CategoryBook:
+    """`GET /api/v1/categories`: the tree, a parent before its children, and the node of each concept placed."""
+
+    version: int
+    nodes: tuple[CategoryNode, ...]
+    concepts: dict[int, str]
 
 
 @dataclass(frozen=True)
@@ -1109,6 +1130,18 @@ class TaxonomyClient:
         body: Json = {"other": other, "tags": list(tags)}
         return Concept.from_json(cast("Json", self._http.post(f"/api/v1/concepts/{concept_id}/merge", body)))
 
+    def categories(self) -> CategoryBook:
+        """The browsing tree and which node each concept is in."""
+        d = cast("Json", self._http.get("/api/v1/categories"))
+        return CategoryBook(
+            int(d["version"]),
+            tuple(
+                CategoryNode(str(n["key"]), str(n["label"]), str(n.get("parent") or ""), _strings(n, "synsets"))
+                for n in _rows(d, "nodes")
+            ),
+            {int(k): str(v) for k, v in cast("dict[str, Any]", d.get("concepts") or {}).items()},
+        )
+
     def colours(self) -> tuple[ColourEntry, ...]:
         """The canonical colour vocabulary (names, hex codes, aliases)."""
         rows = cast("list[Json]", self._http.get("/api/v1/colours"))
@@ -1282,6 +1315,7 @@ class TaxonomyClient:
 
 
 TAXONOMY_V1_ROUTES: dict[tuple[str, str], str] = {
+    ("GET", "/api/v1/categories"): "categories",
     ("GET", "/api/v1/colouring"): "colouring",
     ("GET", "/api/v1/colours"): "colours",
     ("GET", "/api/v1/concepts"): "concepts",
@@ -1315,7 +1349,9 @@ TAXONOMY_V1_ROUTES: dict[tuple[str, str], str] = {
 }
 
 TAXONOMY_SCHEMA_MODELS: dict[str, type] = {
+    "Categories": CategoryBook,
     "ColourEntry": ColourEntry,
+    "Node": CategoryNode,
     "Colouring": Colouring,
     "ConceptOut": Concept,
     "Ensured": Ensured,

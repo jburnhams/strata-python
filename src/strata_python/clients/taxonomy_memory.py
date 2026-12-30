@@ -22,6 +22,8 @@ from typing import Any
 from strata_python.client import Json
 from strata_python.clients.taxonomy import (
     ColourEntry,
+    CategoryBook,
+    CategoryNode,
     Colouring,
     Concept,
     ConceptBook,
@@ -82,6 +84,8 @@ class MemoryTaxonomy(TaxonomyClient):
         self.held = {c.id: c for c in concepts}
         self.number = 1
         self.down = False
+        self.category_nodes: tuple[CategoryNode, ...] = ()
+        self.category_of: dict[int, str] = {}
         self.phrases: dict[str, tuple[int, str]] = {}
         self.nearby: list[Near] = []
         self.meaning_down = False
@@ -240,6 +244,9 @@ class MemoryTaxonomy(TaxonomyClient):
         if meaning_id not in self.meaning_details:
             raise Rejected(404, f"There is no meaning {meaning_id}.")
         return self.meaning_details[meaning_id]
+
+    def categories(self) -> CategoryBook:
+        return CategoryBook(self._check_up(), self.category_nodes, dict(self.category_of))
 
     def colours(self) -> tuple[ColourEntry, ...]:
         self._check_up()
@@ -651,6 +658,8 @@ class MemoryTaxonomy(TaxonomyClient):
                     )
                 if path == "/api/v1/places":
                     return self._answer([asdict(p) for p in memory.places()])
+                if path == "/api/v1/categories":
+                    return self._run(lambda: asdict(memory.categories()))
                 if path == "/api/v1/colours":
                     return self._answer([asdict(c) for c in memory.colours()])
                 if path == "/api/v1/colouring":
