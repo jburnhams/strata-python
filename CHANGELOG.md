@@ -11,6 +11,8 @@ What each release adds or changes for an app that depends on strata-python, newe
   `route_in_world`, with `GameWorldSummary`, `Whereabouts`, `ThingContents`, `Route`, `RouteLeg`, `HolderStep` and
   `ThingRef`; `MemoryTaxonomy` answers them from what a test puts in it. They need the strata-taxonomy that has the routes.
 
+## 1.11.2 (2026-12-30)
+
 ### Changed
 
 - `model3d.town` and `model3d.floorplan` use the words of the
