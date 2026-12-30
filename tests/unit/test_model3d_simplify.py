@@ -277,3 +277,298 @@ def test_simplify_validation_and_empty_fallbacks() -> None:
     empty_arr = simplify.read_accessor(empty_doc, b"", 0)
     assert empty_arr.shape == (0, 3)
     assert empty_arr.dtype == np.dtype("<f4")
+
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        simplify.simplify_glb(glb, min_area_ratio=1.5)
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        simplify.simplify_primitive(pts, faces, min_area_ratio=-0.1)
+
+
+def _double_sided_panel_grid(nx: int = 12, ny: int = 12, thickness: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
+    """Build a subdivided two-sided sheet (front +Z and back -Z) optionally sharing exact positions."""
+    pts: list[list[float]] = []
+    faces: list[list[int]] = []
+    for side in (0, 1):
+        z = thickness * 0.5 if side == 0 else -thickness * 0.5
+        base = len(pts)
+        for j in range(ny + 1):
+            for i in range(nx + 1):
+                pts.append([i / nx - 0.5, j / ny - 0.5, z])
+        stride = nx + 1
+        for j in range(ny):
+            for i in range(nx):
+                a = base + j * stride + i
+                b = a + 1
+                c = a + stride
+                d = c + 1
+                if side == 0:
+                    faces.extend([[a, b, c], [b, d, c]])
+                else:
+                    faces.extend([[a, c, b], [b, c, d]])
+    return np.asarray(pts, np.float32), np.asarray(faces, np.uint32)
+
+
+def test_weld_separates_opposing_sheets_and_preserves_area() -> None:
+    pts, faces = _double_sided_panel_grid(12, 12, thickness=0.0)
+    wpos, wfaces, _, _, _ = simplify.weld_attributes(pts, faces)
+    # Every vertex position is shared by front (+Z) and back (-Z), so opposing sheets must stay separate.
+    assert len(wpos) == 2 * 13 * 13
+    assert len(wfaces) == len(faces)
+    before = simplify._surface_area(pts, faces)
+    res = simplify.simplify_primitive(pts, faces, error=0.02, absolute_error=True, min_area_ratio=0.95)
+    assert res is not None
+    assert simplify._surface_area(res.positions, res.faces) >= before * 0.95
+
+
+def test_weld_smooth_fan_consistent_above_128_corners() -> None:
+    # Identical open fans whose normals span ~116 deg stay unsplit at both <=128 and >128 corners.
+    for n in (128, 130):
+        pts: list[list[float]] = [[0.0, 0.5, 0.0]]
+        for i in range(n + 1):
+            ang = math.radians(116.0 * i / n - 58.0)
+            pts.append([math.cos(ang), 0.0, math.sin(ang)])
+        faces = np.asarray([[0, 1 + i, 2 + i] for i in range(n)], np.uint32)
+        pos = np.asarray(pts, np.float32)
+        wpos, wfaces, _, _, _ = simplify.weld_attributes(pos, faces)
+        assert len(wpos) == len(pos)
+        assert len(wfaces) == n
+
+
+def test_weld_unequal_tessellation_and_cluster_compatibility() -> None:
+    # 64 front-facing (+Z) and 4 back-facing (-Z) triangles share the center vertex (0, 0, 0): must split into 2.
+    pts: list[list[float]] = [[0.0, 0.0, 0.0]]
+    faces: list[list[int]] = []
+    for side, n in ((0, 64), (1, 4)):
+        ring_start = len(pts)
+        for i in range(n):
+            a = 2.0 * math.pi * i / n
+            pts.append([math.cos(a), math.sin(a), 0.0])
+        for i in range(n):
+            j = ring_start + (i + 1) % n
+            k = ring_start + i
+            faces.append([0, k, j] if side == 0 else [0, j, k])
+    wpos, wfaces, _, _, _ = simplify.weld_attributes(np.asarray(pts, np.float32), np.asarray(faces, np.uint32))
+    centers = np.flatnonzero(np.linalg.norm(wpos, axis=1) < 1e-6)
+    assert len(centers) == 2
+    assert len(wfaces) == 68
+
+    # Normals +Z, -Y, +Y, -Z sharing one edge: checking all cluster members keeps opposing normals apart.
+    e_pts = np.array(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]],
+        np.float32,
+    )
+    e_faces = np.array([[0, 1, 2], [0, 3, 1], [0, 1, 4], [0, 5, 1]], np.uint32)
+    ewpos, ewfaces, _, _, _ = simplify.weld_attributes(e_pts, e_faces)
+    corners = ewpos[ewfaces].astype(np.float64)
+    fn = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    fn /= np.linalg.norm(fn, axis=1, keepdims=True)
+    for vid in range(len(ewpos)):
+        inc = fn[np.any(ewfaces == vid, axis=1)]
+        if len(inc) > 1:
+            assert float((inc @ inc.T).min()) >= -0.5
+
+
+def test_simplify_glb_anisotropic_scale_matches_baked_positions(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A unit box scaled [100, 0.01, 0.01] has placed area ~4.0002 (NOT 60,000), so an unscaled area-1 panel
+    # beside it holds ~20% share and keeps min_area_ratio=0.95 whether scaled by node transform or baked in.
+    box_pts = np.array(
+        [
+            [-0.5, -0.5, -0.5],
+            [0.5, -0.5, -0.5],
+            [0.5, 0.5, -0.5],
+            [-0.5, 0.5, -0.5],
+            [-0.5, -0.5, 0.5],
+            [0.5, -0.5, 0.5],
+            [0.5, 0.5, 0.5],
+            [-0.5, 0.5, 0.5],
+        ],
+        np.float32,
+    )
+    box_faces = np.array(
+        [
+            [0, 2, 1],
+            [0, 3, 2],
+            [4, 5, 6],
+            [4, 6, 7],
+            [0, 1, 5],
+            [0, 5, 4],
+            [2, 3, 7],
+            [2, 7, 6],
+            [1, 2, 6],
+            [1, 6, 5],
+            [0, 4, 7],
+            [0, 7, 3],
+        ],
+        np.uint32,
+    )
+    panel_pts = np.array([[0, 0, 2], [1, 0, 2], [1, 1, 2], [0, 1, 2]], np.float32)
+    panel_faces = np.array([[0, 1, 2], [0, 2, 3]], np.uint32)
+
+    def build_two_mesh(scaled_node: bool) -> bytes:
+        bp = box_pts if scaled_node else (box_pts * np.array([100.0, 0.01, 0.01], np.float32))
+        raw = bytearray()
+        views: list[dict[str, object]] = []
+        accs: list[dict[str, object]] = []
+
+        def add(arr: np.ndarray, kind: str, comp: int) -> int:
+            raw.extend(b"\0" * (-len(raw) % 4))
+            views.append({"buffer": 0, "byteOffset": len(raw), "byteLength": arr.nbytes})
+            raw.extend(arr.tobytes())
+            a: dict[str, object] = {
+                "bufferView": len(views) - 1,
+                "componentType": comp,
+                "count": len(arr),
+                "type": kind,
+            }
+            if kind == "VEC3":
+                a["min"] = arr.min(axis=0).tolist()
+                a["max"] = arr.max(axis=0).tolist()
+            accs.append(a)
+            return len(accs) - 1
+
+        b_node: dict[str, object] = {"mesh": 0}
+        if scaled_node:
+            b_node["scale"] = [100.0, 0.01, 0.01]
+        doc = {
+            "asset": {"version": "2.0"},
+            "scene": 0,
+            "scenes": [{"nodes": [0, 1]}],
+            "nodes": [b_node, {"mesh": 1}],
+            "meshes": [
+                {
+                    "primitives": [
+                        {
+                            "attributes": {"POSITION": add(bp, "VEC3", 5126)},
+                            "indices": add(box_faces.reshape(-1), "SCALAR", 5125),
+                        }
+                    ]
+                },
+                {
+                    "primitives": [
+                        {
+                            "attributes": {"POSITION": add(panel_pts, "VEC3", 5126)},
+                            "indices": add(panel_faces.reshape(-1), "SCALAR", 5125),
+                        }
+                    ]
+                },
+            ],
+            "accessors": accs,
+            "bufferViews": views,
+            "buffers": [{"byteLength": len(raw)}],
+        }
+        return gltf.join_glb(doc, bytes(raw))
+
+    seen_guards: list[float | None] = []
+    real_sp = simplify.simplify_primitive
+
+    def spy(*args: object, **kwargs: object) -> object:
+        seen_guards.append(kwargs.get("min_area_ratio"))  # type: ignore[arg-type]
+        return real_sp(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(simplify, "simplify_primitive", spy)
+    simplify.simplify_glb(build_two_mesh(scaled_node=True), error=0.002)
+    simplify.simplify_glb(build_two_mesh(scaled_node=False), error=0.002)
+    assert seen_guards == [0.95, 0.95, 0.95, 0.95]
+
+
+def test_zero_tri_collapse_retries_halved_error_on_micro_specs() -> None:
+    # Build 20 tiny high-poly spheres spread inside a 2m box (analogous to 3mm screws on a 2m locker).
+    base_p, base_f, _ = _sphere_mesh(segments=16, rings=12, radius=0.001)
+    all_p: list[np.ndarray] = []
+    all_f: list[np.ndarray] = []
+    offset = 0
+    for k in range(20):
+        x = (k % 5) * 0.25
+        y = (k // 5) * 0.5
+        all_p.append(base_p + np.array([x, y, 0.0], np.float32))
+        all_f.append(base_f + offset)
+        offset += len(base_p)
+    pos = np.vstack(all_p)
+    faces = np.vstack(all_f).astype(np.uint32)
+    wpos, wfaces, _, _, _ = simplify.weld_attributes(pos, faces)
+    # Verify raw error=0.002 collapses to 0 in meshopt directly, yet simplify_primitive retries and reduces drastically.
+    raw_out, _ = _meshopt.simplify(wfaces.reshape(-1), wpos, 0, 0.002)
+    assert len(raw_out) == 0
+    res = simplify.simplify_primitive(pos, faces, error=0.002, allow_drop=False)
+    assert res is not None
+    assert 0 < len(res.faces) < len(faces) // 20
+
+
+def _reference_creased_normals(
+    positions: np.ndarray, faces: np.ndarray, crease_cos: float = simplify.CREASE
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    corners = positions[faces].astype(np.float64)
+    weighted = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    unit = weighted / np.maximum(np.linalg.norm(weighted, axis=1, keepdims=True), 1e-20)
+    around: list[list[int]] = [[] for _ in range(len(positions))]
+    for f, face in enumerate(faces.tolist()):
+        for v in face:
+            around[v].append(f)
+    made: dict[tuple[int, tuple[int, ...]], int] = {}
+    where: list[int] = []
+    normals: list[np.ndarray] = []
+    out_faces = np.empty_like(faces)
+    for f, face in enumerate(faces.tolist()):
+        for k, v in enumerate(face):
+            near = np.asarray(around[v], dtype=np.intp)
+            group = near[unit[near] @ unit[f] >= crease_cos]
+            key = (v, tuple(group.tolist()))
+            slot = made.get(key, -1)
+            if slot < 0:
+                slot = len(where)
+                made[key] = slot
+                n = weighted[group].sum(axis=0) if len(group) else unit[f]
+                normals.append(n / max(float(np.linalg.norm(n)), 1e-20))
+                where.append(v)
+            out_faces[f, k] = slot
+    return np.asarray(where, dtype=np.intp), np.asarray(normals, dtype=np.float32), out_faces
+
+
+def test_creased_normals_matches_reference_smooth_sharp_and_high_valence() -> None:
+    # Smooth sphere + sharp box corners + high-valence fan (d=32 > 24).
+    sp, sf, _ = _sphere_mesh(16, 12)
+    fan_segs = 80  # > 64 so chunked high-valence similarity exercises multiple chunks.
+    fan_pts = [[0.0, 0.2, 0.0]] + [
+        [math.cos(2 * math.pi * i / fan_segs), 0.35 * (i % 2), math.sin(2 * math.pi * i / fan_segs)]
+        for i in range(fan_segs)
+    ]
+    fan_faces = [[0, 1 + i, 1 + (i + 1) % fan_segs] for i in range(fan_segs)]
+    box_pts = np.array(
+        [
+            [-1, -1, -1],
+            [1, -1, -1],
+            [1, 1, -1],
+            [-1, 1, -1],
+            [-1, -1, 1],
+            [1, -1, 1],
+            [1, 1, 1],
+            [-1, 1, 1],
+        ],
+        np.float32,
+    )
+    box_faces = np.array(
+        [
+            [0, 2, 1],
+            [0, 3, 2],
+            [4, 5, 6],
+            [4, 6, 7],
+            [0, 1, 5],
+            [0, 5, 4],
+            [2, 3, 7],
+            [2, 7, 6],
+            [1, 2, 6],
+            [1, 6, 5],
+            [0, 4, 7],
+            [0, 7, 3],
+        ],
+        np.uint32,
+    )
+    for pos, faces in (
+        (sp, sf),
+        (np.asarray(fan_pts, np.float32), np.asarray(fan_faces, np.uint32)),
+        (box_pts, box_faces),
+    ):
+        vm_vec, n_vec, f_vec = simplify.creased_normals(pos, faces)
+        vm_ref, n_ref, f_ref = _reference_creased_normals(pos, faces)
+        assert np.allclose(pos[vm_vec][f_vec], pos[vm_ref][f_ref], atol=1e-6)
+        assert np.allclose(n_vec[f_vec], n_ref[f_ref], atol=1e-5)

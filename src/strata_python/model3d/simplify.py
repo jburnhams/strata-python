@@ -11,6 +11,7 @@ hard-normal exports simplify cleanly, and clean creased normals are recomputed a
 from __future__ import annotations
 
 import copy
+import hashlib
 import math
 from dataclasses import dataclass
 from typing import Any
@@ -30,6 +31,7 @@ CREASE = math.cos(math.radians(35))
 _HALF_CREASE = math.cos(math.radians(17.5))  # sufficient condition: all incident pairs within 35 deg
 _TEXCOORD_WEIGHT = 0.5
 _COLOR_WEIGHT = 1.0
+SIGNIFICANT = 0.005  # share of total surface area above which a primitive/piece is guarded from collapse
 
 
 class SimplifyReport(ApiModel):
@@ -83,6 +85,37 @@ def _normalize_colors(raw: NDArray[Any]) -> Points:
     return (raw.astype(np.float32) / most).astype(np.float32, copy=False)
 
 
+def _surface_area(positions: Points, faces: Faces, transform: NDArray[np.float64] | None = None) -> float:
+    if len(faces) == 0:
+        return 0.0
+    pts = positions.astype(np.float64)
+    if transform is not None:
+        pts = pts @ transform
+    corners = pts[faces]
+    cross = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    return float(np.linalg.norm(cross, axis=1).sum()) * 0.5
+
+
+def mesh_scales(doc: Json) -> dict[int, float]:
+    """Return the maximum world-space uniform scale factor for each mesh index in a glTF doc."""
+    nodes: list[Json] = doc.get("nodes", [])
+    children = {int(c) for n in nodes for c in n.get("children", [])}
+    out: dict[int, float] = {}
+    walk = [(i, 1.0) for i in range(len(nodes)) if i not in children]
+    while walk:
+        i, above = walk.pop()
+        node = nodes[i]
+        if "matrix" in node:
+            here = above * float(np.linalg.norm(np.array(node["matrix"], float).reshape(4, 4)[:3, :3], axis=1).max())
+        else:
+            here = above * max(abs(float(v)) for v in node.get("scale", [1, 1, 1]))
+        if "mesh" in node:
+            mid = int(node["mesh"])
+            out[mid] = max(here, out.get(mid, 0.0))
+        walk.extend((int(c), here) for c in node.get("children", []))
+    return out
+
+
 def creased_normals(
     positions: Points,
     faces: Faces,
@@ -97,54 +130,112 @@ def creased_normals(
     unit = weighted / np.maximum(np.linalg.norm(weighted, axis=1, keepdims=True), 1e-20)
     half_cos = math.cos(math.acos(max(-1.0, min(1.0, crease_cos))) * 0.5)
 
-    around: list[list[int]] = [[] for _ in range(len(positions))]
-    for f, face in enumerate(faces.tolist()):
-        for v in face:
-            around[v].append(f)
+    n_verts = len(positions)
+    flat_v = faces.reshape(-1)
+    v_sum = np.zeros((n_verts, 3), dtype=np.float64)
+    np.add.at(v_sum, flat_v, np.repeat(weighted, 3, axis=0))
+    v_len = np.linalg.norm(v_sum, axis=1, keepdims=True)
+    v_avg = v_sum / np.maximum(v_len, 1e-20)
 
-    # Smooth-vertex fast path: skip tuple/dict keys when every incident face agrees within the crease angle.
-    smooth_slot: list[int] = [-1] * len(positions)
-    where: list[int] = []
-    normals: list[NDArray[np.float64]] = []
-    for v, near_list in enumerate(around):
-        if not near_list:
-            continue
-        if len(near_list) == 1:
-            smooth_slot[v] = len(where)
-            where.append(v)
-            normals.append(unit[near_list[0]])
-            continue
-        near = np.asarray(near_list, dtype=np.intp)
-        avg = weighted[near].sum(axis=0)
-        avg_norm = float(np.linalg.norm(avg))
-        if avg_norm > 1e-20:
-            avg_u = avg / avg_norm
-            if bool((unit[near] @ avg_u >= half_cos).all()):
-                smooth_slot[v] = len(where)
-                where.append(v)
-                normals.append(avg_u)
+    face_u = np.repeat(unit, 3, axis=0)
+    dots = np.einsum("ij,ij->i", face_u, v_avg[flat_v])
+    is_sharp_corner = (dots < half_cos) | (v_len[flat_v, 0] <= 1e-20)
+    is_sharp_vert = np.zeros(n_verts, dtype=bool)
+    is_sharp_vert[flat_v[is_sharp_corner]] = True
+    is_used = np.zeros(n_verts, dtype=bool)
+    is_used[flat_v] = True
+    is_smooth = is_used & ~is_sharp_vert
 
-    made: dict[tuple[int, tuple[int, ...]], int] = {}
-    out_faces = np.empty_like(faces)
-    for f, face in enumerate(faces.tolist()):
-        for k, v in enumerate(face):
-            slot = smooth_slot[v]
-            if slot >= 0:
-                out_faces[f, k] = slot
-                continue
-            near = np.asarray(around[v], dtype=np.intp)
-            group = near[unit[near] @ unit[f] >= crease_cos]
-            key = (v, tuple(group.tolist()))
-            slot = made.get(key, -1)
-            if slot < 0:
-                slot = len(where)
-                made[key] = slot
-                n = weighted[group].sum(axis=0) if len(group) else unit[f]
-                normals.append(n / max(float(np.linalg.norm(n)), 1e-20))
-                where.append(v)
-            out_faces[f, k] = slot
+    smooth_vids = np.flatnonzero(is_smooth)
+    smooth_slot = np.full(n_verts, -1, dtype=np.int64)
+    smooth_slot[smooth_vids] = np.arange(len(smooth_vids), dtype=np.int64)
 
-    return np.asarray(where, dtype=np.intp), np.asarray(normals, dtype=np.float32), out_faces
+    where_chunks: list[NDArray[np.intp]] = []
+    nrm_chunks: list[NDArray[np.float64]] = []
+    if len(smooth_vids):
+        where_chunks.append(smooth_vids.astype(np.intp))
+        nrm_chunks.append(v_avg[smooth_vids])
+    next_slot = len(smooth_vids)
+
+    out_faces = smooth_slot[faces]
+    sharp_mask = out_faces < 0
+    if sharp_mask.any():
+        c_mask = is_sharp_vert[flat_v]
+        sv_c_idx = np.flatnonzero(c_mask)
+        sv_v = flat_v[sv_c_idx]
+        order = np.argsort(sv_v, kind="mergesort")
+        sv_v = sv_v[order]
+        sv_c_idx = sv_c_idx[order]
+        sv_f = sv_c_idx // 3
+
+        change = np.flatnonzero(np.diff(sv_v)) + 1
+        starts = np.concatenate(([0], change))
+        ends = np.concatenate((change, [len(sv_v)]))
+        valences = ends - starts
+        v_ids = sv_v[starts]
+        out_flat = out_faces.reshape(-1)
+
+        for d in np.unique(valences).tolist():
+            sel = np.flatnonzero(valences == d)
+            if d <= 24 and len(sel) >= 4:
+                offsets = np.arange(d, dtype=np.intp)[None, :]
+                gather = starts[sel][:, None] + offsets
+                c_mat = sv_c_idx[gather]
+                f_mat = sv_f[gather]
+                u_mat = unit[f_mat]
+                w_mat = weighted[f_mat]
+                sim = np.einsum("nij,nkj->nik", u_mat, u_mat) >= crease_cos
+                n_mat = np.einsum("nik,nkj->nij", sim.astype(np.float64), w_mat)
+                empty = ~sim.any(axis=2)
+                if empty.any():
+                    n_mat[empty] = u_mat[empty]
+                n_len = np.linalg.norm(n_mat, axis=2, keepdims=True)
+                n_mat = n_mat / np.maximum(n_len, 1e-20)
+                bits = (sim.astype(np.uint64) << np.arange(d, dtype=np.uint64)[None, None, :]).sum(axis=2)
+                v_local = np.broadcast_to(np.arange(len(sel), dtype=np.uint64)[:, None], (len(sel), d))
+                flat_keys = ((v_local << np.uint64(d)) | bits).reshape(-1)
+                _, first_idx, inv_idx = np.unique(flat_keys, return_index=True, return_inverse=True)
+                out_flat[c_mat.reshape(-1)] = next_slot + inv_idx
+                orig_v_rep = np.broadcast_to(v_ids[sel][:, None], (len(sel), d)).reshape(-1)
+                where_chunks.append(orig_v_rep[first_idx].astype(np.intp))
+                nrm_chunks.append(n_mat.reshape(-1, 3)[first_idx])
+                next_slot += len(first_idx)
+            else:
+                extra_w: list[int] = []
+                extra_n: list[NDArray[np.float64]] = []
+                for idx_s in sel.tolist():
+                    s0, e0 = int(starts[idx_s]), int(ends[idx_s])
+                    v = int(v_ids[idx_s])
+                    c_seg = sv_c_idx[s0:e0]
+                    f_seg = sv_f[s0:e0]
+                    u_seg = unit[f_seg]
+                    w_seg = weighted[f_seg]
+                    made: dict[bytes, int] = {}
+                    # Compute similarity in bounded row chunks so high-valence vertices stay O(chunk * d) in memory.
+                    chunk = 64
+                    for start_c in range(0, len(c_seg), chunk):
+                        sim_rows = (u_seg[start_c : start_c + chunk] @ u_seg.T) >= crease_cos
+                        for off_c in range(len(sim_rows)):
+                            i_c = start_c + off_c
+                            row_m = sim_rows[off_c]
+                            key = hashlib.blake2b(row_m.tobytes(), digest_size=16).digest()
+                            slot = made.get(key, -1)
+                            if slot < 0:
+                                slot = next_slot
+                                next_slot += 1
+                                made[key] = slot
+                                n = w_seg[row_m].sum(axis=0) if row_m.any() else u_seg[i_c]
+                                nl = float(np.linalg.norm(n))
+                                extra_w.append(v)
+                                extra_n.append(n / max(nl, 1e-20))
+                            out_flat[c_seg[i_c]] = slot
+                if extra_w:
+                    where_chunks.append(np.asarray(extra_w, dtype=np.intp))
+                    nrm_chunks.append(np.asarray(extra_n, dtype=np.float64))
+
+    out_where = np.concatenate(where_chunks) if where_chunks else np.empty(0, dtype=np.intp)
+    out_nrms = np.vstack(nrm_chunks).astype(np.float32) if nrm_chunks else np.empty((0, 3), dtype=np.float32)
+    return out_where, out_nrms, out_faces.astype(np.uint32)
 
 
 def weld_attributes(
@@ -155,7 +246,10 @@ def weld_attributes(
     colors: Points | None = None,
     normals: Points | None = None,
 ) -> tuple[Points, Faces, dict[str, Points], Points | None, Points | None]:
-    """Compact to referenced vertices and weld duplicates by rounded `(POSITION, TEXCOORD_*, COLOR_0)`."""
+    """Compact to referenced vertices and weld duplicates by rounded `(POSITION, TEXCOORD_*, COLOR_0)`.
+
+    Vertices shared by opposing faces (angle > 120 deg, e.g. double-sided thin sheet-metal panels) are
+    split into non-opposing clusters so welding never creates non-manifold 4-triangle edges."""
     used, renamed = np.unique(faces, return_inverse=True)
     pos = np.asarray(positions[used], dtype=np.float32)
     f_comp = renamed.reshape(-1, 3).astype(np.uint32)
@@ -177,7 +271,70 @@ def weld_attributes(
     wnrms = None if nrms is None else nrms[first_idx]
     wfaces = inv.reshape(-1)[f_comp].astype(np.uint32)
     keep = (wfaces[:, 0] != wfaces[:, 1]) & (wfaces[:, 1] != wfaces[:, 2]) & (wfaces[:, 2] != wfaces[:, 0])
-    return wpos, wfaces[keep], wuvs, wcols, wnrms
+    wfaces_k = wfaces[keep]
+
+    if len(wfaces_k) > 0:
+        corners = wpos[wfaces_k].astype(np.float64)
+        fn = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        fn_len = np.linalg.norm(fn, axis=1, keepdims=True)
+        fn_u = fn / np.maximum(fn_len, 1e-20)
+        n_wv = len(first_idx)
+        wf_flat = wfaces_k.reshape(-1)
+        c_u = np.repeat(fn_u, 3, axis=0)
+        # Necessary condition for any opposing pair (dot < -0.5 => ||a-b||^2 > 3 => max axis span > 1.0):
+        # unequal tessellation (e.g. 64 front + 4 back faces) can never hide an opposing normal.
+        u_min = np.full((n_wv, 3), np.inf, dtype=np.float64)
+        u_max = np.full((n_wv, 3), -np.inf, dtype=np.float64)
+        np.minimum.at(u_min, wf_flat, c_u)
+        np.maximum.at(u_max, wf_flat, c_u)
+        u_cnt = np.bincount(wf_flat, minlength=n_wv)
+        suspect = (u_cnt > 1) & ((u_max - u_min).max(axis=1) > 0.99)
+        if suspect.any():
+            extra_from: list[int] = []
+            out_flat = wf_flat.copy()
+            s_mask = suspect[wf_flat]
+            sc_idx = np.flatnonzero(s_mask)
+            sv = wf_flat[sc_idx]
+            order = np.argsort(sv, kind="mergesort")
+            sv = sv[order]
+            sc_idx = sc_idx[order]
+            change = np.flatnonzero(np.diff(sv)) + 1
+            starts = np.concatenate(([0], change))
+            ends = np.concatenate((change, [len(sv)]))
+            next_vid = n_wv
+            for s0, e0 in zip(starts.tolist(), ends.tolist(), strict=True):
+                vid0 = int(sv[s0])
+                c_seg = sc_idx[s0:e0]
+                u_seg = c_u[c_seg]
+                if len(u_seg) <= 128 and float((u_seg @ u_seg.T).min()) >= -0.5:
+                    continue
+                clusters: list[tuple[list[NDArray[np.float64]], int]] = []
+                for ci_val, ui in zip(c_seg.tolist(), u_seg, strict=True):
+                    matched = -1
+                    for members, vid in clusters:
+                        if all(float(np.dot(ui, member)) >= -0.5 for member in members):
+                            matched = vid
+                            if all(float(np.dot(ui, member)) < 0.9999 for member in members):
+                                members.append(ui)
+                            break
+                    if matched < 0:
+                        if not clusters:
+                            matched = vid0
+                        else:
+                            matched = next_vid
+                            next_vid += 1
+                            extra_from.append(vid0)
+                        clusters.append(([ui], matched))
+                    out_flat[ci_val] = matched
+            if extra_from:
+                ef = np.asarray(extra_from, dtype=np.intp)
+                wpos = np.vstack([wpos, wpos[ef]])
+                wuvs = {k: np.vstack([v, v[ef]]) for k, v in wuvs.items()}
+                wcols = None if wcols is None else np.vstack([wcols, wcols[ef]])
+                wnrms = None if wnrms is None else np.vstack([wnrms, wnrms[ef]])
+                wfaces_k = out_flat.reshape(-1, 3).astype(np.uint32)
+
+    return wpos, wfaces_k, wuvs, wcols, wnrms
 
 
 def _pack_attributes(
@@ -214,14 +371,20 @@ def simplify_primitive(
     prune: bool = False,
     recompute_normals: bool = True,
     allow_drop: bool = False,
+    min_area_ratio: float | None = None,
+    area_transform: NDArray[np.float64] | None = None,
 ) -> SimplifiedPrimitive | None:
     """Simplify one indexed triangle primitive using `meshoptimizer`.
 
-    Returns `None` only when `allow_drop=True` and every triangle collapsed within the error tolerance."""
+    Returns `None` only when `allow_drop=True` and every triangle collapsed within the error tolerance.
+    When `not allow_drop and not prune`, retries halved error up to 6 times if a primitive collapses to
+    0 triangles or drops below `min_area_ratio` of its original surface area."""
     if error < 0.0:
         raise ValueError(f"error must be non-negative; got {error}.")
     if not 0.0 <= ratio <= 1.0:
         raise ValueError(f"ratio must be between 0 and 1; got {ratio}.")
+    if min_area_ratio is not None and not 0.0 <= min_area_ratio <= 1.0:
+        raise ValueError(f"min_area_ratio must be between 0 and 1; got {min_area_ratio}.")
     uv_in = dict(texcoords or {})
     color_width = 0 if colors is None else int(colors.shape[1])
 
@@ -242,16 +405,36 @@ def simplify_primitive(
     target_ic = int(ratio * len(wfaces)) * 3
     attr_mat, weights = _pack_attributes(wuvs, wcols)
     flat_idx = wfaces.reshape(-1)
-    if attr_mat is not None and weights is not None:
-        out_idx, achieved = _meshopt.simplify_with_attributes(
-            flat_idx, wpos, attr_mat, weights, target_ic, error, options=options
-        )
-    else:
-        out_idx, achieved = _meshopt.simplify(flat_idx, wpos, target_ic, error, options=options)
+
+    def _run_meshopt(cur_error: float) -> tuple[NDArray[np.uint32], float]:
+        if attr_mat is not None and weights is not None:
+            return _meshopt.simplify_with_attributes(
+                flat_idx, wpos, attr_mat, weights, target_ic, cur_error, options=options
+            )
+        return _meshopt.simplify(flat_idx, wpos, target_ic, cur_error, options=options)
+
+    area_before = _surface_area(wpos, wfaces, area_transform) if min_area_ratio is not None else 0.0
+    out_idx = np.empty(0, dtype=np.uint32)
+    achieved = 0.0
+    for attempt in range(7):
+        cur_error = error / (2**attempt)
+        out_idx, achieved = _run_meshopt(cur_error)
+        if len(out_idx) == 0:
+            if allow_drop:
+                return None
+            if prune or error == 0.0:
+                break
+            continue
+        if min_area_ratio is not None and area_before > 0.0:
+            area_after = _surface_area(wpos, out_idx.reshape(-1, 3).astype(np.uint32), area_transform)
+            if area_after < area_before * min_area_ratio:
+                out_idx = np.empty(0, dtype=np.uint32)
+                if error == 0.0:
+                    break
+                continue
+        break
 
     if len(out_idx) == 0:
-        if allow_drop:
-            return None
         return SimplifiedPrimitive(positions, faces, normals, uv_in, colors, color_width, 0.0)
 
     out_used, out_ren = np.unique(out_idx, return_inverse=True)
@@ -285,20 +468,60 @@ def simplify_glb(
     lock_border: bool = False,
     absolute_error: bool = False,
     recompute_normals: bool = True,
+    min_area_ratio: float | None = 0.95,
 ) -> SimplifyResult:
     """Simplify every non-skinned triangle primitive in a GLB while preserving images, UVs, colors, and animations.
 
-    Defaults to `error=0.002` (0.2% of mesh radius): the super-close hero ingest baseline."""
+    Defaults to `error=0.002` (0.2% of mesh radius): the super-close hero ingest baseline. Primitives
+    accounting for at least 0.5% of total surface area respect `min_area_ratio` so thin walls stay intact,
+    while microscopic primitives (< 0.5% area) simplify freely via zero-triangle halving retry."""
     if error < 0.0:
         raise ValueError(f"error must be non-negative; got {error}.")
     if not 0.0 <= ratio <= 1.0:
         raise ValueError(f"ratio must be between 0 and 1; got {ratio}.")
+    if min_area_ratio is not None and not 0.0 <= min_area_ratio <= 1.0:
+        raise ValueError(f"min_area_ratio must be between 0 and 1; got {min_area_ratio}.")
 
     model = gltf.Glb(data)
     doc = copy.deepcopy(model.doc)
     binary = model.binary
 
     skinned_meshes = {int(n["mesh"]) for n in doc.get("nodes", []) if "skin" in n and "mesh" in n}
+    world_mats = model._world(model._nodes())  # pyright: ignore[reportPrivateUsage]
+    placed_linears: dict[int, list[NDArray[np.float64]]] = {}
+    for node_idx, at in world_mats.items():
+        node = doc["nodes"][node_idx]
+        if "mesh" in node:
+            placed_linears.setdefault(int(node["mesh"]), []).append(at[:3, :3].T)
+
+    # Pre-scan simplifiable primitives using their largest world-transformed placement (order-independent).
+    prim_areas: dict[tuple[int, int], float] = {}
+    prim_transforms: dict[tuple[int, int], NDArray[np.float64] | None] = {}
+    total_area = 0.0
+    if min_area_ratio is not None:
+        for mesh_idx, mesh in enumerate(doc.get("meshes", [])):
+            if mesh_idx in skinned_meshes:
+                continue
+            lins = placed_linears.get(mesh_idx)
+            for prim_idx, p in enumerate(mesh.get("primitives", [])):
+                attrs: Json = p.get("attributes", {})
+                if p.get("mode", 4) == 4 and "indices" in p and "targets" not in p and "POSITION" in attrs:
+                    pos_a = read_accessor(doc, binary, int(attrs["POSITION"])).astype(np.float32)
+                    idx_a = read_accessor(doc, binary, int(p["indices"])).reshape(-1, 3).astype(np.uint32)
+                    if lins:
+                        best_lin: NDArray[np.float64] | None = None
+                        area = -1.0
+                        for lin in lins:
+                            cand_area = _surface_area(pos_a, idx_a, lin)
+                            if cand_area > area:
+                                area = cand_area
+                                best_lin = lin
+                    else:
+                        best_lin = None
+                        area = _surface_area(pos_a, idx_a)
+                    prim_areas[(mesh_idx, prim_idx)] = area
+                    prim_transforms[(mesh_idx, prim_idx)] = best_lin
+                    total_area += area
 
     out = bytearray()
     views: list[Json] = []
@@ -338,7 +561,7 @@ def simplify_glb(
 
     for mesh_idx, mesh in enumerate(doc.get("meshes", [])):
         is_skinned = mesh_idx in skinned_meshes
-        for p in mesh.get("primitives", []):
+        for prim_idx, p in enumerate(mesh.get("primitives", [])):
             attrs: Json = p.get("attributes", {})
             can_simplify = (
                 not is_skinned
@@ -373,6 +596,11 @@ def simplify_glb(
             )
 
             tris_before += len(faces)
+            area_guard = (
+                min_area_ratio
+                if min_area_ratio is not None and prim_areas.get((mesh_idx, prim_idx), 0.0) >= SIGNIFICANT * total_area
+                else None
+            )
             res = simplify_primitive(
                 positions,
                 faces,
@@ -385,6 +613,8 @@ def simplify_glb(
                 absolute_error=absolute_error,
                 recompute_normals=recompute_normals,
                 allow_drop=False,
+                min_area_ratio=area_guard,
+                area_transform=prim_transforms.get((mesh_idx, prim_idx)),
             )
             if res is None:  # unreachable when allow_drop=False; satisfies strict typing
                 continue  # pragma: no cover

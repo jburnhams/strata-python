@@ -4,6 +4,24 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `model3d.detail.lighten_all(data)`: builds the `medium`, `low`, `tiny`, and `speck` lighter levels in a single pass.
+- `model3d.simplify.SIGNIFICANT` (`0.005`): shared surface-area threshold reused across `simplify`, `detail`, and
+  `looks.light`.
+- `model3d.simplify.mesh_scales(doc)`: shared mesh-scale helper used by `detail._scales`.
+
+### Changed
+
+- `model3d.simplify`: separates opposing-normal faces during welding, retries halved error when zero-triangle collapse
+  occurs (`not allow_drop and not prune`), guards primitives holding at least `SIGNIFICANT` of world-transformed surface
+  area with `min_area_ratio`, and vectorizes `creased_normals` with bounded high-valence chunks. Simplified GLB output
+  can differ from earlier versions for the same input.
+- `model3d.detail` (`VERSION = 5`): guards `medium` (`0.95`) and `low` (`0.90`) against thin-wall area collapse, packs
+  directed edges in `_is_closed_welded`, and eliminates recursive level rebuilding.
+- `model3d.looks.light` (`VERSION = 3`): collapses overbuilt (`> 128` triangles) sub-grain specks smaller than
+  `SIGNIFICANT` of scene area so `light` previews stay smaller than `medium`.
+
 ## 1.15.1 (2026-12-30)
 
 ### Fixed

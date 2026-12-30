@@ -19,6 +19,7 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 
+from strata_python.model3d import simplify
 from strata_python.model3d.looks.scene import HELD, STRIDE, Grid, Scene
 from strata_python.model3d.slim import short
 
@@ -28,7 +29,7 @@ KEPT = 0.6  # of a piece's surface must be left
 TRIES = 5  # how many times the grain is halved for a piece too thin for it
 BITS = 13  # a place is kept to: a sixteenth of a point of a picture 1,000 across
 LIGHT_RATE = 15  # moments a second a move is kept at here, at most: `scene` keeps what a move needs
-VERSION = 2  # raise it when the lightening changes: a kept copy is of one version
+VERSION = 3  # raise it when the lightening changes: a kept copy is of one version
 
 type DetailName = Literal["light", "medium", "full"]
 
@@ -138,14 +139,28 @@ def _places(at: Floats, held: Floats, faces: Ints, grain: float) -> tuple[Ints, 
     piece = _joined(spots, edges)
     of = piece[corners[:, 0]]
     before = np.bincount(of, _areas(place[corners]), spots)
+    piece_tris = np.bincount(of, minlength=spots)
+    total_area = float(before.sum())
+    pmin = np.full((spots, 3), np.inf)
+    pmax = np.full((spots, 3), -np.inf)
+    np.minimum.at(pmin, piece, place)
+    np.maximum.at(pmax, piece, place)
+    piece_ext = np.where(np.isfinite(pmin[:, 0]), (pmax - pmin).max(axis=1), 0.0)
     into = np.arange(spots)
+    first_moved = into
     left = np.ones(spots, bool)  # by piece: still to be made lighter
     for finer in range(TRIES):
         moved = _lumped(place, edges[left[piece[edges[:, 0]]]], grain / 2**finer)
+        if finer == 0:
+            first_moved = moved
         after = np.bincount(of, _areas(place[moved[corners]]), spots)
         good = left & (after >= before * KEPT)
         into = np.where(good[piece], moved, into)
         left &= ~good
+    speck = left & (piece_ext < grain) & (before < total_area * simplify.SIGNIFICANT) & (piece_tris > 128)
+    if speck.any():
+        into = np.where(speck[piece], first_moved, into)
+        left &= ~speck
     whole = left[piece]
     one = np.zeros(spots, np.int64)
     one[spot] = np.arange(count)  # any of the points in a spot will do for where it is

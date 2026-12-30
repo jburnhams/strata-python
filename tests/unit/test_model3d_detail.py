@@ -303,3 +303,112 @@ def test_vertex_colours_are_carried_into_every_level():
             assert surface.colours is not None
             assert len(surface.colours) == len(surface.points)
             assert surface.colours[:, :2].max() > 0.5
+
+
+def _thin_slats_open_glb() -> bytes:
+    """Twenty 0.5 mm thick slats plus one open frame strip so `_is_closed_welded` is False."""
+    pts: list[list[float]] = []
+    faces: list[list[int]] = []
+    for k in range(20):
+        y0, y1 = k * 0.1, k * 0.1 + 0.0005
+        b = len(pts)
+        pts.extend(
+            [
+                [-0.9, y0, -0.025],
+                [0.9, y0, -0.025],
+                [0.9, y1, -0.025],
+                [-0.9, y1, -0.025],
+                [-0.9, y0, 0.025],
+                [0.9, y0, 0.025],
+                [0.9, y1, 0.025],
+                [-0.9, y1, 0.025],
+            ]
+        )
+        faces.extend(
+            [
+                [b + 0, b + 2, b + 1],
+                [b + 0, b + 3, b + 2],
+                [b + 4, b + 5, b + 6],
+                [b + 4, b + 6, b + 7],
+                [b + 0, b + 1, b + 5],
+                [b + 0, b + 5, b + 4],
+                [b + 2, b + 3, b + 7],
+                [b + 2, b + 7, b + 6],
+                [b + 1, b + 2, b + 6],
+                [b + 1, b + 6, b + 5],
+                [b + 0, b + 4, b + 7],
+                [b + 0, b + 7, b + 3],
+            ]
+        )
+    b = len(pts)
+    pts.extend([[-0.9, 0.0, -0.025], [-0.9, 2.0, -0.025], [-0.9, 2.0, 0.025], [-0.9, 0.0, 0.025]])
+    faces.extend([[b, b + 1, b + 2], [b, b + 2, b + 3]])
+
+    pos = np.asarray(pts, np.float32)
+    idx = np.asarray(faces, np.uint32).reshape(-1)
+    raw = bytearray(pos.tobytes())
+    raw.extend(b"\0" * (-len(raw) % 4))
+    idx_off = len(raw)
+    raw.extend(idx.tobytes())
+    doc = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "slats", "mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
+        "accessors": [
+            {
+                "bufferView": 0,
+                "componentType": 5126,
+                "count": len(pos),
+                "type": "VEC3",
+                "min": pos.min(axis=0).tolist(),
+                "max": pos.max(axis=0).tolist(),
+            },
+            {"bufferView": 1, "componentType": 5125, "count": len(idx), "type": "SCALAR"},
+        ],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": pos.nbytes},
+            {"buffer": 0, "byteOffset": idx_off, "byteLength": idx.nbytes},
+        ],
+        "buffers": [{"byteLength": len(raw)}],
+    }
+    return gltf.join_glb(doc, bytes(raw))
+
+
+def _total_area(glb_bytes: bytes) -> float:
+    total = 0.0
+    for s in gltf.Glb(glb_bytes).surfaces:
+        if len(s.faces):
+            c = s.points[s.faces].astype(np.float64)
+            total += float(np.linalg.norm(np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0]), axis=1).sum()) * 0.5
+    return total
+
+
+def test_thin_walled_open_box_preserves_area_at_medium_and_low(monkeypatch: pytest.MonkeyPatch) -> None:
+    from strata_python.model3d import simplify
+
+    data = _thin_slats_open_glb()
+    before = _total_area(data)
+    med = detail.lighten(data, "medium")
+    low = detail.lighten(data, "low")
+    assert _total_area(med) >= before * 0.95
+    assert _total_area(low) >= before * 0.90
+
+    # Confirm the unguarded simplifier collapses the thin slats well below 50% area at low.
+    real_sp = simplify.simplify_primitive
+
+    def unguarded(*args: object, **kwargs: object) -> object:
+        kwargs["min_area_ratio"] = None
+        return real_sp(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(simplify, "simplify_primitive", unguarded)
+    assert _total_area(detail.lighten(data, "low")) < before * 0.50
+
+
+def test_lighten_all_matches_individual_levels() -> None:
+    data = a_toy()
+    all_levels = detail.lighten_all(data)
+    assert list(all_levels) == list(detail.LEVELS)
+    for lvl in detail.LEVELS:
+        assert all_levels[lvl] == detail.lighten(data, lvl)

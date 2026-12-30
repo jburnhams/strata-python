@@ -220,3 +220,16 @@ def test_skins_are_made_to_fit_and_the_colours_stay():
             inside &= np.abs(np.roll(before, by, axis=way) - before).max(axis=-1) < 8
     assert inside.mean() > 0.1
     assert np.abs(after - before)[inside].max() <= 2
+
+
+def test_dense_sub_grain_specks_collapse_in_lighter_scene() -> None:
+    # A dense (>128 tris) microscopic speck far from the ball collapses under the speck rule,
+    # whereas the 60-tri speck in test_a_speck_is_kept_as_it_is stays intact.
+    speck = Thing(tube(10, 12, lambda u: 0.001, 0.001), at=(0, 3, 0))
+    whole = prepare([Thing(ball()), speck])
+    light = lighter(whole, 0.05)
+    high = light.facts["high"][1] - 0.05
+    top_before = corners(whole)[(corners(whole)[..., 1] > high).all(axis=1)]
+    top_after = corners(light)[(corners(light)[..., 1] > high).all(axis=1)]
+    assert len(top_before) > 128
+    assert len(top_after) < len(top_before) // 10
