@@ -8,7 +8,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 - `model3d.normalize.compress_textures(convert=True)` leaves every texture in `texture_format`, also where that makes it
   larger, and keeps byte for byte one that is already in it and small enough; `texture_format` may now be `"png"`. An app
-  can store its models' textures as WebP and hand them out as JPEG or PNG.
+  can store its models' textures as WebP and hand them out as JPEG or PNG. With `"jpeg"`, what a JPEG would spoil is PNG:
+  see-through pictures, and normal and roughness maps.
 
 ### Changed
 

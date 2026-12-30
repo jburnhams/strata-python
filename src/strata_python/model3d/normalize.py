@@ -628,8 +628,8 @@ def compress_textures(
 ) -> NormalizationResult:
     """Pass 2: downsample and compress retained bespoke textures into `128 / 256 / 512 / 1024` tiers.
 
-    `convert` leaves every texture in `texture_format`, also one that grows by it, for a reader that opens no other; one
-    already in it and small enough is kept byte for byte, so doing it twice changes nothing. A negative
+    `convert` leaves every texture in `texture_format`, also one that grows by it, for a reader that opens no other (with
+    `jpeg`, see-through pictures and normal and roughness maps are PNG); one already in it and small enough is kept byte for byte, so doing it twice changes nothing. A negative
     `orm_variance_threshold` keeps every metallic and roughness map."""
     doc, binary = gltf.split_glb(glb_bytes)
     doc, binary, resized, collapsed_orm = _pass2(
