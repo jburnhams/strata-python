@@ -304,3 +304,11 @@ def test_materials_and_what_a_thing_is_plausibly_made_of(live_app) -> None:
     assert found == PlausibleMaterials(
         (Material(1, "oak", "wood", 700.0),), (("legs", (Material(1, "oak", "wood", 700.0),)),)
     )
+
+
+def test_the_category_tree_comes_back_with_the_node_of_each_concept():
+    mem = MemoryTaxonomy()
+    mem.category_nodes = (taxonomy.CategoryNode("animals", "Animals", synsets=("oewn-00015568-n",)),)
+    mem.category_of = {7: "animals"}
+    with mem.serve() as url:
+        assert taxonomy.TaxonomyClient(url).categories() == mem.categories()

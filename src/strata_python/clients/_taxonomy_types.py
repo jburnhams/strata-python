@@ -21,6 +21,12 @@ class Book(TypedDict):
     version: int
 
 
+class Categories(TypedDict):
+    concepts: dict[str, str]
+    nodes: list[Node]
+    version: int
+
+
 class Change(TypedDict):
     category: NotRequired[str | None]
     description: NotRequired[str | None]
@@ -234,6 +240,13 @@ class NewConcept(TypedDict):
     variants: NotRequired[str]
 
 
+class Node(TypedDict):
+    key: str
+    label: str
+    parent: str
+    synsets: list[str]
+
+
 class OnList(TypedDict):
     fields: dict[str, str]
     id: str
@@ -436,6 +449,7 @@ class WorldFactsOut(TypedDict):
     mass_kg: float | None
     material_family: str | None
     measure: Literal["h", "l", "d"] | None
+    origins: dict[str, str]
     parts: list[PartOut]
     restitution: float | None
     shape_hint: Literal["sphere", "box", "hull", "compound"] | None
@@ -482,6 +496,12 @@ class WorldGapsReport(TypedDict):
 
 
 ENDPOINTS: dict[tuple[str, str], dict[str, Any]] = {
+    ("GET", "/api/v1/categories"): {
+        "operation_id": "get_categories_api_v1_categories_get",
+        "response_schema": "Categories",
+        "request_schema": None,
+        "query_params": [],
+    },
     ("GET", "/api/v1/colouring"): {
         "operation_id": "get_colouring_api_v1_colouring_get",
         "response_schema": "list[Colouring]",

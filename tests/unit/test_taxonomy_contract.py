@@ -59,6 +59,8 @@ def test_taxonomy_client_covers_full_openapi_and_memory_double() -> None:
         model_fields=TAXONOMY_SCHEMA_MODELS,
         client_cls=TaxonomyClient,
         path_prefix="/api/v1",
+        # Where each fact came from is for whoever mends the facts in the server; no app reads it.
+        ignore_fields={"WorldFactsOut": {"origins"}},
     )
     assert_test_double_matches_client(TaxonomyClient, MemoryTaxonomy)
 

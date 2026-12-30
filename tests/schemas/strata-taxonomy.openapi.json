@@ -81,6 +81,35 @@
     "title": "Book",
     "type": "object"
    },
+   "Categories": {
+    "properties": {
+     "concepts": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "title": "Concepts",
+      "type": "object"
+     },
+     "nodes": {
+      "items": {
+       "$ref": "#/components/schemas/Node"
+      },
+      "title": "Nodes",
+      "type": "array"
+     },
+     "version": {
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "version",
+     "nodes",
+     "concepts"
+    ],
+    "title": "Categories",
+    "type": "object"
+   },
    "Change": {
     "description": "Only what is given is changed.",
     "properties": {
@@ -1751,6 +1780,38 @@
     "title": "NewConcept",
     "type": "object"
    },
+   "Node": {
+    "properties": {
+     "key": {
+      "title": "Key",
+      "type": "string"
+     },
+     "label": {
+      "title": "Label",
+      "type": "string"
+     },
+     "parent": {
+      "default": "",
+      "title": "Parent",
+      "type": "string"
+     },
+     "synsets": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Synsets",
+      "type": "array"
+     }
+    },
+    "required": [
+     "key",
+     "label",
+     "parent",
+     "synsets"
+    ],
+    "title": "Node",
+    "type": "object"
+   },
    "OnList": {
     "description": "The word on one list: `fields` is its row there.",
     "properties": {
@@ -3065,6 +3126,13 @@
       ],
       "title": "Measure"
      },
+     "origins": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "title": "Origins",
+      "type": "object"
+     },
      "parts": {
       "items": {
        "$ref": "#/components/schemas/PartOut"
@@ -3204,7 +3272,8 @@
      "sound_actions",
      "parts",
      "basis",
-     "source"
+     "source",
+     "origins"
     ],
     "title": "WorldFactsOut",
     "type": "object"
@@ -3611,6 +3680,24 @@
      }
     },
     "summary": "Get System"
+   }
+  },
+  "/api/v1/categories": {
+   "get": {
+    "operationId": "get_categories_api_v1_categories_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Categories"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Categories"
    }
   },
   "/api/v1/colouring": {
@@ -4330,7 +4417,7 @@
     "responses": {
      "200": {
       "content": {
-       "application/json": {
+       "application/ld+json": {
         "schema": {}
        }
       },
