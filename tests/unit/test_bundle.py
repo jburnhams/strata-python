@@ -267,6 +267,11 @@ def test_unpack_rejects_corrupt_bundles(raw: bytes, match: str) -> None:
 def test_validate_bundle_path_and_models() -> None:
     ok = "/api/v1/models/fox/model.glb?variant=shopper"
     assert validate_bundle_path(ok) == ok
+    for hex_ok in [
+        "/api/v1/models/cake/model.glb?colour.sponge=%23e8c48d&colour.icing=%23ff5500",
+        "/api/v1/models/cake/model.glb?colour=%2523ff5500",
+    ]:
+        assert validate_bundle_path(hex_ok) == hex_ok
     for bad in [
         "",
         "/api/models/1/model.glb",
@@ -279,6 +284,12 @@ def test_validate_bundle_path_and_models() -> None:
         "/api/v1/models/fox%0d%0a",
         "/api/v1/models/a\\b",
         "/api/v1/models/fox#inst=1",
+        "/api/v1/models/cake/model.glb?colour=#ff5500",
+        "/api/v1/models/cake%231/model.glb",
+        "/api/v1/models/cake/model.glb?colour=%2e%2e",
+        "/api/v1/models/cake/model.glb?colour=%5cbad",
+        "/api/v1/models/cake/model.glb?colour=%0a",
+        "/api/v1/models/cake/model.glb?colour=%7f",
         "/api/v1/models/fox\n",
         "/api/v1/" + "a" * 600,
     ]:

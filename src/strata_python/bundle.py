@@ -77,8 +77,12 @@ def _unquote_fully(text: str, *, rounds: int = 3) -> str:
     return current
 
 
-def _has_forbidden_chars(text: str) -> bool:
-    return ".." in text or "\\" in text or "#" in text or any(ord(ch) < 32 or ord(ch) == 127 for ch in text)
+def _has_forbidden_chars(text: str, *, allow_hash: bool = False) -> bool:
+    if ".." in text or "\\" in text:
+        return True
+    if not allow_hash and "#" in text:
+        return True
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in text)
 
 
 def validate_bundle_path(path: str, *, prefix: str = "/api/v1/", max_length: int = 512) -> str:
@@ -96,7 +100,7 @@ def validate_bundle_path(path: str, *, prefix: str = "/api/v1/", max_length: int
     decoded_query = _unquote_fully(parts.query)
     if not decoded_path.startswith(prefix):
         raise ValueError(f"Bundle path must start with {prefix!r}.")
-    if _has_forbidden_chars(decoded_path) or _has_forbidden_chars(decoded_query):
+    if _has_forbidden_chars(decoded_path) or _has_forbidden_chars(decoded_query, allow_hash=True):
         raise ValueError("Invalid encoded bundle path characters.")
     return path
 
