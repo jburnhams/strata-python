@@ -18,10 +18,18 @@ from __future__ import annotations
 
 import time
 import urllib.parse
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import Any, Literal, cast
 
+from strata_python.bundle import (
+    BUNDLE_MEDIA_TYPE,
+    DEFAULT_MAX_BUNDLE_BYTES,
+    MAX_BUNDLE_PATHS,
+    BundleEntry,
+    unpack_bundle,
+    validate_bundle_path,
+)
 from strata_python.client import Json, Rejected, ServiceClient, Unavailable, env_url
 
 DEFAULT_URL = "http://127.0.0.1:8376"
@@ -30,6 +38,7 @@ ENV_URL = env_url("STRATA_ETCH_URL", DEFAULT_URL)
 __all__ = [
     "DEFAULT_URL",
     "ENV_URL",
+    "BundleEntry",
     "EtchClient",
     "Manifest",
     "ManifestItem",
@@ -39,8 +48,11 @@ __all__ = [
     "Rejected",
     "Unavailable",
     "available",
+    "bundle",
     "manifest",
     "meta",
+    "picture_path",
+    "pictures",
     "png",
     "request",
     "source_meta",
@@ -83,10 +95,32 @@ def _encode_name(name: str) -> str:
 def _picture_endpoint(name: str, *, meta: bool = False) -> tuple[str, dict[str, object]]:
     # A slash-bearing name ending `/meta` is ambiguous with the metadata suffix after ASGI decodes the path.
     # Query values preserve every character and avoid proxies that reject percent-encoded slashes.
-    if "/" in name:
+    if "/" in name or "#" in name:
         return ("/api/v1/picture/meta" if meta else "/api/v1/picture"), {"name": name}
     path = f"/api/v1/pictures/{_encode_name(name)}"
     return (path + "/meta" if meta else path), {}
+
+
+def picture_path(
+    name: str,
+    *,
+    format: Literal["svg", "png"] = "svg",
+    look: str | None = None,
+    size: int | None = None,
+    background: str | None = None,
+) -> str:
+    """Build a canonical `/api/v1/...` picture path suitable for `EtchClient.bundle(...)`."""
+    if format not in ("svg", "png"):
+        raise ValueError(f"Unsupported picture format: {format!r}.")
+    path, params = _picture_endpoint(name)
+    params["format"] = format
+    if look is not None:
+        params["look"] = look
+    if size is not None:
+        params["size"] = size
+    if background is not None:
+        params["background"] = background
+    return f"{path}?{urllib.parse.urlencode({k: str(v) for k, v in params.items()})}"
 
 
 @dataclass(frozen=True)
@@ -325,6 +359,62 @@ class EtchClient:
         data = cast("Json", self._http.get("/api/v1/manifest", params=params))
         return Manifest.from_json(data)
 
+    def bundle(
+        self,
+        paths: Sequence[str],
+        *,
+        timeout: float | None = None,
+        max_bytes: int = DEFAULT_MAX_BUNDLE_BYTES,
+    ) -> list[BundleEntry]:
+        """Fetch read-only Etch assets in batched `POST /api/v1/bundle` calls, preserving caller order and duplicates."""
+        if not paths:
+            return []
+        validated = [validate_bundle_path(p) for p in paths]
+        unique_paths = list(dict.fromkeys(validated))
+        by_path: dict[str, BundleEntry] = {}
+        for start in range(0, len(unique_paths), MAX_BUNDLE_PATHS):
+            chunk = unique_paths[start : start + MAX_BUNDLE_PATHS]
+            raw, media_type = self._http.post_bytes(
+                "/api/v1/bundle",
+                {"paths": chunk},
+                accept=BUNDLE_MEDIA_TYPE,
+                timeout=timeout,
+                idempotent=True,
+                max_bytes=max_bytes,
+            )
+            if media_type != BUNDLE_MEDIA_TYPE:
+                raise Unavailable(f"{self.url()} returned unexpected bundle content type: {media_type!r}.")
+            try:
+                entries = unpack_bundle(raw, max_bytes=max_bytes)
+            except ValueError as exc:
+                raise Unavailable(f"{self.url()} returned an invalid bundle: {exc}") from exc
+            chunk_map = {entry.path: entry for entry in entries}
+            for requested in chunk:
+                if requested not in chunk_map:
+                    raise Unavailable(f"{self.url()} bundle omitted requested path: {requested!r}.")
+                by_path[requested] = chunk_map[requested]
+        return [by_path[p] for p in validated]
+
+    def pictures(
+        self,
+        names: Sequence[str],
+        *,
+        format: Literal["svg", "png"] = "svg",
+        look: str | None = None,
+        size: int | None = None,
+        background: str | None = None,
+        timeout: float | None = None,
+    ) -> dict[str, BundleEntry]:
+        """Batch-fetch named pictures via `POST /api/v1/bundle`, keyed by caller name (preserving per-item status)."""
+        unique_names = list(dict.fromkeys(names))
+        if not unique_names:
+            return {}
+        req_paths = [
+            picture_path(name, format=format, look=look, size=size, background=background) for name in unique_names
+        ]
+        entries = self.bundle(req_paths, timeout=timeout)
+        return dict(zip(unique_names, entries, strict=True))
+
     def request(
         self,
         name: str,
@@ -362,6 +452,31 @@ def png(name: str, *, look: str | None = None, size: int = 256, app: str | None 
 
 def manifest(*, look: str | None = None, app: str | None = None) -> Manifest:
     return EtchClient(app=app).manifest(look=look)
+
+
+def bundle(
+    paths: Sequence[str],
+    *,
+    timeout: float | None = None,
+    max_bytes: int = DEFAULT_MAX_BUNDLE_BYTES,
+    app: str | None = None,
+) -> list[BundleEntry]:
+    return EtchClient(app=app).bundle(paths, timeout=timeout, max_bytes=max_bytes)
+
+
+def pictures(
+    names: Sequence[str],
+    *,
+    format: Literal["svg", "png"] = "svg",
+    look: str | None = None,
+    size: int | None = None,
+    background: str | None = None,
+    timeout: float | None = None,
+    app: str | None = None,
+) -> dict[str, BundleEntry]:
+    return EtchClient(app=app).pictures(
+        names, format=format, look=look, size=size, background=background, timeout=timeout
+    )
 
 
 def request(

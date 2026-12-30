@@ -19,6 +19,7 @@ no URL is fixed at import. `app` is sent as `X-Strata-App` and in the User-Agent
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import time
@@ -35,6 +36,10 @@ IDEMPOTENT = frozenset({"GET", "HEAD", "PUT", "DELETE"})
 
 class Unavailable(RuntimeError):
     """The service could not be asked (not running, not reachable) or failed while answering (5xx)."""
+
+
+class _NonRetryableUnavailable(Unavailable):
+    """Internal marker for local rejections (such as `max_bytes`) where retrying would repeat the same failure."""
 
 
 class Rejected(RuntimeError):
@@ -105,11 +110,40 @@ class ServiceClient:
             lambda: self._once_raw("GET", path, None, params, self.timeout if timeout is None else timeout, accept),
         )
 
-    def _retry(self, method: str, fn: Callable[[], _T]) -> _T:
-        attempts = 1 + (self.retries if method in IDEMPOTENT else 0)
+    def post_bytes(
+        self,
+        path: str,
+        body: object = None,
+        *,
+        params: Mapping[str, object] | None = None,
+        accept: str = "*/*",
+        timeout: float | None = None,
+        idempotent: bool = False,
+        max_bytes: int | None = None,
+    ) -> tuple[bytes, str]:
+        """Send a POST request and return `(bytes, media_type)` (retrying only when `idempotent=True`)."""
+        return self._retry(
+            "POST",
+            lambda: self._once_raw(
+                "POST",
+                path,
+                body,
+                params,
+                self.timeout if timeout is None else timeout,
+                accept,
+                max_bytes=max_bytes,
+            ),
+            retry=idempotent,
+        )
+
+    def _retry(self, method: str, fn: Callable[[], _T], *, retry: bool | None = None) -> _T:
+        should_retry = (method in IDEMPOTENT) if retry is None else retry
+        attempts = 1 + (self.retries if should_retry else 0)
         for attempt in range(attempts):
             try:
                 return fn()
+            except _NonRetryableUnavailable:
+                raise
             except Unavailable:
                 if attempt == attempts - 1:
                     raise
@@ -128,6 +162,8 @@ class ServiceClient:
         params: Mapping[str, object] | None,
         timeout: float,
         accept: str,
+        *,
+        max_bytes: int | None = None,
     ) -> tuple[bytes, str]:
         url = self.url() + path
         if params:
@@ -142,15 +178,16 @@ class ServiceClient:
         req = urllib.request.Request(url, data=data, method=method, headers=headers)  # noqa: S310 - the service's own URL
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310
-                raw = r.read()
+                raw = r.read() if max_bytes is None else _read_bounded(r, max_bytes, url=self.url())
                 content_type = str(r.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
         except urllib.error.HTTPError as e:
-            answer = _parse(e.read())
+            raw_err = e.read() if max_bytes is None else e.read(max_bytes)
+            answer = _parse(raw_err)
             detail, payload = _reason(answer, e)
             if 400 <= e.code < 500:
                 raise Rejected(e.code, detail, payload) from None
             raise Unavailable(f"{self.url()} answered {e.code}: {detail}") from None
-        except (urllib.error.URLError, OSError) as e:
+        except (urllib.error.URLError, OSError, http.client.IncompleteRead) as e:
             raise Unavailable(f"{self.url()} is not reachable: {getattr(e, 'reason', e)}") from None
         return raw, content_type
 
@@ -199,6 +236,39 @@ class ServiceClient:
                 raise TimeoutError(
                     f"{path} did not finish in {timeout} s (last: {row.get('status') or row.get('state')})"
                 )
+
+
+_CHUNK_BYTES = 64 * 1024
+
+
+def _read_bounded(response: Any, max_bytes: int, *, url: str) -> bytes:
+    """Read an HTTP response in chunks, rejecting bodies exceeding `max_bytes` or truncated before `Content-Length`."""
+    expected: int | None = None
+    headers = getattr(response, "headers", None)
+    if headers is not None and not headers.get("Transfer-Encoding"):
+        raw_len = headers.get("Content-Length")
+        if raw_len is not None:
+            try:
+                parsed = int(str(raw_len).strip())
+            except ValueError:
+                parsed = -1
+            if parsed >= 0:
+                expected = parsed
+    if expected is not None and expected > max_bytes:
+        raise _NonRetryableUnavailable(f"{url} response exceeded max_bytes ({max_bytes}).")
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = response.read(_CHUNK_BYTES)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise _NonRetryableUnavailable(f"{url} response exceeded max_bytes ({max_bytes}).")
+        chunks.append(chunk)
+    if expected is not None and total < expected:
+        raise Unavailable(f"{url} returned an incomplete response.")
+    return b"".join(chunks)
 
 
 def _parse(raw: bytes) -> Any:
