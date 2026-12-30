@@ -4,6 +4,14 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `client`: `ServiceClient.post_bytes(..., idempotent=..., max_bytes=...)` for bounded binary POST calls with explicit
+  idempotent retry opt-in and chunked `max_bytes` / `Content-Length` enforcement.
+- `clients.etch`: `picture_path`, `EtchClient.bundle`, `EtchClient.pictures`, and matching module-level `bundle` /
+  `pictures` helpers (validating paths, deduping wire requests, chunking past `MAX_BUNDLE_PATHS`, preserving caller
+  order/duplicates and per-item 404s, and mapping corrupt/truncated/wrong-type/omitted bundles to `Unavailable`).
+
 ## 1.16.1 (2026-12-30)
 
 ## 1.16.0 (2026-12-30)
