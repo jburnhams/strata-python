@@ -847,6 +847,7 @@ def _painted_boxes(path: Path) -> None:
         box.CreateSizeAttr(1.0)
         if colour:
             box.CreateDisplayColorAttr([Gf.Vec3f(*colour)])
+        box.CreateOrientationAttr(UsdGeom.Tokens.leftHanded if name == "Bench" else UsdGeom.Tokens.rightHanded)
         box.AddTranslateOp().Set(Gf.Vec3d(x, 0, 0))
         box.AddScaleOp().Set(Gf.Vec3f(*scale))
     stage.GetRootLayer().Save()
@@ -880,3 +881,55 @@ def test_boxes_are_read_as_well_as_meshes(tmp_path: Path) -> None:
         assert len(corners) == 12
         assert (np.einsum("ij,ij->i", across, outward) > 0).all()  # every side is seen from outside, mirrored or not
         assert (np.einsum("ij,ij->i", across, normals[read(part["indices"], "<u4", 3)[:, 0]]) > 0).all()
+
+
+def test_a_colour_is_used_where_no_material_is_bound(tmp_path: Path) -> None:
+    from PIL import Image
+    from pxr import UsdShade
+
+    Image.new("RGB", (4, 4), (200, 30, 30)).save(tmp_path / "paint.png")
+    stage = Usd.Stage.CreateNew(str(tmp_path / "colours.usda"))
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.y)
+    root = UsdGeom.Xform.Define(stage, "/Root")
+    inherited = UsdGeom.PrimvarsAPI(root).CreatePrimvar("displayColor", Sdf.ValueTypeNames.Color3fArray)
+    inherited.Set([Gf.Vec3f(0.25, 0.5, 0.75)])
+
+    def triangle(name: str) -> UsdGeom.Mesh:
+        mesh = UsdGeom.Mesh.Define(stage, f"/Root/{name}")
+        mesh.CreatePointsAttr([(0, 0, 0), (1, 0, 0), (0, 1, 0)])
+        mesh.CreateFaceVertexCountsAttr([3])
+        mesh.CreateFaceVertexIndicesAttr([0, 1, 2])
+        return mesh
+
+    triangle("Inherits")
+    palette = triangle("Palette").CreateDisplayColorPrimvar(UsdGeom.Tokens.constant)
+    palette.Set([Gf.Vec3f(1, 0, 0), Gf.Vec3f(0, 0, 1)])
+    palette.SetIndices([1])
+    triangle("Bright").CreateDisplayColorAttr([Gf.Vec3f(2.0, 0.5, -1.0)])
+    triangle("Nearly").CreateDisplayColorAttr([Gf.Vec3f(0.00003, 0, 0)])
+    triangle("Black").CreateDisplayColorAttr([Gf.Vec3f(0, 0, 0)])
+    look = UsdShade.Material.Define(stage, "/Root/Paint")
+    shader = UsdShade.Shader.Define(stage, "/Root/Paint/Surface")
+    shader.CreateIdAttr("UsdPreviewSurface")
+    look.CreateSurfaceOutput().ConnectToSource(shader.ConnectableAPI(), "surface")
+    picture = UsdShade.Shader.Define(stage, "/Root/Paint/Picture")
+    picture.CreateIdAttr("UsdUVTexture")
+    picture.CreateInput("file", Sdf.ValueTypeNames.Asset).Set(Sdf.AssetPath("./paint.png"))
+    shader.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).ConnectToSource(picture.ConnectableAPI(), "rgb")
+    bound = UsdGeom.Cube.Define(stage, "/Root/Bound")
+    bound.CreateDisplayColorAttr([Gf.Vec3f(0, 1, 0)])
+    UsdShade.MaterialBindingAPI.Apply(bound.GetPrim()).Bind(look)
+    stage.GetRootLayer().Save()
+
+    doc, _ = gltf.split_glb(usd_to_glb(tmp_path / "colours.usda").glb)
+    part = {m["name"]: m["primitives"][0] for m in doc["meshes"]}
+    material = {name: doc["materials"][p["material"]] for name, p in part.items()}
+    colour = {name: m["pbrMetallicRoughness"]["baseColorFactor"][:3] for name, m in material.items()}
+    assert colour["Inherits"] == [0.25, 0.5, 0.75]
+    assert colour["Palette"] == [0, 0, 1]
+    assert colour["Bright"] == [1, 0.5, 0]  # a glTF factor stops at 1
+    assert colour["Nearly"][0] > 0
+    assert colour["Black"] == [0, 0, 0]
+    assert material["Bound"]["name"] == "Paint"  # what is bound comes before a colour
+    assert "TEXCOORD_0" in part["Bound"]["attributes"]  # and its picture has somewhere to go
+    assert "TEXCOORD_0" not in part["Inherits"]["attributes"]

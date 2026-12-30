@@ -807,14 +807,15 @@ def _apply_uv_transform(
 # A box's corners counted from its -x -y -z one, x slowest, and its six sides seen from outside, anticlockwise.
 _BOX_CORNERS = [(x, y, z) for x in (-0.5, 0.5) for y in (-0.5, 0.5) for z in (-0.5, 0.5)]
 _BOX_SIDES = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+_BOX_SIDE_UVS = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
 _BOX_NORMALS = [(-1.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, -1.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, -1.0), (0.0, 0.0, 1.0)]
 
 
 def _display_colour_info(colour: Any, unbound: Json) -> Json:
     """The material of something painted with a `displayColor` and bound to none, one for each colour. The colour is
-    linear, as glTF's is; paint is not metal."""
-    rgb = [round(float(c), 4) for c in colour]
-    name = "colour-" + "-".join(f"{c:g}" for c in rgb)
+    linear, as glTF's is, whose factors stop at 1; paint is not metal."""
+    rgb = [min(max(float(c), 0.0), 1.0) for c in colour]
+    name = "colour-" + "-".join(f"{c!r}" for c in rgb)
     return unbound | {"key": name, "name": name, "base_color": [*rgb, 1.0], "metallic": 0.0, "roughness": 0.8}
 
 
@@ -1456,7 +1457,8 @@ def usd_to_glb(
             converted_pts.append(from_canonical_pos(canon, out_frame))
         pts_arr = np.asarray(converted_pts, dtype=np.float32)
 
-        is_left_mesh = str(gprim.GetOrientationAttr().Get() or UsdGeom.Tokens.rightHanded) == "leftHanded"
+        # A box is always seen from outside: which way its author wound it says nothing about points it does not have.
+        is_left_mesh = is_mesh and str(gprim.GetOrientationAttr().Get() or UsdGeom.Tokens.rightHanded) == "leftHanded"
         flip_winding = (
             is_left_mesh ^ (float(world_xform.GetDeterminant()) < 0.0) ^ (src_frame.handedness != out_frame.handedness)
         )
@@ -1531,9 +1533,16 @@ def usd_to_glb(
                 )
                 break
 
-        colours = gprim.GetDisplayColorAttr().Get()
-        painted = colours[0] if colours is not None and len(colours) == 1 else None  # one for all of it
+        # Its own or the one it inherits, through its palette; used when it is one for all of it.
+        colours = pv_api.FindPrimvarWithInheritance("displayColor").ComputeFlattened()
+        painted = colours[0] if colours is not None and len(colours) == 1 else None
         mesh_mat_info = get_material_info(UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial()[0], painted)
+        if (
+            not is_mesh
+            and corner_uv_raw is None
+            and any(mesh_mat_info[f"{m}_path"] for m in ("albedo", "orm", "normal"))
+        ):
+            corner_uv_raw = np.array(_BOX_SIDE_UVS * 6, dtype=np.float32)  # the whole picture on each side
         n_faces = len(face_counts)
         face_mat_keys = [str(mesh_mat_info["key"])] * n_faces
         for subset in UsdGeom.Subset.GetAllGeomSubsets(usd_mesh) if is_mesh else ():

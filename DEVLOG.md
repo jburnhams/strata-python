@@ -7,8 +7,11 @@ Why each change was made and which files it touched, newest day first. For what 
 **`usd_to_glb` reads `Cube` prims.** strata-game writes Market World as OpenUSD out of boxes, and asked for it to be drawn.
 
 - `src/strata_python/model3d/usd.py`: a box goes the way a mesh does, from eight corners and six sides with their own
-  normals; `_display_colour_info`, a material for each `displayColor`; the purpose is the computed one.
-- `tests/unit/test_model3d_usd.py`: size, colour, and every side facing out, mirrored too. `CHANGELOG.md`.
+  normals; `_display_colour_info`, a material for each `displayColor`; the purpose is the computed one. From review: a
+  colour is read through its palette and from what it is in, kept exact and held to 0..1; a box marked left-handed still
+  faces out; a box with a picture gets coordinates for it.
+- `tests/unit/test_model3d_usd.py`: size, colour, and every side facing out, mirrored or left-handed too; a mesh's colour,
+  and a material coming before it. `CHANGELOG.md`.
 
 ## 2026-12-29 (Game worlds in the taxonomy client)
 
