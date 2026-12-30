@@ -4,6 +4,18 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Changed
+
+- `model3d.normalize.texture_tier_for_size`: raised tiers from `128 / 256 / 512 / 1024` to `512 / 1024 / 2048`
+  (`<0.25 m -> 512`, `<1.0 m -> 1024`, else `2048`) to keep small props with printed covers and labels sharp.
+- `model3d.usd.ingest_usd_hero`: defaults updated to `max_texture_size=2048`, `webp_quality=90`, and
+  `max_texture_mb=8.0` (passing `max_texture_bytes` to `normalize_glb`).
+
+### Added
+
+- `model3d.normalize`: optional `max_texture_bytes` budget on `compress_textures` and `normalize_glb`, halving the
+  texture cap (down to 128) from the untouched pre-Pass-2 source until aggregate embedded image bytes fit.
+
 ## 1.13.1 (2026-12-30)
 
 ### Added

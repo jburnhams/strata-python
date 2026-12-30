@@ -1140,3 +1140,51 @@ def test_embed_khr_physics_rigid_bodies_and_ground_center(tmp_path: Path) -> Non
     # embed_physics=False disables KHR emission.
     no_phys_doc, _ = gltf.split_glb(usd_to_glb(single_path, embed_physics=False).glb)
     assert "KHR_physics_rigid_bodies" not in no_phys_doc.get("extensionsUsed", [])
+
+
+def test_ingest_usd_hero_keeps_512_for_small_prop_and_honors_budget(tmp_path: Path) -> None:
+    import io
+
+    from PIL import Image
+    from pxr import UsdShade
+
+    rng = np.random.default_rng(7)
+    Image.fromarray(rng.integers(0, 256, (1024, 1024, 3), dtype=np.uint8), "RGB").save(tmp_path / "cover.png")
+    stage_path = tmp_path / "book.usda"
+    st = Usd.Stage.CreateNew(str(stage_path))
+    UsdGeom.SetStageUpAxis(st, UsdGeom.Tokens.y)
+    UsdGeom.SetStageMetersPerUnit(st, 1.0)
+    cube = UsdGeom.Cube.Define(st, "/Root/Book")
+    cube.CreateSizeAttr(0.2)  # < 0.25 m -> must keep 512px textures, not crush to 128px
+    mat = UsdShade.Material.Define(st, "/Root/Looks/cover")
+    sh = UsdShade.Shader.Define(st, "/Root/Looks/cover/Surface")
+    sh.CreateIdAttr("UsdPreviewSurface")
+    tx = UsdShade.Shader.Define(st, "/Root/Looks/cover/Tex")
+    tx.CreateIdAttr("UsdUVTexture")
+    tx.CreateInput("file", Sdf.ValueTypeNames.Asset).Set(Sdf.AssetPath("./cover.png"))
+    sh.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).ConnectToSource(tx.ConnectableAPI(), "rgb")
+    mat.CreateSurfaceOutput().ConnectToSource(sh.ConnectableAPI(), "surface")
+    UsdShade.MaterialBindingAPI.Apply(cube.GetPrim()).Bind(mat)
+    st.GetRootLayer().Save()
+
+    hero = ingest_usd_hero(stage_path)
+    model = gltf.Glb(hero.glb)
+    with Image.open(io.BytesIO(model.image(0))) as decoded:
+        assert decoded.size == (512, 512)
+    assert hero.glb == ingest_usd_hero(stage_path, max_texture_size=2048, webp_quality=90, max_texture_mb=8.0).glb
+    assert hero.glb != ingest_usd_hero(stage_path, webp_quality=82).glb
+
+    # Larger prop (>= 1.0 m) keeps > 512px under the new default max_texture_size=2048.
+    cube.CreateSizeAttr(1.2)
+    st.GetRootLayer().Save()
+    big_hero = ingest_usd_hero(stage_path)
+    with Image.open(io.BytesIO(gltf.Glb(big_hero.glb).image(0))) as decoded:
+        assert decoded.size == (1024, 1024)
+
+    cube.CreateSizeAttr(0.2)
+    st.GetRootLayer().Save()
+    tight = ingest_usd_hero(stage_path, max_texture_mb=0.08)
+    tight_model = gltf.Glb(tight.glb)
+    with Image.open(io.BytesIO(tight_model.image(0))) as decoded:
+        assert max(decoded.size) <= 256
+    assert len(tight_model.image(0)) <= 80_000

@@ -9,8 +9,15 @@ It replaces their textures with baked mean linear `baseColorFactor`, `metallicFa
 immutable master file untouched. When every material is generalized on a non-skinned mesh, the output
 satisfies `detail.plain(doc) == True` (`gltf.is_plain_doc(doc)`).
 
-Pass 2 (`compress_textures`) downsamples remaining bespoke textures into `128 / 256 / 512 / 1024` tiers
-based on `physical_size_m` (clamped by `max_texture_size`). By default (`texture_format="webp"`) it encodes
+Pass 2 (`compress_textures`) downsamples remaining bespoke textures into `512 / 1024 / 2048` tiers
+based on each image's unwrapped world-space display span (`image_world_spans`, scaled by
+`sqrt(max(w, h) / min(w, h))` for non-square textures) when `physical_size_m` is provided
+(`<0.25 m -> 512`, `<1.0 m -> 1024`, else `2048`), falling back to `physical_size_m` when UVs are
+missing/degenerate or using `max_texture_size` when `physical_size_m` is `None`. Caps are clamped by
+`max_texture_size` (default `512` on `compress_textures` / `normalize_glb` unless raised, e.g. `2048`
+in `usd.ingest_usd_hero`), with optional `max_texture_bytes` aggregate budget halving down to
+`min_texture_size` (default `128`) from the pre-Pass-2 source so textures are never lossy-encoded twice.
+By default (`texture_format="webp"`) it encodes
 opaque and alpha albedos as lossy WebP via `EXT_texture_webp` and non-flat normal/ORM maps as lossless WebP;
 with `texture_format="jpeg"` it encodes opaque albedo as JPEG and keeps alpha albedo and non-flat normal/ORM
 maps as PNG, and with `texture_format="png"` everything is PNG. A picture that would grow is left as it is, unless
@@ -21,7 +28,9 @@ maps as PNG, and with `texture_format="png"` everything is PNG. A picture that w
 
 from __future__ import annotations
 
+import copy
 import io
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -61,21 +70,130 @@ class NormalizationResult:
 _is_plain_doc = gltf.is_plain_doc
 
 
-def texture_tier_for_size(physical_size_m: float | None, max_texture_size: int = 512) -> int:
-    """Pick a `128 / 256 / 512 / 1024` texture cap from physical size, clamped by `max_texture_size`."""
+def texture_tier_for_size(physical_size_m: float | None, max_texture_size: int = 2048) -> int:
+    """Pick a `512 / 1024 / 2048` texture cap from world-space display span in metres, clamped by `max_texture_size`.
+
+    The span is typically computed per image by `image_world_spans` (adjusted for aspect ratio), or falls
+    back to the object's bounding-box size in metres."""
     if max_texture_size < 16:
         raise ValueError(f"max_texture_size must be at least 16; got {max_texture_size}.")
     if physical_size_m is None:
         return max_texture_size
-    if physical_size_m <= 0.25:
-        tier = 128
-    elif physical_size_m <= 1.0:
-        tier = 256
-    elif physical_size_m <= 4.0:
+    if not math.isfinite(physical_size_m) or physical_size_m <= 0.0:
+        raise ValueError(f"physical_size_m must be positive and finite; got {physical_size_m}.")
+    if physical_size_m < 0.25:
         tier = 512
-    else:
+    elif physical_size_m < 1.0:
         tier = 1024
+    else:
+        tier = 2048
     return min(tier, max_texture_size)
+
+
+def image_world_spans(
+    doc: Json,
+    binary: bytes,
+    *,
+    physical_size_m: float | None = None,
+) -> dict[int, float]:
+    """Compute each referenced image's unwrapped world-space span `sqrt(sum(A_3d) / sum(A_uv))` in metres.
+
+    Walks drawn primitives in world space (including node transforms and skinning), respects each texture
+    slot's `texCoord` and `KHR_texture_transform` overrides/scale, and deduplicates identical
+    `(image, texCoord, scale)` bindings per primitive so packed maps referenced by multiple slots are
+    counted once. When `physical_size_m` is given, 3D lengths are scaled so the model's longest bounding
+    side matches `physical_size_m`. Returns `{}` if geometry cannot be parsed or is degenerate."""
+    if physical_size_m is not None and (not math.isfinite(physical_size_m) or physical_size_m <= 0.0):
+        raise ValueError(f"physical_size_m must be positive and finite; got {physical_size_m}.")
+    try:
+        model = gltf.Glb.from_parts(doc, binary)
+    except gltf.ModelError:
+        return {}
+    if physical_size_m is None:
+        length_scale = 1.0
+    else:
+        bbox_max = max(model.size)
+        if not math.isfinite(bbox_max) or bbox_max <= 0.0:
+            return {}
+        length_scale = physical_size_m / bbox_max
+
+    materials: list[Json] = doc.get("materials", [])
+    area_3d: dict[int, float] = {}
+    area_uv: dict[int, float] = {}
+
+    for points, faces, prim in model.iter_drawn_primitives():
+        mat_idx = prim.get("material")
+        if mat_idx is None or not (0 <= int(mat_idx) < len(materials)):
+            continue
+        refs = _iter_texture_refs(materials[int(mat_idx)])
+        if not refs:
+            continue
+        tri_p = points[faces]
+        prim_a3d = float(
+            (0.5 * np.linalg.norm(np.cross(tri_p[:, 1] - tri_p[:, 0], tri_p[:, 2] - tri_p[:, 0]), axis=1)).sum()
+        )
+        if not math.isfinite(prim_a3d) or prim_a3d <= 0.0:
+            continue
+
+        attrs: Json = prim.get("attributes", {})
+        uv_area_cache: dict[int, float | None] = {}
+        seen_bindings: set[tuple[int, int, float]] = set()
+        for ref in refs:
+            img_idx = _image_index_for_tex_ref(doc, ref)
+            if img_idx is None:
+                continue
+            tex_coord = int(ref.get("texCoord", 0))
+            uv_scale = 1.0
+            ext = ref.get("extensions")
+            if isinstance(ext, dict):
+                khr = ext.get("KHR_texture_transform")
+                if isinstance(khr, dict):
+                    if "texCoord" in khr:
+                        tex_coord = int(khr["texCoord"])
+                    sc = khr.get("scale")
+                    if isinstance(sc, (list, tuple)) and len(sc) >= 2:
+                        uv_scale = abs(float(sc[0]) * float(sc[1]))
+            if not math.isfinite(uv_scale) or uv_scale <= 0.0:
+                continue
+            binding = (img_idx, tex_coord, round(uv_scale, 9))
+            if binding in seen_bindings:
+                continue
+            seen_bindings.add(binding)
+
+            if tex_coord not in uv_area_cache:
+                uv_acc = attrs.get(f"TEXCOORD_{tex_coord}")
+                if uv_acc is None:
+                    uv_area_cache[tex_coord] = None
+                else:
+                    try:
+                        uv = model.numbers(int(uv_acc))
+                    except (KeyError, IndexError, TypeError, ValueError, gltf.ModelError):
+                        uv_area_cache[tex_coord] = None
+                    else:
+                        if uv.shape[0] != points.shape[0] or uv.shape[1] < 2:
+                            uv_area_cache[tex_coord] = None
+                        else:
+                            tri_uv = uv[faces]
+                            e1 = tri_uv[:, 1, :2] - tri_uv[:, 0, :2]
+                            e2 = tri_uv[:, 2, :2] - tri_uv[:, 0, :2]
+                            prim_auv = float((0.5 * np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0])).sum())
+                            uv_area_cache[tex_coord] = prim_auv if math.isfinite(prim_auv) and prim_auv > 0.0 else None
+            cached_auv = uv_area_cache[tex_coord]
+            if cached_auv is None:
+                continue
+            area_3d[img_idx] = area_3d.get(img_idx, 0.0) + prim_a3d
+            area_uv[img_idx] = area_uv.get(img_idx, 0.0) + cached_auv * uv_scale
+
+    return {
+        idx: math.sqrt(a3d / area_uv[idx]) * length_scale
+        for idx, a3d in area_3d.items()
+        if a3d > 0.0 and area_uv.get(idx, 0.0) > 1e-12
+    }
+
+
+def _total_image_bytes(doc: Json) -> int:
+    views = doc.get("bufferViews", [])
+    return sum(int(views[int(img["bufferView"])]["byteLength"]) for img in doc.get("images", []) if "bufferView" in img)
 
 
 def _image_bytes(doc: Json, binary: bytes, image_idx: int) -> bytes:
@@ -501,19 +619,177 @@ def _pass1(
     return doc, binary, stripped
 
 
-def _pass2(
+def _has_ext_buffer_views(doc: Json) -> bool:
+    """Whether any mesh or primitive extension references buffer views that `_prune_and_repack` does not remap."""
+
+    def _mentions_view(obj: Any) -> bool:
+        if isinstance(obj, dict):
+            return any(k in ("bufferView", "bufferViews") or _mentions_view(v) for k, v in obj.items())
+        return isinstance(obj, list) and any(_mentions_view(item) for item in obj)
+
+    return any(
+        _mentions_view(p.get("extensions"))
+        for mesh in doc.get("meshes", [])
+        for p in (mesh, *mesh.get("primitives", []))
+    )
+
+
+def _update_webp_extensions(doc: Json, textures: list[Json], images: list[Json], replaced_images: set[int]) -> None:
+    for tex in textures:
+        src_ii = gltf.texture_source(tex)
+        core_src = tex.get("source")
+        if core_src is not None and int(core_src) != src_ii and int(core_src) in replaced_images:
+            ci = int(core_src)
+            if 0 <= ci < len(images) and images[ci].get("mimeType") == "image/webp":
+                tex.pop("source", None)
+        if src_ii is None or src_ii not in replaced_images or not (0 <= src_ii < len(images)):
+            continue
+        ext_raw = tex.get("extensions")
+        ext = dict(ext_raw) if isinstance(ext_raw, dict) else {}
+        if images[src_ii].get("mimeType") == "image/webp":
+            tex.pop("source", None)
+            ext["EXT_texture_webp"] = {"source": src_ii}
+            tex["extensions"] = ext
+        else:
+            ext.pop("EXT_texture_webp", None)
+            if ext:
+                tex["extensions"] = ext
+            else:
+                tex.pop("extensions", None)
+            tex["source"] = src_ii
+    uses_webp = any(isinstance((t.get("extensions") or {}).get("EXT_texture_webp"), dict) for t in textures)
+    requires_webp = any(
+        isinstance((t.get("extensions") or {}).get("EXT_texture_webp"), dict) and "source" not in t for t in textures
+    )
+    for ext_key, needed in (("extensionsUsed", uses_webp), ("extensionsRequired", requires_webp)):
+        existing_ext = list(doc.get(ext_key, []))
+        if needed:
+            if "EXT_texture_webp" not in existing_ext:
+                existing_ext.append("EXT_texture_webp")
+        else:
+            existing_ext = [e for e in existing_ext if e != "EXT_texture_webp"]
+        if existing_ext:
+            doc[ext_key] = existing_ext
+        else:
+            doc.pop(ext_key, None)
+
+
+def _ext_buffer_view_ids(doc: Json) -> set[int]:
+    """Collect integer indices under `bufferView` / `bufferViews` in mesh and primitive extensions."""
+    found: set[int] = set()
+
+    def _walk(obj: Any) -> None:
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                if k == "bufferView" and isinstance(v, int) and not isinstance(v, bool):
+                    found.add(v)
+                elif k == "bufferViews" and isinstance(v, list):
+                    for item in v:
+                        if isinstance(item, int) and not isinstance(item, bool):
+                            found.add(item)
+                else:
+                    _walk(v)
+        elif isinstance(obj, list):
+            for item in obj:
+                _walk(item)
+
+    for mesh in doc.get("meshes", []):
+        for p in (mesh, *mesh.get("primitives", [])):
+            _walk(p.get("extensions"))
+    return found
+
+
+def _replace_images_preserving_views(
+    doc: Json,
+    old_binary: bytes,
+    replacements: Mapping[int, tuple[bytes, str]],
+) -> tuple[Json, bytes]:
+    """Replace embedded image bytes while keeping every existing bufferView index intact for extension refs."""
+    old_views: list[Json] = doc.get("bufferViews", [])
+    images: list[Json] = doc.get("images", [])
+    textures: list[Json] = doc.get("textures", [])
+
+    view_non_replaced_refs: dict[int, int] = {}
+    for ii, img in enumerate(images):
+        if "bufferView" in img and ii not in replacements:
+            vi = int(img["bufferView"])
+            view_non_replaced_refs[vi] = view_non_replaced_refs.get(vi, 0) + 1
+    for acc in doc.get("accessors", []):
+        if "bufferView" in acc:
+            vi = int(acc["bufferView"])
+            view_non_replaced_refs[vi] = view_non_replaced_refs.get(vi, 0) + 1
+        sparse = acc.get("sparse")
+        if isinstance(sparse, dict):
+            for part in ("indices", "values"):
+                sub = sparse.get(part)
+                if isinstance(sub, dict) and "bufferView" in sub:
+                    vi = int(sub["bufferView"])
+                    view_non_replaced_refs[vi] = view_non_replaced_refs.get(vi, 0) + 1
+    for vi in _ext_buffer_view_ids(doc):
+        view_non_replaced_refs[vi] = view_non_replaced_refs.get(vi, 0) + 1
+
+    view_bytes_override: dict[int, bytes] = {}
+    appended_images: list[tuple[int, bytes]] = []
+    for ii, (img_bytes, mime) in replacements.items():
+        img_meta = images[ii]
+        img_meta["mimeType"] = mime
+        img_meta.pop("uri", None)
+        old_vi = img_meta.get("bufferView")
+        if (
+            old_vi is not None
+            and view_non_replaced_refs.get(int(old_vi), 0) == 0
+            and int(old_vi) not in view_bytes_override
+        ):
+            view_bytes_override[int(old_vi)] = img_bytes
+        else:
+            appended_images.append((ii, img_bytes))
+
+    new_binary = bytearray()
+    new_views: list[Json] = []
+    for vi, orig_view in enumerate(old_views):
+        v = dict(orig_view)
+        if vi in view_bytes_override:
+            payload = view_bytes_override[vi]
+        else:
+            start = int(orig_view.get("byteOffset", 0))
+            payload = old_binary[start : start + int(orig_view["byteLength"])]
+        new_binary += b"\0" * (-len(new_binary) % 4)
+        v["buffer"] = 0
+        v["byteOffset"] = len(new_binary)
+        v["byteLength"] = len(payload)
+        new_binary += payload
+        new_views.append(v)
+
+    for ii, img_bytes in appended_images:
+        new_binary += b"\0" * (-len(new_binary) % 4)
+        new_vi = len(new_views)
+        new_views.append({"buffer": 0, "byteOffset": len(new_binary), "byteLength": len(img_bytes)})
+        new_binary += img_bytes
+        images[ii]["bufferView"] = new_vi
+
+    _update_webp_extensions(doc, textures, images, set(replacements))
+    if new_views:
+        doc["bufferViews"] = new_views
+    if new_binary:
+        doc["buffers"] = [{"byteLength": len(new_binary)}]
+    return doc, bytes(new_binary)
+
+
+def _pass2_at_cap(
     doc: Json,
     binary: bytes,
     *,
-    max_texture_size: int = 512,
-    physical_size_m: float | None = None,
+    spans: Mapping[int, float],
+    default_cap: int,
+    max_texture_size: int,
+    budget_cap: int,
+    prune_unused: bool = False,
     texture_format: TextureFormat = "webp",
     jpeg_quality: int = 85,
     webp_quality: int = 82,
     orm_variance_threshold: float = 12.0,
     convert: bool = False,
-) -> tuple[Json, bytes, list[str], list[str]]:
-    cap = texture_tier_for_size(physical_size_m, max_texture_size)
+) -> tuple[Json, bytes, list[str], list[str], int]:
     images = doc.get("images", [])
     resized: list[str] = []
     collapsed_orm: list[str] = []
@@ -546,17 +822,24 @@ def _pass2(
             if idx is not None:
                 still_used.add(idx)
 
+    max_output_dim = 0
     for idx in sorted(still_used):
         raw = _image_bytes(doc, binary, idx)
         img = _decode_image(raw)
         flat = img.getcolors(FEW_COLOURS) is not None  # before resizing, which blends new ones
         w, h = img.size
+        if idx in spans and w > 0 and h > 0:
+            effective_span = spans[idx] * math.sqrt(max(w, h) / min(w, h))
+            img_cap = min(texture_tier_for_size(effective_span, max_texture_size), budget_cap)
+        else:
+            img_cap = min(default_cap, budget_cap)
         img_name = str(images[idx].get("name") or f"image_{idx}")
-        needs_resize = max(w, h) > cap
+        needs_resize = max(w, h) > img_cap
         if needs_resize:
-            scale = cap / float(max(w, h))
+            scale = img_cap / float(max(w, h))
             new_size = (max(1, round(w * scale)), max(1, round(h * scale)))
             img = img.resize(new_size, Image.Resampling.LANCZOS)
+        max_output_dim = max(max_output_dim, img.size[0], img.size[1])
         is_normal = idx in normal_images
         is_orm = idx in orm_images
         is_flat = texture_format == "webp" and flat
@@ -579,9 +862,82 @@ def _pass2(
             if needs_resize:
                 resized.append(f"{img_name}:{w}x{h}->{img.size[0]}x{img.size[1]}")
 
-    if replacements or collapsed_orm:
+    has_ext_views = _has_ext_buffer_views(doc)
+    has_unused = False
+    if prune_unused and not has_ext_views:
+        textures: list[Json] = doc.get("textures", [])
+        all_referenced: set[int] = set()
+        for mat in doc.get("materials", []):
+            for ref in _iter_texture_refs(mat):
+                tex_idx = int(ref["index"])
+                if not (0 <= tex_idx < len(textures)):
+                    continue
+                tex = textures[tex_idx]
+                if tex.get("source") is not None:
+                    all_referenced.add(int(tex["source"]))
+                ext = tex.get("extensions")
+                webp = ext.get("EXT_texture_webp") if isinstance(ext, dict) else None
+                if isinstance(webp, dict) and webp.get("source") is not None:
+                    all_referenced.add(int(webp["source"]))
+        has_unused = any(i not in all_referenced for i in range(len(images)))
+    if has_ext_views:
+        if replacements:
+            doc, binary = _replace_images_preserving_views(doc, binary, replacements)
+    elif replacements or collapsed_orm or has_unused:
         doc, binary = _prune_and_repack(doc, binary, replacement_images=replacements, strip_unused_texcoords=False)
-    return doc, binary, resized, collapsed_orm
+    return doc, binary, resized, collapsed_orm, max_output_dim
+
+
+def _pass2(
+    doc: Json,
+    binary: bytes,
+    *,
+    max_texture_size: int = 512,
+    min_texture_size: int = 128,
+    physical_size_m: float | None = None,
+    max_texture_bytes: int | None = None,
+    texture_format: TextureFormat = "webp",
+    jpeg_quality: int = 85,
+    webp_quality: int = 82,
+    orm_variance_threshold: float = 12.0,
+    convert: bool = False,
+) -> tuple[Json, bytes, list[str], list[str]]:
+    if min_texture_size < 16:
+        raise ValueError(f"min_texture_size must be at least 16; got {min_texture_size}.")
+    if max_texture_bytes is not None and max_texture_bytes <= 0:
+        raise ValueError(f"max_texture_bytes must be positive; got {max_texture_bytes}.")
+    default_cap = texture_tier_for_size(physical_size_m, max_texture_size)
+    spans = image_world_spans(doc, binary, physical_size_m=physical_size_m) if physical_size_m is not None else {}
+    budget_cap = max_texture_size
+    floor = min(min_texture_size, max_texture_size)
+    while True:
+        # Retry from the untouched pre-Pass-2 source so halving never lossy-encodes textures twice.
+        attempt_doc = copy.deepcopy(doc) if max_texture_bytes is not None and budget_cap > floor else doc
+        out_doc, out_binary, resized, collapsed_orm, max_output_dim = _pass2_at_cap(
+            attempt_doc,
+            binary,
+            spans=spans,
+            default_cap=default_cap,
+            max_texture_size=max_texture_size,
+            budget_cap=budget_cap,
+            prune_unused=max_texture_bytes is not None,
+            texture_format=texture_format,
+            jpeg_quality=jpeg_quality,
+            webp_quality=webp_quality,
+            orm_variance_threshold=orm_variance_threshold,
+            convert=convert,
+        )
+        if (
+            max_texture_bytes is None
+            or budget_cap <= floor
+            or max_output_dim <= floor
+            or _total_image_bytes(out_doc) <= max_texture_bytes
+        ):
+            return out_doc, out_binary, resized, collapsed_orm
+        next_cap = budget_cap // 2
+        while next_cap > floor and next_cap >= max_output_dim:
+            next_cap //= 2
+        budget_cap = max(floor, next_cap)
 
 
 def generalize_materials(
@@ -619,15 +975,24 @@ def compress_textures(
     glb_bytes: bytes,
     *,
     max_texture_size: int = 512,
+    min_texture_size: int = 128,
     physical_size_m: float | None = None,
+    max_texture_bytes: int | None = None,
     texture_format: TextureFormat = "webp",
     jpeg_quality: int = 85,
     webp_quality: int = 82,
     orm_variance_threshold: float = 12.0,
     convert: bool = False,
 ) -> NormalizationResult:
-    """Pass 2: downsample and compress retained bespoke textures into `128 / 256 / 512 / 1024` tiers.
+    """Pass 2: downsample and compress retained bespoke textures into `512 / 1024 / 2048` tiers.
 
+    When `physical_size_m` is given, each image is sized by its unwrapped world-space display span
+    (`image_world_spans`, scaled by `sqrt(max(w, h) / min(w, h))` for non-square textures), falling back to
+    `physical_size_m` if UVs are missing or degenerate; when `physical_size_m` is `None`, every image uses
+    `max_texture_size`. The default `max_texture_size=512` clamps those tiers to `512` unless a higher cap
+    (e.g. `2048`) is passed. `max_texture_bytes` caps aggregate embedded image bytes by halving the budget
+    cap (down to `min_texture_size`, default `128`) from the untouched source GLB so textures are never
+    lossy-encoded twice.
     `convert` leaves every texture in `texture_format`, also one that grows by it, for a reader that opens no other (with
     `jpeg`, see-through pictures and normal and roughness maps are PNG); one already in it and small enough is kept byte for byte, so doing it twice changes nothing. A negative
     `orm_variance_threshold` keeps every metallic and roughness map."""
@@ -636,7 +1001,9 @@ def compress_textures(
         doc,
         binary,
         max_texture_size=max_texture_size,
+        min_texture_size=min_texture_size,
         physical_size_m=physical_size_m,
+        max_texture_bytes=max_texture_bytes,
         texture_format=texture_format,
         jpeg_quality=jpeg_quality,
         webp_quality=webp_quality,
@@ -659,7 +1026,9 @@ def normalize_glb(
     *,
     generalize: bool = True,
     max_texture_size: int = 512,
+    min_texture_size: int = 128,
     physical_size_m: float | None = None,
+    max_texture_bytes: int | None = None,
     material_hints: Mapping[str, str] | None = None,
     material_labels: Mapping[str, str] | None = None,
     texture_format: TextureFormat = "webp",
@@ -684,7 +1053,9 @@ def normalize_glb(
         doc,
         binary,
         max_texture_size=max_texture_size,
+        min_texture_size=min_texture_size,
         physical_size_m=physical_size_m,
+        max_texture_bytes=max_texture_bytes,
         texture_format=texture_format,
         jpeg_quality=jpeg_quality,
         webp_quality=webp_quality,

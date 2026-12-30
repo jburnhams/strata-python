@@ -208,7 +208,17 @@ class Glb:
     """A self-contained GLB, read. Raises ModelError for one the library cannot show."""
 
     def __init__(self, data: bytes) -> None:
-        self.doc, self.binary = split_glb(data)
+        self._load(*split_glb(data))
+
+    @classmethod
+    def from_parts(cls, doc: Json, binary: bytes) -> "Glb":
+        """A GLB already split into JSON and binary chunk, avoiding a `join_glb` round trip."""
+        obj = cls.__new__(cls)
+        obj._load(doc, binary)
+        return obj
+
+    def _load(self, doc: Json, binary: bytes) -> None:
+        self.doc, self.binary = doc, binary
         needs = UNREADABLE.intersection(self.doc.get("extensionsRequired", []))
         if needs:
             raise ModelError(f"The model needs {', '.join(sorted(needs))}, which the viewer cannot read.")
@@ -361,6 +371,33 @@ class Glb:
         if not scenes and len(world) < len(nodes):  # a node no parentless one leads to is in a loop
             raise ModelError("The model's parts refer to each other in a loop.")
         return world
+
+    def iter_drawn_primitives(self) -> Iterator[tuple[Floats, NDArray[np.int64], Json]]:
+        """Each drawn triangle primitive as `(world_points, faces, primitive_dict)`."""
+        world = self._world(self._nodes())
+        for index, node in self._drawn(world):
+            joints = self._joints(node["skin"], world) if "skin" in node else None
+            for p in self._primitives(node):
+                attributes = p["attributes"]
+                local = self.numbers(attributes["POSITION"])
+                if joints is None:
+                    place = world[index]
+                    points = local @ place[:3, :3].T + place[:3, 3]
+                    mirror = bool(np.linalg.det(place[:3, :3]) < 0)
+                else:
+                    which, weights = self._pulls(attributes)
+                    blend = np.einsum("nk,nkij->nij", weights, joints[which])
+                    points = np.einsum("nij,nj->ni", blend[:, :3, :3], local) + blend[:, :3, 3]
+                    mirror = False
+                order = self.numbers(p["indices"])[:, 0] if "indices" in p else np.arange(len(points))
+                faces: NDArray[np.int64] = order.astype(np.int64)[: len(order) // 3 * 3].reshape(-1, 3)
+                if len(faces) == 0:
+                    continue
+                if (faces >= len(points)).any():
+                    raise ModelError("The model's geometry cannot be read.")
+                if mirror:
+                    faces = faces[:, ::-1]
+                yield points, faces, p
 
     def _scene(self, moved: dict[int, Json] | None = None) -> Iterator[Surface]:
         world = self._world(self._nodes(moved))

@@ -13,6 +13,7 @@ from strata_python.model3d import detail, gltf, slim, still
 from strata_python.model3d.normalize import (
     compress_textures,
     generalize_materials,
+    image_world_spans,
     normalize_glb,
     texture_tier_for_size,
 )
@@ -122,14 +123,19 @@ def _make_textured_glb(
 
 
 def test_texture_tiers_by_physical_size() -> None:
-    assert texture_tier_for_size(None, 512) == 512
-    assert texture_tier_for_size(0.16, 1024) == 128
-    assert texture_tier_for_size(0.8, 1024) == 256
-    assert texture_tier_for_size(2.5, 1024) == 512
-    assert texture_tier_for_size(8.0, 1024) == 1024
+    assert texture_tier_for_size(None, 2048) == 2048
+    assert texture_tier_for_size(0.16, 2048) == 512
+    assert texture_tier_for_size(0.24, 2048) == 512
+    assert texture_tier_for_size(0.25, 2048) == 1024
+    assert texture_tier_for_size(0.8, 2048) == 1024
+    assert texture_tier_for_size(1.0, 2048) == 2048
+    assert texture_tier_for_size(8.0, 2048) == 2048
     assert texture_tier_for_size(8.0, 256) == 256
     with pytest.raises(ValueError, match="at least 16"):
         texture_tier_for_size(1.0, 8)
+    for bad in (0.0, -0.5, float("inf"), float("nan")):
+        with pytest.raises(ValueError, match="positive and finite"):
+            texture_tier_for_size(bad, 2048)
 
 
 def test_pass1_generalizes_uniform_and_hinted_materials_to_plain() -> None:
@@ -180,12 +186,12 @@ def test_pass1_generalizes_uniform_and_hinted_materials_to_plain() -> None:
 
 def test_pass2_compresses_bespoke_textures_and_collapses_flat_orm() -> None:
     rng = np.random.default_rng(42)
-    noisy_albedo = rng.integers(0, 256, size=(512, 512, 3), dtype=np.uint8)
-    bumpy_normal = rng.integers(40, 220, size=(512, 512, 3), dtype=np.uint8)
+    noisy_albedo = rng.integers(0, 256, size=(1024, 1024, 3), dtype=np.uint8)
+    bumpy_normal = rng.integers(40, 220, size=(1024, 1024, 3), dtype=np.uint8)
     flat_orm = np.full((512, 512, 3), [255, 200, 10], dtype=np.uint8)
     raw = _make_textured_glb(mat_name="label", albedo=noisy_albedo, normal=bumpy_normal, orm=flat_orm)
 
-    res = normalize_glb(raw, generalize=True, max_texture_size=512, physical_size_m=0.18)
+    res = normalize_glb(raw, generalize=True, max_texture_size=2048, physical_size_m=0.18)
     assert res.report.stripped_materials == []  # bespoke artwork is preserved, not stripped
     assert res.report.collapsed_orm == ["label"]
     assert res.report.now_plain is False
@@ -202,16 +208,31 @@ def test_pass2_compresses_bespoke_textures_and_collapses_flat_orm() -> None:
         assert "source" not in tex
         assert "source" in tex["extensions"]["EXT_texture_webp"]
     for entry in res.report.resized_textures:
-        assert "128x128" in entry
+        assert "512x512" in entry
     assert still.draw(gltf.Glb(res.glb), 64)[:4] == b"\x89PNG"
     assert gltf.Glb(slim.slim(res.glb)).doc["images"][0]["mimeType"] == "image/webp"
 
     # Legacy texture_format="jpeg" keeps JPEG opaque albedo and PNG normal without EXT_texture_webp.
-    jpeg_res = normalize_glb(raw, generalize=True, max_texture_size=512, physical_size_m=0.18, texture_format="jpeg")
+    jpeg_res = normalize_glb(raw, generalize=True, max_texture_size=2048, physical_size_m=0.18, texture_format="jpeg")
     jpeg_doc, _ = gltf.split_glb(jpeg_res.glb)
     assert {img["mimeType"] for img in jpeg_doc["images"]} == {"image/jpeg", "image/png"}
     assert "EXT_texture_webp" not in jpeg_doc.get("extensionsUsed", [])
     assert "EXT_texture_webp" not in jpeg_doc.get("extensionsRequired", [])
+
+    # max_texture_bytes halves from the untouched pre-Pass-2 source until aggregate image bytes fit, stopping at 128px.
+    budget_res = compress_textures(raw, max_texture_size=512, max_texture_bytes=400_000)
+    assert budget_res.glb == compress_textures(raw, max_texture_size=256).glb
+    bdoc, _ = gltf.split_glb(budget_res.glb)
+    total_img_bytes = sum(bdoc["bufferViews"][im["bufferView"]]["byteLength"] for im in bdoc["images"])
+    assert total_img_bytes <= 400_000
+
+    floor_res = compress_textures(raw, max_texture_size=512, max_texture_bytes=1)
+    floor_model = gltf.Glb(floor_res.glb)
+    with Image.open(io.BytesIO(floor_model.image(0))) as decoded:
+        assert decoded.size == (128, 128)
+
+    with pytest.raises(ValueError, match="positive"):
+        compress_textures(raw, max_texture_bytes=0)
 
     # Alpha-channel bespoke albedo becomes WebP preserving alpha under default, or PNG under jpeg mode.
     alpha_arr = np.dstack([noisy_albedo[:256, :256], np.full((256, 256), 120, dtype=np.uint8)])
@@ -404,3 +425,521 @@ def test_a_palettes_transparency_and_a_deep_grey_survive() -> None:
     with Image.open(io.BytesIO(_images(out)[0][1])) as img:
         assert img.convert("RGBA").getpixel((12, 8))[3] == 0  # type: ignore[index]
         assert img.convert("RGBA").getpixel((2, 8))[3] == 255  # type: ignore[index]
+
+
+def _noisy_rgb(w: int, h: int, seed: int) -> np.ndarray[Any, Any]:
+    return np.random.default_rng(seed).integers(0, 256, size=(h, w, 3), dtype=np.uint8)
+
+
+def _quad_geometry(width: float, height: float, uv_scale: tuple[float, float] = (1.0, 1.0)) -> tuple[Any, Any, Any]:
+    verts = np.array([[0.0, 0.0, 0.0], [width, 0.0, 0.0], [width, height, 0.0], [0.0, height, 0.0]], dtype=np.float32)
+    su, sv = uv_scale
+    uvs = np.array([[0.0, 0.0], [su, 0.0], [su, sv], [0.0, sv]], dtype=np.float32)
+    idx = np.array([0, 1, 2, 0, 2, 3], dtype=np.uint16)
+    return verts, uvs, idx
+
+
+def _box_geometry(width: float, height: float, depth: float, uv_area_total: float = 0.8) -> tuple[Any, Any, Any]:
+    """Six-sided box whose faces share a single UV atlas covering `uv_area_total` of `[0,1]^2`."""
+    hx, hy, hz = width * 0.5, height * 0.5, depth * 0.5
+    faces_corners = [
+        [[-hx, -hy, hz], [hx, -hy, hz], [hx, hy, hz], [-hx, hy, hz]],
+        [[hx, -hy, -hz], [-hx, -hy, -hz], [-hx, hy, -hz], [hx, hy, -hz]],
+        [[-hx, -hy, -hz], [-hx, -hy, hz], [-hx, hy, hz], [-hx, hy, -hz]],
+        [[hx, -hy, hz], [hx, -hy, -hz], [hx, hy, -hz], [hx, hy, hz]],
+        [[-hx, hy, hz], [hx, hy, hz], [hx, hy, -hz], [-hx, hy, -hz]],
+        [[-hx, -hy, -hz], [hx, -hy, -hz], [hx, -hy, hz], [-hx, -hy, hz]],
+    ]
+    verts_list: list[list[float]] = []
+    uv_list: list[list[float]] = []
+    idx_list: list[int] = []
+    tile_w = 1.0 / 3.0
+    tile_h = (uv_area_total / 6.0) / tile_w
+    for fi, quad in enumerate(faces_corners):
+        base = len(verts_list)
+        verts_list.extend(quad)
+        u0 = (fi % 3) * tile_w
+        v0 = (fi // 3) * tile_h
+        uv_list.extend([[u0, v0], [u0 + tile_w, v0], [u0 + tile_w, v0 + tile_h], [u0, v0 + tile_h]])
+        idx_list.extend([base, base + 1, base + 2, base, base + 2, base + 3])
+    return (
+        np.array(verts_list, dtype=np.float32),
+        np.array(uv_list, dtype=np.float32),
+        np.array(idx_list, dtype=np.uint16),
+    )
+
+
+def _build_scene_glb(
+    meshes_spec: list[dict[str, Any]],
+    materials: list[dict[str, Any]],
+    image_arrays: list[np.ndarray[Any, Any]],
+    *,
+    nodes: list[dict[str, Any]] | None = None,
+    skins: list[dict[str, Any]] | None = None,
+    root_nodes: list[int] | None = None,
+) -> bytes:
+    binary = bytearray()
+    views: list[dict[str, Any]] = []
+    accessors: list[dict[str, Any]] = []
+
+    def push_raw(raw: bytes, target: int | None = None) -> int:
+        binary.extend(b"\0" * (-len(binary) % 4))
+        vi = len(views)
+        entry: dict[str, Any] = {"buffer": 0, "byteOffset": len(binary), "byteLength": len(raw)}
+        if target is not None:
+            entry["target"] = target
+        views.append(entry)
+        binary.extend(raw)
+        return vi
+
+    def push_acc(arr: np.ndarray[Any, Any], acc_type: str, comp_type: int, target: int | None = None) -> int:
+        vi = push_raw(arr.tobytes(), target)
+        ai = len(accessors)
+        acc: dict[str, Any] = {
+            "bufferView": vi,
+            "componentType": comp_type,
+            "count": int(arr.shape[0]),
+            "type": acc_type,
+        }
+        if acc_type == "VEC3" and comp_type == 5126:
+            acc["min"] = [float(x) for x in arr.min(axis=0)]
+            acc["max"] = [float(x) for x in arr.max(axis=0)]
+        accessors.append(acc)
+        return ai
+
+    meshes: list[dict[str, Any]] = []
+    for mspec in meshes_spec:
+        prims: list[dict[str, Any]] = []
+        for pspec in mspec["primitives"]:
+            attrs: dict[str, int] = {"POSITION": push_acc(pspec["verts"], "VEC3", 5126, 34962)}
+            for k, uv_arr in pspec.get("uvs", {}).items():
+                attrs[k] = push_acc(uv_arr, "VEC2", 5126, 34962)
+            if "joints" in pspec:
+                attrs["JOINTS_0"] = push_acc(pspec["joints"], "VEC4", 5121, 34962)
+                attrs["WEIGHTS_0"] = push_acc(pspec["weights"], "VEC4", 5126, 34962)
+            prim: dict[str, Any] = {
+                "attributes": attrs,
+                "indices": push_acc(pspec["idx"], "SCALAR", 5123, 34963),
+                "material": pspec["material"],
+            }
+            prims.append(prim)
+        meshes.append({"name": mspec.get("name", "mesh"), "primitives": prims})
+
+    images: list[dict[str, Any]] = []
+    textures: list[dict[str, Any]] = []
+    for i, arr in enumerate(image_arrays):
+        vi = push_raw(_png_bytes(arr, mode="RGB"))
+        images.append({"bufferView": vi, "mimeType": "image/png", "name": f"img_{i}"})
+        textures.append({"source": i})
+
+    if nodes is None:
+        nodes = [{"name": f"node_{i}", "mesh": i} for i in range(len(meshes))]
+    if root_nodes is None:
+        root_nodes = list(range(len(nodes)))
+
+    doc: dict[str, Any] = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": root_nodes}],
+        "nodes": nodes,
+        "meshes": meshes,
+        "materials": materials,
+        "textures": textures,
+        "images": images,
+        "accessors": accessors,
+        "bufferViews": views,
+        "buffers": [{"byteLength": len(binary)}],
+    }
+    if skins:
+        doc["skins"] = skins
+    return gltf.join_glb(doc, bytes(binary))
+
+
+def _decoded_sizes(glb: bytes) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    for _, raw in _images(glb):
+        with Image.open(io.BytesIO(raw)) as img:
+            out.append(img.size)
+    return out
+
+
+def test_unwrapped_area_book_box_vs_flat_quad_and_tiling() -> None:
+    # A 0.24 m wrapped 6-sided book box (A_3d = 0.24*0.24*2 + 0.24*0.24*4? Make it book-like: 0.24 x 0.20 x 0.04,
+    # scaled via 0.24 m box so A_3d ~ 0.297 m^2 -> span ~ 0.61 m -> 1024 px, NOT crushed to 512 px).
+    bv, buv, bi = _box_geometry(0.24, 0.24, 0.20, uv_area_total=0.8)  # A_3d = 0.3072, A_uv = 0.8 -> span = 0.6197 m
+    book_glb = _build_scene_glb(
+        [{"primitives": [{"verts": bv, "uvs": {"TEXCOORD_0": buv}, "idx": bi, "material": 0}]}],
+        [{"name": "book", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
+        [_noisy_rgb(1536, 1536, 1)],
+    )
+    bdoc, bbin = gltf.split_glb(book_glb)
+    bspan = image_world_spans(bdoc, bbin, physical_size_m=0.24)[0]
+    assert bspan == pytest.approx((0.3072 / 0.8) ** 0.5, rel=1e-3)
+    book_out = compress_textures(book_glb, max_texture_size=2048, physical_size_m=0.24)
+    assert _decoded_sizes(book_out.glb) == [(1024, 1024)]
+
+    # A 0.24 m flat single-sided quad has span = 0.24 m -> 512 px.
+    qv, quv, qi = _quad_geometry(0.24, 0.24)
+    flat_glb = _build_scene_glb(
+        [{"primitives": [{"verts": qv, "uvs": {"TEXCOORD_0": quv}, "idx": qi, "material": 0}]}],
+        [{"name": "badge", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
+        [_noisy_rgb(1024, 1024, 2)],
+    )
+    flat_out = compress_textures(flat_glb, max_texture_size=2048, physical_size_m=0.24)
+    assert _decoded_sizes(flat_out.glb) == [(512, 512)]
+
+    # A 1.0 m quad tiled 5x5 via UVs has span = 0.20 m -> 512 px (not bloated to 2048 px).
+    tv, tuv, ti = _quad_geometry(1.0, 1.0, uv_scale=(5.0, 5.0))
+    tile_uv_glb = _build_scene_glb(
+        [{"primitives": [{"verts": tv, "uvs": {"TEXCOORD_0": tuv}, "idx": ti, "material": 0}]}],
+        [{"name": "fabric", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
+        [_noisy_rgb(2048, 2048, 3)],
+    )
+    tdoc, tbin = gltf.split_glb(tile_uv_glb)
+    assert image_world_spans(tdoc, tbin, physical_size_m=1.0)[0] == pytest.approx(0.20, rel=1e-3)
+    assert _decoded_sizes(compress_textures(tile_uv_glb, max_texture_size=2048, physical_size_m=1.0).glb) == [
+        (512, 512)
+    ]
+
+    # Same 1.0 m quad tiled 5x5 via KHR_texture_transform scale -> span = 0.20 m -> 512 px.
+    kv, kuv, ki = _quad_geometry(1.0, 1.0)
+    tile_khr_glb = _build_scene_glb(
+        [{"primitives": [{"verts": kv, "uvs": {"TEXCOORD_0": kuv}, "idx": ki, "material": 0}]}],
+        [
+            {
+                "name": "fabric_khr",
+                "pbrMetallicRoughness": {
+                    "baseColorTexture": {
+                        "index": 0,
+                        "extensions": {"KHR_texture_transform": {"scale": [5.0, 5.0]}},
+                    }
+                },
+            }
+        ],
+        [_noisy_rgb(2048, 2048, 4)],
+    )
+    kdoc, kbin = gltf.split_glb(tile_khr_glb)
+    assert image_world_spans(kdoc, kbin, physical_size_m=1.0)[0] == pytest.approx(0.20, rel=1e-3)
+    assert _decoded_sizes(compress_textures(tile_khr_glb, max_texture_size=2048, physical_size_m=1.0).glb) == [
+        (512, 512)
+    ]
+
+
+def test_unwrapped_area_khr_texcoord_dedup_orm_and_aspect_banner() -> None:
+    # KHR_texture_transform texCoord=1 overrides TEXCOORD_0; packed ORM in both occlusion + metallicRoughness
+    # is deduplicated so its area ratio equals the single binding's ratio.
+    qv, uv0, qi = _quad_geometry(1.0, 1.0, uv_scale=(1.0, 1.0))
+    _, uv1, _ = _quad_geometry(1.0, 1.0, uv_scale=(4.0, 4.0))
+    glb = _build_scene_glb(
+        [{"primitives": [{"verts": qv, "uvs": {"TEXCOORD_0": uv0, "TEXCOORD_1": uv1}, "idx": qi, "material": 0}]}],
+        [
+            {
+                "name": "packed",
+                "occlusionTexture": {"index": 0},
+                "pbrMetallicRoughness": {
+                    "metallicRoughnessTexture": {"index": 0},
+                    "baseColorTexture": {
+                        "index": 1,
+                        "texCoord": 0,
+                        "extensions": {"KHR_texture_transform": {"texCoord": 1}},
+                    },
+                },
+            }
+        ],
+        [_noisy_rgb(256, 256, 5), _noisy_rgb(256, 256, 6)],
+    )
+    doc, binary = gltf.split_glb(glb)
+    spans = image_world_spans(doc, binary, physical_size_m=1.0)
+    assert spans[0] == pytest.approx(1.0, rel=1e-3)
+    assert spans[1] == pytest.approx(0.25, rel=1e-3)
+
+    # Non-square 2048x512 banner on a 2.0 m x 0.5 m wall keeps 2048x512 via sqrt(max/min) = 2.0 factor.
+    wv, wuv, wi = _quad_geometry(2.0, 0.5)
+    banner_glb = _build_scene_glb(
+        [{"primitives": [{"verts": wv, "uvs": {"TEXCOORD_0": wuv}, "idx": wi, "material": 0}]}],
+        [{"name": "banner", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
+        [_noisy_rgb(2048, 512, 7)],
+    )
+    bdoc, bbin = gltf.split_glb(banner_glb)
+    assert image_world_spans(bdoc, bbin, physical_size_m=2.0)[0] == pytest.approx(1.0, rel=1e-3)
+    assert _decoded_sizes(compress_textures(banner_glb, max_texture_size=2048, physical_size_m=2.0).glb) == [
+        (2048, 512)
+    ]
+
+
+def test_unwrapped_area_mixed_caps_budget_halving_and_min_texture_size() -> None:
+    # One GLB containing a small flat 0.20 m badge (512 px) and a 0.24 m wrapped book atlas (1024 px).
+    bv, buv, bi = _box_geometry(0.24, 0.24, 0.20, uv_area_total=0.8)
+    qv, quv, qi = _quad_geometry(0.20, 0.20)
+    mixed_glb = _build_scene_glb(
+        [
+            {"name": "book", "primitives": [{"verts": bv, "uvs": {"TEXCOORD_0": buv}, "idx": bi, "material": 0}]},
+            {"name": "badge", "primitives": [{"verts": qv, "uvs": {"TEXCOORD_0": quv}, "idx": qi, "material": 1}]},
+        ],
+        [
+            {"name": "book_mat", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}},
+            {"name": "badge_mat", "pbrMetallicRoughness": {"baseColorTexture": {"index": 1}}},
+        ],
+        [_noisy_rgb(1024, 1024, 8), _noisy_rgb(1024, 1024, 9)],
+    )
+    unbounded = compress_textures(mixed_glb, max_texture_size=2048, physical_size_m=0.24)
+    assert _decoded_sizes(unbounded.glb) == [(1024, 1024), (512, 512)]
+
+    # A tight byte budget halves from 1024 -> 512, trimming the book atlas first while leaving the 512 badge alone.
+    udoc, _ = gltf.split_glb(unbounded.glb)
+    full_bytes = sum(udoc["bufferViews"][im["bufferView"]]["byteLength"] for im in udoc["images"])
+    halved = compress_textures(
+        mixed_glb,
+        max_texture_size=2048,
+        physical_size_m=0.24,
+        max_texture_bytes=full_bytes - 1,
+    )
+    assert _decoded_sizes(halved.glb) == [(512, 512), (512, 512)]
+
+    # Custom min_texture_size=64 allows halving down to 64x64.
+    tiny = compress_textures(
+        mixed_glb,
+        max_texture_size=2048,
+        min_texture_size=64,
+        physical_size_m=0.24,
+        max_texture_bytes=1,
+    )
+    assert _decoded_sizes(tiny.glb) == [(64, 64), (64, 64)]
+
+    with pytest.raises(ValueError, match="min_texture_size must be at least 16"):
+        compress_textures(mixed_glb, min_texture_size=8)
+
+    # A 1536px source with max_texture_size=2048 retries at 1024px (not 768px) when over budget.
+    big_glb = _build_scene_glb(
+        [{"primitives": [{"verts": qv, "uvs": {"TEXCOORD_0": quv}, "idx": qi, "material": 0}]}],
+        [{"name": "big", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
+        [_noisy_rgb(1536, 1536, 14)],
+    )
+    at_1024 = compress_textures(big_glb, max_texture_size=1024, convert=True)
+    b1024_doc, _ = gltf.split_glb(at_1024.glb)
+    b1024_bytes = sum(b1024_doc["bufferViews"][im["bufferView"]]["byteLength"] for im in b1024_doc["images"])
+    retried = compress_textures(big_glb, max_texture_size=2048, max_texture_bytes=b1024_bytes + 1, convert=True)
+    assert _decoded_sizes(retried.glb) == [(1024, 1024)]
+
+    # An unreferenced embedded PNG is pruned before budget acceptance even when the referenced WebP is kept as-is.
+    ref_doc, ref_bin = gltf.split_glb(at_1024.glb)
+    extra_png = _png_bytes(_noisy_rgb(256, 256, 15), mode="RGB")
+    ref_bin_ext = bytearray(ref_bin)
+    ref_bin_ext.extend(b"\0" * (-len(ref_bin_ext) % 4))
+    extra_bv = len(ref_doc["bufferViews"])
+    ref_doc["bufferViews"].append({"buffer": 0, "byteOffset": len(ref_bin_ext), "byteLength": len(extra_png)})
+    ref_bin_ext.extend(extra_png)
+    ref_doc["images"].append({"bufferView": extra_bv, "mimeType": "image/png", "name": "unused"})
+    ref_doc["buffers"][0]["byteLength"] = len(ref_bin_ext)
+    with_unused = gltf.join_glb(ref_doc, bytes(ref_bin_ext))
+    pruned = compress_textures(with_unused, max_texture_size=1024, max_texture_bytes=b1024_bytes + 1, convert=True)
+    pdoc, _ = gltf.split_glb(pruned.glb)
+    assert len(pdoc["images"]) == 1
+    assert _images(pruned.glb) == _images(at_1024.glb)
+    assert sum(pdoc["bufferViews"][im["bufferView"]]["byteLength"] for im in pdoc["images"]) <= b1024_bytes + 1
+
+    # Dual-source texture (core PNG fallback + EXT_texture_webp) keeps its fallback and stays optional.
+    dual_doc, dual_bin = gltf.split_glb(at_1024.glb)
+    fb_png = _png_bytes(_noisy_rgb(64, 64, 16), mode="RGB")
+    dual_bin_ext = bytearray(dual_bin)
+    dual_bin_ext.extend(b"\0" * (-len(dual_bin_ext) % 4))
+    fb_bv = len(dual_doc["bufferViews"])
+    dual_doc["bufferViews"].append({"buffer": 0, "byteOffset": len(dual_bin_ext), "byteLength": len(fb_png)})
+    dual_bin_ext.extend(fb_png)
+    dual_doc["images"].append({"bufferView": fb_bv, "mimeType": "image/png", "name": "fallback_png"})
+    dual_doc["textures"][0]["source"] = 1
+    dual_doc.pop("extensionsRequired", None)
+    dual_doc["buffers"][0]["byteLength"] = len(dual_bin_ext)
+    dual_glb = gltf.join_glb(dual_doc, bytes(dual_bin_ext))
+    dual_out = compress_textures(
+        dual_glb, max_texture_size=1024, max_texture_bytes=b1024_bytes + len(fb_png) + 1000, convert=True
+    )
+    dual_out_doc, _ = gltf.split_glb(dual_out.glb)
+    assert len(dual_out_doc["images"]) == 2
+    assert dual_out_doc["textures"][0]["source"] == 1
+    assert "EXT_texture_webp" not in dual_out_doc.get("extensionsRequired", [])
+
+    # Optional primitive extension buffer views (e.g. KHR_draco_mesh_compression) keep their dedicated payload bytes
+    # intact even when a tight byte budget forces a resize retry.
+    draco_payload = b"DRACO_SENTINEL_PAYLOAD_BYTES"
+    draco_doc, draco_bin = gltf.split_glb(with_unused)
+    draco_bin_ext = bytearray(draco_bin)
+    draco_bin_ext.extend(b"\0" * (-len(draco_bin_ext) % 4))
+    draco_bv = len(draco_doc["bufferViews"])
+    draco_doc["bufferViews"].append({"buffer": 0, "byteOffset": len(draco_bin_ext), "byteLength": len(draco_payload)})
+    draco_bin_ext.extend(draco_payload)
+    draco_doc["buffers"][0]["byteLength"] = len(draco_bin_ext)
+    draco_doc["meshes"][0]["primitives"][0]["extensions"] = {
+        "KHR_draco_mesh_compression": {"bufferView": draco_bv, "attributes": {"POSITION": 0}}
+    }
+    draco_glb = gltf.join_glb(draco_doc, bytes(draco_bin_ext))
+    draco_out = compress_textures(draco_glb, max_texture_size=1024, max_texture_bytes=b1024_bytes // 2, convert=True)
+    dout_doc, dout_bin = gltf.split_glb(draco_out.glb)
+    out_draco_bv = dout_doc["meshes"][0]["primitives"][0]["extensions"]["KHR_draco_mesh_compression"]["bufferView"]
+    out_view = dout_doc["bufferViews"][out_draco_bv]
+    out_start = out_view.get("byteOffset", 0)
+    assert out_draco_bv == draco_bv
+    assert dout_bin[out_start : out_start + out_view["byteLength"]] == draco_payload
+    assert max(_decoded_sizes(draco_out.glb)[0]) < 1024
+    assert len(dout_doc["images"]) == 2
+
+    # Format change (WebP -> PNG) on the extension-preserving path updates source and removes EXT_texture_webp.
+    draco_png = compress_textures(draco_glb, max_texture_size=512, texture_format="png", convert=True)
+    dpng_doc, dpng_bin = gltf.split_glb(draco_png.glb)
+    dpng_view = dpng_doc["bufferViews"][
+        dpng_doc["meshes"][0]["primitives"][0]["extensions"]["KHR_draco_mesh_compression"]["bufferView"]
+    ]
+    dpng_start = dpng_view.get("byteOffset", 0)
+    assert dpng_bin[dpng_start : dpng_start + dpng_view["byteLength"]] == draco_payload
+    assert dpng_doc["images"][0]["mimeType"] == "image/png"
+    assert dpng_doc["textures"][0]["source"] == 0
+    assert "EXT_texture_webp" not in dpng_doc["textures"][0].get("extensions", {})
+    assert "EXT_texture_webp" not in dpng_doc.get("extensionsRequired", [])
+
+    # Shared PNG used both directly and as fallback for an in-cap WebP drops core `source` when converted to WebP.
+    shared_doc, shared_bin = gltf.split_glb(draco_glb)
+    fb_png_bytes = _png_bytes(_noisy_rgb(64, 64, 17), mode="RGB")
+    shared_bin_ext = bytearray(shared_bin)
+    shared_bin_ext.extend(b"\0" * (-len(shared_bin_ext) % 4))
+    shared_bv = len(shared_doc["bufferViews"])
+    shared_doc["bufferViews"].append({"buffer": 0, "byteOffset": len(shared_bin_ext), "byteLength": len(fb_png_bytes)})
+    shared_bin_ext.extend(fb_png_bytes)
+    shared_img_idx = len(shared_doc["images"])
+    shared_doc["images"].append({"bufferView": shared_bv, "mimeType": "image/png", "name": "shared_fb"})
+    shared_doc["textures"][0]["source"] = shared_img_idx
+    shared_doc["textures"].append({"source": shared_img_idx})
+    shared_doc["materials"].append({"name": "direct_png", "pbrMetallicRoughness": {"baseColorTexture": {"index": 1}}})
+    shared_doc["meshes"][0]["primitives"].append(
+        {
+            "attributes": shared_doc["meshes"][0]["primitives"][0]["attributes"],
+            "indices": shared_doc["meshes"][0]["primitives"][0]["indices"],
+            "material": 1,
+        }
+    )
+    shared_doc["buffers"][0]["byteLength"] = len(shared_bin_ext)
+    shared_out = compress_textures(
+        gltf.join_glb(shared_doc, bytes(shared_bin_ext)), max_texture_size=1024, convert=True
+    )
+    sout_doc, _ = gltf.split_glb(shared_out.glb)
+    assert sout_doc["images"][shared_img_idx]["mimeType"] == "image/webp"
+    assert "source" not in sout_doc["textures"][0]
+    assert sout_doc["textures"][0]["extensions"]["EXT_texture_webp"]["source"] == 0
+    assert "source" not in sout_doc["textures"][1]
+    assert sout_doc["textures"][1]["extensions"]["EXT_texture_webp"]["source"] == shared_img_idx
+    assert "EXT_texture_webp" in sout_doc["extensionsRequired"]
+
+    # Two distinct image records sharing one bufferView reuse that slot once when both are converted to WebP.
+    sv_doc, sv_bin = gltf.split_glb(draco_glb)
+    sv_png = _png_bytes(_noisy_rgb(64, 64, 18), mode="RGB")
+    sv_bin_ext = bytearray(sv_bin)
+    sv_bin_ext.extend(b"\0" * (-len(sv_bin_ext) % 4))
+    sv_bv = len(sv_doc["bufferViews"])
+    sv_doc["bufferViews"].append({"buffer": 0, "byteOffset": len(sv_bin_ext), "byteLength": len(sv_png)})
+    sv_bin_ext.extend(sv_png)
+    sv_i0 = len(sv_doc["images"])
+    sv_doc["images"].append({"bufferView": sv_bv, "mimeType": "image/png", "name": "shared_view_0"})
+    sv_doc["images"].append({"bufferView": sv_bv, "mimeType": "image/png", "name": "shared_view_1"})
+    sv_doc["textures"].extend([{"source": sv_i0}, {"source": sv_i0 + 1}])
+    sv_doc["materials"].extend(
+        [
+            {"name": "sv_m0", "pbrMetallicRoughness": {"baseColorTexture": {"index": 1}}},
+            {"name": "sv_m1", "pbrMetallicRoughness": {"baseColorTexture": {"index": 2}}},
+        ]
+    )
+    sv_doc["meshes"][0]["primitives"].extend(
+        [
+            {
+                "attributes": sv_doc["meshes"][0]["primitives"][0]["attributes"],
+                "indices": sv_doc["meshes"][0]["primitives"][0]["indices"],
+                "material": 1,
+            },
+            {
+                "attributes": sv_doc["meshes"][0]["primitives"][0]["attributes"],
+                "indices": sv_doc["meshes"][0]["primitives"][0]["indices"],
+                "material": 2,
+            },
+        ]
+    )
+    sv_doc["buffers"][0]["byteLength"] = len(sv_bin_ext)
+    sv_out = compress_textures(gltf.join_glb(sv_doc, bytes(sv_bin_ext)), max_texture_size=1024, convert=True)
+    sv_out_doc, sv_out_bin = gltf.split_glb(sv_out.glb)
+    assert sv_out_doc["images"][sv_i0]["bufferView"] == sv_bv
+    assert sv_out_doc["images"][sv_i0 + 1]["bufferView"] != sv_bv
+    reused_view = sv_out_doc["bufferViews"][sv_bv]
+    reused_bytes = sv_out_bin[reused_view["byteOffset"] : reused_view["byteOffset"] + reused_view["byteLength"]]
+    assert reused_bytes != sv_png
+    assert reused_bytes.startswith(b"RIFF")
+    assert reused_bytes[8:12] == b"WEBP"
+
+
+def test_unwrapped_area_fallbacks_none_size_transforms_and_skinning() -> None:
+    # Missing UVs and degenerate zero-area UVs fall back to texture_tier_for_size(physical_size_m).
+    qv, _, qi = _quad_geometry(0.20, 0.20)
+    zero_uv = np.zeros((4, 2), dtype=np.float32)
+    fallback_glb = _build_scene_glb(
+        [
+            {"name": "no_uv", "primitives": [{"verts": qv, "idx": qi, "material": 0}]},
+            {
+                "name": "zero_uv",
+                "primitives": [{"verts": qv, "uvs": {"TEXCOORD_0": zero_uv}, "idx": qi, "material": 1}],
+            },
+        ],
+        [
+            {"name": "m0", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}},
+            {"name": "m1", "pbrMetallicRoughness": {"baseColorTexture": {"index": 1}}},
+        ],
+        [_noisy_rgb(1024, 1024, 10), _noisy_rgb(1024, 1024, 11)],
+    )
+    fdoc, fbin = gltf.split_glb(fallback_glb)
+    assert image_world_spans(fdoc, fbin, physical_size_m=0.20) == {}
+    assert _decoded_sizes(compress_textures(fallback_glb, max_texture_size=2048, physical_size_m=0.20).glb) == [
+        (512, 512),
+        (512, 512),
+    ]
+    # physical_size_m=None ignores raw mesh units and keeps max_texture_size.
+    assert _decoded_sizes(compress_textures(fallback_glb, max_texture_size=1024, physical_size_m=None).glb) == [
+        (1024, 1024),
+        (1024, 1024),
+    ]
+    for bad in (0.0, -1.0, float("inf"), float("nan")):
+        with pytest.raises(ValueError, match="positive and finite"):
+            image_world_spans(fdoc, fbin, physical_size_m=bad)
+
+    # Scaled node hierarchy: 1x1 quad scaled by 2x gives span = 2.0 m when physical_size_m is omitted.
+    sv, suv, si = _quad_geometry(1.0, 1.0)
+    scaled_glb = _build_scene_glb(
+        [{"primitives": [{"verts": sv, "uvs": {"TEXCOORD_0": suv}, "idx": si, "material": 0}]}],
+        [{"name": "scaled", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
+        [_noisy_rgb(128, 128, 12)],
+        nodes=[{"name": "parent", "scale": [2.0, 2.0, 2.0], "children": [1]}, {"name": "child", "mesh": 0}],
+        root_nodes=[0],
+    )
+    sdoc, sbin = gltf.split_glb(scaled_glb)
+    assert image_world_spans(sdoc, sbin)[0] == pytest.approx(2.0, rel=1e-3)
+
+    # Skinned mesh: joint scale of 3x enlarges world span from 1.0 m to 3.0 m even though mesh node scale is 1x.
+    joints = np.zeros((4, 4), dtype=np.uint8)
+    weights = np.tile(np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32), (4, 1))
+    skinned_glb = _build_scene_glb(
+        [
+            {
+                "primitives": [
+                    {
+                        "verts": sv,
+                        "uvs": {"TEXCOORD_0": suv},
+                        "joints": joints,
+                        "weights": weights,
+                        "idx": si,
+                        "material": 0,
+                    }
+                ]
+            }
+        ],
+        [{"name": "skinned", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
+        [_noisy_rgb(128, 128, 13)],
+        nodes=[{"name": "joint0", "scale": [3.0, 3.0, 3.0]}, {"name": "skin_mesh", "mesh": 0, "skin": 0}],
+        skins=[{"joints": [0]}],
+        root_nodes=[0, 1],
+    )
+    kdoc, kbin = gltf.split_glb(skinned_glb)
+    assert image_world_spans(kdoc, kbin)[0] == pytest.approx(3.0, rel=1e-3)
