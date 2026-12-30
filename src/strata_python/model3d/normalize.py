@@ -637,6 +637,11 @@ def _has_ext_buffer_views(doc: Json) -> bool:
 def _update_webp_extensions(doc: Json, textures: list[Json], images: list[Json], replaced_images: set[int]) -> None:
     for tex in textures:
         src_ii = gltf.texture_source(tex)
+        core_src = tex.get("source")
+        if core_src is not None and int(core_src) != src_ii and int(core_src) in replaced_images:
+            ci = int(core_src)
+            if 0 <= ci < len(images) and images[ci].get("mimeType") == "image/webp":
+                tex.pop("source", None)
         if src_ii is None or src_ii not in replaced_images or not (0 <= src_ii < len(images)):
             continue
         ext_raw = tex.get("extensions")
@@ -704,24 +709,24 @@ def _replace_images_preserving_views(
     images: list[Json] = doc.get("images", [])
     textures: list[Json] = doc.get("textures", [])
 
-    view_ref_count: dict[int, int] = {}
-    for img in images:
-        if "bufferView" in img:
+    view_non_replaced_refs: dict[int, int] = {}
+    for ii, img in enumerate(images):
+        if "bufferView" in img and ii not in replacements:
             vi = int(img["bufferView"])
-            view_ref_count[vi] = view_ref_count.get(vi, 0) + 1
+            view_non_replaced_refs[vi] = view_non_replaced_refs.get(vi, 0) + 1
     for acc in doc.get("accessors", []):
         if "bufferView" in acc:
             vi = int(acc["bufferView"])
-            view_ref_count[vi] = view_ref_count.get(vi, 0) + 1
+            view_non_replaced_refs[vi] = view_non_replaced_refs.get(vi, 0) + 1
         sparse = acc.get("sparse")
         if isinstance(sparse, dict):
             for part in ("indices", "values"):
                 sub = sparse.get(part)
                 if isinstance(sub, dict) and "bufferView" in sub:
                     vi = int(sub["bufferView"])
-                    view_ref_count[vi] = view_ref_count.get(vi, 0) + 1
+                    view_non_replaced_refs[vi] = view_non_replaced_refs.get(vi, 0) + 1
     for vi in _ext_buffer_view_ids(doc):
-        view_ref_count[vi] = view_ref_count.get(vi, 0) + 1
+        view_non_replaced_refs[vi] = view_non_replaced_refs.get(vi, 0) + 1
 
     view_bytes_override: dict[int, bytes] = {}
     appended_images: list[tuple[int, bytes]] = []
@@ -730,7 +735,11 @@ def _replace_images_preserving_views(
         img_meta["mimeType"] = mime
         img_meta.pop("uri", None)
         old_vi = img_meta.get("bufferView")
-        if old_vi is not None and view_ref_count.get(int(old_vi), 0) == 1:
+        if (
+            old_vi is not None
+            and view_non_replaced_refs.get(int(old_vi), 0) == 0
+            and int(old_vi) not in view_bytes_override
+        ):
             view_bytes_override[int(old_vi)] = img_bytes
         else:
             appended_images.append((ii, img_bytes))

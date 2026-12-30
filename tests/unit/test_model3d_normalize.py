@@ -783,6 +783,51 @@ def test_unwrapped_area_mixed_caps_budget_halving_and_min_texture_size() -> None
     assert max(_decoded_sizes(draco_out.glb)[0]) < 1024
     assert len(dout_doc["images"]) == 2
 
+    # Format change (WebP -> PNG) on the extension-preserving path updates source and removes EXT_texture_webp.
+    draco_png = compress_textures(draco_glb, max_texture_size=512, texture_format="png", convert=True)
+    dpng_doc, dpng_bin = gltf.split_glb(draco_png.glb)
+    dpng_view = dpng_doc["bufferViews"][
+        dpng_doc["meshes"][0]["primitives"][0]["extensions"]["KHR_draco_mesh_compression"]["bufferView"]
+    ]
+    dpng_start = dpng_view.get("byteOffset", 0)
+    assert dpng_bin[dpng_start : dpng_start + dpng_view["byteLength"]] == draco_payload
+    assert dpng_doc["images"][0]["mimeType"] == "image/png"
+    assert dpng_doc["textures"][0]["source"] == 0
+    assert "EXT_texture_webp" not in dpng_doc["textures"][0].get("extensions", {})
+    assert "EXT_texture_webp" not in dpng_doc.get("extensionsRequired", [])
+
+    # Shared PNG used both directly and as fallback for an in-cap WebP drops core `source` when converted to WebP.
+    shared_doc, shared_bin = gltf.split_glb(draco_glb)
+    fb_png_bytes = _png_bytes(_noisy_rgb(64, 64, 17), mode="RGB")
+    shared_bin_ext = bytearray(shared_bin)
+    shared_bin_ext.extend(b"\0" * (-len(shared_bin_ext) % 4))
+    shared_bv = len(shared_doc["bufferViews"])
+    shared_doc["bufferViews"].append({"buffer": 0, "byteOffset": len(shared_bin_ext), "byteLength": len(fb_png_bytes)})
+    shared_bin_ext.extend(fb_png_bytes)
+    shared_img_idx = len(shared_doc["images"])
+    shared_doc["images"].append({"bufferView": shared_bv, "mimeType": "image/png", "name": "shared_fb"})
+    shared_doc["textures"][0]["source"] = shared_img_idx
+    shared_doc["textures"].append({"source": shared_img_idx})
+    shared_doc["materials"].append({"name": "direct_png", "pbrMetallicRoughness": {"baseColorTexture": {"index": 1}}})
+    shared_doc["meshes"][0]["primitives"].append(
+        {
+            "attributes": shared_doc["meshes"][0]["primitives"][0]["attributes"],
+            "indices": shared_doc["meshes"][0]["primitives"][0]["indices"],
+            "material": 1,
+        }
+    )
+    shared_doc["buffers"][0]["byteLength"] = len(shared_bin_ext)
+    shared_out = compress_textures(
+        gltf.join_glb(shared_doc, bytes(shared_bin_ext)), max_texture_size=1024, convert=True
+    )
+    sout_doc, _ = gltf.split_glb(shared_out.glb)
+    assert sout_doc["images"][shared_img_idx]["mimeType"] == "image/webp"
+    assert "source" not in sout_doc["textures"][0]
+    assert sout_doc["textures"][0]["extensions"]["EXT_texture_webp"]["source"] == 0
+    assert "source" not in sout_doc["textures"][1]
+    assert sout_doc["textures"][1]["extensions"]["EXT_texture_webp"]["source"] == shared_img_idx
+    assert "EXT_texture_webp" in sout_doc["extensionsRequired"]
+
 
 def test_unwrapped_area_fallbacks_none_size_transforms_and_skinning() -> None:
     # Missing UVs and degenerate zero-area UVs fall back to texture_tier_for_size(physical_size_m).
