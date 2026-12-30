@@ -71,69 +71,10 @@ class ConceptOut(TypedDict):
     world_variants: dict[str, WorldFactsOut]
 
 
-class DomainSummary(TypedDict):
-    approved: int
-    candidates: int
-    facets: int
-    files: list[FileSummary]
-    name: str
-    pictures: int
-    purpose: str
-    terms: int
-    words: int
-
-
 class Ensured(TypedDict):
     concept: ConceptOut
     created: bool
     tags: str
-
-
-class EntryDetail(TypedDict):
-    description: str | None
-    domain: str
-    fields: list[FieldValue]
-    file: str
-    key: str
-    kind: Literal["term", "facet", "picture", "word"]
-    label: str
-    linked_from: list[LinkTo]
-    links: list[LinkTo]
-    names: list[OtherName]
-    pronunciation: str | None
-    same_word: list[EntrySummary]
-    status: str | None
-
-
-class EntrySummary(TypedDict):
-    description: str | None
-    domain: str
-    file: str
-    key: str
-    kind: Literal["term", "facet", "picture", "word"]
-    label: str
-    status: str | None
-
-
-class FieldValue(TypedDict):
-    name: str
-    value: str
-
-
-class FileSummary(TypedDict):
-    changed: str
-    entries: int
-    exported: bool
-    path: str
-    slug: str
-
-
-class Folder(TypedDict):
-    exists: bool
-    free_bytes: int | None
-    name: str
-    path: str
-    total_bytes: int | None
 
 
 class Found(TypedDict):
@@ -179,18 +120,6 @@ class HTTPValidationError(TypedDict):
     detail: NotRequired[list[ValidationError]]
 
 
-class Hit(TypedDict):
-    description: str | None
-    domain: str
-    file: str
-    found_by: OtherName | None
-    id: int
-    key: str
-    kind: Literal["term", "facet", "picture", "word"]
-    label: str
-    status: str | None
-
-
 class HolderStep(TypedDict):
     link: str
     thing: ThingRef
@@ -199,14 +128,6 @@ class HolderStep(TypedDict):
 class Labelled(TypedDict):
     id: str
     label: str
-
-
-class LinkTo(TypedDict):
-    domain: str
-    file: str
-    key: str
-    kind: str
-    label: str | None
 
 
 class Links(TypedDict):
@@ -337,12 +258,6 @@ class OtherName(TypedDict):
     text: str
 
 
-class Page_Hit(TypedDict):
-    items: list[Hit]
-    next: str | None
-    total: int | None
-
-
 class Page_Word(TypedDict):
     items: list[Word]
     next: str | None
@@ -414,31 +329,6 @@ class SaidWord(TypedDict):
     source: str | None
     variants: list[Variation]
     word: str
-
-
-class ServiceStatus(TypedDict):
-    detail: str | None
-    name: str
-    ok: bool
-    url: str
-    version: str | None
-
-
-class StrataTaxonomySystemInfo(TypedDict):
-    commit: str | None
-    entries: int
-    folders: list[Folder]
-    home_bytes: int
-    platform: str
-    python: str
-    services: list[ServiceStatus]
-    started_at: str
-    version: str
-
-
-class TaxonomySettings(TypedDict):
-    checkout: str
-    close_distance: str
 
 
 class ThingContents(TypedDict):
@@ -606,48 +496,6 @@ class WorldGapsReport(TypedDict):
 
 
 ENDPOINTS: dict[tuple[str, str], dict[str, Any]] = {
-    ("GET", "/api/domains"): {
-        "operation_id": "get_domains_api_domains_get",
-        "response_schema": "list[DomainSummary]",
-        "request_schema": None,
-        "query_params": [],
-    },
-    ("GET", "/api/entries"): {
-        "operation_id": "get_entries_api_entries_get",
-        "response_schema": "Page_Hit_",
-        "request_schema": None,
-        "query_params": ["after", "domain", "kind", "limit", "q", "status"],
-    },
-    ("GET", "/api/entries/{domain}/{file}/{key}"): {
-        "operation_id": "get_entry_api_entries__domain___file___key__get",
-        "response_schema": "EntryDetail",
-        "request_schema": None,
-        "query_params": [],
-    },
-    ("GET", "/api/health"): {
-        "operation_id": "get_health_api_health_get",
-        "response_schema": None,
-        "request_schema": None,
-        "query_params": [],
-    },
-    ("GET", "/api/settings"): {
-        "operation_id": "get_settings_api_settings_get",
-        "response_schema": "TaxonomySettings",
-        "request_schema": None,
-        "query_params": [],
-    },
-    ("PUT", "/api/settings"): {
-        "operation_id": "put_settings_api_settings_put",
-        "response_schema": "TaxonomySettings",
-        "request_schema": None,
-        "query_params": [],
-    },
-    ("GET", "/api/system"): {
-        "operation_id": "get_system_api_system_get",
-        "response_schema": "StrataTaxonomySystemInfo",
-        "request_schema": None,
-        "query_params": [],
-    },
     ("GET", "/api/v1/categories"): {
         "operation_id": "get_categories_api_v1_categories_get",
         "response_schema": "Categories",
@@ -849,17 +697,5 @@ ENDPOINTS: dict[tuple[str, str], dict[str, Any]] = {
         "response_schema": "WorldGapsReport",
         "request_schema": None,
         "query_params": ["list", "require"],
-    },
-    ("POST", "/mcp"): {
-        "operation_id": "post_mcp_mcp_post",
-        "response_schema": None,
-        "request_schema": None,
-        "query_params": [],
-    },
-    ("POST", "/mcp/blind"): {
-        "operation_id": "post_mcp_mcp_blind_post",
-        "response_schema": None,
-        "request_schema": None,
-        "query_params": [],
     },
 }
