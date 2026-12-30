@@ -18,6 +18,9 @@ What each release adds or changes for an app that depends on strata-python, newe
 - `model3d.usd`: `UsdGeom.Subset` per-face material bindings, `UsdUVTexture` + `UsdTransform2d`, `OmniPBR`
   (`mdl:surface`) fallback, `faceVarying` UVs/normals and indexed primvars, `guide`/`proxy`/invisible mesh skipping,
   embedded textures, `SIMREADY_IGNORE_PATTERNS`, `find_simready_root_usd`, and `ingest_usd_hero`.
+- `model3d.usd`: full `UsdPhysics` extraction into `UsdBindings` (`PhysicsMaterialSpec`, `PhysicsBodySpec`,
+  `JointDriveSpec`, `PhysicsSummary`, `FixedJoint`, joint anchors/drives/collision flags, `PhysicsFilteredPairsAPI`,
+  non-double-counted nested masses, and JSON-safe `None` for non-finite limits/forces).
 
 ### Changed
 

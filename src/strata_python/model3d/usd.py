@@ -37,6 +37,7 @@ if TYPE_CHECKING:
 SIMREADY_IGNORE_PATTERNS: tuple[str, ...] = ("**/source_assets/**", "*.exr", "*.hdr", "*.tga", "*.tif", "*.tiff")
 
 Vec3 = tuple[float, float, float]
+Quat = tuple[float, float, float, float]
 Json = dict[str, Any]
 
 _WINDOWS_ABS = re.compile(r"^[A-Za-z]:[\\/]")
@@ -480,15 +481,69 @@ def glb_to_usd(
     return out_path
 
 
+class PhysicsMaterialSpec(ApiModel):
+    """Physical surface parameters extracted from `UsdPhysics.MaterialAPI`."""
+
+    path: str
+    name: str
+    static_friction: float | None = None
+    dynamic_friction: float | None = None
+    restitution: float | None = None
+    density: float | None = None
+
+
+class PhysicsBodySpec(ApiModel):
+    """Rigid body, mass, and collider metadata extracted from `UsdPhysics` schemas."""
+
+    prim_path: str
+    name: str
+    rigid_body: bool = False
+    kinematic: bool = False
+    collision_enabled: bool = False
+    collision_approximation: str | None = None
+    mass: float | None = None
+    density: float | None = None
+    center_of_mass: Vec3 | None = None
+    diagonal_inertia: Vec3 | None = None
+    physics_material: str | None = None
+
+
+class JointDriveSpec(ApiModel):
+    """Motor/spring drive parameters extracted from `UsdPhysics.DriveAPI`."""
+
+    drive_type: Literal["force", "acceleration"] = "force"
+    stiffness: float = 0.0
+    damping: float = 0.0
+    max_force: float | None = None
+    target_position: float = 0.0
+    target_velocity: float = 0.0
+
+
+class PhysicsSummary(ApiModel):
+    """Asset-level physics summary aggregated without double-counting nested mass prims."""
+
+    total_mass_kg: float | None = None
+    static_friction: float | None = None
+    dynamic_friction: float | None = None
+    restitution: float | None = None
+    articulated: bool = False
+
+
 class JointSpec(ApiModel):
-    """Articulated physics joint extracted from an OpenUSD stage (axes and prismatic limits in `UsdBindings.frame` units)."""
+    """Physics joint extracted from an OpenUSD stage (axes, anchors, and linear limits in `UsdBindings.frame` units)."""
 
     joint_id: str
     path: str
-    kind: Literal["prismatic", "revolute"]
-    axis: Vec3
-    lower_limit: float
-    upper_limit: float
+    kind: Literal["prismatic", "revolute", "fixed"]
+    axis: Vec3 | None = None
+    lower_limit: float | None = None
+    upper_limit: float | None = None
+    local_pos0: Vec3 | None = None
+    local_pos1: Vec3 | None = None
+    local_rot0: Quat | None = None
+    local_rot1: Quat | None = None
+    drive: JointDriveSpec | None = None
+    collision_enabled: bool = False
     body0: str | None = None
     body1: str | None = None
 
@@ -511,6 +566,10 @@ class UsdBindings(ApiModel):
     instances: list[InstanceBinding] = Field(default_factory=list[InstanceBinding])
     joints: list[JointSpec] = Field(default_factory=list[JointSpec])
     material_semantics: dict[str, list[str]] = Field(default_factory=dict[str, list[str]])
+    physics_materials: list[PhysicsMaterialSpec] = Field(default_factory=list[PhysicsMaterialSpec])
+    physics_bodies: list[PhysicsBodySpec] = Field(default_factory=list[PhysicsBodySpec])
+    filtered_collision_pairs: list[tuple[str, str]] = Field(default_factory=list[tuple[str, str]])
+    physics: PhysicsSummary | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -519,6 +578,150 @@ class ConvertedGlb:
 
     glb: bytes
     bindings: UsdBindings
+
+
+def _finite_float(val: Any) -> float | None:
+    if val is None:
+        return None
+    f = float(val)
+    return f if math.isfinite(f) else None
+
+
+def _positive_finite_float(val: Any) -> float | None:
+    f = _finite_float(val)
+    return f if f is not None and f > 0.0 else None
+
+
+def _frame_basis_matrix(source: CoordinateFrame, target: CoordinateFrame) -> np.ndarray[Any, Any]:
+    cols: list[Vec3] = []
+    for unit in ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)):
+        cols.append(from_canonical_axis(to_canonical_axis(unit, source), target))
+    return np.asarray(cols, dtype=np.float64).T
+
+
+def _quat_to_matrix(q: Quat) -> np.ndarray[Any, Any]:
+    x, y, z, w = q
+    n = math.sqrt(x * x + y * y + z * z + w * w)
+    if n > 0.0:
+        x, y, z, w = x / n, y / n, z / n, w / n
+    return np.array(
+        [
+            [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)],
+            [2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)],
+            [2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)],
+        ],
+        dtype=np.float64,
+    )
+
+
+def _matrix_to_quat(m: np.ndarray[Any, Any]) -> Quat:
+    trace = float(m[0, 0] + m[1, 1] + m[2, 2])
+    if trace > 0.0:
+        s = math.sqrt(trace + 1.0) * 2.0
+        return (
+            float((m[2, 1] - m[1, 2]) / s),
+            float((m[0, 2] - m[2, 0]) / s),
+            float((m[1, 0] - m[0, 1]) / s),
+            float(0.25 * s),
+        )
+    if m[0, 0] > m[1, 1] and m[0, 0] > m[2, 2]:
+        s = math.sqrt(1.0 + float(m[0, 0] - m[1, 1] - m[2, 2])) * 2.0
+        return (
+            float(0.25 * s),
+            float((m[0, 1] + m[1, 0]) / s),
+            float((m[0, 2] + m[2, 0]) / s),
+            float((m[2, 1] - m[1, 2]) / s),
+        )
+    if m[1, 1] > m[2, 2]:
+        s = math.sqrt(1.0 + float(m[1, 1] - m[0, 0] - m[2, 2])) * 2.0
+        return (
+            float((m[0, 1] + m[1, 0]) / s),
+            float(0.25 * s),
+            float((m[1, 2] + m[2, 1]) / s),
+            float((m[0, 2] - m[2, 0]) / s),
+        )
+    s = math.sqrt(1.0 + float(m[2, 2] - m[0, 0] - m[1, 1])) * 2.0
+    return (
+        float((m[0, 2] + m[2, 0]) / s),
+        float((m[1, 2] + m[2, 1]) / s),
+        float(0.25 * s),
+        float((m[1, 0] - m[0, 1]) / s),
+    )
+
+
+def _convert_usd_quat(gf_quat: Any, basis: np.ndarray[Any, Any]) -> Quat:
+    im = gf_quat.GetImaginary()
+    q_src: Quat = (float(im[0]), float(im[1]), float(im[2]), float(gf_quat.GetReal()))
+    r_out = basis @ _quat_to_matrix(q_src) @ basis.T
+    return _matrix_to_quat(r_out)
+
+
+def _extract_joint_drive(prim: Any, is_prismatic: bool, scale_len: float) -> JointDriveSpec | None:
+    prefix = "drive:linear:physics:" if is_prismatic else "drive:angular:physics:"
+    names = ("type", "stiffness", "damping", "maxForce", "targetPosition", "targetVelocity")
+    if not any((attr := prim.GetAttribute(prefix + name)) and attr.HasValue() for name in names):
+        return None
+
+    def _get(name: str) -> Any:
+        attr = prim.GetAttribute(prefix + name)
+        return attr.Get() if attr and attr.HasValue() else None
+
+    raw_type = str(_get("type") or "force")
+    drive_type: Literal["force", "acceleration"] = "acceleration" if raw_type == "acceleration" else "force"
+    stiffness = _finite_float(_get("stiffness")) or 0.0
+    damping = _finite_float(_get("damping")) or 0.0
+    max_force = _finite_float(_get("maxForce"))
+    target_pos = _finite_float(_get("targetPosition")) or 0.0
+    target_vel = _finite_float(_get("targetVelocity")) or 0.0
+    if is_prismatic:
+        target_pos *= scale_len
+        target_vel *= scale_len
+    return JointDriveSpec(
+        drive_type=drive_type,
+        stiffness=stiffness,
+        damping=damping,
+        max_force=max_force,
+        target_position=target_pos,
+        target_velocity=target_vel,
+    )
+
+
+def _has_mass_ancestor(prim_path: str, mass_paths: set[str]) -> bool:
+    parts = prim_path.split("/")
+    return any("/".join(parts[:depth]) in mass_paths for depth in range(2, len(parts)))
+
+
+def _summarize_physics(
+    physics_bodies: Sequence[PhysicsBodySpec],
+    physics_materials: Sequence[PhysicsMaterialSpec],
+    joints: Sequence[JointSpec],
+    has_articulation_root: bool,
+) -> PhysicsSummary | None:
+    if not (physics_bodies or physics_materials or joints):
+        return None
+    mass_paths = {b.prim_path for b in physics_bodies if b.mass is not None}
+    root_masses = [
+        b.mass for b in physics_bodies if b.mass is not None and not _has_mass_ancestor(b.prim_path, mass_paths)
+    ]
+    total_mass = round(sum(root_masses), 6) if root_masses else None
+
+    bound_paths = {b.physics_material for b in physics_bodies if b.physics_material is not None}
+    chosen_mats = [m for m in physics_materials if m.path in bound_paths] if bound_paths else list(physics_materials)
+
+    def _mean(vals: list[float]) -> float | None:
+        return round(sum(vals) / len(vals), 4) if vals else None
+
+    static_f = _mean([m.static_friction for m in chosen_mats if m.static_friction is not None])
+    dynamic_f = _mean([m.dynamic_friction for m in chosen_mats if m.dynamic_friction is not None])
+    restit = _mean([m.restitution for m in chosen_mats if m.restitution is not None])
+    articulated = has_articulation_root or any(j.kind != "fixed" for j in joints)
+    return PhysicsSummary(
+        total_mass_kg=total_mass,
+        static_friction=static_f,
+        dynamic_friction=dynamic_f,
+        restitution=restit,
+        articulated=articulated,
+    )
 
 
 def _axis_token_vec(axis_name: str) -> Vec3:
@@ -928,6 +1131,13 @@ def usd_to_glb(
     binding_by_path: dict[str, int] = {}
     joints: list[JointSpec] = []
     all_mat_semantics: dict[str, list[str]] = {}
+    physics_materials: list[PhysicsMaterialSpec] = []
+    seen_pmat_paths: set[str] = set()
+    physics_bodies: list[PhysicsBodySpec] = []
+    filtered_collision_pairs: list[tuple[str, str]] = []
+    has_articulation_root = False
+    basis = _frame_basis_matrix(src_frame, out_frame)
+    scale_len = src_frame.meters_per_unit / out_frame.meters_per_unit
 
     def push_bytes(raw: bytes, target: int | None = None) -> int:
         binary.extend(b"\0" * (-len(binary) % 4))
@@ -1042,30 +1252,154 @@ def usd_to_glb(
                 )
             )
 
-        if prim.IsA(UsdPhysics.PrismaticJoint) or prim.IsA(UsdPhysics.RevoluteJoint):
+        if prim.HasAPI(UsdPhysics.ArticulationRootAPI):
+            has_articulation_root = True
+
+        if prim.HasAPI(UsdPhysics.MaterialAPI) and prim_path not in seen_pmat_paths:
+            seen_pmat_paths.add(prim_path)
+            pm = UsdPhysics.MaterialAPI(prim)
+            physics_materials.append(
+                PhysicsMaterialSpec(
+                    path=prim_path,
+                    name=prim.GetName(),
+                    static_friction=_finite_float(pm.GetStaticFrictionAttr().Get()),
+                    dynamic_friction=_finite_float(pm.GetDynamicFrictionAttr().Get()),
+                    restitution=_finite_float(pm.GetRestitutionAttr().Get()),
+                    density=_positive_finite_float(pm.GetDensityAttr().Get()),
+                )
+            )
+
+        if prim.HasAPI(UsdPhysics.FilteredPairsAPI):
+            fp_rel = prim.GetRelationship("physics:filteredPairs")
+            if fp_rel:
+                for target in fp_rel.GetTargets():
+                    filtered_collision_pairs.append((prim_path, str(target)))
+
+        has_rb = prim.HasAPI(UsdPhysics.RigidBodyAPI)
+        has_mass = prim.HasAPI(UsdPhysics.MassAPI)
+        has_col = prim.HasAPI(UsdPhysics.CollisionAPI)
+        if has_rb or has_mass or has_col:
+            rb_en_attr = prim.GetAttribute("physics:rigidBodyEnabled")
+            rigid_body = has_rb and not (rb_en_attr and rb_en_attr.HasValue() and rb_en_attr.Get() is False)
+            kin_attr = prim.GetAttribute("physics:kinematicEnabled")
+            kinematic = bool(kin_attr and kin_attr.HasValue() and kin_attr.Get())
+            col_en_attr = prim.GetAttribute("physics:collisionEnabled")
+            col_enabled = has_col and not (col_en_attr and col_en_attr.HasValue() and col_en_attr.Get() is False)
+            approx_attr_b = prim.GetAttribute("physics:approximation")
+            col_approx = str(approx_attr_b.Get()) if approx_attr_b and approx_attr_b.HasValue() else None
+            mass_attr = prim.GetAttribute("physics:mass")
+            mass_val = _positive_finite_float(mass_attr.Get()) if mass_attr and mass_attr.HasValue() else None
+            dens_attr = prim.GetAttribute("physics:density")
+            dens_val = _positive_finite_float(dens_attr.Get()) if dens_attr and dens_attr.HasValue() else None
+            com_attr = prim.GetAttribute("physics:centerOfMass")
+            com_val: Vec3 | None = None
+            if com_attr and com_attr.HasValue() and com_attr.Get() is not None:
+                c = com_attr.Get()
+                com_val = from_canonical_pos(
+                    to_canonical_pos((float(c[0]), float(c[1]), float(c[2])), src_frame), out_frame
+                )
+            inertia_attr = prim.GetAttribute("physics:diagonalInertia")
+            inertia_val: Vec3 | None = None
+            if inertia_attr and inertia_attr.HasValue() and inertia_attr.Get() is not None:
+                di = inertia_attr.Get()
+                vec_i = np.abs(basis) @ np.array([float(di[0]), float(di[1]), float(di[2])], dtype=np.float64)
+                inertia_val = (
+                    float(vec_i[0]) * scale_len * scale_len,
+                    float(vec_i[1]) * scale_len * scale_len,
+                    float(vec_i[2]) * scale_len * scale_len,
+                )
+            pmat_path: str | None = None
+            bound_pm = UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial(materialPurpose="physics")[0]
+            if bound_pm and bound_pm.GetPrim():
+                pmat_path = str(bound_pm.GetPrim().GetPath())
+            else:
+                pm_rel = prim.GetRelationship("material:binding:physics")
+                pm_targets = [str(t) for t in pm_rel.GetTargets()] if pm_rel else []
+                if pm_targets:
+                    pmat_path = pm_targets[0]
+            physics_bodies.append(
+                PhysicsBodySpec(
+                    prim_path=prim_path,
+                    name=prim.GetName(),
+                    rigid_body=rigid_body,
+                    kinematic=kinematic,
+                    collision_enabled=col_enabled,
+                    collision_approximation=col_approx,
+                    mass=mass_val,
+                    density=dens_val,
+                    center_of_mass=com_val,
+                    diagonal_inertia=inertia_val,
+                    physics_material=pmat_path,
+                )
+            )
+
+        if prim.IsA(UsdPhysics.PrismaticJoint) or prim.IsA(UsdPhysics.RevoluteJoint) or prim.IsA(UsdPhysics.FixedJoint):
             is_prismatic = prim.IsA(UsdPhysics.PrismaticJoint)
-            joint_obj = UsdPhysics.PrismaticJoint(prim) if is_prismatic else UsdPhysics.RevoluteJoint(prim)
-            axis_token = str(joint_obj.GetAxisAttr().Get() or "X")
-            canon_axis = to_canonical_axis(_axis_token_vec(axis_token), src_frame)
-            out_axis = from_canonical_axis(canon_axis, out_frame)
-            raw_lo = joint_obj.GetLowerLimitAttr().Get()
-            raw_hi = joint_obj.GetUpperLimitAttr().Get()
-            lo = float(raw_lo) if raw_lo is not None else 0.0
-            hi = float(raw_hi) if raw_hi is not None else (0.35 if is_prismatic else 90.0)
-            if is_prismatic:
-                scale_len = src_frame.meters_per_unit / out_frame.meters_per_unit
-                lo *= scale_len
-                hi *= scale_len
-            b0 = [str(p) for p in joint_obj.GetBody0Rel().GetTargets()]
-            b1 = [str(p) for p in joint_obj.GetBody1Rel().GetTargets()]
+            is_revolute = prim.IsA(UsdPhysics.RevoluteJoint)
+            kind: Literal["prismatic", "revolute", "fixed"] = (
+                "prismatic" if is_prismatic else "revolute" if is_revolute else "fixed"
+            )
+            joint_base = UsdPhysics.Joint(prim)
+            out_axis: Vec3 | None = None
+            lo: float | None = None
+            hi: float | None = None
+            drive: JointDriveSpec | None = None
+            if is_prismatic or is_revolute:
+                joint_obj = UsdPhysics.PrismaticJoint(prim) if is_prismatic else UsdPhysics.RevoluteJoint(prim)
+                axis_token = str(joint_obj.GetAxisAttr().Get() or "X")
+                out_axis = from_canonical_axis(to_canonical_axis(_axis_token_vec(axis_token), src_frame), out_frame)
+                lo_attr = joint_obj.GetLowerLimitAttr()
+                hi_attr = joint_obj.GetUpperLimitAttr()
+                lo = _finite_float(lo_attr.Get()) if lo_attr and lo_attr.HasAuthoredValue() else 0.0
+                hi = (
+                    _finite_float(hi_attr.Get())
+                    if hi_attr and hi_attr.HasAuthoredValue()
+                    else (0.35 if is_prismatic else 90.0)
+                )
+                if is_prismatic:
+                    if lo is not None:
+                        lo *= scale_len
+                    if hi is not None:
+                        hi *= scale_len
+                drive = _extract_joint_drive(prim, is_prismatic, scale_len)
+            lp0_raw = joint_base.GetLocalPos0Attr().Get()
+            lp1_raw = joint_base.GetLocalPos1Attr().Get()
+            lr0_raw = joint_base.GetLocalRot0Attr().Get()
+            lr1_raw = joint_base.GetLocalRot1Attr().Get()
+            lp0 = (
+                from_canonical_pos(
+                    to_canonical_pos((float(lp0_raw[0]), float(lp0_raw[1]), float(lp0_raw[2])), src_frame), out_frame
+                )
+                if lp0_raw is not None
+                else None
+            )
+            lp1 = (
+                from_canonical_pos(
+                    to_canonical_pos((float(lp1_raw[0]), float(lp1_raw[1]), float(lp1_raw[2])), src_frame), out_frame
+                )
+                if lp1_raw is not None
+                else None
+            )
+            lr0 = _convert_usd_quat(lr0_raw, basis) if lr0_raw is not None else None
+            lr1 = _convert_usd_quat(lr1_raw, basis) if lr1_raw is not None else None
+            jcol_attr = joint_base.GetCollisionEnabledAttr()
+            jcol = bool(jcol_attr and jcol_attr.HasValue() and jcol_attr.Get())
+            b0 = [str(p) for p in joint_base.GetBody0Rel().GetTargets()]
+            b1 = [str(p) for p in joint_base.GetBody1Rel().GetTargets()]
             joints.append(
                 JointSpec(
                     joint_id=prim.GetName(),
                     path=prim_path,
-                    kind="prismatic" if is_prismatic else "revolute",
+                    kind=kind,
                     axis=out_axis,
                     lower_limit=lo,
                     upper_limit=hi,
+                    local_pos0=lp0,
+                    local_pos1=lp1,
+                    local_rot0=lr0,
+                    local_rot1=lr1,
+                    drive=drive,
+                    collision_enabled=jcol,
                     body0=b0[0] if b0 else None,
                     body1=b1[0] if b1 else None,
                 )
@@ -1250,6 +1584,10 @@ def usd_to_glb(
             instances=instances,
             joints=joints,
             material_semantics=all_mat_semantics,
+            physics_materials=physics_materials,
+            physics_bodies=physics_bodies,
+            filtered_collision_pairs=filtered_collision_pairs,
+            physics=_summarize_physics(physics_bodies, physics_materials, joints, has_articulation_root),
         ),
     )
 

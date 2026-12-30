@@ -684,3 +684,143 @@ def test_simready_subsets_textures_omnipbr_and_hero_ingest(tmp_path: Path) -> No
     assert still.draw(gltf.Glb(hero.glb), 64)[:4] == b"\x89PNG"
     assert detail.supported(hdoc) is True
     assert len(detail.lighten(hero.glb, "low")) <= len(hero.glb)
+
+
+def test_usd_physics_extraction_and_strict_json(tmp_path: Path) -> None:
+    import json
+    import math
+
+    from pxr import UsdShade
+
+    from strata_python.model3d.usd import _matrix_to_quat, _quat_to_matrix
+
+    # Cover all four Shepperd quaternion extraction branches.
+    for q in ((0.0, 0.0, 0.0, 1.0), (1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0)):
+        out_q = _matrix_to_quat(_quat_to_matrix(q))
+        assert abs(sum(a * b for a, b in zip(q, out_q, strict=True))) == pytest.approx(1.0, abs=1e-6)
+
+    stage_path = tmp_path / "physics_cabinet.usda"
+    stage = Usd.Stage.CreateNew(str(stage_path))
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
+    UsdGeom.SetStageMetersPerUnit(stage, 1.0)
+    root = UsdGeom.Xform.Define(stage, "/RootNode")
+    stage.SetDefaultPrim(root.GetPrim())
+    UsdPhysics.ArticulationRootAPI.Apply(root.GetPrim())
+
+    # Physics material.
+    pmat_prim = UsdShade.Material.Define(stage, "/RootNode/PhysicsMaterials/steel_pmat").GetPrim()
+    pm = UsdPhysics.MaterialAPI.Apply(pmat_prim)
+    pm.CreateStaticFrictionAttr(0.35)
+    pm.CreateDynamicFrictionAttr(0.25)
+    pm.CreateRestitutionAttr(0.1)
+    pm.CreateDensityAttr(7850.0)
+
+    # Parent Xform + child Mesh BOTH carrying identical mass (SimReady convention) -> must NOT double-count!
+    drawer_xf = UsdGeom.Xform.Define(stage, "/RootNode/Geometry/drawer_obj")
+    UsdPhysics.RigidBodyAPI.Apply(drawer_xf.GetPrim())
+    dm_mass = UsdPhysics.MassAPI.Apply(drawer_xf.GetPrim())
+    dm_mass.CreateMassAttr(5.0)
+    dm_mass.CreateCenterOfMassAttr(Gf.Vec3f(1.0, 2.0, 3.0))
+    dm_mass.CreateDiagonalInertiaAttr(Gf.Vec3f(0.1, 0.2, 0.3))
+    pm_rel = drawer_xf.GetPrim().CreateRelationship("material:binding:physics")
+    pm_rel.SetTargets([pmat_prim.GetPath()])
+
+    drawer_mesh = UsdGeom.Mesh.Define(stage, "/RootNode/Geometry/drawer_obj/drawer_mesh")
+    drawer_mesh.CreatePointsAttr([Gf.Vec3f(0, 0, 0), Gf.Vec3f(1, 0, 0), Gf.Vec3f(0, 1, 0)])
+    drawer_mesh.CreateFaceVertexCountsAttr([3])
+    drawer_mesh.CreateFaceVertexIndicesAttr([0, 1, 2])
+    UsdPhysics.CollisionAPI.Apply(drawer_mesh.GetPrim())
+    UsdPhysics.MeshCollisionAPI.Apply(drawer_mesh.GetPrim()).CreateApproximationAttr("sdf")
+    UsdPhysics.MassAPI.Apply(drawer_mesh.GetPrim()).CreateMassAttr(5.0)
+
+    # Separate body with filtered collision pair.
+    glass_mesh = UsdGeom.Mesh.Define(stage, "/RootNode/Geometry/glass_mesh")
+    glass_mesh.CreatePointsAttr([Gf.Vec3f(0, 0, 0), Gf.Vec3f(1, 0, 0), Gf.Vec3f(0, 0, 1)])
+    glass_mesh.CreateFaceVertexCountsAttr([3])
+    glass_mesh.CreateFaceVertexIndicesAttr([0, 1, 2])
+    UsdPhysics.CollisionAPI.Apply(glass_mesh.GetPrim())
+    UsdPhysics.MassAPI.Apply(glass_mesh.GetPrim()).CreateMassAttr(1.5)
+    fp = UsdPhysics.FilteredPairsAPI.Apply(glass_mesh.GetPrim())
+    fp.CreateFilteredPairsRel().SetTargets([drawer_mesh.GetPath()])
+
+    # Prismatic joint with linear drive, anchors, and rotation (Z-up -> Y-up).
+    pj = UsdPhysics.PrismaticJoint.Define(stage, "/RootNode/Joints/slide_01")
+    pj.CreateAxisAttr("Y")
+    pj.CreateLowerLimitAttr(0.0)
+    pj.CreateUpperLimitAttr(0.4)
+    pj.CreateLocalPos0Attr(Gf.Vec3f(1.0, 2.0, 3.0))
+    pj.CreateLocalPos1Attr(Gf.Vec3f(0.0, 0.0, 0.0))
+    s = math.sqrt(0.5)
+    pj.CreateLocalRot0Attr(Gf.Quatf(s, 0.0, 0.0, s))  # +90 deg around Z -> +90 deg around Y in Y-up
+    pj.CreateLocalRot1Attr(Gf.Quatf(1.0, 0.0, 0.0, 0.0))
+    pj.CreateCollisionEnabledAttr(True)
+    pj.CreateBody0Rel().SetTargets([drawer_xf.GetPath()])
+    pj.CreateBody1Rel().SetTargets([glass_mesh.GetPath()])
+    drive = UsdPhysics.DriveAPI.Apply(pj.GetPrim(), "linear")
+    drive.CreateTypeAttr("acceleration")
+    drive.CreateStiffnessAttr(10.0)
+    drive.CreateDampingAttr(2.0)
+    drive.CreateMaxForceAttr(float("inf"))
+    drive.CreateTargetPositionAttr(0.1)
+    drive.CreateTargetVelocityAttr(0.5)
+
+    # Unbounded revolute joint (-inf / +inf limits must become None for strict JSON).
+    rj = UsdPhysics.RevoluteJoint.Define(stage, "/RootNode/Joints/wheel_01")
+    rj.CreateAxisAttr("Z")
+    rj.CreateLowerLimitAttr(float("-inf"))
+    rj.CreateUpperLimitAttr(float("inf"))
+
+    # Fixed joint.
+    fj = UsdPhysics.FixedJoint.Define(stage, "/RootNode/Joints/fix_01")
+    fj.CreateBody0Rel().SetTargets([drawer_xf.GetPath()])
+    fj.CreateBody1Rel().SetTargets([glass_mesh.GetPath()])
+
+    stage.GetRootLayer().Save()
+
+    conv = usd_to_glb(stage_path, target_frame=CoordinateFrame(up_axis="Y", meters_per_unit=1.0))
+    b = conv.bindings
+    assert len(b.physics_materials) == 1
+    assert b.physics_materials[0].static_friction == pytest.approx(0.35)
+    assert b.physics_materials[0].density == pytest.approx(7850.0)
+
+    assert b.physics is not None
+    # Parent drawer_obj (5.0) + glass_mesh (1.5) = 6.5 (child drawer_mesh 5.0 NOT double-counted!).
+    assert b.physics.total_mass_kg == pytest.approx(6.5)
+    assert b.physics.static_friction == pytest.approx(0.35)
+    assert b.physics.dynamic_friction == pytest.approx(0.25)
+    assert b.physics.restitution == pytest.approx(0.1)
+    assert b.physics.articulated is True
+
+    bodies = {body.name: body for body in b.physics_bodies}
+    assert bodies["drawer_obj"].rigid_body is True
+    assert bodies["drawer_obj"].center_of_mass == pytest.approx((1.0, 3.0, -2.0))
+    assert bodies["drawer_obj"].diagonal_inertia == pytest.approx((0.1, 0.3, 0.2))
+    assert bodies["drawer_obj"].physics_material == "/RootNode/PhysicsMaterials/steel_pmat"
+    assert bodies["drawer_mesh"].collision_approximation == "sdf"
+    assert b.filtered_collision_pairs == [
+        ("/RootNode/Geometry/glass_mesh", "/RootNode/Geometry/drawer_obj/drawer_mesh")
+    ]
+
+    joints = {j.joint_id: j for j in b.joints}
+    assert joints["slide_01"].local_pos0 == pytest.approx((1.0, 3.0, -2.0))
+    assert joints["slide_01"].local_rot0 == pytest.approx((0.0, s, 0.0, s), abs=1e-5)
+    assert joints["slide_01"].collision_enabled is True
+    assert joints["slide_01"].drive is not None
+    assert joints["slide_01"].drive.drive_type == "acceleration"
+    assert joints["slide_01"].drive.max_force is None
+    assert joints["slide_01"].drive.target_position == pytest.approx(0.1)
+
+    assert joints["wheel_01"].axis == (0.0, 1.0, 0.0)
+    assert joints["wheel_01"].lower_limit is None
+    assert joints["wheel_01"].upper_limit is None
+
+    assert joints["fix_01"].kind == "fixed"
+    assert joints["fix_01"].axis is None
+
+    # Strict JSON validation: reject Infinity / -Infinity / NaN.
+    def _reject_const(token: str) -> None:
+        raise AssertionError(f"Non-finite JSON constant emitted: {token}")
+
+    raw_json = b.model_dump_json()
+    parsed = json.loads(raw_json, parse_constant=_reject_const)
+    assert parsed["physics"]["total_mass_kg"] == pytest.approx(6.5)
