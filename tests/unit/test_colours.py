@@ -430,7 +430,6 @@ def test_a_webp_sheet_is_repainted_exactly_and_stays_webp(beside: bool) -> None:
     document, binary = gltf.split_glb(small)
     assert _atlas_of(small).getpixel((3, 0)) == (0x53, 0x8C, 0xC5)  # beside the orange, and not run into it
     if beside:  # an older picture for readers without WebP
-        document["textures"][0]["source"] = 0
         document["images"].append(dict(document["images"][0]))
         document["textures"][0]["source"] = 1
         del document["extensionsRequired"]
