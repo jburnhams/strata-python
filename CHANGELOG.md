@@ -6,8 +6,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Changed
 
-- Queued jobs that run in job processes (`tasks.queue.Worker`, the default) now run at idle CPU and disk priority, so
-  they do not slow live requests. Pass `Worker(lower_priority=False)` for a queue somebody waits on. `isolate=False`
+- Queued jobs that run in job processes (`tasks.queue.Worker`, the default) now ask for idle CPU and disk priority
+  (best effort), so they compete less with live requests. Pass `Worker(lower_priority=False)` for a queue somebody waits on. `isolate=False`
   jobs share the server's process and are unchanged.
 
 ## 1.13.1 (2026-12-30)

@@ -6,6 +6,8 @@ import io
 import json
 import os
 import queue as queue_mod
+import shutil
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -393,6 +395,20 @@ def test_job_processes_run_at_low_priority_unless_told_not_to(setup, options, lo
     finally:
         w.stop(timeout=20)
     assert q.get(job).result == {"nice": 19 if low else os.getpriority(os.PRIO_PROCESS, 0)}
+
+
+@pytest.mark.skipif(not (sys.platform == "linux" and shutil.which("ionice")), reason="reads the class with ionice")
+@pytest.mark.parametrize(("options", "idle"), [({}, True), ({"lower_priority": False}, False)])
+def test_job_processes_use_the_disk_when_it_is_idle_unless_told_not_to(setup, options, idle):
+    q, _, _ = setup
+    q.clock = time.time
+    job = q.enqueue("io_class", {})
+    w = Worker(q, {"io_class": job_handlers.io_class}, poll_s=0.02, **options).start()
+    try:
+        wait_for(lambda: q.get(job).state == "done", q.counts)
+    finally:
+        w.stop(timeout=20)
+    assert q.get(job).result == {"io": "idle" if idle else job_handlers.ionice_class()}
 
 
 HANDLERS = {

@@ -23,6 +23,15 @@ def niceness(job: Job) -> dict[str, Any]:
     return {"nice": os.getpriority(os.PRIO_PROCESS, 0) if sys.platform != "win32" else None}
 
 
+def io_class(job: Job) -> dict[str, Any]:
+    return {"io": ionice_class()}
+
+
+def ionice_class() -> str:
+    """This process's disk class as `ionice` words it: "idle", "best-effort: prio 4", "none: prio 4"."""
+    return subprocess.run(["ionice", "-p", str(os.getpid())], capture_output=True, text=True, check=True).stdout.strip()
+
+
 def outside(job: Job) -> None:
     report_progress(1, 2, "half")
     raise OSError(2, "No such file")

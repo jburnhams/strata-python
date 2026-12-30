@@ -580,7 +580,8 @@ class Worker:
     imports them by name); `isolate=False` runs them on this process's threads and asks them to stop through
     `job.stopping`.
 
-    Job processes run at idle CPU and disk priority, so queued work never slows the requests of anyone using the app;
+    Job processes ask for idle CPU and disk priority (best effort: the OS may refuse, and some disk schedulers ignore
+    it), so queued work competes less with anyone using the app;
     `lower_priority=False` keeps them at the server's own, for a queue somebody waits on. Handlers run with
     `isolate=False` share the server's process and keep its priority."""
 
