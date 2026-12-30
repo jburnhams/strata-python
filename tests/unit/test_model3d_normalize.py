@@ -215,14 +215,18 @@ def test_pass2_compresses_bespoke_textures_and_collapses_flat_orm() -> None:
     assert "EXT_texture_webp" not in jpeg_doc.get("extensionsUsed", [])
     assert "EXT_texture_webp" not in jpeg_doc.get("extensionsRequired", [])
 
-    # max_texture_bytes halves from the untouched pre-Pass-2 source until aggregate image bytes fit.
+    # max_texture_bytes halves from the untouched pre-Pass-2 source until aggregate image bytes fit, stopping at 128px.
     budget_res = compress_textures(raw, max_texture_size=512, max_texture_bytes=400_000)
+    assert budget_res.glb == compress_textures(raw, max_texture_size=256).glb
     bdoc, _ = gltf.split_glb(budget_res.glb)
-    b_model = gltf.Glb(budget_res.glb)
-    with Image.open(io.BytesIO(b_model.image(0))) as decoded:
-        assert max(decoded.size) <= 256
     total_img_bytes = sum(bdoc["bufferViews"][im["bufferView"]]["byteLength"] for im in bdoc["images"])
     assert total_img_bytes <= 400_000
+
+    floor_res = compress_textures(raw, max_texture_size=512, max_texture_bytes=1)
+    floor_model = gltf.Glb(floor_res.glb)
+    with Image.open(io.BytesIO(floor_model.image(0))) as decoded:
+        assert decoded.size == (128, 128)
+
     with pytest.raises(ValueError, match="positive"):
         compress_textures(raw, max_texture_bytes=0)
 

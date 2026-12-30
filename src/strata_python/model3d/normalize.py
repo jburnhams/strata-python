@@ -10,9 +10,10 @@ immutable master file untouched. When every material is generalized on a non-ski
 satisfies `detail.plain(doc) == True` (`gltf.is_plain_doc(doc)`).
 
 Pass 2 (`compress_textures`) downsamples remaining bespoke textures into `512 / 1024 / 2048` tiers
-based on `physical_size_m` (`<0.25 m -> 512`, `<1.0 m -> 1024`, else `2048`, clamped by `max_texture_size`,
+based on `physical_size_m` (`<0.25 m -> 512`, `<1.0 m -> 1024`, else `2048`), clamped by `max_texture_size`
+(default `512` on `compress_textures` / `normalize_glb` unless raised, e.g. `2048` in `usd.ingest_usd_hero`),
 with optional `max_texture_bytes` aggregate budget halving from the pre-Pass-2 source so textures are
-never lossy-encoded twice). By default (`texture_format="webp"`) it encodes
+never lossy-encoded twice. By default (`texture_format="webp"`) it encodes
 opaque and alpha albedos as lossy WebP via `EXT_texture_webp` and non-flat normal/ORM maps as lossless WebP;
 with `texture_format="jpeg"` it encodes opaque albedo as JPEG and keeps alpha albedo and non-flat normal/ORM
 maps as PNG, and with `texture_format="png"` everything is PNG. A picture that would grow is left as it is, unless
@@ -81,7 +82,14 @@ def texture_tier_for_size(physical_size_m: float | None, max_texture_size: int =
 
 def _total_image_bytes(doc: Json) -> int:
     views = doc.get("bufferViews", [])
-    return sum(int(views[int(im["bufferView"])]["byteLength"]) for im in doc.get("images", []) if "bufferView" in im)
+    images = doc.get("images", [])
+    used: set[int] = set()
+    for mat in doc.get("materials", []):
+        for ref in _iter_texture_refs(mat):
+            idx = _image_index_for_tex_ref(doc, ref)
+            if idx is not None:
+                used.add(idx)
+    return sum(int(views[int(images[idx]["bufferView"])]["byteLength"]) for idx in used if "bufferView" in images[idx])
 
 
 def _image_bytes(doc: Json, binary: bytes, image_idx: int) -> bytes:
@@ -517,7 +525,7 @@ def _pass2_at_cap(
     webp_quality: int = 82,
     orm_variance_threshold: float = 12.0,
     convert: bool = False,
-) -> tuple[Json, bytes, list[str], list[str]]:
+) -> tuple[Json, bytes, list[str], list[str], int]:
     images = doc.get("images", [])
     resized: list[str] = []
     collapsed_orm: list[str] = []
@@ -550,11 +558,13 @@ def _pass2_at_cap(
             if idx is not None:
                 still_used.add(idx)
 
+    max_dim = 0
     for idx in sorted(still_used):
         raw = _image_bytes(doc, binary, idx)
         img = _decode_image(raw)
         flat = img.getcolors(FEW_COLOURS) is not None  # before resizing, which blends new ones
         w, h = img.size
+        max_dim = max(max_dim, w, h)
         img_name = str(images[idx].get("name") or f"image_{idx}")
         needs_resize = max(w, h) > cap
         if needs_resize:
@@ -585,7 +595,7 @@ def _pass2_at_cap(
 
     if replacements or collapsed_orm:
         doc, binary = _prune_and_repack(doc, binary, replacement_images=replacements, strip_unused_texcoords=False)
-    return doc, binary, resized, collapsed_orm
+    return doc, binary, resized, collapsed_orm, max_dim
 
 
 def _pass2(
@@ -608,7 +618,7 @@ def _pass2(
     while True:
         # Retry from the untouched pre-Pass-2 source so halving never lossy-encodes textures twice.
         attempt_doc = copy.deepcopy(doc) if max_texture_bytes is not None and cap > floor else doc
-        out_doc, out_binary, resized, collapsed_orm = _pass2_at_cap(
+        out_doc, out_binary, resized, collapsed_orm, max_dim = _pass2_at_cap(
             attempt_doc,
             binary,
             cap=cap,
@@ -618,9 +628,14 @@ def _pass2(
             orm_variance_threshold=orm_variance_threshold,
             convert=convert,
         )
-        if max_texture_bytes is None or cap <= floor or _total_image_bytes(out_doc) <= max_texture_bytes:
+        if (
+            max_texture_bytes is None
+            or cap <= floor
+            or max_dim <= floor
+            or _total_image_bytes(out_doc) <= max_texture_bytes
+        ):
             return out_doc, out_binary, resized, collapsed_orm
-        cap = max(floor, cap // 2)
+        cap = max(floor, min(cap, max_dim) // 2)
 
 
 def generalize_materials(
@@ -668,6 +683,7 @@ def compress_textures(
 ) -> NormalizationResult:
     """Pass 2: downsample and compress retained bespoke textures into `512 / 1024 / 2048` tiers.
 
+    The default `max_texture_size=512` clamps those tiers to `512` unless a higher cap (e.g. `2048`) is passed.
     `max_texture_bytes` caps aggregate embedded image bytes by halving the cap (down to 128) from the
     untouched source GLB so textures are never lossy-encoded twice.
     `convert` leaves every texture in `texture_format`, also one that grows by it, for a reader that opens no other (with

@@ -1171,7 +1171,18 @@ def test_ingest_usd_hero_keeps_512_for_small_prop_and_honors_budget(tmp_path: Pa
     model = gltf.Glb(hero.glb)
     with Image.open(io.BytesIO(model.image(0))) as decoded:
         assert decoded.size == (512, 512)
+    assert hero.glb == ingest_usd_hero(stage_path, max_texture_size=2048, webp_quality=90, max_texture_mb=8.0).glb
+    assert hero.glb != ingest_usd_hero(stage_path, webp_quality=82).glb
 
+    # Larger prop (>= 1.0 m) keeps > 512px under the new default max_texture_size=2048.
+    cube.CreateSizeAttr(1.2)
+    st.GetRootLayer().Save()
+    big_hero = ingest_usd_hero(stage_path)
+    with Image.open(io.BytesIO(gltf.Glb(big_hero.glb).image(0))) as decoded:
+        assert decoded.size == (1024, 1024)
+
+    cube.CreateSizeAttr(0.2)
+    st.GetRootLayer().Save()
     tight = ingest_usd_hero(stage_path, max_texture_mb=0.08)
     tight_model = gltf.Glb(tight.glb)
     with Image.open(io.BytesIO(tight_model.image(0))) as decoded:
