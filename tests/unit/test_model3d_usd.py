@@ -948,3 +948,163 @@ def test_a_colour_is_used_where_no_material_is_bound(tmp_path: Path) -> None:
     assert len(corners("Bound")) >= 24
     assert np.allclose(corners("OnePlace")[:, 0], 0.25)  # what a box inherits is used before that
     assert "TEXCOORD_0" not in part["Inherits"]["attributes"]
+
+
+def test_embed_khr_physics_rigid_bodies_and_ground_center(tmp_path: Path) -> None:
+    import math
+
+    # 1. Single rigid body whose mass and collision sit on a child mesh (SimReady convention).
+    single_path = tmp_path / "single_rb.usda"
+    st = Usd.Stage.CreateNew(str(single_path))
+    UsdGeom.SetStageUpAxis(st, UsdGeom.Tokens.z)
+    UsdGeom.SetStageMetersPerUnit(st, 1.0)
+    root = UsdGeom.Xform.Define(st, "/Root")
+    st.SetDefaultPrim(root.GetPrim())
+    pm_prim = UsdGeom.Xform.Define(st, "/Root/pmat_steel").GetPrim()
+    pm = UsdPhysics.MaterialAPI.Apply(pm_prim)
+    pm.CreateStaticFrictionAttr(0.35)
+    pm.CreateDynamicFrictionAttr(0.28)
+    pm.CreateRestitutionAttr(0.12)
+
+    rb = UsdGeom.Xform.Define(st, "/Root/fork_obj")
+    rb.AddTranslateOp().Set(Gf.Vec3d(2.0, 3.0, 1.0))
+    UsdPhysics.RigidBodyAPI.Apply(rb.GetPrim())
+    mesh = UsdGeom.Cube.Define(st, "/Root/fork_obj/fork_mesh")
+    mesh.CreateSizeAttr(0.2)
+    UsdPhysics.CollisionAPI.Apply(mesh.GetPrim())
+    UsdPhysics.MassAPI.Apply(mesh.GetPrim()).CreateMassAttr(0.16)
+    mesh.GetPrim().CreateRelationship("material:binding:physics").SetTargets([pm_prim.GetPath()])
+    st.GetRootLayer().Save()
+
+    conv_single = usd_to_glb(single_path, ground_center=True)
+    sdoc, _ = gltf.split_glb(conv_single.glb)
+    assert "KHR_physics_rigid_bodies" in sdoc["extensionsUsed"]
+    assert "KHR_physics_rigid_bodies" not in sdoc.get("extensionsRequired", [])
+    lo, hi = gltf.Glb(conv_single.glb).bounds
+    assert lo[1] == pytest.approx(0.0, abs=1e-5)
+    assert (lo[0] + hi[0]) * 0.5 == pytest.approx(0.0, abs=1e-5)
+    assert (lo[2] + hi[2]) * 0.5 == pytest.approx(0.0, abs=1e-5)
+    rb_node = sdoc["nodes"][sdoc["scenes"][0]["nodes"][0]]
+    assert rb_node["name"] == "fork_obj"
+    assert rb_node["extensions"]["KHR_physics_rigid_bodies"]["motion"]["mass"] == pytest.approx(0.16)
+    col_node = sdoc["nodes"][rb_node["children"][0]]
+    assert col_node["extensions"]["KHR_physics_rigid_bodies"]["collider"]["geometry"] == {
+        "node": rb_node["children"][0],
+        "convexHull": True,
+    }
+    assert sdoc["extensions"]["KHR_physics_rigid_bodies"]["physicsMaterials"] == [
+        {"staticFriction": 0.35, "dynamicFriction": 0.28, "restitution": 0.12}
+    ]
+
+    # 2. Articulated Z-up stage: prismatic drawer, bounded door, unauthored caster spin, fixed part,
+    #    and duplicate inner mesh names under distinct RB Xforms.
+    art_path = tmp_path / "articulated.usda"
+    ast = Usd.Stage.CreateNew(str(art_path))
+    UsdGeom.SetStageUpAxis(ast, UsdGeom.Tokens.z)
+    UsdGeom.SetStageMetersPerUnit(ast, 1.0)
+    UsdGeom.Xform.Define(ast, "/Root")
+
+    def make_rb(name: str, mesh_name: str, pos: tuple[float, float, float], mass: float) -> UsdGeom.Xform:
+        xf = UsdGeom.Xform.Define(ast, f"/Root/{name}")
+        xf.AddTranslateOp().Set(Gf.Vec3d(*pos))
+        UsdPhysics.RigidBodyAPI.Apply(xf.GetPrim())
+        UsdPhysics.MassAPI.Apply(xf.GetPrim()).CreateMassAttr(mass)
+        c = UsdGeom.Cube.Define(ast, f"/Root/{name}/{mesh_name}")
+        c.CreateSizeAttr(0.4)
+        UsdPhysics.CollisionAPI.Apply(c.GetPrim())
+        return xf
+
+    body = make_rb("body_obj", "shared_mesh", (0.0, 0.0, 0.5), 10.0)
+    drawer = make_rb("drawer_obj", "shared_mesh", (0.5, 0.0, 0.5), 2.0)
+    door = make_rb("door_obj", "shared_mesh", (0.0, 0.5, 0.5), 1.5)
+    wheel = make_rb("wheel_obj", "shared_mesh", (0.0, -0.5, 0.2), 0.3)
+    trim = make_rb("trim_obj", "shared_mesh", (0.0, 0.0, 1.0), 0.2)
+
+    pj = UsdPhysics.PrismaticJoint.Define(ast, "/Root/j_drawer")
+    pj.CreateAxisAttr("X")
+    pj.CreateLowerLimitAttr(0.0)
+    pj.CreateUpperLimitAttr(0.3)
+    pj.CreateLocalPos0Attr(Gf.Vec3f(0.25, 0.0, 0.0))
+    pj.CreateBody0Rel().SetTargets([body.GetPath()])
+    pj.CreateBody1Rel().SetTargets([drawer.GetPath()])
+
+    dj = UsdPhysics.RevoluteJoint.Define(ast, "/Root/j_door")
+    dj.CreateAxisAttr("Z")
+    dj.CreateLowerLimitAttr(0.0)
+    dj.CreateUpperLimitAttr(90.0)
+    dj.CreateLocalPos0Attr(Gf.Vec3f(0.2, 0.2, 0.0))
+    dj.CreateBody0Rel().SetTargets([body.GetPath()])
+    dj.CreateBody1Rel().SetTargets([door.GetPath()])
+
+    # Unauthored revolute limits -> None in UsdBindings, axis 0 omitted (free spin) in KHR limits.
+    wj = UsdPhysics.RevoluteJoint.Define(ast, "/Root/j_wheel")
+    wj.CreateAxisAttr("Z")
+    wj.CreateBody0Rel().SetTargets([body.GetPath()])
+    wj.CreateBody1Rel().SetTargets([wheel.GetPath()])
+
+    fj = UsdPhysics.FixedJoint.Define(ast, "/Root/j_trim")
+    fj.CreateBody0Rel().SetTargets([body.GetPath()])
+    fj.CreateBody1Rel().SetTargets([trim.GetPath()])
+
+    ast.GetRootLayer().Save()
+
+    hero = ingest_usd_hero(art_path, error=0.002, ground_center=True)
+    hdoc, _ = gltf.split_glb(hero.glb)
+    assert "KHR_physics_rigid_bodies" in hdoc["extensionsUsed"]
+    assert "KHR_physics_rigid_bodies" not in hdoc.get("extensionsRequired", [])
+
+    # RB node names must be unique and come from the RB prims, not the repeated child mesh name.
+    root_names = [hdoc["nodes"][i]["name"] for i in hdoc["scenes"][0]["nodes"]]
+    assert sorted(root_names) == ["body_obj", "door_obj", "drawer_obj", "trim_obj", "wheel_obj"]
+    assert len(set(root_names)) == 5
+
+    # Unauthored wheel revolute limits stay None in bindings.
+    bind_joints = {j.joint_id: j for j in hero.bindings.joints}
+    assert bind_joints["j_wheel"].lower_limit is None
+    assert bind_joints["j_wheel"].upper_limit is None
+
+    # Verify KHR joint definitions and anchor wiring.
+    pjoints = hdoc["extensions"]["KHR_physics_rigid_bodies"]["physicsJoints"]
+    joint_nodes = {
+        n["name"]: n["extensions"]["KHR_physics_rigid_bodies"]["joint"]
+        for n in hdoc["nodes"]
+        if "joint" in n.get("extensions", {}).get("KHR_physics_rigid_bodies", {})
+    }
+    assert set(joint_nodes) == {"j_drawer", "j_door", "j_wheel", "j_trim"}
+    drawer_limits = pjoints[joint_nodes["j_drawer"]["joint"]]["limits"]
+    assert {"linearAxes": [0], "min": 0.0, "max": 0.3} in drawer_limits
+    door_limits = pjoints[joint_nodes["j_door"]["joint"]]["limits"]
+    door_ang0 = next(lim for lim in door_limits if lim.get("angularAxes") == [0])
+    assert door_ang0["min"] == pytest.approx(0.0)
+    assert door_ang0["max"] == pytest.approx(math.pi * 0.5, abs=1e-5)
+    wheel_limits = pjoints[joint_nodes["j_wheel"]["joint"]]["limits"]
+    assert not any(lim.get("angularAxes") == [0] for lim in wheel_limits)  # free spin
+    trim_limits = pjoints[joint_nodes["j_trim"]["joint"]]["limits"]
+    assert trim_limits == [
+        {"linearAxes": [0, 1, 2], "min": 0.0, "max": 0.0},
+        {"angularAxes": [0, 1, 2], "min": 0.0, "max": 0.0},
+    ]
+
+    # Verify world pivot of j_drawer matches on parent and child anchors after ground_center shift.
+    node_pos = {
+        i: np.array(n.get("translation", [0.0, 0.0, 0.0]), dtype=np.float64) for i, n in enumerate(hdoc["nodes"])
+    }
+    parent_of = {c: i for i, n in enumerate(hdoc["nodes"]) for c in n.get("children", [])}
+    for jname, jref in joint_nodes.items():
+        pi = next(i for i, n in enumerate(hdoc["nodes"]) if n.get("name") == jname)
+        ci = jref["connectedNode"]
+        wp = node_pos[parent_of[pi]] + node_pos[pi]
+        wc = node_pos[parent_of[ci]] + node_pos[ci]
+        assert np.allclose(wp, wc, atol=1e-5), f"{jname} anchor mismatch: {wp} vs {wc}"
+
+    # Grounded and survives detail.lighten("low").
+    hlo, _ = gltf.Glb(hero.glb).bounds
+    assert hlo[1] == pytest.approx(0.0, abs=1e-5)
+    low_glb = detail.lighten(hero.glb, "low") if detail.supported(hdoc) else hero.glb
+    ldoc, _ = gltf.split_glb(low_glb)
+    assert "KHR_physics_rigid_bodies" in ldoc["extensionsUsed"]
+    assert len(ldoc["extensions"]["KHR_physics_rigid_bodies"]["physicsJoints"]) == 4
+
+    # embed_physics=False disables KHR emission.
+    no_phys_doc, _ = gltf.split_glb(usd_to_glb(single_path, embed_physics=False).glb)
+    assert "KHR_physics_rigid_bodies" not in no_phys_doc.get("extensionsUsed", [])

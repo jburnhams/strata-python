@@ -4,6 +4,20 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `model3d.usd.usd_to_glb` embeds `KHR_physics_rigid_bodies` rigid bodies, effective masses (falling back to
+  non-double-counted descendant collider masses), deduplicated `physicsMaterials`, convex-hull colliders, and
+  `physicsJoints` + `+X`-aligned anchor nodes (`embed_physics: bool = True`, listed in `extensionsUsed` only) and
+  supports optional `ground_center: bool = False` (default `True` in `ingest_usd_hero`). Rigid-body node names use the
+  USD RB prim name deduplicated across the stage so shared child mesh names do not collide.
+
+### Fixed
+
+- `model3d.usd.usd_to_glb` leaves unauthored `UsdPhysics.RevoluteJoint` / `PrismaticJoint` limits as `None` instead of
+  defaulting to `0..90` deg / `0..0.35` m, so free-spinning caster and wheel joints emit unbounded `KHR_physics_rigid_bodies`
+  spin constraints.
+
 ## 1.12.1 (2026-12-30)
 
 ### Added
