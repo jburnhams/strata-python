@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.17.0 (2026-12-30)
+
 ### Added
 
 - `client`: `ServiceClient.post_bytes(..., idempotent=..., max_bytes=...)` for bounded binary POST calls with explicit
