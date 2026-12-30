@@ -44,12 +44,32 @@ def test_a_glb_that_names_a_file_beside_it_takes_it_in():
     assert gltf.Glb(out).image(0) == png((1, 2, 3))
 
 
-def test_data_uris_are_read():
+def test_data_uris_and_webp_are_read():
     files = box()
     doc = json.loads(files["box.gltf"])
     doc["images"][0]["uri"] = "data:image/png;base64," + base64.b64encode(png()).decode()
     files["box.gltf"] = json.dumps(doc).encode()
     assert gltf.Glb(packed(files)).image(0) == png()
+
+    # EXT_texture_webp packed via RIFF....WEBP magic bytes is detected and preferred over core source.
+    import io
+
+    from PIL import Image
+
+    webp_buf = io.BytesIO()
+    Image.new("RGB", (4, 4), (10, 200, 30)).save(webp_buf, format="WEBP", quality=80)
+    webp_bytes = webp_buf.getvalue()
+    wfiles = box()
+    wdoc = json.loads(wfiles["box.gltf"])
+    wdoc["images"].append({"uri": "paint.webp"})
+    wdoc["textures"][0]["extensions"] = {"EXT_texture_webp": {"source": 1}}
+    wfiles["box.gltf"] = json.dumps(wdoc).encode()
+    wfiles["paint.webp"] = webp_bytes
+    wglb = packed(wfiles)
+    wparsed = gltf.Glb(wglb)
+    assert wparsed.doc["images"][1]["mimeType"] == "image/webp"
+    assert wparsed.surfaces[0].texture == 1
+    assert wparsed.image(1) == webp_bytes
 
 
 @pytest.mark.parametrize(

@@ -7,14 +7,17 @@ from pathlib import Path
 import pytest
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdSemantics
 
-from strata_python.model3d import gltf
+from strata_python.model3d import detail, gltf, still
 from strata_python.model3d.usd import (
+    SIMREADY_IGNORE_PATTERNS,
     CoordinateFrame,
     WorldStageBuilding,
+    find_simready_root_usd,
     from_canonical_axis,
     from_canonical_pos,
     glb_to_usd,
     hollow_drawer_boxes,
+    ingest_usd_hero,
     pack_minimal_glb_box,
     slice_world_stage,
     to_canonical_axis,
@@ -503,3 +506,321 @@ def test_usd_review_regressions(tmp_path: Path) -> None:
     yz.GetRootLayer().Save()
     yz_doc, _ = gltf.split_glb(usd_to_glb(yz_path).glb)
     assert yz_doc["accessors"][yz_doc["meshes"][0]["primitives"][0]["indices"]]["count"] == 9
+
+
+def test_simready_subsets_textures_omnipbr_and_hero_ingest(tmp_path: Path) -> None:
+    import math
+
+    import numpy as np
+    from PIL import Image
+    from pxr import UsdShade
+
+    asset_dir = tmp_path / "book_asset"
+    tex_dir = asset_dir / "Textures"
+    usd_dir = asset_dir / "simready_usd"
+    tex_dir.mkdir(parents=True)
+    usd_dir.mkdir(parents=True)
+
+    # Noisy bespoke albedo + normal + uniform ORM + uniform tileable metal PNGs + WebP texture.
+    rng = np.random.default_rng(11)
+    Image.fromarray(rng.integers(0, 256, (128, 128, 3), dtype=np.uint8), "RGB").save(tex_dir / "cover_alb.png")
+    Image.fromarray(rng.integers(40, 220, (128, 128, 3), dtype=np.uint8), "RGB").save(tex_dir / "cover_nor.png")
+    Image.fromarray(np.full((64, 64, 3), [255, 180, 0], dtype=np.uint8), "RGB").save(tex_dir / "cover_orm.png")
+    Image.fromarray(np.full((32, 32, 3), [190, 190, 190], dtype=np.uint8), "RGB").save(tex_dir / "metal_tile_alb.png")
+    Image.fromarray(rng.integers(0, 256, (64, 64, 3), dtype=np.uint8), "RGB").save(
+        tex_dir / "omni_alb.webp", format="WEBP", quality=82
+    )
+
+    stage_path = usd_dir / "sm_book_test.usda"
+    stage = Usd.Stage.CreateNew(str(stage_path))
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
+    UsdGeom.SetStageMetersPerUnit(stage, 1.0)
+    root = UsdGeom.Xform.Define(stage, "/Root")
+    stage.SetDefaultPrim(root.GetPrim())
+
+    # Material 1: UsdPreviewSurface with UsdUVTexture + UsdTransform2d + clamp + nonvisual label.
+    m_cover = UsdShade.Material.Define(stage, "/Root/Looks/cover_mat")
+    m_cover.GetPrim().CreateAttribute("omni:simready:nonvisual:base", Sdf.ValueTypeNames.String).Set("paper")
+    pvs = UsdShade.Shader.Define(stage, "/Root/Looks/cover_mat/PreviewSurface")
+    pvs.CreateIdAttr("UsdPreviewSurface")
+    st_xform = UsdShade.Shader.Define(stage, "/Root/Looks/cover_mat/Transform")
+    st_xform.CreateIdAttr("UsdTransform2d")
+    st_xform.CreateInput("scale", Sdf.ValueTypeNames.Float2).Set(Gf.Vec2f(2.0, 2.0))
+    st_xform.CreateInput("rotation", Sdf.ValueTypeNames.Float).Set(15.0)
+    st_xform.CreateInput("translation", Sdf.ValueTypeNames.Float2).Set(Gf.Vec2f(0.1, 0.2))
+    alb_tex = UsdShade.Shader.Define(stage, "/Root/Looks/cover_mat/AlbTex")
+    alb_tex.CreateIdAttr("UsdUVTexture")
+    alb_tex.CreateInput("file", Sdf.ValueTypeNames.Asset).Set(Sdf.AssetPath("../Textures/cover_alb.png"))
+    alb_tex.CreateInput("wrapS", Sdf.ValueTypeNames.Token).Set("clamp")
+    alb_tex.CreateInput("st", Sdf.ValueTypeNames.Float2).ConnectToSource(st_xform.ConnectableAPI(), "result")
+    orm_tex = UsdShade.Shader.Define(stage, "/Root/Looks/cover_mat/OrmTex")
+    orm_tex.CreateIdAttr("UsdUVTexture")
+    orm_tex.CreateInput("file", Sdf.ValueTypeNames.Asset).Set(Sdf.AssetPath("../Textures/cover_orm.png"))
+    nor_tex = UsdShade.Shader.Define(stage, "/Root/Looks/cover_mat/NorTex")
+    nor_tex.CreateIdAttr("UsdUVTexture")
+    nor_tex.CreateInput("file", Sdf.ValueTypeNames.Asset).Set(Sdf.AssetPath("../Textures/cover_nor.png"))
+    pvs.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).ConnectToSource(alb_tex.ConnectableAPI(), "rgb")
+    pvs.CreateInput("metallic", Sdf.ValueTypeNames.Float).ConnectToSource(orm_tex.ConnectableAPI(), "b")
+    pvs.CreateInput("roughness", Sdf.ValueTypeNames.Float).ConnectToSource(orm_tex.ConnectableAPI(), "g")
+    pvs.CreateInput("normal", Sdf.ValueTypeNames.Normal3f).ConnectToSource(nor_tex.ConnectableAPI(), "rgb")
+    m_cover.CreateSurfaceOutput().ConnectToSource(pvs.ConnectableAPI(), "surface")
+
+    # Material 2: UsdPreviewSurface with uniform tileable albedo (stripped cleanly in hero ingest).
+    m_metal = UsdShade.Material.Define(stage, "/Root/Looks/metal_trim")
+    sem_metal = UsdSemantics.LabelsAPI.Apply(m_metal.GetPrim(), "material")
+    sem_metal.CreateLabelsAttr().Set(["steel"])
+    pvs2 = UsdShade.Shader.Define(stage, "/Root/Looks/metal_trim/PreviewSurface")
+    pvs2.CreateIdAttr("UsdPreviewSurface")
+    m_tex = UsdShade.Shader.Define(stage, "/Root/Looks/metal_trim/AlbTex")
+    m_tex.CreateIdAttr("UsdUVTexture")
+    m_tex.CreateInput("file", Sdf.ValueTypeNames.Asset).Set(Sdf.AssetPath("../Textures/metal_tile_alb.png"))
+    pvs2.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).ConnectToSource(m_tex.ConnectableAPI(), "rgb")
+    pvs2.CreateInput("metallic", Sdf.ValueTypeNames.Float).Set(0.9)
+    pvs2.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(0.2)
+    m_metal.CreateSurfaceOutput().ConnectToSource(pvs2.ConnectableAPI(), "surface")
+
+    # Material 3: mdl:surface (OmniPBR fallback) with WebP texture + opacity_constant.
+    m_omni = UsdShade.Material.Define(stage, "/Root/Looks/omni_label")
+    mdl_sh = UsdShade.Shader.Define(stage, "/Root/Looks/omni_label/OmniPBR")
+    mdl_sh.CreateInput("diffuse_texture", Sdf.ValueTypeNames.Asset).Set(Sdf.AssetPath("../Textures/omni_alb.webp"))
+    mdl_sh.CreateInput("metallic_constant", Sdf.ValueTypeNames.Float).Set(0.1)
+    mdl_sh.CreateInput("reflection_roughness_constant", Sdf.ValueTypeNames.Float).Set(0.4)
+    mdl_sh.CreateInput("opacity_constant", Sdf.ValueTypeNames.Float).Set(0.6)
+    mdl_sh.CreateInput("texture_scale", Sdf.ValueTypeNames.Float2).Set(Gf.Vec2f(1.5, 1.5))
+    mdl_sh.CreateInput("texture_translate", Sdf.ValueTypeNames.Float2).Set(Gf.Vec2f(0.1, 0.0))
+    m_omni.CreateOutput("mdl:surface", Sdf.ValueTypeNames.Token).ConnectToSource(mdl_sh.ConnectableAPI(), "out")
+
+    # Material 4: translucent glass fallback (m_trans__glass without opacity input).
+    m_glass = UsdShade.Material.Define(stage, "/Root/Looks/m_trans__glass__clear")
+    gsh = UsdShade.Shader.Define(stage, "/Root/Looks/m_trans__glass__clear/PreviewSurface")
+    gsh.CreateIdAttr("UsdPreviewSurface")
+    m_glass.CreateSurfaceOutput().ConnectToSource(gsh.ConnectableAPI(), "surface")
+
+    # Fine curved dome mesh split across 4 UsdGeom.Subsets with faceVarying normals & indexed UVs.
+    seg, rings = 20, 14
+    pts: list[Gf.Vec3f] = []
+    fvc: list[int] = []
+    fvi: list[int] = []
+    uvs: list[Gf.Vec2f] = []
+    uv_idx: list[int] = []
+    nrms: list[Gf.Vec3f] = []
+    for j in range(rings + 1):
+        phi = math.pi * 0.5 * j / rings
+        for i in range(seg):
+            th = 2.0 * math.pi * i / seg
+            pts.append(
+                Gf.Vec3f(0.4 * math.sin(phi) * math.cos(th), 0.4 * math.sin(phi) * math.sin(th), 0.4 * math.cos(phi))
+            )
+            uvs.append(Gf.Vec2f(i / seg, j / rings))
+    for j in range(rings):
+        for i in range(seg):
+            a = j * seg + i
+            b = j * seg + (i + 1) % seg
+            c = (j + 1) * seg + (i + 1) % seg
+            d = (j + 1) * seg + i
+            fvc.append(4)
+            fvi.extend([a, b, c, d])
+            uv_idx.extend([a, b, c, d])
+            for vi in (a, b, c, d):
+                p = pts[vi]
+                ln = max(math.sqrt(p[0] ** 2 + p[1] ** 2 + p[2] ** 2), 1e-6)
+                nrms.append(Gf.Vec3f(p[0] / ln, p[1] / ln, p[2] / ln))
+    mesh = UsdGeom.Mesh.Define(stage, "/Root/Dome")
+    mesh.CreatePointsAttr(pts)
+    mesh.CreateFaceVertexCountsAttr(fvc)
+    mesh.CreateFaceVertexIndicesAttr(fvi)
+    mesh.CreateNormalsAttr(nrms)
+    mesh.SetNormalsInterpolation(UsdGeom.Tokens.faceVarying)
+    st_pv = UsdGeom.PrimvarsAPI(mesh).CreatePrimvar(
+        "st", Sdf.ValueTypeNames.TexCoord2fArray, UsdGeom.Tokens.faceVarying
+    )
+    st_pv.Set(uvs)
+    st_pv.SetIndices(uv_idx)
+    UsdShade.MaterialBindingAPI.Apply(mesh.GetPrim()).Bind(m_cover)
+    n_faces = len(fvc)
+    for sname, mat, idxs in (
+        ("metal", m_metal, list(range(n_faces // 4, n_faces // 2))),
+        ("omni", m_omni, list(range(n_faces // 2, 3 * n_faces // 4))),
+        ("glass", m_glass, list(range(3 * n_faces // 4, n_faces))),
+    ):
+        sub = UsdGeom.Subset.Define(stage, f"/Root/Dome/{sname}")
+        sub.CreateElementTypeAttr(UsdGeom.Tokens.face)
+        sub.CreateIndicesAttr(idxs)
+        UsdShade.MaterialBindingAPI.Apply(sub.GetPrim()).Bind(mat)
+
+    # Guide mesh and invisible mesh must be skipped when skip_guide_proxy=True.
+    guide = UsdGeom.Mesh.Define(stage, "/Root/GuideBox")
+    guide.CreatePurposeAttr(UsdGeom.Tokens.guide)
+    guide.CreatePointsAttr([Gf.Vec3f(0, 0, 0), Gf.Vec3f(1, 0, 0), Gf.Vec3f(0, 1, 0)])
+    guide.CreateFaceVertexCountsAttr([3])
+    guide.CreateFaceVertexIndicesAttr([0, 1, 2])
+    invis = UsdGeom.Mesh.Define(stage, "/Root/HiddenTri")
+    invis.CreateVisibilityAttr(UsdGeom.Tokens.invisible)
+    invis.CreatePointsAttr([Gf.Vec3f(0, 0, 0), Gf.Vec3f(1, 0, 0), Gf.Vec3f(0, 1, 0)])
+    invis.CreateFaceVertexCountsAttr([3])
+    invis.CreateFaceVertexIndicesAttr([0, 1, 2])
+    stage.GetRootLayer().Save()
+
+    assert "**/source_assets/**" in SIMREADY_IGNORE_PATTERNS
+    assert find_simready_root_usd(asset_dir) == stage_path.resolve()
+    with pytest.raises(ValueError, match="No root USD"):
+        find_simready_root_usd(tmp_path / "empty_dir")
+
+    # Hero ingest: keeps bespoke cover_mat & omni_label as WebP, strips metal_trim and tags it "steel".
+    hero = ingest_usd_hero(stage_path, error=0.002, max_texture_size=512)
+    hdoc, _ = gltf.split_glb(hero.glb)
+    assert len(hdoc["meshes"]) == 1  # guide & invisible skipped
+    assert len(hdoc["meshes"][0]["primitives"]) == 4  # 4 UsdGeom.Subsets preserved
+    assert hero.simplification.triangles_after < hero.simplification.triangles_before
+    assert "metal_trim" in hero.normalization.stripped_materials
+    assert "cover_mat" not in hero.normalization.stripped_materials  # material_labels never force-strips bespoke art
+    mats_by_name = {m["name"]: m for m in hdoc["materials"]}
+    assert mats_by_name["metal_trim"]["extras"]["strata_material"] == "steel"
+    assert "baseColorTexture" in mats_by_name["cover_mat"]["pbrMetallicRoughness"]
+    assert mats_by_name["omni_label"]["alphaMode"] == "BLEND"
+    assert mats_by_name["m_trans__glass__clear"]["alphaMode"] == "BLEND"
+    assert "EXT_texture_webp" in hdoc["extensionsRequired"]
+    assert all(img["mimeType"] == "image/webp" for img in hdoc["images"])
+    assert still.draw(gltf.Glb(hero.glb), 64)[:4] == b"\x89PNG"
+    assert detail.supported(hdoc) is True
+    assert len(detail.lighten(hero.glb, "low")) <= len(hero.glb)
+
+
+def test_usd_physics_extraction_and_strict_json(tmp_path: Path) -> None:
+    import json
+    import math
+
+    from pxr import UsdShade
+
+    from strata_python.model3d.usd import _matrix_to_quat, _quat_to_matrix
+
+    # Cover all four Shepperd quaternion extraction branches.
+    for q in ((0.0, 0.0, 0.0, 1.0), (1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0)):
+        out_q = _matrix_to_quat(_quat_to_matrix(q))
+        assert abs(sum(a * b for a, b in zip(q, out_q, strict=True))) == pytest.approx(1.0, abs=1e-6)
+
+    stage_path = tmp_path / "physics_cabinet.usda"
+    stage = Usd.Stage.CreateNew(str(stage_path))
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
+    UsdGeom.SetStageMetersPerUnit(stage, 1.0)
+    root = UsdGeom.Xform.Define(stage, "/RootNode")
+    stage.SetDefaultPrim(root.GetPrim())
+    UsdPhysics.ArticulationRootAPI.Apply(root.GetPrim())
+
+    # Physics material.
+    pmat_prim = UsdShade.Material.Define(stage, "/RootNode/PhysicsMaterials/steel_pmat").GetPrim()
+    pm = UsdPhysics.MaterialAPI.Apply(pmat_prim)
+    pm.CreateStaticFrictionAttr(0.35)
+    pm.CreateDynamicFrictionAttr(0.25)
+    pm.CreateRestitutionAttr(0.1)
+    pm.CreateDensityAttr(7850.0)
+
+    # Parent Xform + child Mesh BOTH carrying identical mass (SimReady convention) -> must NOT double-count!
+    drawer_xf = UsdGeom.Xform.Define(stage, "/RootNode/Geometry/drawer_obj")
+    UsdPhysics.RigidBodyAPI.Apply(drawer_xf.GetPrim())
+    dm_mass = UsdPhysics.MassAPI.Apply(drawer_xf.GetPrim())
+    dm_mass.CreateMassAttr(5.0)
+    dm_mass.CreateCenterOfMassAttr(Gf.Vec3f(1.0, 2.0, 3.0))
+    dm_mass.CreateDiagonalInertiaAttr(Gf.Vec3f(0.1, 0.2, 0.3))
+    pm_rel = drawer_xf.GetPrim().CreateRelationship("material:binding:physics")
+    pm_rel.SetTargets([pmat_prim.GetPath()])
+
+    drawer_mesh = UsdGeom.Mesh.Define(stage, "/RootNode/Geometry/drawer_obj/drawer_mesh")
+    drawer_mesh.CreatePointsAttr([Gf.Vec3f(0, 0, 0), Gf.Vec3f(1, 0, 0), Gf.Vec3f(0, 1, 0)])
+    drawer_mesh.CreateFaceVertexCountsAttr([3])
+    drawer_mesh.CreateFaceVertexIndicesAttr([0, 1, 2])
+    UsdPhysics.CollisionAPI.Apply(drawer_mesh.GetPrim())
+    UsdPhysics.MeshCollisionAPI.Apply(drawer_mesh.GetPrim()).CreateApproximationAttr("sdf")
+    UsdPhysics.MassAPI.Apply(drawer_mesh.GetPrim()).CreateMassAttr(5.0)
+
+    # Separate body with filtered collision pair.
+    glass_mesh = UsdGeom.Mesh.Define(stage, "/RootNode/Geometry/glass_mesh")
+    glass_mesh.CreatePointsAttr([Gf.Vec3f(0, 0, 0), Gf.Vec3f(1, 0, 0), Gf.Vec3f(0, 0, 1)])
+    glass_mesh.CreateFaceVertexCountsAttr([3])
+    glass_mesh.CreateFaceVertexIndicesAttr([0, 1, 2])
+    UsdPhysics.CollisionAPI.Apply(glass_mesh.GetPrim())
+    UsdPhysics.MassAPI.Apply(glass_mesh.GetPrim()).CreateMassAttr(1.5)
+    fp = UsdPhysics.FilteredPairsAPI.Apply(glass_mesh.GetPrim())
+    fp.CreateFilteredPairsRel().SetTargets([drawer_mesh.GetPath()])
+
+    # Prismatic joint with linear drive, anchors, and rotation (Z-up -> Y-up).
+    pj = UsdPhysics.PrismaticJoint.Define(stage, "/RootNode/Joints/slide_01")
+    pj.CreateAxisAttr("Y")
+    pj.CreateLowerLimitAttr(0.0)
+    pj.CreateUpperLimitAttr(0.4)
+    pj.CreateLocalPos0Attr(Gf.Vec3f(1.0, 2.0, 3.0))
+    pj.CreateLocalPos1Attr(Gf.Vec3f(0.0, 0.0, 0.0))
+    s = math.sqrt(0.5)
+    pj.CreateLocalRot0Attr(Gf.Quatf(s, 0.0, 0.0, s))  # +90 deg around Z -> +90 deg around Y in Y-up
+    pj.CreateLocalRot1Attr(Gf.Quatf(1.0, 0.0, 0.0, 0.0))
+    pj.CreateCollisionEnabledAttr(True)
+    pj.CreateBody0Rel().SetTargets([drawer_xf.GetPath()])
+    pj.CreateBody1Rel().SetTargets([glass_mesh.GetPath()])
+    drive = UsdPhysics.DriveAPI.Apply(pj.GetPrim(), "linear")
+    drive.CreateTypeAttr("acceleration")
+    drive.CreateStiffnessAttr(10.0)
+    drive.CreateDampingAttr(2.0)
+    drive.CreateMaxForceAttr(float("inf"))
+    drive.CreateTargetPositionAttr(0.1)
+    drive.CreateTargetVelocityAttr(0.5)
+
+    # Unbounded revolute joint (-inf / +inf limits must become None for strict JSON).
+    rj = UsdPhysics.RevoluteJoint.Define(stage, "/RootNode/Joints/wheel_01")
+    rj.CreateAxisAttr("Z")
+    rj.CreateLowerLimitAttr(float("-inf"))
+    rj.CreateUpperLimitAttr(float("inf"))
+
+    # Fixed joint.
+    fj = UsdPhysics.FixedJoint.Define(stage, "/RootNode/Joints/fix_01")
+    fj.CreateBody0Rel().SetTargets([drawer_xf.GetPath()])
+    fj.CreateBody1Rel().SetTargets([glass_mesh.GetPath()])
+
+    stage.GetRootLayer().Save()
+
+    conv = usd_to_glb(stage_path, target_frame=CoordinateFrame(up_axis="Y", meters_per_unit=1.0))
+    b = conv.bindings
+    assert len(b.physics_materials) == 1
+    assert b.physics_materials[0].static_friction == pytest.approx(0.35)
+    assert b.physics_materials[0].density == pytest.approx(7850.0)
+
+    assert b.physics is not None
+    # Parent drawer_obj (5.0) + glass_mesh (1.5) = 6.5 (child drawer_mesh 5.0 NOT double-counted!).
+    assert b.physics.total_mass_kg == pytest.approx(6.5)
+    assert b.physics.static_friction == pytest.approx(0.35)
+    assert b.physics.dynamic_friction == pytest.approx(0.25)
+    assert b.physics.restitution == pytest.approx(0.1)
+    assert b.physics.articulated is True
+
+    bodies = {body.name: body for body in b.physics_bodies}
+    assert bodies["drawer_obj"].rigid_body is True
+    assert bodies["drawer_obj"].center_of_mass == pytest.approx((1.0, 3.0, -2.0))
+    assert bodies["drawer_obj"].diagonal_inertia == pytest.approx((0.1, 0.3, 0.2))
+    assert bodies["drawer_obj"].physics_material == "/RootNode/PhysicsMaterials/steel_pmat"
+    assert bodies["drawer_mesh"].collision_approximation == "sdf"
+    assert b.filtered_collision_pairs == [
+        ("/RootNode/Geometry/glass_mesh", "/RootNode/Geometry/drawer_obj/drawer_mesh")
+    ]
+
+    joints = {j.joint_id: j for j in b.joints}
+    assert joints["slide_01"].local_pos0 == pytest.approx((1.0, 3.0, -2.0))
+    assert joints["slide_01"].local_rot0 == pytest.approx((0.0, s, 0.0, s), abs=1e-5)
+    assert joints["slide_01"].collision_enabled is True
+    assert joints["slide_01"].drive is not None
+    assert joints["slide_01"].drive.drive_type == "acceleration"
+    assert joints["slide_01"].drive.max_force is None
+    assert joints["slide_01"].drive.target_position == pytest.approx(0.1)
+
+    assert joints["wheel_01"].axis == (0.0, 1.0, 0.0)
+    assert joints["wheel_01"].lower_limit is None
+    assert joints["wheel_01"].upper_limit is None
+
+    assert joints["fix_01"].kind == "fixed"
+    assert joints["fix_01"].axis is None
+
+    # Strict JSON validation: reject Infinity / -Infinity / NaN.
+    def _reject_const(token: str) -> None:
+        raise AssertionError(f"Non-finite JSON constant emitted: {token}")
+
+    raw_json = b.model_dump_json()
+    parsed = json.loads(raw_json, parse_constant=_reject_const)
+    assert parsed["physics"]["total_mass_kg"] == pytest.approx(6.5)

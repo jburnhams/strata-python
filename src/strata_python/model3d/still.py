@@ -19,7 +19,7 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 
-from strata_python.model3d.gltf import Floats, Glb, Json, Surface
+from strata_python.model3d.gltf import Floats, Glb, Json, Surface, texture_source
 
 Look = Literal["realistic", "standard", "toon", "flat"]
 Drawn = Literal["standard", "toon", "flat"]  # the looks drawn here
@@ -83,7 +83,7 @@ def _metal(model: Glb, material: Json, maps: dict[int, tuple[float, float]]) -> 
     slot: Json | None = pbr.get("metallicRoughnessTexture")
     if slot is None:
         return float(pbr.get("metallicFactor", 0)), float(pbr.get("roughnessFactor", 1))
-    source = model.doc["textures"][slot["index"]].get("source")
+    source = texture_source(model.doc["textures"][slot["index"]])
     if source is None:
         return 0.0, 1.0
     if source not in maps:  # many surfaces share one material
@@ -118,7 +118,7 @@ def _relief(model: Glb, material: Json, maps: dict[int, Floats]) -> Floats | Non
     colour: Json | None = material.get("pbrMetallicRoughness", {}).get("baseColorTexture")
     if colour and colour.get("texCoord", 0) != slot.get("texCoord", 0):  # only the colour's places are read
         return None
-    source = model.doc["textures"][slot["index"]].get("source")
+    source = texture_source(model.doc["textures"][slot["index"]])
     if source is None:
         return None
     if source not in maps:

@@ -17,10 +17,11 @@ from __future__ import annotations
 
 import math
 import re
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 from pydantic import Field
@@ -29,7 +30,14 @@ from strata_python.contracts import ApiModel
 from strata_python.model3d import gltf
 from strata_python.model3d.placement import UsableVolume
 
+if TYPE_CHECKING:
+    from strata_python.model3d.normalize import NormalizationReport, TextureFormat
+    from strata_python.model3d.simplify import SimplifyReport
+
+SIMREADY_IGNORE_PATTERNS: tuple[str, ...] = ("**/source_assets/**", "*.exr", "*.hdr", "*.tga", "*.tif", "*.tiff")
+
 Vec3 = tuple[float, float, float]
+Quat = tuple[float, float, float, float]
 Json = dict[str, Any]
 
 _WINDOWS_ABS = re.compile(r"^[A-Za-z]:[\\/]")
@@ -473,15 +481,69 @@ def glb_to_usd(
     return out_path
 
 
+class PhysicsMaterialSpec(ApiModel):
+    """Physical surface parameters extracted from `UsdPhysics.MaterialAPI`."""
+
+    path: str
+    name: str
+    static_friction: float | None = None
+    dynamic_friction: float | None = None
+    restitution: float | None = None
+    density: float | None = None
+
+
+class PhysicsBodySpec(ApiModel):
+    """Rigid body, mass, and collider metadata extracted from `UsdPhysics` schemas."""
+
+    prim_path: str
+    name: str
+    rigid_body: bool = False
+    kinematic: bool = False
+    collision_enabled: bool = False
+    collision_approximation: str | None = None
+    mass: float | None = None
+    density: float | None = None
+    center_of_mass: Vec3 | None = None
+    diagonal_inertia: Vec3 | None = None
+    physics_material: str | None = None
+
+
+class JointDriveSpec(ApiModel):
+    """Motor/spring drive parameters extracted from `UsdPhysics.DriveAPI`."""
+
+    drive_type: Literal["force", "acceleration"] = "force"
+    stiffness: float = 0.0
+    damping: float = 0.0
+    max_force: float | None = None
+    target_position: float = 0.0
+    target_velocity: float = 0.0
+
+
+class PhysicsSummary(ApiModel):
+    """Asset-level physics summary aggregated without double-counting nested mass prims."""
+
+    total_mass_kg: float | None = None
+    static_friction: float | None = None
+    dynamic_friction: float | None = None
+    restitution: float | None = None
+    articulated: bool = False
+
+
 class JointSpec(ApiModel):
-    """Articulated physics joint extracted from an OpenUSD stage (axes and prismatic limits in `UsdBindings.frame` units)."""
+    """Physics joint extracted from an OpenUSD stage (axes, anchors, and linear limits in `UsdBindings.frame` units)."""
 
     joint_id: str
     path: str
-    kind: Literal["prismatic", "revolute"]
-    axis: Vec3
-    lower_limit: float
-    upper_limit: float
+    kind: Literal["prismatic", "revolute", "fixed"]
+    axis: Vec3 | None = None
+    lower_limit: float | None = None
+    upper_limit: float | None = None
+    local_pos0: Vec3 | None = None
+    local_pos1: Vec3 | None = None
+    local_rot0: Quat | None = None
+    local_rot1: Quat | None = None
+    drive: JointDriveSpec | None = None
+    collision_enabled: bool = False
     body0: str | None = None
     body1: str | None = None
 
@@ -504,6 +566,10 @@ class UsdBindings(ApiModel):
     instances: list[InstanceBinding] = Field(default_factory=list[InstanceBinding])
     joints: list[JointSpec] = Field(default_factory=list[JointSpec])
     material_semantics: dict[str, list[str]] = Field(default_factory=dict[str, list[str]])
+    physics_materials: list[PhysicsMaterialSpec] = Field(default_factory=list[PhysicsMaterialSpec])
+    physics_bodies: list[PhysicsBodySpec] = Field(default_factory=list[PhysicsBodySpec])
+    filtered_collision_pairs: list[tuple[str, str]] = Field(default_factory=list[tuple[str, str]])
+    physics: PhysicsSummary | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -512,6 +578,150 @@ class ConvertedGlb:
 
     glb: bytes
     bindings: UsdBindings
+
+
+def _finite_float(val: Any) -> float | None:
+    if val is None:
+        return None
+    f = float(val)
+    return f if math.isfinite(f) else None
+
+
+def _positive_finite_float(val: Any) -> float | None:
+    f = _finite_float(val)
+    return f if f is not None and f > 0.0 else None
+
+
+def _frame_basis_matrix(source: CoordinateFrame, target: CoordinateFrame) -> np.ndarray[Any, Any]:
+    cols: list[Vec3] = []
+    for unit in ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)):
+        cols.append(from_canonical_axis(to_canonical_axis(unit, source), target))
+    return np.asarray(cols, dtype=np.float64).T
+
+
+def _quat_to_matrix(q: Quat) -> np.ndarray[Any, Any]:
+    x, y, z, w = q
+    n = math.sqrt(x * x + y * y + z * z + w * w)
+    if n > 0.0:
+        x, y, z, w = x / n, y / n, z / n, w / n
+    return np.array(
+        [
+            [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)],
+            [2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)],
+            [2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)],
+        ],
+        dtype=np.float64,
+    )
+
+
+def _matrix_to_quat(m: np.ndarray[Any, Any]) -> Quat:
+    trace = float(m[0, 0] + m[1, 1] + m[2, 2])
+    if trace > 0.0:
+        s = math.sqrt(trace + 1.0) * 2.0
+        return (
+            float((m[2, 1] - m[1, 2]) / s),
+            float((m[0, 2] - m[2, 0]) / s),
+            float((m[1, 0] - m[0, 1]) / s),
+            float(0.25 * s),
+        )
+    if m[0, 0] > m[1, 1] and m[0, 0] > m[2, 2]:
+        s = math.sqrt(1.0 + float(m[0, 0] - m[1, 1] - m[2, 2])) * 2.0
+        return (
+            float(0.25 * s),
+            float((m[0, 1] + m[1, 0]) / s),
+            float((m[0, 2] + m[2, 0]) / s),
+            float((m[2, 1] - m[1, 2]) / s),
+        )
+    if m[1, 1] > m[2, 2]:
+        s = math.sqrt(1.0 + float(m[1, 1] - m[0, 0] - m[2, 2])) * 2.0
+        return (
+            float((m[0, 1] + m[1, 0]) / s),
+            float(0.25 * s),
+            float((m[1, 2] + m[2, 1]) / s),
+            float((m[0, 2] - m[2, 0]) / s),
+        )
+    s = math.sqrt(1.0 + float(m[2, 2] - m[0, 0] - m[1, 1])) * 2.0
+    return (
+        float((m[0, 2] + m[2, 0]) / s),
+        float((m[1, 2] + m[2, 1]) / s),
+        float(0.25 * s),
+        float((m[1, 0] - m[0, 1]) / s),
+    )
+
+
+def _convert_usd_quat(gf_quat: Any, basis: np.ndarray[Any, Any]) -> Quat:
+    im = gf_quat.GetImaginary()
+    q_src: Quat = (float(im[0]), float(im[1]), float(im[2]), float(gf_quat.GetReal()))
+    r_out = basis @ _quat_to_matrix(q_src) @ basis.T
+    return _matrix_to_quat(r_out)
+
+
+def _extract_joint_drive(prim: Any, is_prismatic: bool, scale_len: float) -> JointDriveSpec | None:
+    prefix = "drive:linear:physics:" if is_prismatic else "drive:angular:physics:"
+    names = ("type", "stiffness", "damping", "maxForce", "targetPosition", "targetVelocity")
+    if not any((attr := prim.GetAttribute(prefix + name)) and attr.HasValue() for name in names):
+        return None
+
+    def _get(name: str) -> Any:
+        attr = prim.GetAttribute(prefix + name)
+        return attr.Get() if attr and attr.HasValue() else None
+
+    raw_type = str(_get("type") or "force")
+    drive_type: Literal["force", "acceleration"] = "acceleration" if raw_type == "acceleration" else "force"
+    stiffness = _finite_float(_get("stiffness")) or 0.0
+    damping = _finite_float(_get("damping")) or 0.0
+    max_force = _finite_float(_get("maxForce"))
+    target_pos = _finite_float(_get("targetPosition")) or 0.0
+    target_vel = _finite_float(_get("targetVelocity")) or 0.0
+    if is_prismatic:
+        target_pos *= scale_len
+        target_vel *= scale_len
+    return JointDriveSpec(
+        drive_type=drive_type,
+        stiffness=stiffness,
+        damping=damping,
+        max_force=max_force,
+        target_position=target_pos,
+        target_velocity=target_vel,
+    )
+
+
+def _has_mass_ancestor(prim_path: str, mass_paths: set[str]) -> bool:
+    parts = prim_path.split("/")
+    return any("/".join(parts[:depth]) in mass_paths for depth in range(2, len(parts)))
+
+
+def _summarize_physics(
+    physics_bodies: Sequence[PhysicsBodySpec],
+    physics_materials: Sequence[PhysicsMaterialSpec],
+    joints: Sequence[JointSpec],
+    has_articulation_root: bool,
+) -> PhysicsSummary | None:
+    if not (physics_bodies or physics_materials or joints):
+        return None
+    mass_paths = {b.prim_path for b in physics_bodies if b.mass is not None}
+    root_masses = [
+        b.mass for b in physics_bodies if b.mass is not None and not _has_mass_ancestor(b.prim_path, mass_paths)
+    ]
+    total_mass = round(sum(root_masses), 6) if root_masses else None
+
+    bound_paths = {b.physics_material for b in physics_bodies if b.physics_material is not None}
+    chosen_mats = [m for m in physics_materials if m.path in bound_paths] if bound_paths else list(physics_materials)
+
+    def _mean(vals: list[float]) -> float | None:
+        return round(sum(vals) / len(vals), 4) if vals else None
+
+    static_f = _mean([m.static_friction for m in chosen_mats if m.static_friction is not None])
+    dynamic_f = _mean([m.dynamic_friction for m in chosen_mats if m.dynamic_friction is not None])
+    restit = _mean([m.restitution for m in chosen_mats if m.restitution is not None])
+    articulated = has_articulation_root or any(j.kind != "fixed" for j in joints)
+    return PhysicsSummary(
+        total_mass_kg=total_mass,
+        static_friction=static_f,
+        dynamic_friction=dynamic_f,
+        restitution=restit,
+        articulated=articulated,
+    )
 
 
 def _axis_token_vec(axis_name: str) -> Vec3:
@@ -534,33 +744,262 @@ def _read_labels(prim: Any, UsdSemantics: Any) -> dict[str, list[str]]:
     return out
 
 
-def _extract_material_pbr(prim: Any, UsdShade: Any) -> tuple[str, str, list[float], float, float]:
-    """Return `(prim_path_key, leaf_name, baseColorFactor, metallicFactor, roughnessFactor)`."""
-    mat = UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial()[0]
-    if not mat:
-        return "__default__", "default", [1.0, 1.0, 1.0, 1.0], 1.0, 1.0
-    mat_path = str(mat.GetPrim().GetPath())
-    name = str(mat.GetPrim().GetName())
-    surface = mat.GetSurfaceOutput().GetConnectedSource()
-    color = [1.0, 1.0, 1.0, 1.0]
-    metallic = 0.0
-    roughness = 0.5
-    if surface and surface[0]:
-        shader = UsdShade.Shader(surface[0].GetPrim())
-        dc = shader.GetInput("diffuseColor")
-        if dc and dc.Get() is not None and not dc.HasConnectedSource():
-            v = dc.Get()
-            color[0], color[1], color[2] = float(v[0]), float(v[1]), float(v[2])
-        op = shader.GetInput("opacity")
+def _image_mime(raw: bytes) -> str:
+    if raw[:4] == b"\x89PNG":
+        return "image/png"
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "image/webp"
+    return "image/jpeg"
+
+
+def _resolve_asset_file(attr: Any, asset_val: Any) -> Path | None:
+    if asset_val is None:
+        return None
+    resolved = str(getattr(asset_val, "resolvedPath", "") or "")
+    if resolved and Path(resolved).is_file():
+        return Path(resolved).resolve()
+    raw = str(getattr(asset_val, "path", "") or "")
+    if not raw:
+        return None
+    for spec in attr.GetPropertyStack():
+        real = str(getattr(spec.layer, "realPath", "") or "")
+        if real:
+            cand = (Path(real).resolve().parent / raw).resolve()
+            if cand.is_file():
+                return cand
+    return None
+
+
+def _get_uv_transform(tex_shader: Any, UsdShade: Any) -> tuple[tuple[float, float], float, tuple[float, float]]:
+    st_in = tex_shader.GetInput("st")
+    if not st_in or not st_in.HasConnectedSource():
+        return (1.0, 1.0), 0.0, (0.0, 0.0)
+    src = st_in.GetConnectedSource()
+    if not src or not src[0]:
+        return (1.0, 1.0), 0.0, (0.0, 0.0)
+    node = UsdShade.Shader(src[0].GetPrim())
+    if str(node.GetIdAttr().Get() or "") != "UsdTransform2d":
+        return (1.0, 1.0), 0.0, (0.0, 0.0)
+    sc_in, rot_in, tr_in = node.GetInput("scale"), node.GetInput("rotation"), node.GetInput("translation")
+    sc = sc_in.Get() if sc_in else None
+    rot = rot_in.Get() if rot_in else None
+    tr = tr_in.Get() if tr_in else None
+    scale = (float(sc[0]), float(sc[1])) if sc is not None else (1.0, 1.0)
+    rotation = float(rot) if rot is not None else 0.0
+    trans = (float(tr[0]), float(tr[1])) if tr is not None else (0.0, 0.0)
+    return scale, rotation, trans
+
+
+def _apply_uv_transform(
+    uv: np.ndarray[Any, Any], scale: tuple[float, float], rot_deg: float, trans: tuple[float, float]
+) -> np.ndarray[Any, Any]:
+    u = uv[:, 0] * scale[0]
+    v = uv[:, 1] * scale[1]
+    if abs(rot_deg) > 1e-6:
+        rad = math.radians(rot_deg)
+        c, s = math.cos(rad), math.sin(rad)
+        u, v = u * c - v * s, u * s + v * c
+    u = u + trans[0]
+    v = v + trans[1]
+    return np.column_stack([u, 1.0 - v]).astype(np.float32)
+
+
+def _extract_material_info(mat: Any, UsdShade: Any, UsdSemantics: Any) -> Json:
+    if not mat or not mat.GetPrim():
+        return {
+            "key": "__default__",
+            "name": "default",
+            "base_color": [1.0, 1.0, 1.0, 1.0],
+            "metallic": 1.0,
+            "roughness": 1.0,
+            "alpha_mode": "OPAQUE",
+            "albedo_path": None,
+            "orm_path": None,
+            "normal_path": None,
+            "uv_scale": (1.0, 1.0),
+            "uv_rot": 0.0,
+            "uv_trans": (0.0, 0.0),
+            "semantic_tags": [],
+            "wrap_repeat": True,
+        }
+    prim = mat.GetPrim()
+    key = str(prim.GetPath())
+    name = str(prim.GetName())
+    sem_tags = _read_labels(prim, UsdSemantics).get("material", [])
+    if not sem_tags:
+        nv = prim.GetAttribute("omni:simready:nonvisual:base")
+        if nv and nv.HasValue() and nv.Get():
+            sem_tags = [str(nv.Get())]
+
+    info: Json = {
+        "key": key,
+        "name": name,
+        "base_color": [1.0, 1.0, 1.0, 1.0],
+        "metallic": 0.0,
+        "roughness": 0.5,
+        "alpha_mode": "OPAQUE",
+        "albedo_path": None,
+        "orm_path": None,
+        "normal_path": None,
+        "uv_scale": (1.0, 1.0),
+        "uv_rot": 0.0,
+        "uv_trans": (0.0, 0.0),
+        "semantic_tags": sem_tags,
+        "wrap_repeat": True,
+    }
+    opacity_authored = False
+    surf_out = mat.GetSurfaceOutput()
+    surf = surf_out.GetConnectedSource() if surf_out else None
+    if surf and surf[0]:
+        sh = UsdShade.Shader(surf[0].GetPrim())
+        dc = sh.GetInput("diffuseColor")
+        if dc:
+            if dc.HasConnectedSource():
+                src = dc.GetConnectedSource()
+                if src and src[0]:
+                    ts = UsdShade.Shader(src[0].GetPrim())
+                    f_in = ts.GetInput("file")
+                    if f_in:
+                        info["albedo_path"] = _resolve_asset_file(f_in.GetAttr(), f_in.Get())
+                        info["uv_scale"], info["uv_rot"], info["uv_trans"] = _get_uv_transform(ts, UsdShade)
+                        ws = ts.GetInput("wrapS")
+                        if ws and ws.Get() and str(ws.Get()) in {"clamp", "black"}:
+                            info["wrap_repeat"] = False
+            elif dc.Get() is not None:
+                v = dc.Get()
+                info["base_color"][0], info["base_color"][1], info["base_color"][2] = (
+                    float(v[0]),
+                    float(v[1]),
+                    float(v[2]),
+                )
+        op = sh.GetInput("opacity")
         if op and op.Get() is not None and not op.HasConnectedSource():
-            color[3] = float(op.Get())
-        mt = shader.GetInput("metallic")
-        if mt and mt.Get() is not None and not mt.HasConnectedSource():
-            metallic = float(mt.Get())
-        rg = shader.GetInput("roughness")
-        if rg and rg.Get() is not None and not rg.HasConnectedSource():
-            roughness = float(rg.Get())
-    return mat_path, name, color, metallic, roughness
+            a = float(op.Get())
+            info["base_color"][3] = a
+            opacity_authored = True
+            if a < 0.99:
+                info["alpha_mode"] = "BLEND"
+        mt = sh.GetInput("metallic")
+        if mt:
+            if mt.HasConnectedSource():
+                src = mt.GetConnectedSource()
+                if src and src[0]:
+                    ts = UsdShade.Shader(src[0].GetPrim())
+                    f_in = ts.GetInput("file")
+                    if f_in:
+                        p = _resolve_asset_file(f_in.GetAttr(), f_in.Get())
+                        if p is not None:
+                            info["orm_path"] = p
+                            info["metallic"] = 1.0
+                            if info["uv_scale"] == (1.0, 1.0):
+                                info["uv_scale"], info["uv_rot"], info["uv_trans"] = _get_uv_transform(ts, UsdShade)
+            elif mt.Get() is not None:
+                info["metallic"] = float(mt.Get())
+        rg = sh.GetInput("roughness")
+        if rg:
+            if rg.HasConnectedSource():
+                src = rg.GetConnectedSource()
+                if src and src[0]:
+                    ts = UsdShade.Shader(src[0].GetPrim())
+                    f_in = ts.GetInput("file")
+                    if f_in:
+                        p = _resolve_asset_file(f_in.GetAttr(), f_in.Get())
+                        if p is not None:
+                            info["orm_path"] = p
+                            info["roughness"] = 1.0
+            elif rg.Get() is not None:
+                info["roughness"] = float(rg.Get())
+        nr = sh.GetInput("normal")
+        if nr and nr.HasConnectedSource():
+            src = nr.GetConnectedSource()
+            if src and src[0]:
+                ts = UsdShade.Shader(src[0].GetPrim())
+                f_in = ts.GetInput("file")
+                if f_in:
+                    info["normal_path"] = _resolve_asset_file(f_in.GetAttr(), f_in.Get())
+    else:
+        mdl_out = mat.GetOutput("mdl:surface")
+        mdl = mdl_out.GetConnectedSource() if mdl_out else None
+        if mdl and mdl[0]:
+            sh = UsdShade.Shader(mdl[0].GetPrim())
+            dt = sh.GetInput("diffuse_texture")
+            if dt and dt.Get() is not None:
+                info["albedo_path"] = _resolve_asset_file(dt.GetAttr(), dt.Get())
+            else:
+                dc = sh.GetInput("diffuse_color_constant")
+                if dc and dc.Get() is not None:
+                    v = dc.Get()
+                    info["base_color"][0], info["base_color"][1], info["base_color"][2] = (
+                        float(v[0]),
+                        float(v[1]),
+                        float(v[2]),
+                    )
+            ot = sh.GetInput("ORM_texture")
+            if ot and ot.Get() is not None:
+                p = _resolve_asset_file(ot.GetAttr(), ot.Get())
+                if p is not None:
+                    info["orm_path"] = p
+                    info["metallic"] = 1.0
+                    info["roughness"] = 1.0
+            else:
+                mc = sh.GetInput("metallic_constant")
+                rc = sh.GetInput("reflection_roughness_constant")
+                if mc and mc.Get() is not None:
+                    info["metallic"] = float(mc.Get())
+                if rc and rc.Get() is not None:
+                    info["roughness"] = float(rc.Get())
+            nt = sh.GetInput("normalmap_texture")
+            if nt and nt.Get() is not None:
+                info["normal_path"] = _resolve_asset_file(nt.GetAttr(), nt.Get())
+            opc = sh.GetInput("opacity_constant")
+            if opc and opc.Get() is not None:
+                a = float(opc.Get())
+                info["base_color"][3] = a
+                opacity_authored = True
+                if a < 0.99:
+                    info["alpha_mode"] = "BLEND"
+            ts_in = sh.GetInput("texture_scale")
+            if ts_in and ts_in.Get() is not None:
+                s = ts_in.Get()
+                info["uv_scale"] = (float(s[0]), float(s[1]))
+            tt_in = sh.GetInput("texture_translate")
+            if tt_in and tt_in.Get() is not None:
+                t = tt_in.Get()
+                info["uv_trans"] = (float(t[0]), float(t[1]))
+
+    if "m_trans__glass" in name.lower() and not opacity_authored and info["alpha_mode"] == "OPAQUE":
+        info["alpha_mode"] = "BLEND"
+        info["base_color"] = [0.85, 0.93, 0.98, 0.3]
+        info["roughness"] = 0.08
+    return info
+
+
+def _read_face_corner_array(
+    values: Any,
+    indices: Any | None,
+    interp: str,
+    face_vertex_indices: np.ndarray[Any, Any],
+    face_counts: np.ndarray[Any, Any],
+    dim: int,
+) -> np.ndarray[Any, Any]:
+    arr = np.asarray(values, dtype=np.float32).reshape(-1, dim)
+    n_corners = len(face_vertex_indices)
+    n_faces = len(face_counts)
+    if indices is not None and len(indices) > 0:
+        arr = arr[np.asarray(indices, dtype=np.int64)]
+    if interp == "faceVarying" and len(arr) == n_corners:
+        return arr
+    if interp in {"vertex", "varying"}:
+        return arr[face_vertex_indices]
+    if interp == "uniform" and len(arr) == n_faces:
+        return np.repeat(arr, face_counts, axis=0)
+    if interp == "constant" and len(arr) >= 1:
+        return np.repeat(arr[:1], n_corners, axis=0)
+    if len(arr) == n_corners:
+        return arr
+    if len(arr) > int(face_vertex_indices.max(initial=0)):
+        return arr[face_vertex_indices]
+    return np.zeros((n_corners, dim), dtype=np.float32)
 
 
 def _ear_clip_polygon(face_indices: Sequence[int], pts: np.ndarray[Any, Any]) -> list[int]:
@@ -629,18 +1068,38 @@ def _ear_clip_polygon(face_indices: Sequence[int], pts: np.ndarray[Any, Any]) ->
     return tris
 
 
-def _triangulate(counts: Sequence[int], indices: Sequence[int], pts: np.ndarray[Any, Any]) -> list[int]:
-    tris: list[int] = []
+def _triangulate_face_corners(
+    counts: Sequence[int],
+    indices: Sequence[int],
+    pts: np.ndarray[Any, Any],
+    flip_winding: bool,
+) -> tuple[list[tuple[int, int, int]], list[int]]:
+    tris: list[tuple[int, int, int]] = []
+    face_ids: list[int] = []
     pos = 0
-    for count in counts:
-        if count >= 3 and pos + count <= len(indices):
-            tris.extend(_ear_clip_polygon(indices[pos : pos + count], pts))
+    for fi, count in enumerate(counts):
+        if count == 3 and pos + 3 <= len(indices):
+            tris.append((pos, pos + 2, pos + 1) if flip_winding else (pos, pos + 1, pos + 2))
+            face_ids.append(fi)
+        elif count >= 4 and pos + count <= len(indices):
+            face_verts = [int(indices[pos + k]) for k in range(count)]
+            clipped = _ear_clip_polygon(list(range(count)), pts[face_verts])
+            for k in range(0, len(clipped), 3):
+                a, b, c = pos + clipped[k], pos + clipped[k + 1], pos + clipped[k + 2]
+                tris.append((a, c, b) if flip_winding else (a, b, c))
+                face_ids.append(fi)
         pos += count
-    return tris
+    return tris, face_ids
 
 
-def usd_to_glb(usd_path: str | Path, *, target_frame: CoordinateFrame | None = None) -> ConvertedGlb:
-    """Read an OpenUSD stage (including `instanceable=true` prototypes) and emit GLB + companion bindings."""
+def usd_to_glb(
+    usd_path: str | Path,
+    *,
+    target_frame: CoordinateFrame | None = None,
+    include_textures: bool = True,
+    skip_guide_proxy: bool = True,
+) -> ConvertedGlb:
+    """Read an OpenUSD stage (incl. `instanceable=true`, `UsdGeom.Subset`, and textures) and emit GLB + bindings."""
     Usd, UsdGeom, UsdPhysics, UsdShade, UsdSemantics, _Sdf, _Gf = _pxr()
     out_frame = CoordinateFrame() if target_frame is None else target_frame
     stage = _open_stage(usd_path)
@@ -656,21 +1115,42 @@ def usd_to_glb(usd_path: str | Path, *, target_frame: CoordinateFrame | None = N
     binary = bytearray()
     buffer_views: list[Json] = []
     accessors: list[Json] = []
+    images: list[Json] = []
+    textures: list[Json] = []
+    samplers: list[Json] = []
     materials: list[Json] = []
+    mat_info_by_key: dict[str, Json] = {}
     mat_index_by_key: dict[str, int] = {}
+    image_idx_by_path: dict[Path, tuple[int, str]] = {}
+    sampler_idx_by_wrap: dict[int, int] = {}
+    tex_idx_by_key: dict[tuple[int, int], int] = {}
+    uses_webp = False
     meshes: list[Json] = []
     nodes: list[Json] = []
     instances: list[InstanceBinding] = []
     binding_by_path: dict[str, int] = {}
     joints: list[JointSpec] = []
     all_mat_semantics: dict[str, list[str]] = {}
+    physics_materials: list[PhysicsMaterialSpec] = []
+    seen_pmat_paths: set[str] = set()
+    physics_bodies: list[PhysicsBodySpec] = []
+    filtered_collision_pairs: list[tuple[str, str]] = []
+    has_articulation_root = False
+    basis = _frame_basis_matrix(src_frame, out_frame)
+    scale_len = src_frame.meters_per_unit / out_frame.meters_per_unit
 
-    def push_array(arr: np.ndarray[Any, Any], component_type: int, acc_type: str, target: int) -> int:
-        raw = arr.tobytes()
+    def push_bytes(raw: bytes, target: int | None = None) -> int:
         binary.extend(b"\0" * (-len(binary) % 4))
         view_idx = len(buffer_views)
-        buffer_views.append({"buffer": 0, "byteOffset": len(binary), "byteLength": len(raw), "target": target})
+        view: Json = {"buffer": 0, "byteOffset": len(binary), "byteLength": len(raw)}
+        if target is not None:
+            view["target"] = target
+        buffer_views.append(view)
         binary.extend(raw)
+        return view_idx
+
+    def push_array(arr: np.ndarray[Any, Any], component_type: int, acc_type: str, target: int) -> int:
+        view_idx = push_bytes(arr.tobytes(), target)
         acc: Json = {
             "bufferView": view_idx,
             "componentType": component_type,
@@ -683,6 +1163,72 @@ def usd_to_glb(usd_path: str | Path, *, target_frame: CoordinateFrame | None = N
         acc_idx = len(accessors)
         accessors.append(acc)
         return acc_idx
+
+    def embed_texture(path: Path, wrap_repeat: bool) -> int:
+        nonlocal uses_webp
+        if path not in image_idx_by_path:
+            raw = path.read_bytes()
+            mime = _image_mime(raw)
+            view_idx = push_bytes(raw)
+            img_idx = len(images)
+            images.append({"bufferView": view_idx, "mimeType": mime, "name": path.stem})
+            image_idx_by_path[path] = (img_idx, mime)
+        img_idx, mime = image_idx_by_path[path]
+        wrap = gltf.REPEAT if wrap_repeat else gltf.CLAMP
+        if wrap not in sampler_idx_by_wrap:
+            sampler_idx_by_wrap[wrap] = len(samplers)
+            samplers.append({"wrapS": wrap, "wrapT": wrap})
+        samp_idx = sampler_idx_by_wrap[wrap]
+        key = (img_idx, samp_idx)
+        if key not in tex_idx_by_key:
+            tex: Json = {"sampler": samp_idx}
+            if mime == "image/webp":
+                tex["extensions"] = {"EXT_texture_webp": {"source": img_idx}}
+                uses_webp = True
+            else:
+                tex["source"] = img_idx
+            tex_idx_by_key[key] = len(textures)
+            textures.append(tex)
+        return tex_idx_by_key[key]
+
+    def get_material_info(mat: Any) -> Json:
+        info = _extract_material_info(mat, UsdShade, UsdSemantics)
+        mk = str(info["key"])
+        if mk not in mat_info_by_key:
+            mat_info_by_key[mk] = info
+            if info["semantic_tags"] and mk != "__default__":
+                all_mat_semantics.setdefault(mk, list(info["semantic_tags"]))
+        return mat_info_by_key[mk]
+
+    def ensure_material(info: Json) -> int:
+        mk = str(info["key"])
+        if mk in mat_index_by_key:
+            return mat_index_by_key[mk]
+        pbr: Json = {
+            "baseColorFactor": list(info["base_color"]),
+            "metallicFactor": float(info["metallic"]),
+            "roughnessFactor": float(info["roughness"]),
+        }
+        mat_dict: Json = {"name": str(info["name"]), "pbrMetallicRoughness": pbr}
+        if include_textures:
+            alb_path: Path | None = info["albedo_path"]
+            orm_path: Path | None = info["orm_path"]
+            nor_path: Path | None = info["normal_path"]
+            wrap_repeat = bool(info["wrap_repeat"])
+            if alb_path is not None:
+                pbr["baseColorFactor"] = [1.0, 1.0, 1.0, float(info["base_color"][3])]
+                pbr["baseColorTexture"] = {"index": embed_texture(alb_path, wrap_repeat)}
+            if orm_path is not None:
+                pbr["metallicFactor"] = 1.0
+                pbr["roughnessFactor"] = 1.0
+                pbr["metallicRoughnessTexture"] = {"index": embed_texture(orm_path, wrap_repeat)}
+            if nor_path is not None:
+                mat_dict["normalTexture"] = {"index": embed_texture(nor_path, wrap_repeat)}
+        if info["alpha_mode"] == "BLEND":
+            mat_dict["alphaMode"] = "BLEND"
+        mat_index_by_key[mk] = len(materials)
+        materials.append(mat_dict)
+        return mat_index_by_key[mk]
 
     for prim in stage.Traverse(Usd.TraverseInstanceProxies()):
         prim_path = str(prim.GetPath())
@@ -706,30 +1252,154 @@ def usd_to_glb(usd_path: str | Path, *, target_frame: CoordinateFrame | None = N
                 )
             )
 
-        if prim.IsA(UsdPhysics.PrismaticJoint) or prim.IsA(UsdPhysics.RevoluteJoint):
+        if prim.HasAPI(UsdPhysics.ArticulationRootAPI):
+            has_articulation_root = True
+
+        if prim.HasAPI(UsdPhysics.MaterialAPI) and prim_path not in seen_pmat_paths:
+            seen_pmat_paths.add(prim_path)
+            pm = UsdPhysics.MaterialAPI(prim)
+            physics_materials.append(
+                PhysicsMaterialSpec(
+                    path=prim_path,
+                    name=prim.GetName(),
+                    static_friction=_finite_float(pm.GetStaticFrictionAttr().Get()),
+                    dynamic_friction=_finite_float(pm.GetDynamicFrictionAttr().Get()),
+                    restitution=_finite_float(pm.GetRestitutionAttr().Get()),
+                    density=_positive_finite_float(pm.GetDensityAttr().Get()),
+                )
+            )
+
+        if prim.HasAPI(UsdPhysics.FilteredPairsAPI):
+            fp_rel = prim.GetRelationship("physics:filteredPairs")
+            if fp_rel:
+                for target in fp_rel.GetTargets():
+                    filtered_collision_pairs.append((prim_path, str(target)))
+
+        has_rb = prim.HasAPI(UsdPhysics.RigidBodyAPI)
+        has_mass = prim.HasAPI(UsdPhysics.MassAPI)
+        has_col = prim.HasAPI(UsdPhysics.CollisionAPI)
+        if has_rb or has_mass or has_col:
+            rb_en_attr = prim.GetAttribute("physics:rigidBodyEnabled")
+            rigid_body = has_rb and not (rb_en_attr and rb_en_attr.HasValue() and rb_en_attr.Get() is False)
+            kin_attr = prim.GetAttribute("physics:kinematicEnabled")
+            kinematic = bool(kin_attr and kin_attr.HasValue() and kin_attr.Get())
+            col_en_attr = prim.GetAttribute("physics:collisionEnabled")
+            col_enabled = has_col and not (col_en_attr and col_en_attr.HasValue() and col_en_attr.Get() is False)
+            approx_attr_b = prim.GetAttribute("physics:approximation")
+            col_approx = str(approx_attr_b.Get()) if approx_attr_b and approx_attr_b.HasValue() else None
+            mass_attr = prim.GetAttribute("physics:mass")
+            mass_val = _positive_finite_float(mass_attr.Get()) if mass_attr and mass_attr.HasValue() else None
+            dens_attr = prim.GetAttribute("physics:density")
+            dens_val = _positive_finite_float(dens_attr.Get()) if dens_attr and dens_attr.HasValue() else None
+            com_attr = prim.GetAttribute("physics:centerOfMass")
+            com_val: Vec3 | None = None
+            if com_attr and com_attr.HasValue() and com_attr.Get() is not None:
+                c = com_attr.Get()
+                com_val = from_canonical_pos(
+                    to_canonical_pos((float(c[0]), float(c[1]), float(c[2])), src_frame), out_frame
+                )
+            inertia_attr = prim.GetAttribute("physics:diagonalInertia")
+            inertia_val: Vec3 | None = None
+            if inertia_attr and inertia_attr.HasValue() and inertia_attr.Get() is not None:
+                di = inertia_attr.Get()
+                vec_i = np.abs(basis) @ np.array([float(di[0]), float(di[1]), float(di[2])], dtype=np.float64)
+                inertia_val = (
+                    float(vec_i[0]) * scale_len * scale_len,
+                    float(vec_i[1]) * scale_len * scale_len,
+                    float(vec_i[2]) * scale_len * scale_len,
+                )
+            pmat_path: str | None = None
+            bound_pm = UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial(materialPurpose="physics")[0]
+            if bound_pm and bound_pm.GetPrim():
+                pmat_path = str(bound_pm.GetPrim().GetPath())
+            else:
+                pm_rel = prim.GetRelationship("material:binding:physics")
+                pm_targets = [str(t) for t in pm_rel.GetTargets()] if pm_rel else []
+                if pm_targets:
+                    pmat_path = pm_targets[0]
+            physics_bodies.append(
+                PhysicsBodySpec(
+                    prim_path=prim_path,
+                    name=prim.GetName(),
+                    rigid_body=rigid_body,
+                    kinematic=kinematic,
+                    collision_enabled=col_enabled,
+                    collision_approximation=col_approx,
+                    mass=mass_val,
+                    density=dens_val,
+                    center_of_mass=com_val,
+                    diagonal_inertia=inertia_val,
+                    physics_material=pmat_path,
+                )
+            )
+
+        if prim.IsA(UsdPhysics.PrismaticJoint) or prim.IsA(UsdPhysics.RevoluteJoint) or prim.IsA(UsdPhysics.FixedJoint):
             is_prismatic = prim.IsA(UsdPhysics.PrismaticJoint)
-            joint_obj = UsdPhysics.PrismaticJoint(prim) if is_prismatic else UsdPhysics.RevoluteJoint(prim)
-            axis_token = str(joint_obj.GetAxisAttr().Get() or "X")
-            src_axis = _axis_token_vec(axis_token)
-            canon_axis = to_canonical_axis(src_axis, src_frame)
-            out_axis = from_canonical_axis(canon_axis, out_frame)
-            raw_lo = joint_obj.GetLowerLimitAttr().Get()
-            raw_hi = joint_obj.GetUpperLimitAttr().Get()
-            lo = float(raw_lo) if raw_lo is not None else 0.0
-            hi = float(raw_hi) if raw_hi is not None else (0.35 if is_prismatic else 90.0)
-            if is_prismatic:
-                lo *= src_frame.meters_per_unit / out_frame.meters_per_unit
-                hi *= src_frame.meters_per_unit / out_frame.meters_per_unit
-            b0 = [str(p) for p in joint_obj.GetBody0Rel().GetTargets()]
-            b1 = [str(p) for p in joint_obj.GetBody1Rel().GetTargets()]
+            is_revolute = prim.IsA(UsdPhysics.RevoluteJoint)
+            kind: Literal["prismatic", "revolute", "fixed"] = (
+                "prismatic" if is_prismatic else "revolute" if is_revolute else "fixed"
+            )
+            joint_base = UsdPhysics.Joint(prim)
+            out_axis: Vec3 | None = None
+            lo: float | None = None
+            hi: float | None = None
+            drive: JointDriveSpec | None = None
+            if is_prismatic or is_revolute:
+                joint_obj = UsdPhysics.PrismaticJoint(prim) if is_prismatic else UsdPhysics.RevoluteJoint(prim)
+                axis_token = str(joint_obj.GetAxisAttr().Get() or "X")
+                out_axis = from_canonical_axis(to_canonical_axis(_axis_token_vec(axis_token), src_frame), out_frame)
+                lo_attr = joint_obj.GetLowerLimitAttr()
+                hi_attr = joint_obj.GetUpperLimitAttr()
+                lo = _finite_float(lo_attr.Get()) if lo_attr and lo_attr.HasAuthoredValue() else 0.0
+                hi = (
+                    _finite_float(hi_attr.Get())
+                    if hi_attr and hi_attr.HasAuthoredValue()
+                    else (0.35 if is_prismatic else 90.0)
+                )
+                if is_prismatic:
+                    if lo is not None:
+                        lo *= scale_len
+                    if hi is not None:
+                        hi *= scale_len
+                drive = _extract_joint_drive(prim, is_prismatic, scale_len)
+            lp0_raw = joint_base.GetLocalPos0Attr().Get()
+            lp1_raw = joint_base.GetLocalPos1Attr().Get()
+            lr0_raw = joint_base.GetLocalRot0Attr().Get()
+            lr1_raw = joint_base.GetLocalRot1Attr().Get()
+            lp0 = (
+                from_canonical_pos(
+                    to_canonical_pos((float(lp0_raw[0]), float(lp0_raw[1]), float(lp0_raw[2])), src_frame), out_frame
+                )
+                if lp0_raw is not None
+                else None
+            )
+            lp1 = (
+                from_canonical_pos(
+                    to_canonical_pos((float(lp1_raw[0]), float(lp1_raw[1]), float(lp1_raw[2])), src_frame), out_frame
+                )
+                if lp1_raw is not None
+                else None
+            )
+            lr0 = _convert_usd_quat(lr0_raw, basis) if lr0_raw is not None else None
+            lr1 = _convert_usd_quat(lr1_raw, basis) if lr1_raw is not None else None
+            jcol_attr = joint_base.GetCollisionEnabledAttr()
+            jcol = bool(jcol_attr and jcol_attr.HasValue() and jcol_attr.Get())
+            b0 = [str(p) for p in joint_base.GetBody0Rel().GetTargets()]
+            b1 = [str(p) for p in joint_base.GetBody1Rel().GetTargets()]
             joints.append(
                 JointSpec(
                     joint_id=prim.GetName(),
                     path=prim_path,
-                    kind="prismatic" if is_prismatic else "revolute",
+                    kind=kind,
                     axis=out_axis,
                     lower_limit=lo,
                     upper_limit=hi,
+                    local_pos0=lp0,
+                    local_pos1=lp1,
+                    local_rot0=lr0,
+                    local_rot1=lr1,
+                    drive=drive,
+                    collision_enabled=jcol,
                     body0=b0[0] if b0 else None,
                     body1=b1[0] if b1 else None,
                 )
@@ -739,12 +1409,20 @@ def usd_to_glb(usd_path: str | Path, *, target_frame: CoordinateFrame | None = N
         if not prim.IsA(UsdGeom.Mesh):
             continue
         usd_mesh = UsdGeom.Mesh(prim)
+        if skip_guide_proxy:
+            purpose = str(usd_mesh.GetPurposeAttr().Get() or "default")
+            if purpose in {"guide", "proxy"}:
+                continue
+            if UsdGeom.Imageable(prim).ComputeVisibility() == UsdGeom.Tokens.invisible:
+                continue
         pts_attr = usd_mesh.GetPointsAttr().Get()
         counts_attr = usd_mesh.GetFaceVertexCountsAttr().Get()
         indices_attr = usd_mesh.GetFaceVertexIndicesAttr().Get()
         if not pts_attr or not counts_attr or not indices_attr:
             continue
 
+        face_counts = np.asarray(counts_attr, dtype=np.int64)
+        face_vi = np.asarray(indices_attr, dtype=np.int64)
         world_xform = xform_cache.GetLocalToWorldTransform(prim)
         lin3 = np.array([[world_xform[r][c] for c in range(3)] for r in range(3)], dtype=np.float64).T
         converted_pts: list[Vec3] = []
@@ -753,18 +1431,17 @@ def usd_to_glb(usd_path: str | Path, *, target_frame: CoordinateFrame | None = N
             canon = to_canonical_pos((float(wp[0]), float(wp[1]), float(wp[2])), src_frame)
             converted_pts.append(from_canonical_pos(canon, out_frame))
         pts_arr = np.asarray(converted_pts, dtype=np.float32)
-        tris = _triangulate(list(counts_attr), list(indices_attr), pts_arr)
-        if not tris:
-            continue
 
         is_left_mesh = str(usd_mesh.GetOrientationAttr().Get() or UsdGeom.Tokens.rightHanded) == "leftHanded"
         flip_winding = (
             is_left_mesh ^ (float(world_xform.GetDeterminant()) < 0.0) ^ (src_frame.handedness != out_frame.handedness)
         )
-        if flip_winding:
-            for k in range(0, len(tris), 3):
-                tris[k + 1], tris[k + 2] = tris[k + 2], tris[k + 1]
-        idx_arr = np.asarray(tris, dtype=np.uint32)
+        tri_corners, tri_face_ids = _triangulate_face_corners(
+            face_counts.tolist(), face_vi.tolist(), pts_arr, flip_winding
+        )
+        if not tri_corners:
+            continue
+        tri_corners_arr = np.asarray(tri_corners, dtype=np.int64)
 
         approx_attr = prim.GetAttribute("physics:approximation")
         is_sdf_drawer = "drawer" in prim_path.lower() and approx_attr and str(approx_attr.Get()) == "sdf"
@@ -800,37 +1477,82 @@ def usd_to_glb(usd_path: str | Path, *, target_frame: CoordinateFrame | None = N
                     )
                 )
 
-        mat_key, mat_name, bc, metallic, roughness = _extract_material_pbr(prim, UsdShade)
-        if mat_key not in mat_index_by_key:
-            mat_index_by_key[mat_key] = len(materials)
-            materials.append(
-                {
-                    "name": mat_name,
-                    "pbrMetallicRoughness": {
-                        "baseColorFactor": bc,
-                        "metallicFactor": metallic,
-                        "roughnessFactor": roughness,
-                    },
-                }
+        nrm_val = usd_mesh.GetNormalsAttr().Get()
+        corner_nrm: np.ndarray[Any, Any] | None = None
+        if nrm_val is not None and len(nrm_val) > 0:
+            raw_nrm = _read_face_corner_array(
+                nrm_val, None, str(usd_mesh.GetNormalsInterpolation()), face_vi, face_counts, 3
             )
-        prim_attrs: Json = {"POSITION": push_array(pts_arr, 5126, "VEC3", 34962)}
-        nrm_attr = usd_mesh.GetNormalsAttr().Get()
-        if nrm_attr and len(nrm_attr) == len(pts_arr) and usd_mesh.GetNormalsInterpolation() == UsdGeom.Tokens.vertex:
             out_nrms: list[Vec3] = []
-            for n in nrm_attr:
+            for n in raw_nrm:
                 wn = _transform_normal((float(n[0]), float(n[1]), float(n[2])), lin3)
                 cn = to_canonical_axis(wn, src_frame)
                 out_nrms.append(from_canonical_axis(cn, out_frame))
-            prim_attrs["NORMAL"] = push_array(np.asarray(out_nrms, dtype=np.float32), 5126, "VEC3", 34962)
+            corner_nrm = np.asarray(out_nrms, dtype=np.float32)
 
-        idx_acc = push_array(idx_arr.reshape(-1, 1), 5125, "SCALAR", 34963)
+        corner_uv_raw: np.ndarray[Any, Any] | None = None
+        pv_api = UsdGeom.PrimvarsAPI(prim)
+        for uv_name in ("st", "st0", "UVMap", "uv"):
+            cand = pv_api.GetPrimvar(uv_name)
+            if cand and cand.HasValue():
+                st_vals = cand.Get()
+                st_idxs = cand.GetIndices() if cand.IsIndexed() else None
+                corner_uv_raw = _read_face_corner_array(
+                    st_vals, st_idxs, str(cand.GetInterpolation()), face_vi, face_counts, 2
+                )
+                break
+
+        mesh_mat_info = get_material_info(UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial()[0])
+        n_faces = len(face_counts)
+        face_mat_keys = [str(mesh_mat_info["key"])] * n_faces
+        for subset in UsdGeom.Subset.GetAllGeomSubsets(usd_mesh):
+            if str(subset.GetElementTypeAttr().Get() or "") != "face":
+                continue
+            s_idx = subset.GetIndicesAttr().Get()
+            if not s_idx:
+                continue
+            s_mat = UsdShade.MaterialBindingAPI(subset.GetPrim()).ComputeBoundMaterial()[0]
+            if not s_mat:
+                continue
+            s_info = get_material_info(s_mat)
+            s_key = str(s_info["key"])
+            for fi in s_idx:
+                if 0 <= int(fi) < n_faces:
+                    face_mat_keys[int(fi)] = s_key
+
+        by_mat: dict[str, list[int]] = defaultdict(list)
+        for ti, fi in enumerate(tri_face_ids):
+            by_mat[face_mat_keys[fi]].append(ti)
+
+        mesh_prims: list[Json] = []
+        for mk, t_indices in by_mat.items():
+            mat_info = mat_info_by_key[mk]
+            flat_c = tri_corners_arr[np.asarray(t_indices, dtype=np.int64)].reshape(-1)
+            pos_flat = pts_arr[face_vi[flat_c]].astype(np.float32)
+            parts: list[np.ndarray[Any, Any]] = [pos_flat]
+            nrm_flat = corner_nrm[flat_c].astype(np.float32) if corner_nrm is not None else None
+            if nrm_flat is not None:
+                parts.append(nrm_flat)
+            uv_flat: np.ndarray[Any, Any] | None = None
+            if corner_uv_raw is not None and include_textures:
+                uv_flat = _apply_uv_transform(
+                    corner_uv_raw[flat_c], mat_info["uv_scale"], float(mat_info["uv_rot"]), mat_info["uv_trans"]
+                )
+                parts.append(uv_flat)
+            stacked = np.hstack(parts)
+            _, first, inv = np.unique(stacked, axis=0, return_index=True, return_inverse=True)
+            first_i = first.astype(np.intp)
+            prim_attrs: Json = {"POSITION": push_array(pos_flat[first_i], 5126, "VEC3", 34962)}
+            if nrm_flat is not None:
+                prim_attrs["NORMAL"] = push_array(nrm_flat[first_i], 5126, "VEC3", 34962)
+            if uv_flat is not None:
+                prim_attrs["TEXCOORD_0"] = push_array(uv_flat[first_i], 5126, "VEC2", 34962)
+            idx_flat = inv.reshape(-1).astype(np.uint32)
+            idx_acc = push_array(idx_flat.reshape(-1, 1), 5125, "SCALAR", 34963)
+            mesh_prims.append({"attributes": prim_attrs, "indices": idx_acc, "material": ensure_material(mat_info)})
+
         mesh_idx = len(meshes)
-        meshes.append(
-            {
-                "name": prim.GetName(),
-                "primitives": [{"attributes": prim_attrs, "indices": idx_acc, "material": mat_index_by_key[mat_key]}],
-            }
-        )
+        meshes.append({"name": prim.GetName(), "primitives": mesh_prims})
         nodes.append({"name": prim.GetName(), "mesh": mesh_idx})
 
     doc: Json = {
@@ -843,6 +1565,15 @@ def usd_to_glb(usd_path: str | Path, *, target_frame: CoordinateFrame | None = N
         "accessors": accessors,
         "bufferViews": buffer_views,
     }
+    if images:
+        doc["images"] = images
+    if textures:
+        doc["textures"] = textures
+    if samplers:
+        doc["samplers"] = samplers
+    if uses_webp:
+        doc["extensionsUsed"] = ["EXT_texture_webp"]
+        doc["extensionsRequired"] = ["EXT_texture_webp"]
     if binary:
         doc["buffers"] = [{"byteLength": len(binary)}]
     out_glb = gltf.join_glb(doc, bytes(binary))
@@ -853,7 +1584,79 @@ def usd_to_glb(usd_path: str | Path, *, target_frame: CoordinateFrame | None = N
             instances=instances,
             joints=joints,
             material_semantics=all_mat_semantics,
+            physics_materials=physics_materials,
+            physics_bodies=physics_bodies,
+            filtered_collision_pairs=filtered_collision_pairs,
+            physics=_summarize_physics(physics_bodies, physics_materials, joints, has_articulation_root),
         ),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class HeroIngestResult:
+    """Output of `ingest_usd_hero`: normalized, simplified GLB paired with extraction & reduction reports."""
+
+    glb: bytes
+    bindings: UsdBindings
+    normalization: NormalizationReport
+    simplification: SimplifyReport
+
+
+def find_simready_root_usd(asset_dir: str | Path) -> Path:
+    """Locate the primary `sm_*.usd*` (or fallback `*.usd*`) stage inside a SimReady asset directory."""
+    base = Path(asset_dir).resolve()
+    usd_dir = base / "simready_usd"
+    search_dir = usd_dir if usd_dir.is_dir() else base
+    cands = sorted(p for p in search_dir.glob("sm_*.usd*") if p.is_file())
+    if not cands:
+        cands = sorted(p for p in search_dir.glob("*.usd*") if p.is_file())
+    if not cands:
+        raise ValueError(f"No root USD file found under {search_dir}.")
+    return cands[0].resolve()
+
+
+def ingest_usd_hero(
+    usd_path: str | Path,
+    *,
+    target_frame: CoordinateFrame | None = None,
+    error: float = 0.002,
+    max_texture_size: int = 512,
+    texture_format: TextureFormat = "webp",
+    webp_quality: int = 82,
+    generalize: bool = True,
+    run_slim: bool = True,
+) -> HeroIngestResult:
+    """Extract an OpenUSD asset, normalize materials/textures to WebP, and simplify to a 0.2% hero GLB.
+
+    Passes extracted semantic tags as `material_labels` (tag-only) rather than `material_hints`, so
+    high-variance bespoke textures (labels, book covers, food crusts) are never stripped while uniform
+    or tileable materials inherit their semantic tag."""
+    from strata_python.model3d import normalize, simplify, slim
+
+    converted = usd_to_glb(usd_path, target_frame=target_frame)
+    physical_size_m = max(gltf.Glb(converted.glb).size)
+    labels: dict[str, str] = {}
+    for mat_key, tags in converted.bindings.material_semantics.items():
+        if tags:
+            leaf = mat_key.rsplit("/", 1)[-1]
+            if leaf:
+                labels[leaf] = tags[0]
+    norm = normalize.normalize_glb(
+        converted.glb,
+        generalize=generalize,
+        max_texture_size=max_texture_size,
+        physical_size_m=physical_size_m,
+        material_labels=labels or None,
+        texture_format=texture_format,
+        webp_quality=webp_quality,
+    )
+    simp = simplify.simplify_glb(norm.glb, error=error)
+    out_glb = slim.slim(simp.glb) if run_slim else simp.glb
+    return HeroIngestResult(
+        glb=out_glb,
+        bindings=converted.bindings,
+        normalization=norm.report,
+        simplification=simp.report,
     )
 
 

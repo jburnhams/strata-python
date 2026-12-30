@@ -194,3 +194,33 @@ def test_a_normal_map_turns_the_light_and_a_flat_one_does_not() -> None:
     assert np.abs(up - down)[covered].max() > 20  # leaning one way or the other is lit differently
     assert np.array_equal(_bumped((128, 218, 182), source=False), plain)
     assert np.array_equal(_bumped((128, 218, 182), coord=1), plain)  # laid out apart from the colour: left flat
+
+
+def test_still_reads_ext_texture_webp_for_base_metal_and_normal() -> None:
+    def _webp(rgb: tuple[int, int, int]) -> bytes:
+        buf = io.BytesIO()
+        Image.new("RGB", (4, 4), rgb).save(buf, format="WEBP", lossless=True)
+        return buf.getvalue()
+
+    files = box(colour=(180, 180, 180))
+    doc = json.loads(files["box.gltf"])
+    spread = np.tile(np.array([[0, 0], [1, 0], [1, 1], [0, 1]], dtype="<f4"), (6, 1)).tobytes()
+    start = doc["bufferViews"][1]["byteOffset"]
+    files["box.bin"] = files["box.bin"][:start] + spread + files["box.bin"][start + len(spread) :]
+    files["alb.webp"] = _webp((200, 40, 40))
+    files["orm.webp"] = _webp((0, 40, 255))
+    files["nor.webp"] = _webp((128, 218, 182))
+    doc["images"] = [{"uri": "alb.webp"}, {"uri": "orm.webp"}, {"uri": "nor.webp"}]
+    doc["textures"] = [{"extensions": {"EXT_texture_webp": {"source": i}}} for i in range(3)]
+    doc["extensionsUsed"] = ["EXT_texture_webp"]
+    doc["extensionsRequired"] = ["EXT_texture_webp"]
+    pbr = doc["materials"][0]["pbrMetallicRoughness"]
+    pbr["baseColorTexture"] = {"index": 0}
+    pbr["metallicRoughnessTexture"] = {"index": 1}
+    pbr["metallicFactor"] = 1.0
+    pbr["roughnessFactor"] = 1.0
+    doc["materials"][0]["normalTexture"] = {"index": 2}
+    data = gltf.pack(json.dumps(doc).encode(), files.__getitem__)
+    with Image.open(io.BytesIO(stills.draw(gltf.Glb(data), 64))) as im:
+        arr = np.asarray(im).astype(int)
+    assert arr[32, 32, 0] > 2 * arr[32, 32, 1]
