@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.11.3 (2026-12-30)
+
 ### Added
 
 - `clients.taxonomy`: strata-taxonomy's game worlds (made-up places, apart from its facts about the real world).
