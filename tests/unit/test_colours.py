@@ -326,7 +326,9 @@ def _atlas_of(glb: bytes) -> Image.Image:
     document = json.loads(glb[20 : 20 + length])
     data = glb[28 + length :]
     view = document["bufferViews"][document["images"][0]["bufferView"]]
-    assert document["buffers"][0]["byteLength"] == len(data)
+    assert (
+        0 <= len(data) - document["buffers"][0]["byteLength"] < 4
+    )  # the chunk may be padded, the buffer need not say so
     start = view.get("byteOffset", 0)
     return Image.open(io.BytesIO(data[start : start + view["byteLength"]])).convert("RGB")
 
@@ -417,3 +419,25 @@ def test_a_shaded_part_is_tinted_under_its_vertex_colours() -> None:
     document = json.loads(out[20 : 20 + struct.unpack_from("<I", out, 12)[0]])
     assert document["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] == pytest.approx([1, 0, 0, 1], abs=0.01)
     assert document["meshes"][0]["primitives"][0]["attributes"] == {"COLOR_0": 1}
+
+
+@pytest.mark.parametrize("beside", [False, True])
+def test_a_webp_sheet_is_repainted_exactly_and_stays_webp(beside: bool) -> None:
+    from strata_python.model3d import gltf
+    from strata_python.model3d.normalize import compress_textures
+
+    small = compress_textures(_atlas_glb(), convert=True).glb
+    document, binary = gltf.split_glb(small)
+    assert _atlas_of(small).getpixel((3, 0)) == (0x53, 0x8C, 0xC5)  # beside the orange, and not run into it
+    if beside:  # an older picture for readers without WebP
+        document["textures"][0]["source"] = 0
+        document["images"].append(dict(document["images"][0]))
+        document["textures"][0]["source"] = 1
+        del document["extensionsRequired"]
+    out = recolour_glb(gltf.join_glb(document, binary), [BODY, CUSHIONS], {"body": "#d32f2f"})
+    painted, _ = gltf.split_glb(out)
+    assert painted["images"][0]["mimeType"] == "image/webp"
+    assert painted["textures"][0] == {"extensions": {"EXT_texture_webp": {"source": 0}}}  # not one in the old colours
+    assert painted["extensionsRequired"] == ["EXT_texture_webp"]
+    assert _atlas_of(out).getpixel((0, 0)) == (0xD3, 0x2F, 0x2F)
+    assert _atlas_of(out).getpixel((7, 0)) == (0xF7, 0x99, 0x45)

@@ -10,7 +10,9 @@ turned back into JPEG or PNG for a reader that has no WebP.
 
 - `src/strata_python/model3d/normalize.py`: `convert`, `"png"`, and `_mime`. `_decode_image` reads a palette's
   transparency and a 16-bit grey properly: it matters now that the result may be the only copy kept.
-- `tests/unit/test_model3d_normalize.py`: there and back in all three, twice being the same as once, the exact normal map,
+- `src/strata_python/colours.py`: Etch's own tests found that a part painted from a WebP sheet could not be recoloured. The
+  repainted copy is WebP too, without loss.
+- `tests/unit/test_colours.py`; `tests/unit/test_model3d_normalize.py`: there and back in all three, twice being the same as once, the exact normal map,
   and the two kinds of PNG. `CHANGELOG.md`.
 
 ## 2026-12-30 (Boxes in an OpenUSD stage)

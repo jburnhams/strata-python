@@ -382,7 +382,10 @@ def _texture_image(document: dict[str, Any], material: dict[str, Any]) -> int | 
     if texture is None:
         return None
     try:
-        return int(document["textures"][texture["index"]]["source"])
+        held: dict[str, Any] = document["textures"][texture["index"]]
+        extensions: dict[str, Any] = held.get("extensions") or {}
+        webp: dict[str, Any] | None = extensions.get("EXT_texture_webp")
+        return int((webp or held)["source"])  # the WebP is what a reader that knows it shows
     except (LookupError, TypeError, ValueError) as error:
         raise ValueError("A texture in this model names no picture.") from error
 
@@ -446,6 +449,7 @@ def _repaint_image(document: dict[str, Any], rest: bytes, index: int, painted: S
         if kind != b"BIN\0" or view["buffer"] != 0 or start + length > len(data):
             raise ValueError(outside)
         with Image.open(io.BytesIO(data[start : start + length])) as held:
+            webp = held.format == "WEBP"
             picture = held.convert("RGBA")
     except (LookupError, TypeError, struct.error, OSError, Image.DecompressionBombError) as error:
         raise ValueError(outside) from error
@@ -470,18 +474,34 @@ def _repaint_image(document: dict[str, Any], rest: bytes, index: int, painted: S
                 out += moved[pixel]
             picture.paste(Image.frombytes("RGBA", patch.size, bytes(out)), box[:2])
     written = io.BytesIO()
-    picture.save(written, "PNG")
-    png = written.getvalue()
+    # In the format it had: a texture that says its picture is WebP may not hold a PNG. Lossless, as the colour is exact.
+    if webp:
+        picture.save(written, "WEBP", lossless=True)
+        _only_webp(document, index)
+    else:
+        picture.save(written, "PNG")
+    body = written.getvalue()
     data += b"\0" * (-len(data) % 4)
     document["images"][index] = {
         **document["images"][index],
         "bufferView": len(document["bufferViews"]),
-        "mimeType": "image/png",
+        "mimeType": "image/webp" if webp else "image/png",
     }
-    document["bufferViews"].append({"buffer": 0, "byteOffset": len(data), "byteLength": len(png)})
-    data += png + b"\0" * (-len(png) % 4)
+    document["bufferViews"].append({"buffer": 0, "byteOffset": len(data), "byteLength": len(body)})
+    data += body + b"\0" * (-len(body) % 4)
     document["buffers"][0]["byteLength"] = len(data)
     return struct.pack("<I4s", len(data), b"BIN\0") + data + rest[8 + size :]
+
+
+def _only_webp(document: dict[str, Any], index: int) -> None:
+    """Drop the older picture a texture keeps beside its WebP `index`, which would still be in the old colours."""
+    for texture in cast("list[dict[str, Any]]", document["textures"]):
+        extensions: dict[str, Any] = texture.get("extensions") or {}
+        extension: dict[str, Any] = extensions.get("EXT_texture_webp") or {}
+        if extension.get("source") == index and texture.pop("source", None) is not None:
+            required: list[str] = document.setdefault("extensionsRequired", [])
+            if "EXT_texture_webp" not in required:
+                required.append("EXT_texture_webp")
 
 
 def recolour_glb(glb: bytes, parts: Sequence[Part], chosen: Mapping[str, str]) -> bytes:

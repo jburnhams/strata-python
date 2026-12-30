@@ -35,6 +35,7 @@ from strata_python.model3d import gltf
 
 Json = dict[str, Any]
 TextureFormat = Literal["webp", "jpeg", "png"]
+FEW_COLOURS = 256  # a sheet of flat colours, not a photograph: smaller without loss, and its edges stay clean
 _FLAT_NORMAL = np.array([128.0, 128.0, 255.0], dtype=np.float64)
 
 
@@ -548,6 +549,7 @@ def _pass2(
     for idx in sorted(still_used):
         raw = _image_bytes(doc, binary, idx)
         img = _decode_image(raw)
+        flat = img.getcolors(FEW_COLOURS) is not None  # before resizing, which blends new ones
         w, h = img.size
         img_name = str(images[idx].get("name") or f"image_{idx}")
         needs_resize = max(w, h) > cap
@@ -557,7 +559,8 @@ def _pass2(
             img = img.resize(new_size, Image.Resampling.LANCZOS)
         is_normal = idx in normal_images
         is_orm = idx in orm_images
-        is_lossless = is_normal or is_orm or (texture_format == "jpeg" and _has_alpha(img))
+        is_flat = texture_format == "webp" and flat
+        is_lossless = is_normal or is_flat or is_orm or (texture_format == "jpeg" and _has_alpha(img))
         wanted = "image/webp" if texture_format == "webp" else "image/png"
         if texture_format == "jpeg" and not is_lossless:
             wanted = "image/jpeg"
