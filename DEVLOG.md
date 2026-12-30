@@ -2,6 +2,28 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-30 (Thin-sheet simplification, zero-tri retry, and single-pass detail levels)
+
+**Etch model `#6038` (locker) took 95.5 s cold and lost 70% of its back panel at `detail=medium`.** Four compounding
+causes: welding merged opposing faces of thin sheet-metal panels into 4-triangle edges; `simplify_primitive` returned
+raw unsimplified meshes (280,656 tris of 3 mm screws) on 0-triangle collapse; `detail.lighten` had no area guard and
+rebuilt previous levels recursively with pure-Python `creased_normals`; and `looks/light` kept 204,828 raw screw tris
+in the `light` preview.
+
+- `src/strata_python/model3d/simplify.py`: split opposing faces in `weld_attributes` (exact max-axis-span suspect
+  filter and full-cluster compatibility check), retry halved error on 0-triangle collapse when `not allow_drop and not
+  prune`, add world-transformed `min_area_ratio` guard with shared `SIGNIFICANT = 0.005` and `mesh_scales(doc)`, and
+  vectorize `creased_normals` with bounded row chunks for high-valence vertices.
+- `src/strata_python/model3d/detail.py`: bump `VERSION = 5`, guard `medium` (`0.95`) and `low` (`0.90`) with
+  `AREA_KEPT`, pack `_is_closed_welded` edges into `int64`, and replace recursive `lighten` with iterative
+  `_lighten_upto` and public `lighten_all(data)`.
+- `src/strata_python/model3d/looks/light.py`: bump `VERSION = 3`, collapse overbuilt (`> 128` tris) sub-grain specks
+  below `simplify.SIGNIFICANT` of scene area.
+- `tests/unit/test_model3d_simplify.py`, `tests/unit/test_model3d_detail.py`, `tests/unit/test_model3d_light.py`:
+  regression tests for opposing sheets, unequal tessellation, cluster compatibility, anisotropic scale area, thin
+  slats (guarded vs unguarded), zero-tri retry, sharp/high-valence normals, `lighten_all`, and dense sub-grain specks.
+  `CHANGELOG.md`.
+
 ## 2026-12-30 (Textures in the format asked for)
 
 **`compress_textures` can convert, not only shrink.** Asked: Etch should keep every model's textures as WebP at a sensible

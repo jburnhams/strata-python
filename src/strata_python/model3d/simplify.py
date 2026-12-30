@@ -206,21 +206,25 @@ def creased_normals(
                     f_seg = sv_f[s0:e0]
                     u_seg = unit[f_seg]
                     w_seg = weighted[f_seg]
-                    sim = (u_seg @ u_seg.T) >= crease_cos
                     made: dict[bytes, int] = {}
-                    for i_c in range(len(c_seg)):
-                        row_m = sim[i_c]
-                        key = row_m.tobytes()
-                        slot = made.get(key, -1)
-                        if slot < 0:
-                            slot = next_slot
-                            next_slot += 1
-                            made[key] = slot
-                            n = w_seg[row_m].sum(axis=0) if row_m.any() else u_seg[i_c]
-                            nl = float(np.linalg.norm(n))
-                            extra_w.append(v)
-                            extra_n.append(n / max(nl, 1e-20))
-                        out_flat[c_seg[i_c]] = slot
+                    # Compute similarity in bounded row chunks so high-valence vertices stay O(chunk * d) in memory.
+                    chunk = 64
+                    for start_c in range(0, len(c_seg), chunk):
+                        sim_rows = (u_seg[start_c : start_c + chunk] @ u_seg.T) >= crease_cos
+                        for off_c in range(len(sim_rows)):
+                            i_c = start_c + off_c
+                            row_m = sim_rows[off_c]
+                            key = row_m.tobytes()
+                            slot = made.get(key, -1)
+                            if slot < 0:
+                                slot = next_slot
+                                next_slot += 1
+                                made[key] = slot
+                                n = w_seg[row_m].sum(axis=0) if row_m.any() else u_seg[i_c]
+                                nl = float(np.linalg.norm(n))
+                                extra_w.append(v)
+                                extra_n.append(n / max(nl, 1e-20))
+                            out_flat[c_seg[i_c]] = slot
                 if extra_w:
                     where_chunks.append(np.asarray(extra_w, dtype=np.intp))
                     nrm_chunks.append(np.asarray(extra_n, dtype=np.float64))
@@ -273,10 +277,14 @@ def weld_attributes(
         n_wv = len(first_idx)
         wf_flat = wfaces_k.reshape(-1)
         c_u = np.repeat(fn_u, 3, axis=0)
-        u_sum = np.zeros((n_wv, 3), dtype=np.float64)
-        np.add.at(u_sum, wf_flat, c_u)
+        # Necessary condition for any opposing pair (dot < -0.5 => ||a-b||^2 > 3 => max axis span > 1.0):
+        # unequal tessellation (e.g. 64 front + 4 back faces) can never hide an opposing normal.
+        u_min = np.full((n_wv, 3), np.inf, dtype=np.float64)
+        u_max = np.full((n_wv, 3), -np.inf, dtype=np.float64)
+        np.minimum.at(u_min, wf_flat, c_u)
+        np.maximum.at(u_max, wf_flat, c_u)
         u_cnt = np.bincount(wf_flat, minlength=n_wv)
-        suspect = (u_cnt > 1) & (np.linalg.norm(u_sum, axis=1) < u_cnt * 0.85)
+        suspect = (u_cnt > 1) & ((u_max - u_min).max(axis=1) > 0.99)
         if suspect.any():
             extra_from: list[int] = []
             out_flat = wf_flat.copy()
@@ -296,12 +304,13 @@ def weld_attributes(
                 u_seg = c_u[c_seg]
                 if len(u_seg) <= 128 and float((u_seg @ u_seg.T).min()) >= -0.5:
                     continue
-                clusters: list[tuple[NDArray[np.float64], int]] = []
+                clusters: list[tuple[list[NDArray[np.float64]], int]] = []
                 for ci_val, ui in zip(c_seg.tolist(), u_seg, strict=True):
                     matched = -1
-                    for rep, vid in clusters:
-                        if float(np.dot(ui, rep)) >= -0.5:
+                    for members, vid in clusters:
+                        if all(float(np.dot(ui, member)) >= -0.5 for member in members):
                             matched = vid
+                            members.append(ui)
                             break
                     if matched < 0:
                         if not clusters:
@@ -310,7 +319,7 @@ def weld_attributes(
                             matched = next_vid
                             next_vid += 1
                             extra_from.append(vid0)
-                        clusters.append((ui, matched))
+                        clusters.append(([ui], matched))
                     out_flat[ci_val] = matched
             if extra_from:
                 ef = np.asarray(extra_from, dtype=np.intp)
@@ -472,22 +481,33 @@ def simplify_glb(
     binary = model.binary
 
     skinned_meshes = {int(n["mesh"]) for n in doc.get("nodes", []) if "skin" in n and "mesh" in n}
-    scales = mesh_scales(doc)
+    world_mats = model._world(model._nodes())  # pyright: ignore[reportPrivateUsage]
+    placed_linear: dict[int, NDArray[np.float64]] = {}
+    for node_idx, at in world_mats.items():
+        node = doc["nodes"][node_idx]
+        if "mesh" in node:
+            mid = int(node["mesh"])
+            if mid not in placed_linear:
+                placed_linear[mid] = at[:3, :3].T
 
-    # Pre-scan simplifiable primitives for scale-aware surface area so thin walls are guarded while tiny specks shrink.
+    # Pre-scan simplifiable primitives for world-transformed surface area so anisotropic transforms match baked positions.
     prim_areas: dict[tuple[int, int], float] = {}
     total_area = 0.0
     if min_area_ratio is not None:
         for mesh_idx, mesh in enumerate(doc.get("meshes", [])):
             if mesh_idx in skinned_meshes:
                 continue
-            scale_sq = (scales.get(mesh_idx) or 1.0) ** 2
+            lin = placed_linear.get(mesh_idx)
             for prim_idx, p in enumerate(mesh.get("primitives", [])):
                 attrs: Json = p.get("attributes", {})
                 if p.get("mode", 4) == 4 and "indices" in p and "targets" not in p and "POSITION" in attrs:
                     pos_a = read_accessor(doc, binary, int(attrs["POSITION"])).astype(np.float32)
                     idx_a = read_accessor(doc, binary, int(p["indices"])).reshape(-1, 3).astype(np.uint32)
-                    area = _surface_area(pos_a, idx_a) * scale_sq
+                    if lin is not None:
+                        pos_world = (pos_a.astype(np.float64) @ lin).astype(np.float32)
+                        area = _surface_area(pos_world, idx_a)
+                    else:
+                        area = _surface_area(pos_a, idx_a)
                     prim_areas[(mesh_idx, prim_idx)] = area
                     total_area += area
 

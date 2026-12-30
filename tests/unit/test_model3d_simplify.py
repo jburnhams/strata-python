@@ -334,6 +334,143 @@ def test_weld_smooth_fan_consistent_above_128_corners() -> None:
         assert len(wfaces) == n
 
 
+def test_weld_unequal_tessellation_and_cluster_compatibility() -> None:
+    # 64 front-facing (+Z) and 4 back-facing (-Z) triangles share the center vertex (0, 0, 0): must split into 2.
+    pts: list[list[float]] = [[0.0, 0.0, 0.0]]
+    faces: list[list[int]] = []
+    for side, n in ((0, 64), (1, 4)):
+        ring_start = len(pts)
+        for i in range(n):
+            a = 2.0 * math.pi * i / n
+            pts.append([math.cos(a), math.sin(a), 0.0])
+        for i in range(n):
+            j = ring_start + (i + 1) % n
+            k = ring_start + i
+            faces.append([0, k, j] if side == 0 else [0, j, k])
+    wpos, wfaces, _, _, _ = simplify.weld_attributes(np.asarray(pts, np.float32), np.asarray(faces, np.uint32))
+    centers = np.flatnonzero(np.linalg.norm(wpos, axis=1) < 1e-6)
+    assert len(centers) == 2
+    assert len(wfaces) == 68
+
+    # Normals +Z, -Y, +Y, -Z sharing one edge: checking all cluster members keeps opposing normals apart.
+    e_pts = np.array(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]],
+        np.float32,
+    )
+    e_faces = np.array([[0, 1, 2], [0, 3, 1], [0, 1, 4], [0, 5, 1]], np.uint32)
+    ewpos, ewfaces, _, _, _ = simplify.weld_attributes(e_pts, e_faces)
+    corners = ewpos[ewfaces].astype(np.float64)
+    fn = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    fn /= np.linalg.norm(fn, axis=1, keepdims=True)
+    for vid in range(len(ewpos)):
+        inc = fn[np.any(ewfaces == vid, axis=1)]
+        if len(inc) > 1:
+            assert float((inc @ inc.T).min()) >= -0.5
+
+
+def test_simplify_glb_anisotropic_scale_matches_baked_positions(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A unit box scaled [100, 0.01, 0.01] has placed area ~4.0002 (NOT 60,000), so an unscaled area-1 panel
+    # beside it holds ~20% share and keeps min_area_ratio=0.95 whether scaled by node transform or baked in.
+    box_pts = np.array(
+        [
+            [-0.5, -0.5, -0.5],
+            [0.5, -0.5, -0.5],
+            [0.5, 0.5, -0.5],
+            [-0.5, 0.5, -0.5],
+            [-0.5, -0.5, 0.5],
+            [0.5, -0.5, 0.5],
+            [0.5, 0.5, 0.5],
+            [-0.5, 0.5, 0.5],
+        ],
+        np.float32,
+    )
+    box_faces = np.array(
+        [
+            [0, 2, 1],
+            [0, 3, 2],
+            [4, 5, 6],
+            [4, 6, 7],
+            [0, 1, 5],
+            [0, 5, 4],
+            [2, 3, 7],
+            [2, 7, 6],
+            [1, 2, 6],
+            [1, 6, 5],
+            [0, 4, 7],
+            [0, 7, 3],
+        ],
+        np.uint32,
+    )
+    panel_pts = np.array([[0, 0, 2], [1, 0, 2], [1, 1, 2], [0, 1, 2]], np.float32)
+    panel_faces = np.array([[0, 1, 2], [0, 2, 3]], np.uint32)
+
+    def build_two_mesh(scaled_node: bool) -> bytes:
+        bp = box_pts if scaled_node else (box_pts * np.array([100.0, 0.01, 0.01], np.float32))
+        raw = bytearray()
+        views: list[dict[str, object]] = []
+        accs: list[dict[str, object]] = []
+
+        def add(arr: np.ndarray, kind: str, comp: int) -> int:
+            raw.extend(b"\0" * (-len(raw) % 4))
+            views.append({"buffer": 0, "byteOffset": len(raw), "byteLength": arr.nbytes})
+            raw.extend(arr.tobytes())
+            a: dict[str, object] = {
+                "bufferView": len(views) - 1,
+                "componentType": comp,
+                "count": len(arr),
+                "type": kind,
+            }
+            if kind == "VEC3":
+                a["min"] = arr.min(axis=0).tolist()
+                a["max"] = arr.max(axis=0).tolist()
+            accs.append(a)
+            return len(accs) - 1
+
+        b_node: dict[str, object] = {"mesh": 0}
+        if scaled_node:
+            b_node["scale"] = [100.0, 0.01, 0.01]
+        doc = {
+            "asset": {"version": "2.0"},
+            "scene": 0,
+            "scenes": [{"nodes": [0, 1]}],
+            "nodes": [b_node, {"mesh": 1}],
+            "meshes": [
+                {
+                    "primitives": [
+                        {
+                            "attributes": {"POSITION": add(bp, "VEC3", 5126)},
+                            "indices": add(box_faces.reshape(-1), "SCALAR", 5125),
+                        }
+                    ]
+                },
+                {
+                    "primitives": [
+                        {
+                            "attributes": {"POSITION": add(panel_pts, "VEC3", 5126)},
+                            "indices": add(panel_faces.reshape(-1), "SCALAR", 5125),
+                        }
+                    ]
+                },
+            ],
+            "accessors": accs,
+            "bufferViews": views,
+            "buffers": [{"byteLength": len(raw)}],
+        }
+        return gltf.join_glb(doc, bytes(raw))
+
+    seen_guards: list[float | None] = []
+    real_sp = simplify.simplify_primitive
+
+    def spy(*args: object, **kwargs: object) -> object:
+        seen_guards.append(kwargs.get("min_area_ratio"))  # type: ignore[arg-type]
+        return real_sp(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(simplify, "simplify_primitive", spy)
+    simplify.simplify_glb(build_two_mesh(scaled_node=True), error=0.002)
+    simplify.simplify_glb(build_two_mesh(scaled_node=False), error=0.002)
+    assert seen_guards == [0.95, 0.95, 0.95, 0.95]
+
+
 def test_zero_tri_collapse_retries_halved_error_on_micro_specs() -> None:
     # Build 20 tiny high-poly spheres spread inside a 2m box (analogous to 3mm screws on a 2m locker).
     base_p, base_f, _ = _sphere_mesh(segments=16, rings=12, radius=0.001)
@@ -392,7 +529,8 @@ def test_creased_normals_matches_reference_smooth_sharp_and_high_valence() -> No
     sp, sf, _ = _sphere_mesh(16, 12)
     fan_segs = 32
     fan_pts = [[0.0, 0.2, 0.0]] + [
-        [math.cos(2 * math.pi * i / fan_segs), 0.0, math.sin(2 * math.pi * i / fan_segs)] for i in range(fan_segs)
+        [math.cos(2 * math.pi * i / fan_segs), 0.35 * (i % 2), math.sin(2 * math.pi * i / fan_segs)]
+        for i in range(fan_segs)
     ]
     fan_faces = [[0, 1 + i, 1 + (i + 1) % fan_segs] for i in range(fan_segs)]
     box_pts = np.array(
