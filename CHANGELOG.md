@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.12.1 (2026-12-30)
+
 ### Added
 
 - `model3d.usd.usd_to_glb` reads boxes (`UsdGeom.Cube`) as well as meshes, and paints what has a single `displayColor` and
