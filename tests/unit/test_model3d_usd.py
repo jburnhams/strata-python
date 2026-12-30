@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
+import numpy as np
 import pytest
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdSemantics
 
@@ -824,3 +826,125 @@ def test_usd_physics_extraction_and_strict_json(tmp_path: Path) -> None:
     raw_json = b.model_dump_json()
     parsed = json.loads(raw_json, parse_constant=_reject_const)
     assert parsed["physics"]["total_mass_kg"] == pytest.approx(6.5)
+
+
+def _painted_boxes(path: Path) -> None:
+    """Two boxes of one colour, one of another in no colour, one turned over by a mirror, and one that is only a guide."""
+    stage = Usd.Stage.CreateNew(str(path))
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.y)
+    UsdGeom.SetStageMetersPerUnit(stage, 1.0)
+    UsdGeom.Xform.Define(stage, "/Room")
+    guide = UsdGeom.Xform.Define(stage, "/Room/Guide")
+    guide.CreatePurposeAttr(UsdGeom.Tokens.guide)
+    UsdGeom.Cube.Define(stage, "/Room/Guide/Inside")
+    for name, colour, scale, x in (
+        ("Table", (0.5, 0.25, 0.125), (2.0, 0.5, 1.0), 0.0),
+        ("Bench", (0.5, 0.25, 0.125), (1.0, 0.25, 0.5), 3.0),
+        ("Plain", None, (1.0, 1.0, 1.0), 6.0),
+        ("Mirrored", (0.0, 1.0, 0.0), (-1.0, 1.0, 1.0), 9.0),
+    ):
+        box = UsdGeom.Cube.Define(stage, f"/Room/{name}")
+        box.CreateSizeAttr(1.0)
+        if colour:
+            box.CreateDisplayColorAttr([Gf.Vec3f(*colour)])
+        box.CreateOrientationAttr(UsdGeom.Tokens.leftHanded if name == "Bench" else UsdGeom.Tokens.rightHanded)
+        box.AddTranslateOp().Set(Gf.Vec3d(x, 0, 0))
+        box.AddScaleOp().Set(Gf.Vec3f(*scale))
+    stage.GetRootLayer().Save()
+
+
+def test_boxes_are_read_as_well_as_meshes(tmp_path: Path) -> None:
+    _painted_boxes(tmp_path / "room.usda")
+    made = usd_to_glb(tmp_path / "room.usda")
+    doc, binary = gltf.split_glb(made.glb)
+    assert [n["name"] for n in doc["nodes"]] == ["Table", "Bench", "Plain", "Mirrored"]  # not the guide's
+    colours = [m["pbrMetallicRoughness"]["baseColorFactor"] for m in doc["materials"]]
+    assert colours == [[0.5, 0.25, 0.125, 1.0], [1.0, 1.0, 1.0, 1.0], [0.0, 1.0, 0.0, 1.0]]
+    assert doc["meshes"][0]["primitives"][0]["material"] == doc["meshes"][1]["primitives"][0]["material"]
+
+    def read(index: int, dtype: str, width: int) -> np.ndarray[Any, Any]:
+        a = doc["accessors"][index]
+        at = doc["bufferViews"][a["bufferView"]]["byteOffset"]
+        numbers = a["count"] * (3 if a["type"] == "VEC3" else 1)
+        return np.frombuffer(binary, dtype, numbers, at).reshape(-1, width)
+
+    for mesh, size, x in zip(
+        doc["meshes"], ([2, 0.5, 1], [1, 0.25, 0.5], [1, 1, 1], [1, 1, 1]), (0, 3, 6, 9), strict=True
+    ):
+        part = mesh["primitives"][0]
+        points = read(part["attributes"]["POSITION"], "<f4", 3)
+        normals = read(part["attributes"]["NORMAL"], "<f4", 3)
+        corners = points[read(part["indices"], "<u4", 3)]
+        assert np.ptp(points, axis=0).tolist() == size
+        across = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        outward = corners.mean(axis=1) - [x, 0, 0]
+        assert len(corners) == 12
+        assert (np.einsum("ij,ij->i", across, outward) > 0).all()  # every side is seen from outside, mirrored or not
+        assert (np.einsum("ij,ij->i", across, normals[read(part["indices"], "<u4", 3)[:, 0]]) > 0).all()
+
+
+def test_a_colour_is_used_where_no_material_is_bound(tmp_path: Path) -> None:
+    from PIL import Image
+    from pxr import UsdShade
+
+    Image.new("RGB", (4, 4), (200, 30, 30)).save(tmp_path / "paint.png")
+    stage = Usd.Stage.CreateNew(str(tmp_path / "colours.usda"))
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.y)
+    root = UsdGeom.Xform.Define(stage, "/Root")
+    inherited = UsdGeom.PrimvarsAPI(root).CreatePrimvar("displayColor", Sdf.ValueTypeNames.Color3fArray)
+    inherited.Set([Gf.Vec3f(0.25, 0.5, 0.75)])
+
+    def triangle(name: str) -> UsdGeom.Mesh:
+        mesh = UsdGeom.Mesh.Define(stage, f"/Root/{name}")
+        mesh.CreatePointsAttr([(0, 0, 0), (1, 0, 0), (0, 1, 0)])
+        mesh.CreateFaceVertexCountsAttr([3])
+        mesh.CreateFaceVertexIndicesAttr([0, 1, 2])
+        return mesh
+
+    triangle("Inherits")
+    palette = triangle("Palette").CreateDisplayColorPrimvar(UsdGeom.Tokens.constant)
+    palette.Set([Gf.Vec3f(1, 0, 0), Gf.Vec3f(0, 0, 1)])
+    palette.SetIndices([1])
+    triangle("Bright").CreateDisplayColorAttr([Gf.Vec3f(2.0, 0.5, -1.0)])
+    triangle("Nearly").CreateDisplayColorAttr([Gf.Vec3f(0.00003, 0, 0)])
+    triangle("Black").CreateDisplayColorAttr([Gf.Vec3f(0, 0, 0)])
+    look = UsdShade.Material.Define(stage, "/Root/Paint")
+    shader = UsdShade.Shader.Define(stage, "/Root/Paint/Surface")
+    shader.CreateIdAttr("UsdPreviewSurface")
+    look.CreateSurfaceOutput().ConnectToSource(shader.ConnectableAPI(), "surface")
+    picture = UsdShade.Shader.Define(stage, "/Root/Paint/Picture")
+    picture.CreateIdAttr("UsdUVTexture")
+    picture.CreateInput("file", Sdf.ValueTypeNames.Asset).Set(Sdf.AssetPath("./paint.png"))
+    shader.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).ConnectToSource(picture.ConnectableAPI(), "rgb")
+    bound = UsdGeom.Cube.Define(stage, "/Root/Bound")
+    bound.CreateDisplayColorAttr([Gf.Vec3f(0, 1, 0)])
+    UsdShade.MaterialBindingAPI.Apply(bound.GetPrim()).Bind(look)
+    one_place = UsdGeom.Xform.Define(stage, "/Root/Placed")
+    UsdGeom.PrimvarsAPI(one_place).CreatePrimvar("st", Sdf.ValueTypeNames.TexCoord2fArray).Set([Gf.Vec2f(0.25, 0.5)])
+    under = UsdGeom.Cube.Define(stage, "/Root/Placed/OnePlace")
+    UsdShade.MaterialBindingAPI.Apply(under.GetPrim()).Bind(look)
+    stage.GetRootLayer().Save()
+
+    doc, binary = gltf.split_glb(usd_to_glb(tmp_path / "colours.usda").glb)
+    part = {m["name"]: m["primitives"][0] for m in doc["meshes"]}
+    material = {name: doc["materials"][p["material"]] for name, p in part.items()}
+    colour = {name: m["pbrMetallicRoughness"]["baseColorFactor"][:3] for name, m in material.items()}
+    assert colour["Inherits"] == [0.25, 0.5, 0.75]
+    assert colour["Palette"] == [0, 0, 1]
+    assert colour["Bright"] == [1, 0.5, 0]  # a glTF factor stops at 1
+    assert colour["Nearly"][0] > 0
+    assert colour["Black"] == [0, 0, 0]
+    assert material["Bound"]["name"] == "Paint"  # what is bound comes before a colour
+    assert "baseColorTexture" in material["Bound"]["pbrMetallicRoughness"]
+
+    def corners(name: str) -> np.ndarray[Any, Any]:
+        accessor = doc["accessors"][part[name]["attributes"]["TEXCOORD_0"]]
+        view = doc["bufferViews"][accessor["bufferView"]]
+        start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+        return np.frombuffer(binary, np.float32, accessor["count"] * 2, start).reshape(-1, 2)
+
+    # Each side shows the whole picture: all four of its corners are used, six times over.
+    assert {(float(u), float(v)) for u, v in corners("Bound")} == {(0, 0), (1, 0), (1, 1), (0, 1)}
+    assert len(corners("Bound")) >= 24
+    assert np.allclose(corners("OnePlace")[:, 0], 0.25)  # what a box inherits is used before that
+    assert "TEXCOORD_0" not in part["Inherits"]["attributes"]
