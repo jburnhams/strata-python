@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.16.0 (2026-12-30)
+
 ### Added
 
 - `model3d.detail.lighten_all(data)`: builds the `medium`, `low`, `tiny`, and `speck` lighter levels in a single pass.
