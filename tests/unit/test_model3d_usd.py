@@ -1004,27 +1004,44 @@ def test_embed_khr_physics_rigid_bodies_and_ground_center(tmp_path: Path) -> Non
     UsdGeom.SetStageMetersPerUnit(ast, 1.0)
     UsdGeom.Xform.Define(ast, "/Root")
 
-    def make_rb(name: str, mesh_name: str, pos: tuple[float, float, float], mass: float) -> UsdGeom.Xform:
-        xf = UsdGeom.Xform.Define(ast, f"/Root/{name}")
+    def make_rb(path: str, mesh_name: str, pos: tuple[float, float, float], mass: float) -> UsdGeom.Xform:
+        xf = UsdGeom.Xform.Define(ast, path)
         xf.AddTranslateOp().Set(Gf.Vec3d(*pos))
         UsdPhysics.RigidBodyAPI.Apply(xf.GetPrim())
         UsdPhysics.MassAPI.Apply(xf.GetPrim()).CreateMassAttr(mass)
-        c = UsdGeom.Cube.Define(ast, f"/Root/{name}/{mesh_name}")
+        c = UsdGeom.Cube.Define(ast, f"{path}/{mesh_name}")
         c.CreateSizeAttr(0.4)
         UsdPhysics.CollisionAPI.Apply(c.GetPrim())
         return xf
 
-    body = make_rb("body_obj", "shared_mesh", (0.0, 0.0, 0.5), 10.0)
-    drawer = make_rb("drawer_obj", "shared_mesh", (0.5, 0.0, 0.5), 2.0)
-    door = make_rb("door_obj", "shared_mesh", (0.0, 0.5, 0.5), 1.5)
-    wheel = make_rb("wheel_obj", "shared_mesh", (0.0, -0.5, 0.2), 0.3)
-    trim = make_rb("trim_obj", "shared_mesh", (0.0, 0.0, 1.0), 0.2)
+    # Static collision shape outside any rigid body must keep its collider extension.
+    floor = UsdGeom.Cube.Define(ast, "/Root/Floor")
+    floor.CreateSizeAttr(2.0)
+    floor.AddTranslateOp().Set(Gf.Vec3d(0.0, 0.0, -1.0))
+    UsdPhysics.CollisionAPI.Apply(floor.GetPrim())
 
+    # Rigid body with explicitly disabled collision must NOT get a fallback collider.
+    ghost = UsdGeom.Xform.Define(ast, "/Root/ghost_obj")
+    UsdPhysics.RigidBodyAPI.Apply(ghost.GetPrim())
+    UsdPhysics.MassAPI.Apply(ghost.GetPrim()).CreateMassAttr(0.5)
+    ghost_mesh = UsdGeom.Cube.Define(ast, "/Root/ghost_obj/ghost_mesh")
+    ghost_mesh.CreateSizeAttr(0.2)
+    UsdPhysics.CollisionAPI.Apply(ghost_mesh.GetPrim()).CreateCollisionEnabledAttr(False)
+
+    body = make_rb("/Root/body_obj", "shared_mesh", (0.0, 0.0, 0.5), 10.0)
+    drawer = make_rb("/Root/drawer_obj", "shared_mesh", (0.5, 0.0, 0.5), 2.0)
+    door = make_rb("/Root/door_obj", "shared_mesh", (0.0, 0.5, 0.5), 1.5)
+    wheel = make_rb("/Root/Left/wheel_obj", "shared_mesh", (0.0, -0.5, 0.2), 0.3)
+    wheel2 = make_rb("/Root/Right/wheel_obj", "shared_mesh", (0.0, -0.9, 0.2), 0.3)
+    trim = make_rb("/Root/trim_obj", "shared_mesh", (0.0, 0.0, 1.0), 0.2)
+
+    # Displaced prismatic drawer: body0 anchor at (0.25, 0, 0), body1 anchor at (-0.1, 0, 0).
     pj = UsdPhysics.PrismaticJoint.Define(ast, "/Root/j_drawer")
     pj.CreateAxisAttr("X")
     pj.CreateLowerLimitAttr(0.0)
     pj.CreateUpperLimitAttr(0.3)
     pj.CreateLocalPos0Attr(Gf.Vec3f(0.25, 0.0, 0.0))
+    pj.CreateLocalPos1Attr(Gf.Vec3f(-0.1, 0.0, 0.0))
     pj.CreateBody0Rel().SetTargets([body.GetPath()])
     pj.CreateBody1Rel().SetTargets([drawer.GetPath()])
 
@@ -1042,9 +1059,22 @@ def test_embed_khr_physics_rigid_bodies_and_ground_center(tmp_path: Path) -> Non
     wj.CreateBody0Rel().SetTargets([body.GetPath()])
     wj.CreateBody1Rel().SetTargets([wheel.GetPath()])
 
+    # Active joint with excludeFromArticulation=true must still be exported.
     fj = UsdPhysics.FixedJoint.Define(ast, "/Root/j_trim")
+    fj.CreateExcludeFromArticulationAttr(True)
     fj.CreateBody0Rel().SetTargets([body.GetPath()])
     fj.CreateBody1Rel().SetTargets([trim.GetPath()])
+
+    # Disabled joint must NOT be exported.
+    off_j = UsdPhysics.PrismaticJoint.Define(ast, "/Root/j_disabled")
+    off_j.CreateJointEnabledAttr(False)
+    off_j.CreateBody0Rel().SetTargets([body.GetPath()])
+    off_j.CreateBody1Rel().SetTargets([wheel2.GetPath()])
+
+    # World-attached joint (only body1 authored) must be exported with a static world anchor.
+    world_j = UsdPhysics.FixedJoint.Define(ast, "/Root/j_world")
+    world_j.CreateLocalPos0Attr(Gf.Vec3f(0.0, 0.0, 0.5))
+    world_j.CreateBody1Rel().SetTargets([body.GetPath()])
 
     ast.GetRootLayer().Save()
 
@@ -1053,10 +1083,16 @@ def test_embed_khr_physics_rigid_bodies_and_ground_center(tmp_path: Path) -> Non
     assert "KHR_physics_rigid_bodies" in hdoc["extensionsUsed"]
     assert "KHR_physics_rigid_bodies" not in hdoc.get("extensionsRequired", [])
 
-    # RB node names must be unique and come from the RB prims, not the repeated child mesh name.
+    # RB node names must be unique and suffixed when two RB prims share a name (Left/wheel_obj, Right/wheel_obj).
     root_names = [hdoc["nodes"][i]["name"] for i in hdoc["scenes"][0]["nodes"]]
-    assert sorted(root_names) == ["body_obj", "door_obj", "drawer_obj", "trim_obj", "wheel_obj"]
-    assert len(set(root_names)) == 5
+    assert "wheel_obj" in root_names
+    assert "wheel_obj_2" in root_names
+    assert len(set(root_names)) == len(root_names)
+
+    # Static Floor mesh outside any RB keeps its collider; ghost_mesh with collisionEnabled=false has none.
+    nodes_by_name = {n["name"]: n for n in hdoc["nodes"]}
+    assert "collider" in nodes_by_name["Floor"]["extensions"]["KHR_physics_rigid_bodies"]
+    assert "collider" not in nodes_by_name["ghost_mesh"].get("extensions", {}).get("KHR_physics_rigid_bodies", {})
 
     # Unauthored wheel revolute limits stay None in bindings.
     bind_joints = {j.joint_id: j for j in hero.bindings.joints}
@@ -1070,7 +1106,9 @@ def test_embed_khr_physics_rigid_bodies_and_ground_center(tmp_path: Path) -> Non
         for n in hdoc["nodes"]
         if "joint" in n.get("extensions", {}).get("KHR_physics_rigid_bodies", {})
     }
-    assert set(joint_nodes) == {"j_drawer", "j_door", "j_wheel", "j_trim"}
+    assert set(joint_nodes) == {"j_drawer", "j_door", "j_wheel", "j_trim", "j_world"}
+    assert "j_disabled" not in joint_nodes
+    assert "j_world-world" in nodes_by_name
     drawer_limits = pjoints[joint_nodes["j_drawer"]["joint"]]["limits"]
     assert {"linearAxes": [0], "min": 0.0, "max": 0.3} in drawer_limits
     door_limits = pjoints[joint_nodes["j_door"]["joint"]]["limits"]
@@ -1085,17 +1123,11 @@ def test_embed_khr_physics_rigid_bodies_and_ground_center(tmp_path: Path) -> Non
         {"angularAxes": [0, 1, 2], "min": 0.0, "max": 0.0},
     ]
 
-    # Verify world pivot of j_drawer matches on parent and child anchors after ground_center shift.
-    node_pos = {
-        i: np.array(n.get("translation", [0.0, 0.0, 0.0]), dtype=np.float64) for i, n in enumerate(hdoc["nodes"])
-    }
-    parent_of = {c: i for i, n in enumerate(hdoc["nodes"]) for c in n.get("children", [])}
-    for jname, jref in joint_nodes.items():
-        pi = next(i for i, n in enumerate(hdoc["nodes"]) if n.get("name") == jname)
-        ci = jref["connectedNode"]
-        wp = node_pos[parent_of[pi]] + node_pos[pi]
-        wc = node_pos[parent_of[ci]] + node_pos[ci]
-        assert np.allclose(wp, wc, atol=1e-5), f"{jname} anchor mismatch: {wp} vs {wc}"
+    # Verify j_drawer preserves BOTH authored body-0 (0.25, 0, 0) and body-1 (-0.1, 0, 0) local anchors.
+    j_drawer_node = nodes_by_name["j_drawer"]
+    j_drawer_child = hdoc["nodes"][j_drawer_node["extensions"]["KHR_physics_rigid_bodies"]["joint"]["connectedNode"]]
+    assert j_drawer_node["translation"] == pytest.approx([0.25, 0.0, 0.0], abs=1e-5)
+    assert j_drawer_child["translation"] == pytest.approx([-0.1, 0.0, 0.0], abs=1e-5)
 
     # Grounded and survives detail.lighten("low").
     hlo, _ = gltf.Glb(hero.glb).bounds
@@ -1103,7 +1135,7 @@ def test_embed_khr_physics_rigid_bodies_and_ground_center(tmp_path: Path) -> Non
     low_glb = detail.lighten(hero.glb, "low") if detail.supported(hdoc) else hero.glb
     ldoc, _ = gltf.split_glb(low_glb)
     assert "KHR_physics_rigid_bodies" in ldoc["extensionsUsed"]
-    assert len(ldoc["extensions"]["KHR_physics_rigid_bodies"]["physicsJoints"]) == 4
+    assert len(ldoc["extensions"]["KHR_physics_rigid_bodies"]["physicsJoints"]) == 5
 
     # embed_physics=False disables KHR emission.
     no_phys_doc, _ = gltf.split_glb(usd_to_glb(single_path, embed_physics=False).glb)
