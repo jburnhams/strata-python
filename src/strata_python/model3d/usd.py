@@ -40,7 +40,53 @@ Vec3 = tuple[float, float, float]
 Quat = tuple[float, float, float, float]
 Json = dict[str, Any]
 
+_PHYSICS_EXT = "KHR_physics_rigid_bodies"
 _WINDOWS_ABS = re.compile(r"^[A-Za-z]:[\\/]")
+
+
+def _round_num(v: float) -> float:
+    return 0.0 if v == 0.0 else float(f"{v:.6g}")
+
+
+def _pmat_tuple(spec: PhysicsMaterialSpec | None) -> tuple[float, float, float]:
+    if spec is None:
+        return (0.6, 0.5, 0.2)
+    sf = 0.6 if spec.static_friction is None else spec.static_friction
+    df = 0.5 if spec.dynamic_friction is None else spec.dynamic_friction
+    rs = 0.2 if spec.restitution is None else spec.restitution
+    return (_round_num(sf), _round_num(df), _round_num(rs))
+
+
+def _joint_khr_limits(
+    kind: Literal["prismatic", "revolute", "fixed"], lo: float | None, hi: float | None
+) -> list[Json]:
+    lock: Json = {"min": 0.0, "max": 0.0}
+    if kind == "fixed":
+        return [{"linearAxes": [0, 1, 2], **lock}, {"angularAxes": [0, 1, 2], **lock}]
+    if kind == "prismatic":
+        limits: list[Json] = [{"linearAxes": [1, 2], **lock}, {"angularAxes": [0, 1, 2], **lock}]
+        if lo is not None or hi is not None:
+            entry: Json = {"linearAxes": [0]}
+            if lo is not None and hi is not None:
+                entry["min"], entry["max"] = _round_num(min(lo, hi)), _round_num(max(lo, hi))
+            elif lo is not None:
+                entry["min"] = _round_num(lo)
+            elif hi is not None:
+                entry["max"] = _round_num(hi)
+            limits.insert(0, entry)
+        return limits
+    limits = [{"linearAxes": [0, 1, 2], **lock}, {"angularAxes": [1, 2], **lock}]
+    if lo is not None and hi is not None:
+        lo_v, hi_v = (lo, hi) if lo <= hi else (hi, lo)
+        if hi_v - lo_v < 360.0 - 1e-3:
+            limits.append(
+                {
+                    "angularAxes": [0],
+                    "min": _round_num(math.radians(lo_v)),
+                    "max": _round_num(math.radians(hi_v)),
+                }
+            )
+    return limits
 
 
 def _pxr() -> tuple[Any, Any, Any, Any, Any, Any, Any]:
@@ -1113,9 +1159,13 @@ def usd_to_glb(
     target_frame: CoordinateFrame | None = None,
     include_textures: bool = True,
     skip_guide_proxy: bool = True,
+    embed_physics: bool = True,
+    ground_center: bool = False,
 ) -> ConvertedGlb:
     """Read an OpenUSD stage (incl. `instanceable=true`, `UsdGeom.Subset`, and textures) and emit GLB + bindings."""
-    Usd, UsdGeom, UsdPhysics, UsdShade, UsdSemantics, _Sdf, _Gf = _pxr()
+    from strata_python.model3d.builder import _quat_align_x
+
+    Usd, UsdGeom, UsdPhysics, UsdShade, UsdSemantics, _Sdf, Gf = _pxr()
     out_frame = CoordinateFrame() if target_frame is None else target_frame
     stage = _open_stage(usd_path)
 
@@ -1142,6 +1192,8 @@ def usd_to_glb(
     uses_webp = False
     meshes: list[Json] = []
     nodes: list[Json] = []
+    pending_meshes: list[Json] = []
+    raw_joints: list[Json] = []
     instances: list[InstanceBinding] = []
     binding_by_path: dict[str, int] = {}
     joints: list[JointSpec] = []
@@ -1149,6 +1201,7 @@ def usd_to_glb(
     physics_materials: list[PhysicsMaterialSpec] = []
     seen_pmat_paths: set[str] = set()
     physics_bodies: list[PhysicsBodySpec] = []
+    collision_api_paths: set[str] = set()
     filtered_collision_pairs: list[tuple[str, str]] = []
     has_articulation_root = False
     basis = _frame_basis_matrix(src_frame, out_frame)
@@ -1295,6 +1348,8 @@ def usd_to_glb(
         has_rb = prim.HasAPI(UsdPhysics.RigidBodyAPI)
         has_mass = prim.HasAPI(UsdPhysics.MassAPI)
         has_col = prim.HasAPI(UsdPhysics.CollisionAPI)
+        if has_col:
+            collision_api_paths.add(prim_path)
         if has_rb or has_mass or has_col:
             rb_en_attr = prim.GetAttribute("physics:rigidBodyEnabled")
             rigid_body = has_rb and not (rb_en_attr and rb_en_attr.HasValue() and rb_en_attr.Get() is False)
@@ -1361,24 +1416,23 @@ def usd_to_glb(
             lo: float | None = None
             hi: float | None = None
             drive: JointDriveSpec | None = None
+            axis_token: str | None = None
             if is_prismatic or is_revolute:
                 joint_obj = UsdPhysics.PrismaticJoint(prim) if is_prismatic else UsdPhysics.RevoluteJoint(prim)
                 axis_token = str(joint_obj.GetAxisAttr().Get() or "X")
                 out_axis = from_canonical_axis(to_canonical_axis(_axis_token_vec(axis_token), src_frame), out_frame)
                 lo_attr = joint_obj.GetLowerLimitAttr()
                 hi_attr = joint_obj.GetUpperLimitAttr()
-                lo = _finite_float(lo_attr.Get()) if lo_attr and lo_attr.HasAuthoredValue() else 0.0
-                hi = (
-                    _finite_float(hi_attr.Get())
-                    if hi_attr and hi_attr.HasAuthoredValue()
-                    else (0.35 if is_prismatic else 90.0)
-                )
+                lo = _finite_float(lo_attr.Get()) if lo_attr and lo_attr.HasAuthoredValue() else None
+                hi = _finite_float(hi_attr.Get()) if hi_attr and hi_attr.HasAuthoredValue() else None
                 if is_prismatic:
                     if lo is not None:
                         lo *= scale_len
                     if hi is not None:
                         hi *= scale_len
                 drive = _extract_joint_drive(prim, is_prismatic, scale_len)
+            en_attr = joint_base.GetJointEnabledAttr()
+            joint_enabled = not (en_attr and en_attr.HasValue() and en_attr.Get() is False)
             lp0_raw = joint_base.GetLocalPos0Attr().Get()
             lp1_raw = joint_base.GetLocalPos1Attr().Get()
             lr0_raw = joint_base.GetLocalRot0Attr().Get()
@@ -1421,6 +1475,22 @@ def usd_to_glb(
                     body1=b1[0] if b1 else None,
                 )
             )
+            raw_joints.append(
+                {
+                    "joint_id": prim.GetName(),
+                    "kind": kind,
+                    "axis_token": axis_token,
+                    "lo": lo,
+                    "hi": hi,
+                    "body0": b0[0] if b0 else None,
+                    "body1": b1[0] if b1 else None,
+                    "lp0_raw": lp0_raw,
+                    "lp1_raw": lp1_raw,
+                    "lr0_raw": lr0_raw,
+                    "lr1_raw": lr1_raw,
+                    "enabled": joint_enabled,
+                }
+            )
             continue
 
         is_mesh = prim.IsA(UsdGeom.Mesh)
@@ -1440,7 +1510,7 @@ def usd_to_glb(
             indices_attr = usd_mesh.GetFaceVertexIndicesAttr().Get()
         else:
             edge = float(UsdGeom.Cube(prim).GetSizeAttr().Get())
-            pts_attr = [_Gf.Vec3d(*(edge * c for c in corner)) for corner in _BOX_CORNERS]
+            pts_attr = [Gf.Vec3d(*(edge * c for c in corner)) for corner in _BOX_CORNERS]
             counts_attr = [4] * 6
             indices_attr = [i for side in _BOX_SIDES for i in side]
         if not pts_attr or not counts_attr or not indices_attr:
@@ -1470,38 +1540,7 @@ def usd_to_glb(
         tri_corners_arr = np.asarray(tri_corners, dtype=np.int64)
 
         approx_attr = prim.GetAttribute("physics:approximation")
-        is_sdf_drawer = "drawer" in prim_path.lower() and approx_attr and str(approx_attr.Get()) == "sdf"
-        if is_sdf_drawer and len(pts_arr) > 0:
-            lo_b = pts_arr.min(axis=0)
-            hi_b = pts_arr.max(axis=0)
-            dims = hi_b - lo_b
-            offset: Vec3 = (
-                float((lo_b[0] + hi_b[0]) * 0.5),
-                float(lo_b[1]),
-                float((lo_b[2] + hi_b[2]) * 0.5),
-            )
-            boxes, vol = hollow_drawer_boxes(
-                max(float(dims[0]), 0.05),
-                max(float(dims[1]), 0.05),
-                max(float(dims[2]), 0.05),
-                offset=offset,
-            )
-            if prim_path in binding_by_path:
-                existing = instances[binding_by_path[prim_path]]
-                instances[binding_by_path[prim_path]] = existing.model_copy(
-                    update={"usable_volume": vol, "colliders": boxes}
-                )
-            else:
-                binding_by_path[prim_path] = len(instances)
-                instances.append(
-                    InstanceBinding(
-                        instance_id=inst_id,
-                        concept_id=concept_id or "urn:strata:concept:drawer",
-                        prim_path=prim_path,
-                        usable_volume=vol,
-                        colliders=boxes,
-                    )
-                )
+        is_sdf_drawer = "drawer" in prim_path.lower() and bool(approx_attr) and str(approx_attr.Get()) == "sdf"
 
         nrm_val = usd_mesh.GetNormalsAttr().Get() if is_mesh else _BOX_NORMALS
         corner_nrm: np.ndarray[Any, Any] | None = None
@@ -1560,15 +1599,162 @@ def usd_to_glb(
                 if 0 <= int(fi) < n_faces:
                     face_mat_keys[int(fi)] = s_key
 
-        by_mat: dict[str, list[int]] = defaultdict(list)
-        for ti, fi in enumerate(tri_face_ids):
-            by_mat[face_mat_keys[fi]].append(ti)
+        pending_meshes.append(
+            {
+                "name": prim.GetName(),
+                "prim_path": prim_path,
+                "pts_arr": pts_arr,
+                "tri_corners_arr": tri_corners_arr,
+                "tri_face_ids": tri_face_ids,
+                "face_vi": face_vi,
+                "corner_nrm": corner_nrm,
+                "corner_uv_raw": corner_uv_raw,
+                "face_mat_keys": face_mat_keys,
+                "is_sdf_drawer": is_sdf_drawer,
+                "inst_id": inst_id,
+                "concept_id": concept_id,
+            }
+        )
 
+    shift = np.zeros(3, dtype=np.float64)
+    if ground_center and pending_meshes:
+        all_lo = np.min([m["pts_arr"].min(axis=0) for m in pending_meshes], axis=0).astype(np.float64)
+        all_hi = np.max([m["pts_arr"].max(axis=0) for m in pending_meshes], axis=0).astype(np.float64)
+        shift = np.array([-(all_lo[0] + all_hi[0]) * 0.5, -all_lo[1], -(all_lo[2] + all_hi[2]) * 0.5], dtype=np.float64)
+
+    rb_specs_by_path: dict[str, PhysicsBodySpec] = (
+        {b.prim_path: b for b in physics_bodies if b.rigid_body} if embed_physics else {}
+    )
+    bodies_by_path: dict[str, PhysicsBodySpec] = {b.prim_path: b for b in physics_bodies}
+    pmat_by_path: dict[str, PhysicsMaterialSpec] = {pm.path: pm for pm in physics_materials}
+
+    def nearest_rb(path: str) -> str | None:
+        cur = path
+        while cur and cur != "/":
+            if cur in rb_specs_by_path:
+                return cur
+            cur = cur.rsplit("/", 1)[0]
+        return None
+
+    descendants_by_prefix: dict[str, list[PhysicsBodySpec]] = defaultdict(list)
+    if embed_physics:
+        for b in physics_bodies:
+            parts = b.prim_path.split("/")
+            for depth in range(2, len(parts)):
+                descendants_by_prefix["/".join(parts[:depth])].append(b)
+
+    def has_authored_collision(path: str) -> bool:
+        return path in collision_api_paths or any(
+            d.prim_path in collision_api_paths for d in descendants_by_prefix.get(path, ())
+        )
+
+    def mesh_has_collision(mesh_path: str, owner_rb: str | None) -> bool:
+        if mesh_path in collision_api_paths:
+            own = bodies_by_path.get(mesh_path)
+            return bool(own is not None and own.collision_enabled)
+        desc_cols = [d for d in descendants_by_prefix.get(mesh_path, ()) if d.prim_path in collision_api_paths]
+        if desc_cols:
+            return any(d.collision_enabled for d in desc_cols)
+        if owner_rb is not None and owner_rb in collision_api_paths:
+            return rb_specs_by_path[owner_rb].collision_enabled
+        return False
+
+    def mesh_pmat_spec(mesh_path: str, owner_rb: str | None) -> PhysicsMaterialSpec | None:
+        own = bodies_by_path.get(mesh_path)
+        if own is not None and own.physics_material and own.physics_material in pmat_by_path:
+            return pmat_by_path[own.physics_material]
+        for d in sorted(descendants_by_prefix.get(mesh_path, ()), key=lambda x: x.prim_path):
+            if d.physics_material and d.physics_material in pmat_by_path:
+                return pmat_by_path[d.physics_material]
+        cur = mesh_path.rsplit("/", 1)[0]
+        while cur and cur != "/":
+            spec = bodies_by_path.get(cur)
+            if spec is not None and spec.physics_material and spec.physics_material in pmat_by_path:
+                return pmat_by_path[spec.physics_material]
+            if owner_rb is not None and cur == owner_rb:
+                break
+            cur = cur.rsplit("/", 1)[0]
+        return None
+
+    def rb_effective_mass(rb_path: str) -> float | None:
+        own_mass = rb_specs_by_path[rb_path].mass
+        if own_mass is not None:
+            return own_mass
+        desc = [
+            b
+            for b in descendants_by_prefix.get(rb_path, ())
+            if b.mass is not None and nearest_rb(b.prim_path) == rb_path
+        ]
+        if not desc:
+            return None
+        desc_paths = {b.prim_path for b in desc}
+        root_vals = [b.mass for b in desc if b.mass is not None and not _has_mass_ancestor(b.prim_path, desc_paths)]
+        total = sum(root_vals)
+        return total if total > 0.0 else None
+
+    rb_meshes: dict[str, list[Json]] = defaultdict(list)
+    rb_origins: dict[str, np.ndarray[Any, Any]] = {}
+    root_nodes: list[int] = []
+    emitted_physics = False
+    khr_pmats: list[Json] = []
+    khr_pmat_index: dict[tuple[float, float, float], int] = {}
+
+    def get_khr_pmat(spec: PhysicsMaterialSpec | None) -> int:
+        key = _pmat_tuple(spec)
+        if key not in khr_pmat_index:
+            khr_pmat_index[key] = len(khr_pmats)
+            khr_pmats.append({"staticFriction": key[0], "dynamicFriction": key[1], "restitution": key[2]})
+        return khr_pmat_index[key]
+
+    def emit_mesh_node(pm_entry: Json, local_origin: np.ndarray[Any, Any]) -> int:
+        prim_path: str = pm_entry["prim_path"]
+        pts_world = pm_entry["pts_arr"].astype(np.float64) + shift
+        if pm_entry["is_sdf_drawer"] and len(pts_world) > 0:
+            lo_b = pts_world.min(axis=0)
+            hi_b = pts_world.max(axis=0)
+            dims = hi_b - lo_b
+            drawer_offset: Vec3 = (
+                float((lo_b[0] + hi_b[0]) * 0.5),
+                float(lo_b[1]),
+                float((lo_b[2] + hi_b[2]) * 0.5),
+            )
+            boxes, vol = hollow_drawer_boxes(
+                max(float(dims[0]), 0.05),
+                max(float(dims[1]), 0.05),
+                max(float(dims[2]), 0.05),
+                offset=drawer_offset,
+            )
+            if prim_path in binding_by_path:
+                existing = instances[binding_by_path[prim_path]]
+                instances[binding_by_path[prim_path]] = existing.model_copy(
+                    update={"usable_volume": vol, "colliders": boxes}
+                )
+            else:
+                binding_by_path[prim_path] = len(instances)
+                instances.append(
+                    InstanceBinding(
+                        instance_id=pm_entry["inst_id"],
+                        concept_id=pm_entry["concept_id"] or "urn:strata:concept:drawer",
+                        prim_path=prim_path,
+                        usable_volume=vol,
+                        colliders=boxes,
+                    )
+                )
+
+        pts_local = (pts_world - local_origin).astype(np.float32)
+        by_mat: dict[str, list[int]] = defaultdict(list)
+        for ti, fi in enumerate(pm_entry["tri_face_ids"]):
+            by_mat[pm_entry["face_mat_keys"][fi]].append(ti)
+
+        tri_corners_arr = pm_entry["tri_corners_arr"]
+        face_vi = pm_entry["face_vi"]
+        corner_nrm = pm_entry["corner_nrm"]
+        corner_uv_raw = pm_entry["corner_uv_raw"]
         mesh_prims: list[Json] = []
         for mk, t_indices in by_mat.items():
             mat_info = mat_info_by_key[mk]
             flat_c = tri_corners_arr[np.asarray(t_indices, dtype=np.int64)].reshape(-1)
-            pos_flat = pts_arr[face_vi[flat_c]].astype(np.float32)
+            pos_flat = pts_local[face_vi[flat_c]].astype(np.float32)
             parts: list[np.ndarray[Any, Any]] = [pos_flat]
             nrm_flat = corner_nrm[flat_c].astype(np.float32) if corner_nrm is not None else None
             if nrm_flat is not None:
@@ -1592,13 +1778,216 @@ def usd_to_glb(
             mesh_prims.append({"attributes": prim_attrs, "indices": idx_acc, "material": ensure_material(mat_info)})
 
         mesh_idx = len(meshes)
-        meshes.append({"name": prim.GetName(), "primitives": mesh_prims})
-        nodes.append({"name": prim.GetName(), "mesh": mesh_idx})
+        meshes.append({"name": pm_entry["name"], "primitives": mesh_prims})
+        node_idx = len(nodes)
+        nodes.append({"name": pm_entry["name"], "mesh": mesh_idx})
+        return node_idx
+
+    for pm_entry in pending_meshes:
+        owner = nearest_rb(pm_entry["prim_path"]) if rb_specs_by_path else None
+        if owner is not None:
+            rb_meshes[owner].append(pm_entry)
+        else:
+            n_idx = emit_mesh_node(pm_entry, np.zeros(3, dtype=np.float64))
+            if embed_physics and mesh_has_collision(pm_entry["prim_path"], None):
+                pmat_idx = get_khr_pmat(mesh_pmat_spec(pm_entry["prim_path"], None))
+                nodes[n_idx]["extensions"] = {
+                    _PHYSICS_EXT: {
+                        "collider": {"geometry": {"node": n_idx, "convexHull": True}, "physicsMaterial": pmat_idx}
+                    }
+                }
+                emitted_physics = True
+            root_nodes.append(n_idx)
+
+    rb_node_idx: dict[str, int] = {}
+    used_rb_names: set[str] = set()
+    physics_joints: list[Json] = []
+    if rb_meshes:
+        emitted_physics = True
+        for rb_path, entries in rb_meshes.items():
+            rb_spec = rb_specs_by_path[rb_path]
+            rb_prim = stage.GetPrimAtPath(rb_path)
+            m_rb = xform_cache.GetLocalToWorldTransform(rb_prim)
+            orig_src = m_rb.Transform(Gf.Vec3d(0.0, 0.0, 0.0))
+            rb_origin = (
+                np.array(
+                    from_canonical_pos(
+                        to_canonical_pos((float(orig_src[0]), float(orig_src[1]), float(orig_src[2])), src_frame),
+                        out_frame,
+                    ),
+                    dtype=np.float64,
+                )
+                + shift
+            )
+            rb_origins[rb_path] = rb_origin
+
+            # Deduplicate RB node names so Havok / ScenePlayer body maps never collide on shared child mesh names.
+            base_name = rb_spec.name or "body"
+            rb_name = base_name
+            suffix = 2
+            while rb_name in used_rb_names:
+                rb_name = f"{base_name}_{suffix}"
+                suffix += 1
+            used_rb_names.add(rb_name)
+
+            child_indices: list[int] = []
+            any_collider = False
+            for pm_entry in entries:
+                n_idx = emit_mesh_node(pm_entry, rb_origin)
+                child_indices.append(n_idx)
+                if mesh_has_collision(pm_entry["prim_path"], rb_path):
+                    pmat_idx = get_khr_pmat(mesh_pmat_spec(pm_entry["prim_path"], rb_path))
+                    nodes[n_idx]["extensions"] = {
+                        _PHYSICS_EXT: {
+                            "collider": {"geometry": {"node": n_idx, "convexHull": True}, "physicsMaterial": pmat_idx}
+                        }
+                    }
+                    any_collider = True
+            if not any_collider and not has_authored_collision(rb_path):
+                for n_idx, pm_entry in zip(child_indices, entries, strict=True):
+                    pmat_idx = get_khr_pmat(mesh_pmat_spec(pm_entry["prim_path"], rb_path))
+                    nodes[n_idx]["extensions"] = {
+                        _PHYSICS_EXT: {
+                            "collider": {"geometry": {"node": n_idx, "convexHull": True}, "physicsMaterial": pmat_idx}
+                        }
+                    }
+
+            motion: Json = {}
+            eff_mass = rb_effective_mass(rb_path)
+            if eff_mass is not None and eff_mass > 0.0:
+                motion["mass"] = _round_num(eff_mass)
+            if rb_spec.kinematic:
+                motion["isKinematic"] = True
+
+            rb_node: Json = {
+                "name": rb_name,
+                "children": child_indices,
+                "extensions": {_PHYSICS_EXT: {"motion": motion}},
+            }
+            if any(abs(float(v)) > 1e-9 for v in rb_origin):
+                rb_node["translation"] = [_round_num(float(v)) for v in rb_origin]
+            idx = len(nodes)
+            nodes.append(rb_node)
+            rb_node_idx[rb_path] = idx
+            root_nodes.append(idx)
+
+        def joint_end_frame(
+            body_path: str | None,
+            lp_raw: Any,
+            lr_raw: Any,
+            kind: Literal["prismatic", "revolute", "fixed"],
+            axis_token: str | None,
+        ) -> tuple[np.ndarray[Any, Any], list[float]] | None:
+            if body_path is not None:
+                b_prim = stage.GetPrimAtPath(body_path)
+                if not b_prim or not b_prim.IsValid():
+                    return None
+                mat = xform_cache.GetLocalToWorldTransform(b_prim)
+                p_local = (
+                    Gf.Vec3d(float(lp_raw[0]), float(lp_raw[1]), float(lp_raw[2]))
+                    if lp_raw is not None
+                    else Gf.Vec3d(0.0, 0.0, 0.0)
+                )
+                p_src = mat.Transform(p_local)
+            else:
+                mat = None
+                p_src = (
+                    Gf.Vec3d(float(lp_raw[0]), float(lp_raw[1]), float(lp_raw[2]))
+                    if lp_raw is not None
+                    else Gf.Vec3d(0.0, 0.0, 0.0)
+                )
+            pivot_world = (
+                np.array(
+                    from_canonical_pos(
+                        to_canonical_pos((float(p_src[0]), float(p_src[1]), float(p_src[2])), src_frame),
+                        out_frame,
+                    ),
+                    dtype=np.float64,
+                )
+                + shift
+            )
+            if kind == "fixed":
+                axis_world: Vec3 = (1.0, 0.0, 0.0)
+            else:
+                ax_local = _axis_token_vec(str(axis_token or "X"))
+                dir_local = (
+                    Gf.Quatd(lr_raw).Transform(Gf.Vec3d(*ax_local)) if lr_raw is not None else Gf.Vec3d(*ax_local)
+                )
+                dir_src = mat.TransformDir(dir_local) if mat is not None else dir_local
+                ax_out = from_canonical_axis(
+                    to_canonical_axis((float(dir_src[0]), float(dir_src[1]), float(dir_src[2])), src_frame), out_frame
+                )
+                mag = math.sqrt(ax_out[0] * ax_out[0] + ax_out[1] * ax_out[1] + ax_out[2] * ax_out[2])
+                axis_world = (ax_out[0] / mag, ax_out[1] / mag, ax_out[2] / mag) if mag > 1e-9 else (1.0, 0.0, 0.0)
+            return pivot_world, [_round_num(v) for v in _quat_align_x(axis_world)]
+
+        def ensure_world_anchor_parent(joint_id: str) -> tuple[int, np.ndarray[Any, Any]]:
+            idx = len(nodes)
+            nodes.append({"name": f"{joint_id}-world", "children": []})
+            root_nodes.append(idx)
+            return idx, np.zeros(3, dtype=np.float64)
+
+        for rj in raw_joints:
+            if not rj["enabled"]:
+                continue
+            b0_path: str | None = rj["body0"]
+            b1_path: str | None = rj["body1"]
+            if not b0_path and not b1_path:
+                continue
+            rb0 = nearest_rb(b0_path) if b0_path else None
+            rb1 = nearest_rb(b1_path) if b1_path else None
+            if rb0 is None and rb1 is None:
+                continue
+            if rb0 is not None and rb0 == rb1:
+                continue
+            if (b0_path and rb0 not in rb_node_idx) or (b1_path and rb1 not in rb_node_idx):
+                continue
+            frame0 = joint_end_frame(b0_path, rj["lp0_raw"], rj["lr0_raw"], rj["kind"], rj["axis_token"])
+            frame1 = joint_end_frame(b1_path, rj["lp1_raw"], rj["lr1_raw"], rj["kind"], rj["axis_token"])
+            if frame0 is None or frame1 is None:
+                continue
+            pivot0_world, q0_align = frame0
+            pivot1_world, q1_align = frame1
+
+            if rb0 is not None:
+                parent_node_idx = rb_node_idx[rb0]
+                parent_origin = rb_origins[rb0]
+            else:
+                parent_node_idx, parent_origin = ensure_world_anchor_parent(str(rj["joint_id"]))
+
+            if rb1 is not None:
+                child_node_idx = rb_node_idx[rb1]
+                child_origin = rb_origins[rb1]
+            else:
+                child_node_idx, child_origin = ensure_world_anchor_parent(str(rj["joint_id"]))
+
+            off1 = pivot1_world - child_origin
+            off0 = pivot0_world - parent_origin
+
+            child_anchor: Json = {"name": f"{rj['joint_id']}-child", "rotation": q1_align}
+            if any(abs(float(v)) > 1e-9 for v in off1):
+                child_anchor["translation"] = [_round_num(float(v)) for v in off1]
+            child_anchor_idx = len(nodes)
+            nodes.append(child_anchor)
+            nodes[child_node_idx]["children"].append(child_anchor_idx)
+
+            j_def_idx = len(physics_joints)
+            physics_joints.append({"limits": _joint_khr_limits(rj["kind"], rj["lo"], rj["hi"])})
+            parent_anchor: Json = {
+                "name": str(rj["joint_id"]),
+                "rotation": q0_align,
+                "extensions": {_PHYSICS_EXT: {"joint": {"connectedNode": child_anchor_idx, "joint": j_def_idx}}},
+            }
+            if any(abs(float(v)) > 1e-9 for v in off0):
+                parent_anchor["translation"] = [_round_num(float(v)) for v in off0]
+            parent_anchor_idx = len(nodes)
+            nodes.append(parent_anchor)
+            nodes[parent_node_idx]["children"].append(parent_anchor_idx)
 
     doc: Json = {
         "asset": {"version": "2.0", "generator": "strata-python.model3d.usd"},
         "scene": 0,
-        "scenes": [{"nodes": list(range(len(nodes)))}],
+        "scenes": [{"nodes": root_nodes}],
         "nodes": nodes,
         "meshes": meshes,
         "materials": materials,
@@ -1611,9 +2000,21 @@ def usd_to_glb(
         doc["textures"] = textures
     if samplers:
         doc["samplers"] = samplers
+    if emitted_physics:
+        khr_ext: Json = {
+            "physicsMaterials": khr_pmats or [{"staticFriction": 0.6, "dynamicFriction": 0.5, "restitution": 0.2}]
+        }
+        if physics_joints:
+            khr_ext["physicsJoints"] = physics_joints
+        doc["extensions"] = {_PHYSICS_EXT: khr_ext}
+    ext_used: list[str] = []
     if uses_webp:
-        doc["extensionsUsed"] = ["EXT_texture_webp"]
+        ext_used.append("EXT_texture_webp")
         doc["extensionsRequired"] = ["EXT_texture_webp"]
+    if emitted_physics:
+        ext_used.append(_PHYSICS_EXT)
+    if ext_used:
+        doc["extensionsUsed"] = ext_used
     if binary:
         doc["buffers"] = [{"byteLength": len(binary)}]
     out_glb = gltf.join_glb(doc, bytes(binary))
@@ -1665,6 +2066,8 @@ def ingest_usd_hero(
     webp_quality: int = 82,
     generalize: bool = True,
     run_slim: bool = True,
+    embed_physics: bool = True,
+    ground_center: bool = True,
 ) -> HeroIngestResult:
     """Extract an OpenUSD asset, normalize materials/textures to WebP, and simplify to a 0.2% hero GLB.
 
@@ -1673,7 +2076,12 @@ def ingest_usd_hero(
     or tileable materials inherit their semantic tag."""
     from strata_python.model3d import normalize, simplify, slim
 
-    converted = usd_to_glb(usd_path, target_frame=target_frame)
+    converted = usd_to_glb(
+        usd_path,
+        target_frame=target_frame,
+        embed_physics=embed_physics,
+        ground_center=ground_center,
+    )
     physical_size_m = max(gltf.Glb(converted.glb).size)
     labels: dict[str, str] = {}
     for mat_key, tags in converted.bindings.material_semantics.items():
