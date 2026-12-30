@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import json
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +19,7 @@ from strata_python.clients.taxonomy import (
     Concept,
     ConceptName,
     Found,
+    GameWorldSummary,
     HolderStep,
     ListItem,
     ListSummary,
@@ -215,9 +218,22 @@ def test_a_game_world_is_read_and_asked_about() -> None:
         assert client.game_world("town", revision=1)["things"] == []
         mem.game_world_documents["old town"] = [first]
         assert client.game_world("old town") == first
-        with pytest.raises(Rejected) as refused:
-            client.game_world("town", revision=0)
-        assert refused.value.status == 422
+        mem.game_world_documents["empty"] = []
+        assert [w.slug for w in client.game_worlds()] == ["old town", "town"]
+        for ask in (client, mem):  # the same refusal in process as over HTTP
+            for bad in (
+                lambda ask=ask: ask.game_world("town", revision=0),
+                lambda ask=ask: ask.where_in_world("town", ""),
+                lambda ask=ask: ask.route_in_world("town", "a", "b", mode="flying"),
+            ):
+                with pytest.raises(Rejected) as refused:
+                    bad()
+                assert refused.value.status == 422
+        for query in ("revision=", "revision=%D9%A1", "revision=bad"):
+            with pytest.raises(urllib.error.HTTPError) as http:
+                urllib.request.urlopen(f"{url}/api/v1/game-worlds/town/document?{query}")
+            assert http.value.code == 422
+            http.value.close()
         assert client.where_in_world("town", "Fork") == inside
         assert client.where_in_world("town", "Town").position is None
         assert client.contents_in_world("town", "drawer-1", revision=2) == held
@@ -228,8 +244,13 @@ def test_a_game_world_is_read_and_asked_about() -> None:
             lambda: client.where_in_world("town", "spoon"),
             lambda: client.route_in_world("town", "a", "b", mode="driving"),
         ):
-            with pytest.raises(Rejected):
+            with pytest.raises(Rejected) as absent:
                 missing()
+            assert absent.value.status == 404
+    draft = GameWorldSummary.from_json(
+        {"slug": "bay", "id": "b", "name": "Bay", "description": "By the sea", "things": 3, "unpublished": True}
+    )
+    assert draft == GameWorldSummary("bay", "b", "Bay", "By the sea", 3, None, (), True)
 
 
 def test_contract_helpers_detect_drift() -> None:

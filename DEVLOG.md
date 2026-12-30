@@ -8,7 +8,8 @@ Why each change was made and which files it touched, newest day first. For what 
 strata-taxonomy and built by strata-game, which asks it questions such as directions.
 
 - `src/strata_python/clients/taxonomy.py`: the five calls and their answers. `taxonomy_memory.py`: the same from memory; its
-  answers are put in by the test, not worked out, so there is one place that works out a route.
+  answers are put in by the test, not worked out, so there is one place that works out a route. It refuses what the
+  service's schema refuses (a revision below 1, an empty name, an unknown mode) with 422, in process as over HTTP.
 - `src/strata_python/clients/_taxonomy_types.py`, `tests/schemas/strata-taxonomy.openapi.json`: from the new schema.
 - `tests/unit/test_taxonomy_contract.py`: each call over real HTTP. `CHANGELOG.md`.
 

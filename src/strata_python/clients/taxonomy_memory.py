@@ -578,10 +578,13 @@ class MemoryTaxonomy(TaxonomyClient):
                 revisions=tuple(range(1, len(docs) + 1)),
             )
             for slug, docs in sorted(self.game_world_documents.items())
+            if docs
         )
 
     def game_world(self, slug: str, *, revision: int | None = None) -> Json:
         self._check_up()
+        if revision is not None and revision < 1:
+            raise Rejected(422, f"revision is a number from 1, not {revision}.")
         docs = self.game_world_documents.get(slug)
         if not docs:
             raise Rejected(404, f"There is no game world called {slug!r}.")
@@ -599,9 +602,13 @@ class MemoryTaxonomy(TaxonomyClient):
     def route_in_world(
         self, slug: str, start: str, end: str, *, mode: str = "walking", revision: int | None = None
     ) -> Route:
+        if mode not in ("walking", "driving"):
+            raise Rejected(422, f"mode is walking or driving, not {mode!r}.")
         return self._in_world(self.route_map, slug, revision, start, end, mode)
 
     def _in_world[A](self, answers: Mapping[Any, A], slug: str, revision: int | None, *asked: str) -> A:
+        if not all(asked):  # the service's schema refuses an empty name before it looks for the world
+            raise Rejected(422, "Say which thing: its name or id cannot be empty.")
         name = self.game_world(slug, revision=revision)["name"]
         if (slug, *asked) not in answers:
             raise Rejected(404, f"Nothing in {name} is called {asked[0]!r}.")
@@ -661,8 +668,10 @@ class MemoryTaxonomy(TaxonomyClient):
                 if path.startswith("/api/v1/game-worlds/"):
                     slug, _, question = path.removeprefix("/api/v1/game-worlds/").partition("/")
                     slug = urllib.parse.unquote(slug)
+                    # An empty value is a bad number, not a missing one, so it must not be dropped here.
+                    query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
                     asked = query.get("revision", [None])[0]
-                    if asked is not None and not (asked.isdecimal() and int(asked) >= 1):
+                    if asked is not None and not (asked.isascii() and asked.isdecimal() and int(asked) >= 1):
                         return self._answer({"detail": f"revision is a number from 1, not {asked!r}."}, status=422)
                     number = int(asked) if asked is not None else None
                     thing = query.get("thing", [""])[0]
