@@ -804,6 +804,20 @@ def _apply_uv_transform(
     return np.column_stack([u, 1.0 - v]).astype(np.float32)
 
 
+# A box's corners counted from its -x -y -z one, x slowest, and its six sides seen from outside, anticlockwise.
+_BOX_CORNERS = [(x, y, z) for x in (-0.5, 0.5) for y in (-0.5, 0.5) for z in (-0.5, 0.5)]
+_BOX_SIDES = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+_BOX_NORMALS = [(-1.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, -1.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, -1.0), (0.0, 0.0, 1.0)]
+
+
+def _display_colour_info(colour: Any, unbound: Json) -> Json:
+    """The material of something painted with a `displayColor` and bound to none, one for each colour. The colour is
+    linear, as glTF's is; paint is not metal."""
+    rgb = [round(float(c), 4) for c in colour]
+    name = "colour-" + "-".join(f"{c:g}" for c in rgb)
+    return unbound | {"key": name, "name": name, "base_color": [*rgb, 1.0], "metallic": 0.0, "roughness": 0.8}
+
+
 def _extract_material_info(mat: Any, UsdShade: Any, UsdSemantics: Any) -> Json:
     if not mat or not mat.GetPrim():
         return {
@@ -1191,8 +1205,10 @@ def usd_to_glb(
             textures.append(tex)
         return tex_idx_by_key[key]
 
-    def get_material_info(mat: Any) -> Json:
+    def get_material_info(mat: Any, colour: Any = None) -> Json:
         info = _extract_material_info(mat, UsdShade, UsdSemantics)
+        if colour is not None and info["key"] == "__default__":
+            info = _display_colour_info(colour, info)
         mk = str(info["key"])
         if mk not in mat_info_by_key:
             mat_info_by_key[mk] = info
@@ -1406,18 +1422,26 @@ def usd_to_glb(
             )
             continue
 
-        if not prim.IsA(UsdGeom.Mesh):
+        is_mesh = prim.IsA(UsdGeom.Mesh)
+        if not is_mesh and not prim.IsA(UsdGeom.Cube):
             continue
         usd_mesh = UsdGeom.Mesh(prim)
+        gprim = UsdGeom.Gprim(prim)
         if skip_guide_proxy:
-            purpose = str(usd_mesh.GetPurposeAttr().Get() or "default")
+            purpose = str(UsdGeom.Imageable(prim).ComputePurpose())  # its own, or the one of what it is in
             if purpose in {"guide", "proxy"}:
                 continue
             if UsdGeom.Imageable(prim).ComputeVisibility() == UsdGeom.Tokens.invisible:
                 continue
-        pts_attr = usd_mesh.GetPointsAttr().Get()
-        counts_attr = usd_mesh.GetFaceVertexCountsAttr().Get()
-        indices_attr = usd_mesh.GetFaceVertexIndicesAttr().Get()
+        if is_mesh:
+            pts_attr = usd_mesh.GetPointsAttr().Get()
+            counts_attr = usd_mesh.GetFaceVertexCountsAttr().Get()
+            indices_attr = usd_mesh.GetFaceVertexIndicesAttr().Get()
+        else:
+            edge = float(UsdGeom.Cube(prim).GetSizeAttr().Get())
+            pts_attr = [_Gf.Vec3d(*(edge * c for c in corner)) for corner in _BOX_CORNERS]
+            counts_attr = [4] * 6
+            indices_attr = [i for side in _BOX_SIDES for i in side]
         if not pts_attr or not counts_attr or not indices_attr:
             continue
 
@@ -1432,7 +1456,7 @@ def usd_to_glb(
             converted_pts.append(from_canonical_pos(canon, out_frame))
         pts_arr = np.asarray(converted_pts, dtype=np.float32)
 
-        is_left_mesh = str(usd_mesh.GetOrientationAttr().Get() or UsdGeom.Tokens.rightHanded) == "leftHanded"
+        is_left_mesh = str(gprim.GetOrientationAttr().Get() or UsdGeom.Tokens.rightHanded) == "leftHanded"
         flip_winding = (
             is_left_mesh ^ (float(world_xform.GetDeterminant()) < 0.0) ^ (src_frame.handedness != out_frame.handedness)
         )
@@ -1477,11 +1501,16 @@ def usd_to_glb(
                     )
                 )
 
-        nrm_val = usd_mesh.GetNormalsAttr().Get()
+        nrm_val = usd_mesh.GetNormalsAttr().Get() if is_mesh else _BOX_NORMALS
         corner_nrm: np.ndarray[Any, Any] | None = None
         if nrm_val is not None and len(nrm_val) > 0:
             raw_nrm = _read_face_corner_array(
-                nrm_val, None, str(usd_mesh.GetNormalsInterpolation()), face_vi, face_counts, 3
+                nrm_val,
+                None,
+                str(usd_mesh.GetNormalsInterpolation()) if is_mesh else "uniform",
+                face_vi,
+                face_counts,
+                3,
             )
             out_nrms: list[Vec3] = []
             for n in raw_nrm:
@@ -1502,10 +1531,12 @@ def usd_to_glb(
                 )
                 break
 
-        mesh_mat_info = get_material_info(UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial()[0])
+        colours = gprim.GetDisplayColorAttr().Get()
+        painted = colours[0] if colours is not None and len(colours) == 1 else None  # one for all of it
+        mesh_mat_info = get_material_info(UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial()[0], painted)
         n_faces = len(face_counts)
         face_mat_keys = [str(mesh_mat_info["key"])] * n_faces
-        for subset in UsdGeom.Subset.GetAllGeomSubsets(usd_mesh):
+        for subset in UsdGeom.Subset.GetAllGeomSubsets(usd_mesh) if is_mesh else ():
             if str(subset.GetElementTypeAttr().Get() or "") != "face":
                 continue
             s_idx = subset.GetIndicesAttr().Get()
