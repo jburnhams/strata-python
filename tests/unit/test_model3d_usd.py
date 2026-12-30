@@ -919,9 +919,13 @@ def test_a_colour_is_used_where_no_material_is_bound(tmp_path: Path) -> None:
     bound = UsdGeom.Cube.Define(stage, "/Root/Bound")
     bound.CreateDisplayColorAttr([Gf.Vec3f(0, 1, 0)])
     UsdShade.MaterialBindingAPI.Apply(bound.GetPrim()).Bind(look)
+    one_place = UsdGeom.Xform.Define(stage, "/Root/Placed")
+    UsdGeom.PrimvarsAPI(one_place).CreatePrimvar("st", Sdf.ValueTypeNames.TexCoord2fArray).Set([Gf.Vec2f(0.25, 0.5)])
+    under = UsdGeom.Cube.Define(stage, "/Root/Placed/OnePlace")
+    UsdShade.MaterialBindingAPI.Apply(under.GetPrim()).Bind(look)
     stage.GetRootLayer().Save()
 
-    doc, _ = gltf.split_glb(usd_to_glb(tmp_path / "colours.usda").glb)
+    doc, binary = gltf.split_glb(usd_to_glb(tmp_path / "colours.usda").glb)
     part = {m["name"]: m["primitives"][0] for m in doc["meshes"]}
     material = {name: doc["materials"][p["material"]] for name, p in part.items()}
     colour = {name: m["pbrMetallicRoughness"]["baseColorFactor"][:3] for name, m in material.items()}
@@ -931,5 +935,16 @@ def test_a_colour_is_used_where_no_material_is_bound(tmp_path: Path) -> None:
     assert colour["Nearly"][0] > 0
     assert colour["Black"] == [0, 0, 0]
     assert material["Bound"]["name"] == "Paint"  # what is bound comes before a colour
-    assert "TEXCOORD_0" in part["Bound"]["attributes"]  # and its picture has somewhere to go
+    assert "baseColorTexture" in material["Bound"]["pbrMetallicRoughness"]
+
+    def corners(name: str) -> np.ndarray[Any, Any]:
+        accessor = doc["accessors"][part[name]["attributes"]["TEXCOORD_0"]]
+        view = doc["bufferViews"][accessor["bufferView"]]
+        start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+        return np.frombuffer(binary, np.float32, accessor["count"] * 2, start).reshape(-1, 2)
+
+    # Each side shows the whole picture: all four of its corners are used, six times over.
+    assert {(float(u), float(v)) for u, v in corners("Bound")} == {(0, 0), (1, 0), (1, 1), (0, 1)}
+    assert len(corners("Bound")) >= 24
+    assert np.allclose(corners("OnePlace")[:, 0], 0.25)  # what a box inherits is used before that
     assert "TEXCOORD_0" not in part["Inherits"]["attributes"]

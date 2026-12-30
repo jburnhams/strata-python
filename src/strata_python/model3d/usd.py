@@ -1524,7 +1524,7 @@ def usd_to_glb(
         corner_uv_raw: np.ndarray[Any, Any] | None = None
         pv_api = UsdGeom.PrimvarsAPI(prim)
         for uv_name in ("st", "st0", "UVMap", "uv"):
-            cand = pv_api.GetPrimvar(uv_name)
+            cand = pv_api.FindPrimvarWithInheritance(uv_name)
             if cand and cand.HasValue():
                 st_vals = cand.Get()
                 st_idxs = cand.GetIndices() if cand.IsIndexed() else None
