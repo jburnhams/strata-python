@@ -381,6 +381,20 @@ def test_isolated_jobs_run_in_their_own_process_and_fail_as_they_would_in_this_o
     )
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows has priority classes, not nice values")
+@pytest.mark.parametrize(("options", "low"), [({}, True), ({"lower_priority": False}, False)])
+def test_job_processes_run_at_low_priority_unless_told_not_to(setup, options, low):
+    q, _, _ = setup
+    q.clock = time.time
+    job = q.enqueue("niceness", {})
+    w = Worker(q, {"niceness": job_handlers.niceness}, poll_s=0.02, **options).start()
+    try:
+        wait_for(lambda: q.get(job).state == "done", q.counts)
+    finally:
+        w.stop(timeout=20)
+    assert q.get(job).result == {"nice": 19 if low else os.getpriority(os.PRIO_PROCESS, 0)}
+
+
 HANDLERS = {
     "count": job_handlers.count,
     "outside": job_handlers.outside,

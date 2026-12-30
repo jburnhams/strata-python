@@ -19,6 +19,10 @@ def count(job: Job) -> dict[str, Any]:
     return {"n": n, "pid": os.getpid()}
 
 
+def niceness(job: Job) -> dict[str, Any]:
+    return {"nice": os.getpriority(os.PRIO_PROCESS, 0) if sys.platform != "win32" else None}
+
+
 def outside(job: Job) -> None:
     report_progress(1, 2, "half")
     raise OSError(2, "No such file")

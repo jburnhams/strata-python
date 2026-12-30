@@ -578,7 +578,11 @@ class Worker:
     started at once (the next job gets a fresh one), a crash or a leak dies with it, and it dies with the server.
     `max_jobs` replaces a process after that many jobs. The handlers must be module-level functions (the process
     imports them by name); `isolate=False` runs them on this process's threads and asks them to stop through
-    `job.stopping`. `lower_priority=True` runs the job processes at idle CPU and disk priority."""
+    `job.stopping`.
+
+    Job processes run at idle CPU and disk priority, so queued work never slows the requests of anyone using the app;
+    `lower_priority=False` keeps them at the server's own, for a queue somebody waits on. Handlers run with
+    `isolate=False` share the server's process and keep its priority."""
 
     def __init__(
         self,
@@ -590,7 +594,7 @@ class Worker:
         heartbeat_s: float = 10.0,
         stale_s: float = 300.0,
         isolate: bool = True,
-        lower_priority: bool = False,
+        lower_priority: bool = True,
         max_jobs: int | None = None,
     ) -> None:
         self.queue = queue

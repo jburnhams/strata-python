@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-30 (Queued jobs run at low priority by default)
+
+**Live requests keep normal priority; queued jobs no longer need an app to ask for low.** Asked after a shared server ran
+slow enough for a request to hang while background work was busy.
+
+- `src/strata_python/tasks/queue.py`: `Worker(lower_priority=...)` defaults to true. `README.md` says so.
+- `tests/unit/test_queue.py`, `tests/unit/job_handlers.py`: a job process reports its nice value, both ways.
+
 ## 2026-12-30 (Textures in the format asked for)
 
 **`compress_textures` can convert, not only shrink.** Asked: Etch should keep every model's textures as WebP at a sensible
