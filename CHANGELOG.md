@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.13.1 (2026-12-30)
+
 ### Added
 
 - `model3d.normalize.compress_textures(convert=True)` leaves every texture in `texture_format`, also where that makes it
