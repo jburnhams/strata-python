@@ -4,6 +4,12 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Fixed
+
+- `bundle.validate_bundle_path`: allow percent-encoded `#` (`%23`) in decoded query values (such as hex colour params
+  `?colour.sponge=%23e8c48d`) while continuing to reject raw `#` fragments, encoded `#` in path segments, and `..`, `\`,
+  or control characters in both paths and queries.
+
 ## 1.15.0 (2026-12-30)
 
 ### Added
