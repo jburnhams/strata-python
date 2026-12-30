@@ -828,6 +828,49 @@ def test_unwrapped_area_mixed_caps_budget_halving_and_min_texture_size() -> None
     assert sout_doc["textures"][1]["extensions"]["EXT_texture_webp"]["source"] == shared_img_idx
     assert "EXT_texture_webp" in sout_doc["extensionsRequired"]
 
+    # Two distinct image records sharing one bufferView reuse that slot once when both are converted to WebP.
+    sv_doc, sv_bin = gltf.split_glb(draco_glb)
+    sv_png = _png_bytes(_noisy_rgb(64, 64, 18), mode="RGB")
+    sv_bin_ext = bytearray(sv_bin)
+    sv_bin_ext.extend(b"\0" * (-len(sv_bin_ext) % 4))
+    sv_bv = len(sv_doc["bufferViews"])
+    sv_doc["bufferViews"].append({"buffer": 0, "byteOffset": len(sv_bin_ext), "byteLength": len(sv_png)})
+    sv_bin_ext.extend(sv_png)
+    sv_i0 = len(sv_doc["images"])
+    sv_doc["images"].append({"bufferView": sv_bv, "mimeType": "image/png", "name": "shared_view_0"})
+    sv_doc["images"].append({"bufferView": sv_bv, "mimeType": "image/png", "name": "shared_view_1"})
+    sv_doc["textures"].extend([{"source": sv_i0}, {"source": sv_i0 + 1}])
+    sv_doc["materials"].extend(
+        [
+            {"name": "sv_m0", "pbrMetallicRoughness": {"baseColorTexture": {"index": 1}}},
+            {"name": "sv_m1", "pbrMetallicRoughness": {"baseColorTexture": {"index": 2}}},
+        ]
+    )
+    sv_doc["meshes"][0]["primitives"].extend(
+        [
+            {
+                "attributes": sv_doc["meshes"][0]["primitives"][0]["attributes"],
+                "indices": sv_doc["meshes"][0]["primitives"][0]["indices"],
+                "material": 1,
+            },
+            {
+                "attributes": sv_doc["meshes"][0]["primitives"][0]["attributes"],
+                "indices": sv_doc["meshes"][0]["primitives"][0]["indices"],
+                "material": 2,
+            },
+        ]
+    )
+    sv_doc["buffers"][0]["byteLength"] = len(sv_bin_ext)
+    sv_out = compress_textures(gltf.join_glb(sv_doc, bytes(sv_bin_ext)), max_texture_size=1024, convert=True)
+    sv_out_doc, sv_out_bin = gltf.split_glb(sv_out.glb)
+    assert sv_out_doc["images"][sv_i0]["bufferView"] == sv_bv
+    assert sv_out_doc["images"][sv_i0 + 1]["bufferView"] != sv_bv
+    reused_view = sv_out_doc["bufferViews"][sv_bv]
+    reused_bytes = sv_out_bin[reused_view["byteOffset"] : reused_view["byteOffset"] + reused_view["byteLength"]]
+    assert reused_bytes != sv_png
+    assert reused_bytes.startswith(b"RIFF")
+    assert reused_bytes[8:12] == b"WEBP"
+
 
 def test_unwrapped_area_fallbacks_none_size_transforms_and_skinning() -> None:
     # Missing UVs and degenerate zero-area UVs fall back to texture_tier_for_size(physical_size_m).
