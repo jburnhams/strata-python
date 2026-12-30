@@ -397,3 +397,10 @@ def test_a_palettes_transparency_and_a_deep_grey_survive() -> None:
     out = compress_textures(_with_albedo(deep), convert=True).glb
     with Image.open(io.BytesIO(_images(out)[0][1])) as img:
         assert abs(img.convert("RGB").getpixel((8, 8))[0] - 128) <= 2  # type: ignore[index]
+
+    half = np.full((16, 16), 32896, dtype=np.uint16)
+    half[:, 8:] = 5
+    out = compress_textures(_with_albedo(Image.fromarray(half), transparency=5), convert=True).glb
+    with Image.open(io.BytesIO(_images(out)[0][1])) as img:
+        assert img.convert("RGBA").getpixel((12, 8))[3] == 0  # type: ignore[index]
+        assert img.convert("RGBA").getpixel((2, 8))[3] == 255  # type: ignore[index]

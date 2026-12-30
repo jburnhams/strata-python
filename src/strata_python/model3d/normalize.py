@@ -88,8 +88,13 @@ def _image_bytes(doc: Json, binary: bytes, image_idx: int) -> bytes:
 def _decode_image(raw: bytes) -> Image.Image:
     with Image.open(io.BytesIO(raw)) as loaded:
         if loaded.mode.startswith("I"):  # a 16-bit grey: Pillow would clip it to white, not scale it
-            grey = np.asarray(loaded).astype(np.float64) / 257.0
-            return Image.fromarray(np.clip(np.rint(grey), 0, 255).astype(np.uint8)).convert("RGB")
+            samples = np.asarray(loaded)
+            grey = np.clip(np.rint(samples.astype(np.float64) / 257.0), 0, 255).astype(np.uint8)
+            deep = Image.fromarray(grey).convert("RGB")
+            clear = loaded.info.get("transparency")
+            if clear is not None:  # the one value that is see-through, in the picture's own 16 bits
+                deep.putalpha(Image.fromarray(np.where(samples == clear, 0, 255).astype(np.uint8)))
+            return deep
         # A palette or a grey keeps its transparency beside the pixels, not in a band.
         alpha = "A" in loaded.getbands() or "transparency" in loaded.info
         return loaded.convert("RGBA" if alpha else "RGB").copy()
