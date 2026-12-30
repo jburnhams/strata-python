@@ -122,11 +122,13 @@ def _make_textured_glb(
 
 
 def test_texture_tiers_by_physical_size() -> None:
-    assert texture_tier_for_size(None, 512) == 512
-    assert texture_tier_for_size(0.16, 1024) == 128
-    assert texture_tier_for_size(0.8, 1024) == 256
-    assert texture_tier_for_size(2.5, 1024) == 512
-    assert texture_tier_for_size(8.0, 1024) == 1024
+    assert texture_tier_for_size(None, 2048) == 2048
+    assert texture_tier_for_size(0.16, 2048) == 512
+    assert texture_tier_for_size(0.24, 2048) == 512
+    assert texture_tier_for_size(0.25, 2048) == 1024
+    assert texture_tier_for_size(0.8, 2048) == 1024
+    assert texture_tier_for_size(1.0, 2048) == 2048
+    assert texture_tier_for_size(8.0, 2048) == 2048
     assert texture_tier_for_size(8.0, 256) == 256
     with pytest.raises(ValueError, match="at least 16"):
         texture_tier_for_size(1.0, 8)
@@ -180,12 +182,12 @@ def test_pass1_generalizes_uniform_and_hinted_materials_to_plain() -> None:
 
 def test_pass2_compresses_bespoke_textures_and_collapses_flat_orm() -> None:
     rng = np.random.default_rng(42)
-    noisy_albedo = rng.integers(0, 256, size=(512, 512, 3), dtype=np.uint8)
-    bumpy_normal = rng.integers(40, 220, size=(512, 512, 3), dtype=np.uint8)
+    noisy_albedo = rng.integers(0, 256, size=(1024, 1024, 3), dtype=np.uint8)
+    bumpy_normal = rng.integers(40, 220, size=(1024, 1024, 3), dtype=np.uint8)
     flat_orm = np.full((512, 512, 3), [255, 200, 10], dtype=np.uint8)
     raw = _make_textured_glb(mat_name="label", albedo=noisy_albedo, normal=bumpy_normal, orm=flat_orm)
 
-    res = normalize_glb(raw, generalize=True, max_texture_size=512, physical_size_m=0.18)
+    res = normalize_glb(raw, generalize=True, max_texture_size=2048, physical_size_m=0.18)
     assert res.report.stripped_materials == []  # bespoke artwork is preserved, not stripped
     assert res.report.collapsed_orm == ["label"]
     assert res.report.now_plain is False
@@ -202,16 +204,27 @@ def test_pass2_compresses_bespoke_textures_and_collapses_flat_orm() -> None:
         assert "source" not in tex
         assert "source" in tex["extensions"]["EXT_texture_webp"]
     for entry in res.report.resized_textures:
-        assert "128x128" in entry
+        assert "512x512" in entry
     assert still.draw(gltf.Glb(res.glb), 64)[:4] == b"\x89PNG"
     assert gltf.Glb(slim.slim(res.glb)).doc["images"][0]["mimeType"] == "image/webp"
 
     # Legacy texture_format="jpeg" keeps JPEG opaque albedo and PNG normal without EXT_texture_webp.
-    jpeg_res = normalize_glb(raw, generalize=True, max_texture_size=512, physical_size_m=0.18, texture_format="jpeg")
+    jpeg_res = normalize_glb(raw, generalize=True, max_texture_size=2048, physical_size_m=0.18, texture_format="jpeg")
     jpeg_doc, _ = gltf.split_glb(jpeg_res.glb)
     assert {img["mimeType"] for img in jpeg_doc["images"]} == {"image/jpeg", "image/png"}
     assert "EXT_texture_webp" not in jpeg_doc.get("extensionsUsed", [])
     assert "EXT_texture_webp" not in jpeg_doc.get("extensionsRequired", [])
+
+    # max_texture_bytes halves from the untouched pre-Pass-2 source until aggregate image bytes fit.
+    budget_res = compress_textures(raw, max_texture_size=512, max_texture_bytes=400_000)
+    bdoc, _ = gltf.split_glb(budget_res.glb)
+    b_model = gltf.Glb(budget_res.glb)
+    with Image.open(io.BytesIO(b_model.image(0))) as decoded:
+        assert max(decoded.size) <= 256
+    total_img_bytes = sum(bdoc["bufferViews"][im["bufferView"]]["byteLength"] for im in bdoc["images"])
+    assert total_img_bytes <= 400_000
+    with pytest.raises(ValueError, match="positive"):
+        compress_textures(raw, max_texture_bytes=0)
 
     # Alpha-channel bespoke albedo becomes WebP preserving alpha under default, or PNG under jpeg mode.
     alpha_arr = np.dstack([noisy_albedo[:256, :256], np.full((256, 256), 120, dtype=np.uint8)])

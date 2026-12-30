@@ -9,8 +9,10 @@ It replaces their textures with baked mean linear `baseColorFactor`, `metallicFa
 immutable master file untouched. When every material is generalized on a non-skinned mesh, the output
 satisfies `detail.plain(doc) == True` (`gltf.is_plain_doc(doc)`).
 
-Pass 2 (`compress_textures`) downsamples remaining bespoke textures into `128 / 256 / 512 / 1024` tiers
-based on `physical_size_m` (clamped by `max_texture_size`). By default (`texture_format="webp"`) it encodes
+Pass 2 (`compress_textures`) downsamples remaining bespoke textures into `512 / 1024 / 2048` tiers
+based on `physical_size_m` (`<0.25 m -> 512`, `<1.0 m -> 1024`, else `2048`, clamped by `max_texture_size`,
+with optional `max_texture_bytes` aggregate budget halving from the pre-Pass-2 source so textures are
+never lossy-encoded twice). By default (`texture_format="webp"`) it encodes
 opaque and alpha albedos as lossy WebP via `EXT_texture_webp` and non-flat normal/ORM maps as lossless WebP;
 with `texture_format="jpeg"` it encodes opaque albedo as JPEG and keeps alpha albedo and non-flat normal/ORM
 maps as PNG, and with `texture_format="png"` everything is PNG. A picture that would grow is left as it is, unless
@@ -21,6 +23,7 @@ maps as PNG, and with `texture_format="png"` everything is PNG. A picture that w
 
 from __future__ import annotations
 
+import copy
 import io
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -61,21 +64,24 @@ class NormalizationResult:
 _is_plain_doc = gltf.is_plain_doc
 
 
-def texture_tier_for_size(physical_size_m: float | None, max_texture_size: int = 512) -> int:
-    """Pick a `128 / 256 / 512 / 1024` texture cap from physical size, clamped by `max_texture_size`."""
+def texture_tier_for_size(physical_size_m: float | None, max_texture_size: int = 2048) -> int:
+    """Pick a `512 / 1024 / 2048` texture cap from physical size, clamped by `max_texture_size`."""
     if max_texture_size < 16:
         raise ValueError(f"max_texture_size must be at least 16; got {max_texture_size}.")
     if physical_size_m is None:
         return max_texture_size
-    if physical_size_m <= 0.25:
-        tier = 128
-    elif physical_size_m <= 1.0:
-        tier = 256
-    elif physical_size_m <= 4.0:
+    if physical_size_m < 0.25:
         tier = 512
-    else:
+    elif physical_size_m < 1.0:
         tier = 1024
+    else:
+        tier = 2048
     return min(tier, max_texture_size)
+
+
+def _total_image_bytes(doc: Json) -> int:
+    views = doc.get("bufferViews", [])
+    return sum(int(views[int(im["bufferView"])]["byteLength"]) for im in doc.get("images", []) if "bufferView" in im)
 
 
 def _image_bytes(doc: Json, binary: bytes, image_idx: int) -> bytes:
@@ -501,19 +507,17 @@ def _pass1(
     return doc, binary, stripped
 
 
-def _pass2(
+def _pass2_at_cap(
     doc: Json,
     binary: bytes,
     *,
-    max_texture_size: int = 512,
-    physical_size_m: float | None = None,
+    cap: int,
     texture_format: TextureFormat = "webp",
     jpeg_quality: int = 85,
     webp_quality: int = 82,
     orm_variance_threshold: float = 12.0,
     convert: bool = False,
 ) -> tuple[Json, bytes, list[str], list[str]]:
-    cap = texture_tier_for_size(physical_size_m, max_texture_size)
     images = doc.get("images", [])
     resized: list[str] = []
     collapsed_orm: list[str] = []
@@ -584,6 +588,41 @@ def _pass2(
     return doc, binary, resized, collapsed_orm
 
 
+def _pass2(
+    doc: Json,
+    binary: bytes,
+    *,
+    max_texture_size: int = 512,
+    physical_size_m: float | None = None,
+    max_texture_bytes: int | None = None,
+    texture_format: TextureFormat = "webp",
+    jpeg_quality: int = 85,
+    webp_quality: int = 82,
+    orm_variance_threshold: float = 12.0,
+    convert: bool = False,
+) -> tuple[Json, bytes, list[str], list[str]]:
+    if max_texture_bytes is not None and max_texture_bytes <= 0:
+        raise ValueError(f"max_texture_bytes must be positive; got {max_texture_bytes}.")
+    cap = texture_tier_for_size(physical_size_m, max_texture_size)
+    floor = min(128, cap)
+    while True:
+        # Retry from the untouched pre-Pass-2 source so halving never lossy-encodes textures twice.
+        attempt_doc = copy.deepcopy(doc) if max_texture_bytes is not None and cap > floor else doc
+        out_doc, out_binary, resized, collapsed_orm = _pass2_at_cap(
+            attempt_doc,
+            binary,
+            cap=cap,
+            texture_format=texture_format,
+            jpeg_quality=jpeg_quality,
+            webp_quality=webp_quality,
+            orm_variance_threshold=orm_variance_threshold,
+            convert=convert,
+        )
+        if max_texture_bytes is None or cap <= floor or _total_image_bytes(out_doc) <= max_texture_bytes:
+            return out_doc, out_binary, resized, collapsed_orm
+        cap = max(floor, cap // 2)
+
+
 def generalize_materials(
     glb_bytes: bytes,
     *,
@@ -620,14 +659,17 @@ def compress_textures(
     *,
     max_texture_size: int = 512,
     physical_size_m: float | None = None,
+    max_texture_bytes: int | None = None,
     texture_format: TextureFormat = "webp",
     jpeg_quality: int = 85,
     webp_quality: int = 82,
     orm_variance_threshold: float = 12.0,
     convert: bool = False,
 ) -> NormalizationResult:
-    """Pass 2: downsample and compress retained bespoke textures into `128 / 256 / 512 / 1024` tiers.
+    """Pass 2: downsample and compress retained bespoke textures into `512 / 1024 / 2048` tiers.
 
+    `max_texture_bytes` caps aggregate embedded image bytes by halving the cap (down to 128) from the
+    untouched source GLB so textures are never lossy-encoded twice.
     `convert` leaves every texture in `texture_format`, also one that grows by it, for a reader that opens no other (with
     `jpeg`, see-through pictures and normal and roughness maps are PNG); one already in it and small enough is kept byte for byte, so doing it twice changes nothing. A negative
     `orm_variance_threshold` keeps every metallic and roughness map."""
@@ -637,6 +679,7 @@ def compress_textures(
         binary,
         max_texture_size=max_texture_size,
         physical_size_m=physical_size_m,
+        max_texture_bytes=max_texture_bytes,
         texture_format=texture_format,
         jpeg_quality=jpeg_quality,
         webp_quality=webp_quality,
@@ -660,6 +703,7 @@ def normalize_glb(
     generalize: bool = True,
     max_texture_size: int = 512,
     physical_size_m: float | None = None,
+    max_texture_bytes: int | None = None,
     material_hints: Mapping[str, str] | None = None,
     material_labels: Mapping[str, str] | None = None,
     texture_format: TextureFormat = "webp",
@@ -685,6 +729,7 @@ def normalize_glb(
         binary,
         max_texture_size=max_texture_size,
         physical_size_m=physical_size_m,
+        max_texture_bytes=max_texture_bytes,
         texture_format=texture_format,
         jpeg_quality=jpeg_quality,
         webp_quality=webp_quality,
