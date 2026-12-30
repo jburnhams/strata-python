@@ -21,9 +21,9 @@ from typing import Any
 
 from strata_python.client import Json
 from strata_python.clients.taxonomy import (
-    ColourEntry,
     CategoryBook,
     CategoryNode,
+    ColourEntry,
     Colouring,
     Concept,
     ConceptBook,
