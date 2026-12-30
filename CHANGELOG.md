@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.14.0 (2026-12-30)
+
 ### Changed
 
 - `model3d.normalize.texture_tier_for_size`: raised tiers from `128 / 256 / 512 / 1024` to `512 / 1024 / 2048`
