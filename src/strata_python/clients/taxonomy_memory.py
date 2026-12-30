@@ -10,6 +10,7 @@ passes with zero drift."""
 from __future__ import annotations
 
 import contextlib
+import copy
 import json
 import threading
 import urllib.parse
@@ -587,7 +588,7 @@ class MemoryTaxonomy(TaxonomyClient):
         number = len(docs) if revision is None else revision
         if not 1 <= number <= len(docs):
             raise Rejected(404, f"{docs[-1]['name']} has no revision {number}.")
-        return docs[number - 1]
+        return copy.deepcopy(docs[number - 1])  # a revision never changes, whatever a caller does with its answer
 
     def where_in_world(self, slug: str, thing: str, *, revision: int | None = None) -> Whereabouts:
         return self._in_world(self.whereabouts_map, slug, revision, thing)
@@ -659,7 +660,11 @@ class MemoryTaxonomy(TaxonomyClient):
                     return self._run(lambda: [asdict(w) for w in memory.game_worlds()])
                 if path.startswith("/api/v1/game-worlds/"):
                     slug, _, question = path.removeprefix("/api/v1/game-worlds/").partition("/")
-                    number = int(query["revision"][0]) if "revision" in query else None
+                    slug = urllib.parse.unquote(slug)
+                    asked = query.get("revision", [None])[0]
+                    if asked is not None and not (asked.isdecimal() and int(asked) >= 1):
+                        return self._answer({"detail": f"revision is a number from 1, not {asked!r}."}, status=422)
+                    number = int(asked) if asked is not None else None
                     thing = query.get("thing", [""])[0]
                     start, end = (query.get(k, [""])[0] for k in ("start", "end"))
                     mode = query.get("mode", ["walking"])[0]

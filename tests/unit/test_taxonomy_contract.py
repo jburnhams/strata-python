@@ -211,6 +211,13 @@ def test_a_game_world_is_read_and_asked_about() -> None:
         assert client.game_worlds()[0].revisions == (1, 2)
         assert client.game_world("town")["things"][0]["id"] == fork.id
         assert client.game_world("town", revision=1) == first
+        mem.game_world("town", revision=1)["things"].append("a caller's own")
+        assert client.game_world("town", revision=1)["things"] == []
+        mem.game_world_documents["old town"] = [first]
+        assert client.game_world("old town") == first
+        with pytest.raises(Rejected) as refused:
+            client.game_world("town", revision=0)
+        assert refused.value.status == 422
         assert client.where_in_world("town", "Fork") == inside
         assert client.where_in_world("town", "Town").position is None
         assert client.contents_in_world("town", "drawer-1", revision=2) == held
