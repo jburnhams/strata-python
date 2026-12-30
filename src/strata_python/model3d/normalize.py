@@ -634,6 +634,138 @@ def _has_ext_buffer_views(doc: Json) -> bool:
     )
 
 
+def _update_webp_extensions(doc: Json, textures: list[Json], images: list[Json], replaced_images: set[int]) -> None:
+    for tex in textures:
+        src_ii = gltf.texture_source(tex)
+        if src_ii is None or src_ii not in replaced_images or not (0 <= src_ii < len(images)):
+            continue
+        ext_raw = tex.get("extensions")
+        ext = dict(ext_raw) if isinstance(ext_raw, dict) else {}
+        if images[src_ii].get("mimeType") == "image/webp":
+            tex.pop("source", None)
+            ext["EXT_texture_webp"] = {"source": src_ii}
+            tex["extensions"] = ext
+        else:
+            ext.pop("EXT_texture_webp", None)
+            if ext:
+                tex["extensions"] = ext
+            else:
+                tex.pop("extensions", None)
+            tex["source"] = src_ii
+    uses_webp = any(isinstance((t.get("extensions") or {}).get("EXT_texture_webp"), dict) for t in textures)
+    requires_webp = any(
+        isinstance((t.get("extensions") or {}).get("EXT_texture_webp"), dict) and "source" not in t for t in textures
+    )
+    for ext_key, needed in (("extensionsUsed", uses_webp), ("extensionsRequired", requires_webp)):
+        existing_ext = list(doc.get(ext_key, []))
+        if needed:
+            if "EXT_texture_webp" not in existing_ext:
+                existing_ext.append("EXT_texture_webp")
+        else:
+            existing_ext = [e for e in existing_ext if e != "EXT_texture_webp"]
+        if existing_ext:
+            doc[ext_key] = existing_ext
+        else:
+            doc.pop(ext_key, None)
+
+
+def _ext_buffer_view_ids(doc: Json) -> set[int]:
+    """Collect integer indices under `bufferView` / `bufferViews` in mesh and primitive extensions."""
+    found: set[int] = set()
+
+    def _walk(obj: Any) -> None:
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                if k == "bufferView" and isinstance(v, int) and not isinstance(v, bool):
+                    found.add(v)
+                elif k == "bufferViews" and isinstance(v, list):
+                    for item in v:
+                        if isinstance(item, int) and not isinstance(item, bool):
+                            found.add(item)
+                else:
+                    _walk(v)
+        elif isinstance(obj, list):
+            for item in obj:
+                _walk(item)
+
+    for mesh in doc.get("meshes", []):
+        for p in (mesh, *mesh.get("primitives", [])):
+            _walk(p.get("extensions"))
+    return found
+
+
+def _replace_images_preserving_views(
+    doc: Json,
+    old_binary: bytes,
+    replacements: Mapping[int, tuple[bytes, str]],
+) -> tuple[Json, bytes]:
+    """Replace embedded image bytes while keeping every existing bufferView index intact for extension refs."""
+    old_views: list[Json] = doc.get("bufferViews", [])
+    images: list[Json] = doc.get("images", [])
+    textures: list[Json] = doc.get("textures", [])
+
+    view_ref_count: dict[int, int] = {}
+    for img in images:
+        if "bufferView" in img:
+            vi = int(img["bufferView"])
+            view_ref_count[vi] = view_ref_count.get(vi, 0) + 1
+    for acc in doc.get("accessors", []):
+        if "bufferView" in acc:
+            vi = int(acc["bufferView"])
+            view_ref_count[vi] = view_ref_count.get(vi, 0) + 1
+        sparse = acc.get("sparse")
+        if isinstance(sparse, dict):
+            for part in ("indices", "values"):
+                sub = sparse.get(part)
+                if isinstance(sub, dict) and "bufferView" in sub:
+                    vi = int(sub["bufferView"])
+                    view_ref_count[vi] = view_ref_count.get(vi, 0) + 1
+    for vi in _ext_buffer_view_ids(doc):
+        view_ref_count[vi] = view_ref_count.get(vi, 0) + 1
+
+    view_bytes_override: dict[int, bytes] = {}
+    appended_images: list[tuple[int, bytes]] = []
+    for ii, (img_bytes, mime) in replacements.items():
+        img_meta = images[ii]
+        img_meta["mimeType"] = mime
+        img_meta.pop("uri", None)
+        old_vi = img_meta.get("bufferView")
+        if old_vi is not None and view_ref_count.get(int(old_vi), 0) == 1:
+            view_bytes_override[int(old_vi)] = img_bytes
+        else:
+            appended_images.append((ii, img_bytes))
+
+    new_binary = bytearray()
+    new_views: list[Json] = []
+    for vi, orig_view in enumerate(old_views):
+        v = dict(orig_view)
+        if vi in view_bytes_override:
+            payload = view_bytes_override[vi]
+        else:
+            start = int(orig_view.get("byteOffset", 0))
+            payload = old_binary[start : start + int(orig_view["byteLength"])]
+        new_binary += b"\0" * (-len(new_binary) % 4)
+        v["buffer"] = 0
+        v["byteOffset"] = len(new_binary)
+        v["byteLength"] = len(payload)
+        new_binary += payload
+        new_views.append(v)
+
+    for ii, img_bytes in appended_images:
+        new_binary += b"\0" * (-len(new_binary) % 4)
+        new_vi = len(new_views)
+        new_views.append({"buffer": 0, "byteOffset": len(new_binary), "byteLength": len(img_bytes)})
+        new_binary += img_bytes
+        images[ii]["bufferView"] = new_vi
+
+    _update_webp_extensions(doc, textures, images, set(replacements))
+    if new_views:
+        doc["bufferViews"] = new_views
+    if new_binary:
+        doc["buffers"] = [{"byteLength": len(new_binary)}]
+    return doc, bytes(new_binary)
+
+
 def _pass2_at_cap(
     doc: Json,
     binary: bytes,
@@ -721,8 +853,9 @@ def _pass2_at_cap(
             if needs_resize:
                 resized.append(f"{img_name}:{w}x{h}->{img.size[0]}x{img.size[1]}")
 
+    has_ext_views = _has_ext_buffer_views(doc)
     has_unused = False
-    if prune_unused and not _has_ext_buffer_views(doc):
+    if prune_unused and not has_ext_views:
         textures: list[Json] = doc.get("textures", [])
         all_referenced: set[int] = set()
         for mat in doc.get("materials", []):
@@ -738,7 +871,10 @@ def _pass2_at_cap(
                 if isinstance(webp, dict) and webp.get("source") is not None:
                     all_referenced.add(int(webp["source"]))
         has_unused = any(i not in all_referenced for i in range(len(images)))
-    if replacements or collapsed_orm or has_unused:
+    if has_ext_views:
+        if replacements:
+            doc, binary = _replace_images_preserving_views(doc, binary, replacements)
+    elif replacements or collapsed_orm or has_unused:
         doc, binary = _prune_and_repack(doc, binary, replacement_images=replacements, strip_unused_texcoords=False)
     return doc, binary, resized, collapsed_orm, max_output_dim
 

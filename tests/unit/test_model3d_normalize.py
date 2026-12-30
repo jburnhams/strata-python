@@ -759,20 +759,29 @@ def test_unwrapped_area_mixed_caps_budget_halving_and_min_texture_size() -> None
     assert dual_out_doc["textures"][0]["source"] == 1
     assert "EXT_texture_webp" not in dual_out_doc.get("extensionsRequired", [])
 
-    # Optional primitive extension buffer views (e.g. KHR_draco_mesh_compression) skip orphan-image repacking.
+    # Optional primitive extension buffer views (e.g. KHR_draco_mesh_compression) keep their dedicated payload bytes
+    # intact even when a tight byte budget forces a resize retry.
+    draco_payload = b"DRACO_SENTINEL_PAYLOAD_BYTES"
     draco_doc, draco_bin = gltf.split_glb(with_unused)
+    draco_bin_ext = bytearray(draco_bin)
+    draco_bin_ext.extend(b"\0" * (-len(draco_bin_ext) % 4))
+    draco_bv = len(draco_doc["bufferViews"])
+    draco_doc["bufferViews"].append({"buffer": 0, "byteOffset": len(draco_bin_ext), "byteLength": len(draco_payload)})
+    draco_bin_ext.extend(draco_payload)
+    draco_doc["buffers"][0]["byteLength"] = len(draco_bin_ext)
     draco_doc["meshes"][0]["primitives"][0]["extensions"] = {
-        "KHR_draco_mesh_compression": {"bufferView": 0, "attributes": {"POSITION": 0}}
+        "KHR_draco_mesh_compression": {"bufferView": draco_bv, "attributes": {"POSITION": 0}}
     }
-    draco_glb = gltf.join_glb(draco_doc, draco_bin)
-    draco_out = compress_textures(
-        draco_glb, max_texture_size=1024, max_texture_bytes=b1024_bytes + len(extra_png) + 1000, convert=True
-    )
-    assert (
-        gltf.split_glb(draco_out.glb)[0]["meshes"][0]["primitives"][0]["extensions"]
-        == draco_doc["meshes"][0]["primitives"][0]["extensions"]
-    )
-    assert len(gltf.split_glb(draco_out.glb)[0]["images"]) == 2
+    draco_glb = gltf.join_glb(draco_doc, bytes(draco_bin_ext))
+    draco_out = compress_textures(draco_glb, max_texture_size=1024, max_texture_bytes=b1024_bytes // 2, convert=True)
+    dout_doc, dout_bin = gltf.split_glb(draco_out.glb)
+    out_draco_bv = dout_doc["meshes"][0]["primitives"][0]["extensions"]["KHR_draco_mesh_compression"]["bufferView"]
+    out_view = dout_doc["bufferViews"][out_draco_bv]
+    out_start = out_view.get("byteOffset", 0)
+    assert out_draco_bv == draco_bv
+    assert dout_bin[out_start : out_start + out_view["byteLength"]] == draco_payload
+    assert max(_decoded_sizes(draco_out.glb)[0]) < 1024
+    assert len(dout_doc["images"]) == 2
 
 
 def test_unwrapped_area_fallbacks_none_size_transforms_and_skinning() -> None:
