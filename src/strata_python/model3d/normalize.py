@@ -193,14 +193,7 @@ def image_world_spans(
 
 def _total_image_bytes(doc: Json) -> int:
     views = doc.get("bufferViews", [])
-    images = doc.get("images", [])
-    used: set[int] = set()
-    for mat in doc.get("materials", []):
-        for ref in _iter_texture_refs(mat):
-            idx = _image_index_for_tex_ref(doc, ref)
-            if idx is not None:
-                used.add(idx)
-    return sum(int(views[int(images[idx]["bufferView"])]["byteLength"]) for idx in used if "bufferView" in images[idx])
+    return sum(int(views[int(img["bufferView"])]["byteLength"]) for img in doc.get("images", []) if "bufferView" in img)
 
 
 def _image_bytes(doc: Json, binary: bytes, image_idx: int) -> bytes:
@@ -712,7 +705,8 @@ def _pass2_at_cap(
             if needs_resize:
                 resized.append(f"{img_name}:{w}x{h}->{img.size[0]}x{img.size[1]}")
 
-    if replacements or collapsed_orm:
+    has_unused = any(i not in still_used for i in range(len(images)))
+    if replacements or collapsed_orm or has_unused:
         doc, binary = _prune_and_repack(doc, binary, replacement_images=replacements, strip_unused_texcoords=False)
     return doc, binary, resized, collapsed_orm, max_output_dim
 
@@ -762,7 +756,10 @@ def _pass2(
             or _total_image_bytes(out_doc) <= max_texture_bytes
         ):
             return out_doc, out_binary, resized, collapsed_orm
-        budget_cap = max(floor, min(budget_cap, max_output_dim) // 2)
+        next_cap = budget_cap // 2
+        while next_cap > floor and next_cap >= max_output_dim:
+            next_cap //= 2
+        budget_cap = max(floor, next_cap)
 
 
 def generalize_materials(

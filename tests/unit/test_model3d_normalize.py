@@ -709,6 +709,34 @@ def test_unwrapped_area_mixed_caps_budget_halving_and_min_texture_size() -> None
     with pytest.raises(ValueError, match="min_texture_size must be at least 16"):
         compress_textures(mixed_glb, min_texture_size=8)
 
+    # A 1536px source with max_texture_size=2048 retries at 1024px (not 768px) when over budget.
+    big_glb = _build_scene_glb(
+        [{"primitives": [{"verts": qv, "uvs": {"TEXCOORD_0": quv}, "idx": qi, "material": 0}]}],
+        [{"name": "big", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
+        [_noisy_rgb(1536, 1536, 14)],
+    )
+    at_1024 = compress_textures(big_glb, max_texture_size=1024, convert=True)
+    b1024_doc, _ = gltf.split_glb(at_1024.glb)
+    b1024_bytes = sum(b1024_doc["bufferViews"][im["bufferView"]]["byteLength"] for im in b1024_doc["images"])
+    retried = compress_textures(big_glb, max_texture_size=2048, max_texture_bytes=b1024_bytes + 1, convert=True)
+    assert _decoded_sizes(retried.glb) == [(1024, 1024)]
+
+    # An unreferenced embedded PNG is pruned before budget acceptance even when the referenced WebP is kept as-is.
+    ref_doc, ref_bin = gltf.split_glb(at_1024.glb)
+    extra_png = _png_bytes(_noisy_rgb(256, 256, 15), mode="RGB")
+    ref_bin_ext = bytearray(ref_bin)
+    ref_bin_ext.extend(b"\0" * (-len(ref_bin_ext) % 4))
+    extra_bv = len(ref_doc["bufferViews"])
+    ref_doc["bufferViews"].append({"buffer": 0, "byteOffset": len(ref_bin_ext), "byteLength": len(extra_png)})
+    ref_bin_ext.extend(extra_png)
+    ref_doc["images"].append({"bufferView": extra_bv, "mimeType": "image/png", "name": "unused"})
+    ref_doc["buffers"][0]["byteLength"] = len(ref_bin_ext)
+    with_unused = gltf.join_glb(ref_doc, bytes(ref_bin_ext))
+    pruned = compress_textures(with_unused, max_texture_size=1024, max_texture_bytes=b1024_bytes + 1, convert=True)
+    pdoc, _ = gltf.split_glb(pruned.glb)
+    assert len(pdoc["images"]) == 1
+    assert sum(pdoc["bufferViews"][im["bufferView"]]["byteLength"] for im in pdoc["images"]) <= b1024_bytes + 1
+
 
 def test_unwrapped_area_fallbacks_none_size_transforms_and_skinning() -> None:
     # Missing UVs and degenerate zero-area UVs fall back to texture_tier_for_size(physical_size_m).
