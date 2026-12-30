@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.11.2 (2026-12-30)
+
 ### Changed
 
 - `model3d.town` and `model3d.floorplan` use the words of the
