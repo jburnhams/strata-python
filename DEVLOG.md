@@ -2,6 +2,21 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-30 (EtchClient.bundle and bounded post_bytes)
+
+**Batch Etch asset loading for Python callers.** Asked to let every Strata app batch Etch calls through
+`POST /api/v1/bundle` instead of issuing individual requests.
+
+- `src/strata_python/client.py`: add `ServiceClient.post_bytes(..., idempotent=False, max_bytes=None)`, bounded
+  chunked reads via `_read_bounded` (non-retryable on `max_bytes` overflow, bounded error-body reads), and map
+  `http.client.IncompleteRead` to `Unavailable`.
+- `src/strata_python/clients/etch.py`: add `picture_path`, `EtchClient.bundle` (deduping, 256-item chunking with
+  per-chunk entry isolation, idempotent retry, caller order preserved), `EtchClient.pictures` (routing `/` and `#`
+  names through `/api/v1/picture`), and module-level wrappers.
+- `tests/unit/test_etch_client.py`: cover `post_bytes` retry opt-in, streaming/truncated/oversized bounded reads,
+  error-body bounding, `#` names, cross-chunk overwrite protection, and bundle/picture helpers.
+- `CHANGELOG.md`: record the new `EtchClient` and `ServiceClient` helpers under `## Unreleased`.
+
 ## 2026-12-30 (Thin-sheet simplification, zero-tri retry, and single-pass detail levels)
 
 **Etch model `#6038` (locker) took 95.5 s cold and lost 70% of its back panel at `detail=medium`.** Four compounding

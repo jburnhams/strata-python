@@ -95,7 +95,7 @@ def _encode_name(name: str) -> str:
 def _picture_endpoint(name: str, *, meta: bool = False) -> tuple[str, dict[str, object]]:
     # A slash-bearing name ending `/meta` is ambiguous with the metadata suffix after ASGI decodes the path.
     # Query values preserve every character and avoid proxies that reject percent-encoded slashes.
-    if "/" in name:
+    if "/" in name or "#" in name:
         return ("/api/v1/picture/meta" if meta else "/api/v1/picture"), {"name": name}
     path = f"/api/v1/pictures/{_encode_name(name)}"
     return (path + "/meta" if meta else path), {}
@@ -392,7 +392,7 @@ class EtchClient:
             for requested in chunk:
                 if requested not in chunk_map:
                     raise Unavailable(f"{self.url()} bundle omitted requested path: {requested!r}.")
-            by_path.update(chunk_map)
+                by_path[requested] = chunk_map[requested]
         return [by_path[p] for p in validated]
 
     def pictures(

@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import http.client
+import io
+import socketserver
+import threading
+import urllib.error
 import urllib.parse
 
 import pytest
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 
 from strata_python.bundle import BUNDLE_MEDIA_TYPE, BundleEntry, pack_bundle
+from strata_python.client import ServiceClient
 from strata_python.clients import etch
 from strata_python.testing import Sleeper
 
@@ -80,6 +86,7 @@ def etch_service():
         {
             "cow/calf": {**pictures["cow"], "picture_id": 4, "name": "cow/calf"},
             "cow/meta": {**pictures["cow"], "picture_id": 5, "name": "cow/meta"},
+            "cow#1": {**pictures["cow"], "picture_id": 6, "name": "cow#1"},
         }
     )
 
@@ -167,7 +174,18 @@ def etch_service():
             return Response(b"NOT-STBD", media_type=BUNDLE_MEDIA_TYPE)
         if any("reject-batch" in p for p in paths):
             raise HTTPException(400, "bad batch")
+        if any("poison-chunk" in p for p in paths):
+            calls.append(("poison-chunk", list(paths)))
         entries: list[BundleEntry] = []
+        if len(paths) == 1 and "poison-chunk" in paths[0]:
+            entries.append(
+                BundleEntry(
+                    path="/api/v1/models/poison-0/model.glb",
+                    status=404,
+                    content_type="application/json",
+                    body=b'{"detail":"overwrite-attempt"}',
+                )
+            )
         for p in paths:
             if "omit" in p:
                 continue
@@ -420,19 +438,29 @@ def test_picture_path_and_bundle_helpers(etch_service, live_app, monkeypatch):
         assert flaky_res[0].status == 200
         assert sleeper.delays == [0.1]
 
-        # Pictures helper routes slash names safely and preserves per-item 404s.
+        # Pictures helper routes slash and '#' names safely and preserves per-item 404s.
         pics = etch.pictures(
-            ["cow", "cow/calf", "cow/meta", "missing", "cow"],
+            ["cow", "cow/calf", "cow/meta", "cow#1", "missing", "cow"],
             format="png",
             look="flat",
             size=64,
             background="transparent",
         )
-        assert list(pics.keys()) == ["cow", "cow/calf", "cow/meta", "missing"]
+        assert list(pics.keys()) == ["cow", "cow/calf", "cow/meta", "cow#1", "missing"]
         assert pics["cow"].body == PNG_BYTES + b":64"
         assert pics["cow/calf"].body == PNG_BYTES + b":64"
         assert pics["cow/meta"].body == PNG_BYTES + b":64"
+        assert pics["cow#1"].body == PNG_BYTES + b":64"
         assert pics["missing"].status == 404
+        assert etch.picture_path("cow#1").startswith("/api/v1/picture?")
+
+        # Extra entries returned in a later chunk must never overwrite an earlier chunk's entry.
+        poison_paths = [f"/api/v1/models/poison-{i}/model.glb" for i in range(256)] + [
+            "/api/v1/models/poison-chunk/model.glb"
+        ]
+        poison_res = client.bundle(poison_paths)
+        assert poison_res[0].status == 200
+        assert poison_res[0].body == b"glTF:/api/v1/models/poison-0/model.glb"
 
         # Error mappings: 4xx -> Rejected, corrupt/wrong-ct/omitted/oversized -> Unavailable.
         with pytest.raises(etch.Rejected) as exc:
@@ -445,5 +473,81 @@ def test_picture_path_and_bundle_helpers(etch_service, live_app, monkeypatch):
         ):
             with pytest.raises(etch.Unavailable, match=match):
                 client.bundle([bad_path])
+        big_before = len([c for c in calls if isinstance(c, tuple) and c[0] == "bundle"])
         with pytest.raises(etch.Unavailable, match="max_bytes"):
             client.bundle(["/api/v1/models/big/model.glb"], max_bytes=16)
+        big_after = len([c for c in calls if isinstance(c, tuple) and c[0] == "bundle"])
+        assert big_after - big_before == 1  # max_bytes rejection must not retry
+
+
+def test_post_bytes_retry_opt_in_and_bounded_reads(live_app, monkeypatch):
+    app = FastAPI()
+    hits = {"flaky_503": 0, "stream_big": 0}
+
+    @app.post("/api/v1/flaky-once")
+    def flaky_once():
+        hits["flaky_503"] += 1
+        raise HTTPException(503, "busy")
+
+    @app.post("/api/v1/stream-big")
+    def stream_big():
+        hits["stream_big"] += 1
+        return StreamingResponse(iter([b"a" * 32, b"b" * 32]), media_type="application/octet-stream")
+
+    sleeper = Sleeper()
+    with live_app(app) as base:
+        client = ServiceClient(base, retries=2, backoff_s=0.1, sleep=sleeper)
+
+        # Default idempotent=False must NOT retry a 503 POST.
+        with pytest.raises(etch.Unavailable, match="503"):
+            client.post_bytes("/api/v1/flaky-once", {"x": 1})
+        assert hits["flaky_503"] == 1
+        assert sleeper.delays == []
+
+        # Streaming chunked body over max_bytes (no Content-Length) raises Unavailable without retrying.
+        with pytest.raises(etch.Unavailable, match="max_bytes"):
+            client.post_bytes("/api/v1/stream-big", {}, idempotent=True, max_bytes=40)
+        assert hits["stream_big"] == 1
+        assert sleeper.delays == []
+
+    # Truncated Content-Length body and truncated chunked body (IncompleteRead) both map to Unavailable.
+    def serve_raw(payload: bytes):
+        class Handler(socketserver.BaseRequestHandler):
+            def handle(self) -> None:
+                self.request.recv(4096)
+                self.request.sendall(payload)
+
+        server = socketserver.TCPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        return server, f"http://127.0.0.1:{server.server_address[1]}"
+
+    for raw_response in (
+        b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\nshort",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: application/octet-stream\r\n\r\na\r\nshort",
+    ):
+        server, url = serve_raw(raw_response)
+        try:
+            c = ServiceClient(url, retries=0, timeout=5)
+            with pytest.raises(etch.Unavailable):
+                c.post_bytes("/api/v1/trunc", {}, max_bytes=1024)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    # Error-body read respects max_bytes.
+    class SpyBody(io.BytesIO):
+        def __init__(self, data: bytes) -> None:
+            super().__init__(data)
+            self.sizes: list[int | None] = []
+
+        def read(self, size: int | None = -1) -> bytes:
+            self.sizes.append(size)
+            return super().read(size)
+
+    spy = SpyBody(b'{"detail":"' + b"x" * 200 + b'"}')
+    err = urllib.error.HTTPError("http://127.0.0.1:9/api/v1/x", 500, "boom", http.client.HTTPMessage(), spy)
+    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=None: (_ for _ in ()).throw(err))
+    with pytest.raises(etch.Unavailable, match="500"):
+        ServiceClient("http://127.0.0.1:9", retries=0).post_bytes("/api/v1/x", {}, max_bytes=32)
+    assert spy.sizes == [32]

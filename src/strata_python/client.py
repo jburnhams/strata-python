@@ -19,6 +19,7 @@ no URL is fixed at import. `app` is sent as `X-Strata-App` and in the User-Agent
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import time
@@ -35,6 +36,10 @@ IDEMPOTENT = frozenset({"GET", "HEAD", "PUT", "DELETE"})
 
 class Unavailable(RuntimeError):
     """The service could not be asked (not running, not reachable) or failed while answering (5xx)."""
+
+
+class _NonRetryableUnavailable(Unavailable):
+    """Internal marker for local rejections (such as `max_bytes`) where retrying would repeat the same failure."""
 
 
 class Rejected(RuntimeError):
@@ -137,6 +142,8 @@ class ServiceClient:
         for attempt in range(attempts):
             try:
                 return fn()
+            except _NonRetryableUnavailable:
+                raise
             except Unavailable:
                 if attempt == attempts - 1:
                     raise
@@ -174,12 +181,13 @@ class ServiceClient:
                 raw = r.read() if max_bytes is None else _read_bounded(r, max_bytes, url=self.url())
                 content_type = str(r.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
         except urllib.error.HTTPError as e:
-            answer = _parse(e.read())
+            raw_err = e.read() if max_bytes is None else e.read(max_bytes)
+            answer = _parse(raw_err)
             detail, payload = _reason(answer, e)
             if 400 <= e.code < 500:
                 raise Rejected(e.code, detail, payload) from None
             raise Unavailable(f"{self.url()} answered {e.code}: {detail}") from None
-        except (urllib.error.URLError, OSError) as e:
+        except (urllib.error.URLError, OSError, http.client.IncompleteRead) as e:
             raise Unavailable(f"{self.url()} is not reachable: {getattr(e, 'reason', e)}") from None
         return raw, content_type
 
@@ -247,7 +255,7 @@ def _read_bounded(response: Any, max_bytes: int, *, url: str) -> bytes:
             if parsed >= 0:
                 expected = parsed
     if expected is not None and expected > max_bytes:
-        raise Unavailable(f"{url} response exceeded max_bytes ({max_bytes}).")
+        raise _NonRetryableUnavailable(f"{url} response exceeded max_bytes ({max_bytes}).")
     chunks: list[bytes] = []
     total = 0
     while True:
@@ -256,7 +264,7 @@ def _read_bounded(response: Any, max_bytes: int, *, url: str) -> bytes:
             break
         total += len(chunk)
         if total > max_bytes:
-            raise Unavailable(f"{url} response exceeded max_bytes ({max_bytes}).")
+            raise _NonRetryableUnavailable(f"{url} response exceeded max_bytes ({max_bytes}).")
         chunks.append(chunk)
     if expected is not None and total < expected:
         raise Unavailable(f"{url} returned an incomplete response.")
