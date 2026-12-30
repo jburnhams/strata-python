@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.15.0 (2026-12-30)
+
 ### Added
 
 - `bundle`: compact binary framing (`application/x-strata-bundle`, magic `STBD`, version 1) with `pack_bundle`,
