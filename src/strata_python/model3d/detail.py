@@ -466,6 +466,7 @@ def _lighten_upto(data: bytes, upto: Lighter) -> dict[Lighter, bytes]:
                     recompute_normals=True,
                     allow_drop=False,
                     min_area_ratio=area_guard,
+                    area_transform=placed.get(m),
                 )
                 if cand is None or len(cand.faces) > len(faces):
                     continue

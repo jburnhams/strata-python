@@ -458,17 +458,21 @@ def test_simplify_glb_anisotropic_scale_matches_baked_positions(monkeypatch: pyt
         }
         return gltf.join_glb(doc, bytes(raw))
 
-    seen_guards: list[float | None] = []
+    seen_guards: list[tuple[float | None, np.ndarray | None]] = []
     real_sp = simplify.simplify_primitive
 
     def spy(*args: object, **kwargs: object) -> object:
-        seen_guards.append(kwargs.get("min_area_ratio"))  # type: ignore[arg-type]
+        seen_guards.append((kwargs.get("min_area_ratio"), kwargs.get("area_transform")))  # type: ignore[arg-type]
         return real_sp(*args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(simplify, "simplify_primitive", spy)
     simplify.simplify_glb(build_two_mesh(scaled_node=True), error=0.002)
     simplify.simplify_glb(build_two_mesh(scaled_node=False), error=0.002)
-    assert seen_guards == [0.95, 0.95, 0.95, 0.95]
+    assert [g for g, _ in seen_guards] == [0.95, 0.95, 0.95, 0.95]
+    assert seen_guards[0][1] is not None
+    np.testing.assert_allclose(np.diag(seen_guards[0][1]), [100.0, 0.01, 0.01])
+    assert seen_guards[1][1] is not None
+    np.testing.assert_allclose(seen_guards[1][1], np.eye(3))
 
 
 def test_zero_tri_collapse_retries_halved_error_on_micro_specs() -> None:
