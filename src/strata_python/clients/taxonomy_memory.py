@@ -10,14 +10,16 @@ passes with zero drift."""
 from __future__ import annotations
 
 import contextlib
+import copy
 import json
 import threading
 import urllib.parse
-from collections.abc import Collection, Generator, Sequence
+from collections.abc import Collection, Generator, Mapping, Sequence
 from dataclasses import asdict, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+from strata_python.client import Json
 from strata_python.clients.taxonomy import (
     ColourEntry,
     Colouring,
@@ -26,6 +28,7 @@ from strata_python.clients.taxonomy import (
     ConceptName,
     Ensured,
     Found,
+    GameWorldSummary,
     ListSummary,
     Material,
     MeaningDetail,
@@ -36,9 +39,12 @@ from strata_python.clients.taxonomy import (
     PlausibleMaterials,
     Pronunciation,
     Rejected,
+    Route,
     TaxonomyClient,
+    ThingContents,
     Unavailable,
     Understood,
+    Whereabouts,
     WordLinks,
     WordList,
     WordPage,
@@ -89,6 +95,12 @@ class MemoryTaxonomy(TaxonomyClient):
         self.colour_entries: tuple[ColourEntry, ...] = DEFAULT_COLOURS
         self.material_entries: list[Material] = []
         self.colouring_map: dict[int, Colouring] = {}
+        # A game world's documents by slug, oldest revision first, and what each question is answered with, by what was
+        # asked: working an answer out is the service's work, and a second copy of it here could differ.
+        self.game_world_documents: dict[str, list[Json]] = {}
+        self.whereabouts_map: dict[tuple[str, str], Whereabouts] = {}
+        self.contents_map: dict[tuple[str, str], ThingContents] = {}
+        self.route_map: dict[tuple[str, str, str, str], Route] = {}
 
     def _check_up(self) -> int:
         if self.down:
@@ -553,6 +565,55 @@ class MemoryTaxonomy(TaxonomyClient):
         self._check_up()
         return self.pronunciations_map.get((text, meaning), Pronunciation(text=text, status="missing"))
 
+    def game_worlds(self) -> tuple[GameWorldSummary, ...]:
+        self._check_up()
+        return tuple(
+            GameWorldSummary(
+                slug=slug,
+                id=str(docs[-1]["id"]),
+                name=str(docs[-1]["name"]),
+                description=str(docs[-1].get("description") or ""),
+                things=len(docs[-1].get("things") or ()),
+                revision=len(docs),
+                revisions=tuple(range(1, len(docs) + 1)),
+            )
+            for slug, docs in sorted(self.game_world_documents.items())
+            if docs
+        )
+
+    def game_world(self, slug: str, *, revision: int | None = None) -> Json:
+        self._check_up()
+        if revision is not None and revision < 1:
+            raise Rejected(422, f"revision is a number from 1, not {revision}.")
+        docs = self.game_world_documents.get(slug)
+        if not docs:
+            raise Rejected(404, f"There is no game world called {slug!r}.")
+        number = len(docs) if revision is None else revision
+        if not 1 <= number <= len(docs):
+            raise Rejected(404, f"{docs[-1]['name']} has no revision {number}.")
+        return copy.deepcopy(docs[number - 1])  # a revision never changes, whatever a caller does with its answer
+
+    def where_in_world(self, slug: str, thing: str, *, revision: int | None = None) -> Whereabouts:
+        return self._in_world(self.whereabouts_map, slug, revision, thing)
+
+    def contents_in_world(self, slug: str, thing: str, *, revision: int | None = None) -> ThingContents:
+        return self._in_world(self.contents_map, slug, revision, thing)
+
+    def route_in_world(
+        self, slug: str, start: str, end: str, *, mode: str = "walking", revision: int | None = None
+    ) -> Route:
+        if mode not in ("walking", "driving"):
+            raise Rejected(422, f"mode is walking or driving, not {mode!r}.")
+        return self._in_world(self.route_map, slug, revision, start, end, mode)
+
+    def _in_world[A](self, answers: Mapping[Any, A], slug: str, revision: int | None, *asked: str) -> A:
+        if not all(asked):  # the service's schema refuses an empty name before it looks for the world
+            raise Rejected(422, "Say which thing: its name or id cannot be empty.")
+        name = self.game_world(slug, revision=revision)["name"]
+        if (slug, *asked) not in answers:
+            raise Rejected(404, f"Nothing in {name} is called {asked[0]!r}.")
+        return answers[(slug, *asked)]
+
     @contextlib.contextmanager
     def serve(self) -> Generator[str]:
         """Serve the `/api/v1` routes over HTTP on a free loopback port; yields the base URL."""
@@ -602,6 +663,34 @@ class MemoryTaxonomy(TaxonomyClient):
                     wl = query.get("list", [None])[0]
                     req = query.get("require", [])
                     return self._run(lambda: asdict(memory.world_gaps(word_list=wl, require=req)))
+                if path == "/api/v1/game-worlds":
+                    return self._run(lambda: [asdict(w) for w in memory.game_worlds()])
+                if path.startswith("/api/v1/game-worlds/"):
+                    slug, _, question = path.removeprefix("/api/v1/game-worlds/").partition("/")
+                    slug = urllib.parse.unquote(slug)
+                    # An empty value is a bad number, not a missing one, so it must not be dropped here.
+                    query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+                    asked = query.get("revision", [None])[0]
+                    if asked is not None and not (asked.isascii() and asked.isdecimal() and int(asked) >= 1):
+                        return self._answer({"detail": f"revision is a number from 1, not {asked!r}."}, status=422)
+                    number = int(asked) if asked is not None else None
+                    thing = query.get("thing", [""])[0]
+                    start, end = (query.get(k, [""])[0] for k in ("start", "end"))
+                    mode = query.get("mode", ["walking"])[0]
+
+                    def _where() -> dict[str, Any]:
+                        found = memory.where_in_world(slug, thing, revision=number)
+                        at = found.position
+                        return asdict(found) | {"position": dict(zip("xyz", at, strict=True)) if at else None}
+
+                    questions: dict[str, Any] = {
+                        "document": lambda: memory.game_world(slug, revision=number),
+                        "where": _where,
+                        "contents": lambda: asdict(memory.contents_in_world(slug, thing, revision=number)),
+                        "route": lambda: asdict(memory.route_in_world(slug, start, end, mode=mode, revision=number)),
+                    }
+                    if question in questions:
+                        return self._run(questions[question])
                 if path == "/api/v1/lists":
                     return self._answer([asdict(x) for x in memory.lists()])
                 if path.startswith("/api/v1/lists/"):

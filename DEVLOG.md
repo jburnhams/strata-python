@@ -2,6 +2,17 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-29 (Game worlds in the taxonomy client)
+
+**Every app can read a game world from strata-taxonomy and ask about it.** Asked: Market World as JSON-LD, kept in
+strata-taxonomy and built by strata-game, which asks it questions such as directions.
+
+- `src/strata_python/clients/taxonomy.py`: the five calls and their answers. `taxonomy_memory.py`: the same from memory; its
+  answers are put in by the test, not worked out, so there is one place that works out a route. It refuses what the
+  service's schema refuses (a revision below 1, an empty name, an unknown mode) with 422, in process as over HTTP.
+- `src/strata_python/clients/_taxonomy_types.py`, `tests/schemas/strata-taxonomy.openapi.json`: from the new schema.
+- `tests/unit/test_taxonomy_contract.py`: each call over real HTTP. `CHANGELOG.md`.
+
 ## 2026-12-29 (The agreed words for a town)
 
 **The town and floor plan formats use the `world` glossary's names.** Asked: "use the new names", once the glossary was

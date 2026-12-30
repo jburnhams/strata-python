@@ -51,6 +51,8 @@ __all__ = [
     "Ensured",
     "Found",
     "FoundPicture",
+    "GameWorldSummary",
+    "HolderStep",
     "ListItem",
     "ListSummary",
     "ListedWord",
@@ -65,9 +67,14 @@ __all__ = [
     "Pronunciation",
     "PronunciationVariant",
     "Rejected",
+    "Route",
+    "RouteLeg",
     "TaxonomyClient",
+    "ThingContents",
+    "ThingRef",
     "Unavailable",
     "Understood",
+    "Whereabouts",
     "WordLinks",
     "WordList",
     "WordListEntry",
@@ -552,6 +559,145 @@ class WorldGapsReport:
             complete=int(d["complete"]),
             with_world=int(d["with_world"]),
             gaps=tuple(WorldGap.from_json(g) for g in _rows(d, "gaps")),
+        )
+
+
+@dataclass(frozen=True)
+class GameWorldSummary:
+    """One made-up world strata-taxonomy keeps. `revision` is the newest published, None when there is none yet."""
+
+    slug: str
+    id: str
+    name: str
+    description: str = ""
+    things: int = 0
+    revision: int | None = None
+    revisions: tuple[int, ...] = ()
+    unpublished: bool = False
+
+    @classmethod
+    def from_json(cls, d: Json) -> GameWorldSummary:
+        return cls(
+            slug=str(d["slug"]),
+            id=str(d["id"]),
+            name=str(d["name"]),
+            description=str(d.get("description") or ""),
+            things=int(d["things"]),
+            revision=None if d.get("revision") is None else int(d["revision"]),
+            revisions=tuple(int(n) for n in d.get("revisions") or ()),
+            unpublished=bool(d.get("unpublished")),
+        )
+
+
+@dataclass(frozen=True)
+class ThingRef:
+    """A thing in a game world: its id, what it is (a term of the `world` glossary) and its name, if it has one."""
+
+    id: str
+    kind: str
+    name: str = ""
+
+    @classmethod
+    def from_json(cls, d: Json) -> ThingRef:
+        return cls(id=str(d["id"]), kind=str(d["kind"]), name=str(d.get("name") or ""))
+
+
+@dataclass(frozen=True)
+class HolderStep:
+    """One step out from a thing: `link` is `inside`, `on`, `partOf` or `attachedTo`."""
+
+    link: str
+    thing: ThingRef
+
+    @classmethod
+    def from_json(cls, d: Json) -> HolderStep:
+        return cls(link=str(d["link"]), thing=ThingRef.from_json(d["thing"]))
+
+
+@dataclass(frozen=True)
+class Whereabouts:
+    """What holds a thing, what holds that, and so on out to the world. `position` is (x, y, z) in metres on the
+    world's axes, None when some step to it has not been measured."""
+
+    thing: ThingRef
+    chain: tuple[HolderStep, ...]
+    position: tuple[float, float, float] | None
+    sentence: str
+
+    @classmethod
+    def from_json(cls, d: Json) -> Whereabouts:
+        at = cast("Json | None", d.get("position"))
+        return cls(
+            thing=ThingRef.from_json(d["thing"]),
+            chain=tuple(HolderStep.from_json(s) for s in _rows(d, "chain")),
+            position=(float(at["x"]), float(at["y"]), float(at["z"])) if at else None,
+            sentence=str(d["sentence"]),
+        )
+
+
+@dataclass(frozen=True)
+class ThingContents:
+    """The items inside a thing, however deep. `status` is `known`, `empty` or `unknown` (nobody has said); `complete`
+    is whether nothing in there is left unsaid."""
+
+    thing: ThingRef
+    status: str
+    items: tuple[ThingRef, ...] = ()
+    complete: bool = False
+
+    @classmethod
+    def from_json(cls, d: Json) -> ThingContents:
+        return cls(
+            thing=ThingRef.from_json(d["thing"]),
+            status=str(d["status"]),
+            items=tuple(ThingRef.from_json(r) for r in _rows(d, "items")),
+            complete=bool(d["complete"]),
+        )
+
+
+@dataclass(frozen=True)
+class RouteLeg:
+    """One link of a route. `turn` is `start`, `straight`, `left`, `right` or `back`; `along` is the way's name."""
+
+    link: ThingRef
+    to: ThingRef
+    metres: float
+    turn: str
+    along: str
+
+    @classmethod
+    def from_json(cls, d: Json) -> RouteLeg:
+        return cls(
+            link=ThingRef.from_json(d["link"]),
+            to=ThingRef.from_json(d["to"]),
+            metres=float(d["metres"]),
+            turn=str(d["turn"]),
+            along=str(d["along"]),
+        )
+
+
+@dataclass(frozen=True)
+class Route:
+    """The shortest way between two places for one travel mode. With no way there, `found` is False and `legs` empty."""
+
+    start: ThingRef
+    end: ThingRef
+    mode: str
+    found: bool
+    metres: float
+    legs: tuple[RouteLeg, ...]
+    sentence: str
+
+    @classmethod
+    def from_json(cls, d: Json) -> Route:
+        return cls(
+            start=ThingRef.from_json(d["start"]),
+            end=ThingRef.from_json(d["end"]),
+            mode=str(d["mode"]),
+            found=bool(d["found"]),
+            metres=float(d["metres"]),
+            legs=tuple(RouteLeg.from_json(x) for x in _rows(d, "legs")),
+            sentence=str(d["sentence"]),
         )
 
 
@@ -1106,6 +1252,34 @@ class TaxonomyClient:
         path = f"/api/v1/meanings/{urllib.parse.quote(meaning_id, safe='')}"
         return MeaningDetail.from_json(cast("Json", self._http.get(path)))
 
+    def game_worlds(self) -> tuple[GameWorldSummary, ...]:
+        """The made-up worlds kept there. They say nothing about the real world: `world()` is for that."""
+        return tuple(GameWorldSummary.from_json(d) for d in cast("list[Json]", self._http.get("/api/v1/game-worlds")))
+
+    def game_world(self, slug: str, *, revision: int | None = None) -> Json:
+        """A world's whole JSON-LD document. A revision never changes, so one asked for by number may be kept."""
+        return cast("Json", self._ask_world(slug, "document", revision))
+
+    def where_in_world(self, slug: str, thing: str, *, revision: int | None = None) -> Whereabouts:
+        """What a thing (its id, name or address) is in, on or part of, out to the world."""
+        return Whereabouts.from_json(cast("Json", self._ask_world(slug, "where", revision, thing=thing)))
+
+    def contents_in_world(self, slug: str, thing: str, *, revision: int | None = None) -> ThingContents:
+        """What is inside a thing in the world as published; what a player has moved since is the game's to add."""
+        return ThingContents.from_json(cast("Json", self._ask_world(slug, "contents", revision, thing=thing)))
+
+    def route_in_world(
+        self, slug: str, start: str, end: str, *, mode: str = "walking", revision: int | None = None
+    ) -> Route:
+        """The way from one place to another, `walking` or `driving`, with its turns."""
+        found = self._ask_world(slug, "route", revision, start=start, end=end, mode=mode)
+        return Route.from_json(cast("Json", found))
+
+    def _ask_world(self, slug: str, question: str, revision: int | None, **params: str) -> Any:
+        if revision is not None:
+            params["revision"] = str(revision)
+        return self._http.get(f"/api/v1/game-worlds/{urllib.parse.quote(slug, safe='')}/{question}", params=params)
+
 
 TAXONOMY_V1_ROUTES: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/colouring"): "colouring",
@@ -1123,6 +1297,11 @@ TAXONOMY_V1_ROUTES: dict[tuple[str, str], str] = {
     ("PUT", "/api/v1/concepts/{id}/world"): "set_world",
     ("DELETE", "/api/v1/concepts/{id}/world"): "delete_world",
     ("GET", "/api/v1/find"): "find",
+    ("GET", "/api/v1/game-worlds"): "game_worlds",
+    ("GET", "/api/v1/game-worlds/{slug}/contents"): "contents_in_world",
+    ("GET", "/api/v1/game-worlds/{slug}/document"): "game_world",
+    ("GET", "/api/v1/game-worlds/{slug}/route"): "route_in_world",
+    ("GET", "/api/v1/game-worlds/{slug}/where"): "where_in_world",
     ("GET", "/api/v1/lists"): "lists",
     ("GET", "/api/v1/lists/{name}"): "word_list",
     ("GET", "/api/v1/materials"): "materials",
@@ -1142,6 +1321,8 @@ TAXONOMY_SCHEMA_MODELS: dict[str, type] = {
     "Ensured": Ensured,
     "Found": Found,
     "FoundPicture": FoundPicture,
+    "GameWorldSummary": GameWorldSummary,
+    "HolderStep": HolderStep,
     "ListItem": ListItem,
     "ListSummary": ListSummary,
     "ListedWord": ListedWord,
@@ -1151,10 +1332,15 @@ TAXONOMY_SCHEMA_MODELS: dict[str, type] = {
     "PartOut": PartFact,
     "Place": Place,
     "Plausible": PlausibleMaterials,
+    "Route": Route,
+    "RouteLeg": RouteLeg,
     "Said": Pronunciation,
     "SaidWord": WordPronunciation,
+    "ThingContents": ThingContents,
+    "ThingRef": ThingRef,
     "Understood": Understood,
     "Variation": PronunciationVariant,
+    "Whereabouts": Whereabouts,
     "Word": WordRecord,
     "WordList": WordList,
     "WorldFactsOut": WorldFacts,

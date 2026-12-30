@@ -99,8 +99,24 @@ class FoundPicture(TypedDict):
     variant_of: str | None
 
 
+class GameWorldSummary(TypedDict):
+    description: str
+    id: str
+    name: str
+    revision: int | None
+    revisions: list[int]
+    slug: str
+    things: int
+    unpublished: bool
+
+
 class HTTPValidationError(TypedDict):
     detail: NotRequired[list[ValidationError]]
+
+
+class HolderStep(TypedDict):
+    link: str
+    thing: ThingRef
 
 
 class Labelled(TypedDict):
@@ -270,6 +286,24 @@ class Plausible(TypedDict):
     parts: dict[str, list[Material]]
 
 
+class Route(TypedDict):
+    end: ThingRef
+    found: bool
+    legs: list[RouteLeg]
+    metres: float
+    mode: Literal["walking", "driving"]
+    sentence: str
+    start: ThingRef
+
+
+class RouteLeg(TypedDict):
+    along: str
+    link: ThingRef
+    metres: float
+    to: ThingRef
+    turn: Literal["start", "straight", "left", "right", "back"]
+
+
 class Said(TypedDict):
     ipa: str | None
     status: Literal["said", "ambiguous", "missing"]
@@ -282,6 +316,19 @@ class SaidWord(TypedDict):
     source: str | None
     variants: list[Variation]
     word: str
+
+
+class ThingContents(TypedDict):
+    complete: bool
+    items: list[ThingRef]
+    status: Literal["unknown", "empty", "known"]
+    thing: ThingRef
+
+
+class ThingRef(TypedDict):
+    id: str
+    kind: str
+    name: str
 
 
 class Understood(TypedDict):
@@ -307,8 +354,21 @@ class Variation(TypedDict):
     ipa: str
 
 
+class Vector(TypedDict):
+    x: float
+    y: float
+    z: float
+
+
 class Version(TypedDict):
     version: int
+
+
+class Whereabouts(TypedDict):
+    chain: list[HolderStep]
+    position: Vector | None
+    sentence: str
+    thing: ThingRef
 
 
 class Word(TypedDict):
@@ -511,6 +571,36 @@ ENDPOINTS: dict[tuple[str, str], dict[str, Any]] = {
         "response_schema": "Found",
         "request_schema": None,
         "query_params": ["name"],
+    },
+    ("GET", "/api/v1/game-worlds"): {
+        "operation_id": "get_game_worlds_api_v1_game_worlds_get",
+        "response_schema": "list[GameWorldSummary]",
+        "request_schema": None,
+        "query_params": [],
+    },
+    ("GET", "/api/v1/game-worlds/{slug}/contents"): {
+        "operation_id": "get_contents_api_v1_game_worlds__slug__contents_get",
+        "response_schema": "ThingContents",
+        "request_schema": None,
+        "query_params": ["revision", "thing"],
+    },
+    ("GET", "/api/v1/game-worlds/{slug}/document"): {
+        "operation_id": "get_game_world_api_v1_game_worlds__slug__document_get",
+        "response_schema": None,
+        "request_schema": None,
+        "query_params": ["revision"],
+    },
+    ("GET", "/api/v1/game-worlds/{slug}/route"): {
+        "operation_id": "get_route_api_v1_game_worlds__slug__route_get",
+        "response_schema": "Route",
+        "request_schema": None,
+        "query_params": ["end", "mode", "revision", "start"],
+    },
+    ("GET", "/api/v1/game-worlds/{slug}/where"): {
+        "operation_id": "get_where_api_v1_game_worlds__slug__where_get",
+        "response_schema": "Whereabouts",
+        "request_schema": None,
+        "query_params": ["revision", "thing"],
     },
     ("GET", "/api/v1/lists"): {
         "operation_id": "get_lists_api_v1_lists_get",

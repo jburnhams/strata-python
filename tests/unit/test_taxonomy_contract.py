@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import json
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +19,8 @@ from strata_python.clients.taxonomy import (
     Concept,
     ConceptName,
     Found,
+    GameWorldSummary,
+    HolderStep,
     ListItem,
     ListSummary,
     Material,
@@ -26,8 +30,13 @@ from strata_python.clients.taxonomy import (
     Place,
     Pronunciation,
     Rejected,
+    Route,
+    RouteLeg,
     TaxonomyClient,
+    ThingContents,
+    ThingRef,
     Unavailable,
+    Whereabouts,
     WordLinks,
     WordList,
     WordListEntry,
@@ -178,6 +187,70 @@ def test_memory_taxonomy_and_http_serve_cover_all_routes() -> None:
     with pytest.raises(Unavailable):
         mem.colours()
     assert isinstance(ColourEntry("red", "#d32f2f"), ColourEntry)
+
+
+def test_a_game_world_is_read_and_asked_about() -> None:
+    fork, drawer = (
+        ThingRef("urn:strata:instance:fork-1", "item", "Fork"),
+        ThingRef("urn:strata:instance:drawer-1", "part"),
+    )
+    town = ThingRef("urn:strata:world:town", "world", "Town")
+    inside = Whereabouts(
+        fork, (HolderStep("inside", drawer), HolderStep("inside", town)), (1.0, 0.5, -2.0), "Fork: in."
+    )
+    held = ThingContents(drawer, "known", (fork,), True)
+    leg = RouteLeg(ThingRef("l", "network-link"), ThingRef("n", "network-node"), 5.0, "start", "footpath")
+    walk = Route(fork, drawer, "walking", True, 5.0, (leg,), "Go along the footpath for 5 m.")
+    mem = MemoryTaxonomy()
+    first: dict[str, Any] = {"id": town.id, "name": "Town", "revision": 1, "things": []}
+    mem.game_world_documents["town"] = [first, {**first, "revision": 2, "things": [{"id": fork.id, "type": "item"}]}]
+    mem.whereabouts_map["town", "Fork"] = inside
+    mem.whereabouts_map["town", "Town"] = Whereabouts(town, (), None, "")
+    mem.contents_map["town", "drawer-1"] = held
+    mem.route_map["town", "a", "b", "walking"] = walk
+    with mem.serve() as url:
+        client = TaxonomyClient(url)
+        assert client.game_worlds() == mem.game_worlds()
+        assert client.game_worlds()[0].revisions == (1, 2)
+        assert client.game_world("town")["things"][0]["id"] == fork.id
+        assert client.game_world("town", revision=1) == first
+        mem.game_world("town", revision=1)["things"].append("a caller's own")
+        assert client.game_world("town", revision=1)["things"] == []
+        mem.game_world_documents["old town"] = [first]
+        assert client.game_world("old town") == first
+        mem.game_world_documents["empty"] = []
+        assert [w.slug for w in client.game_worlds()] == ["old town", "town"]
+        for ask in (client, mem):  # the same refusal in process as over HTTP
+            for bad in (
+                lambda ask=ask: ask.game_world("town", revision=0),
+                lambda ask=ask: ask.where_in_world("town", ""),
+                lambda ask=ask: ask.route_in_world("town", "a", "b", mode="flying"),
+            ):
+                with pytest.raises(Rejected) as refused:
+                    bad()
+                assert refused.value.status == 422
+        for query in ("revision=", "revision=%D9%A1", "revision=bad"):
+            with pytest.raises(urllib.error.HTTPError) as http:
+                urllib.request.urlopen(f"{url}/api/v1/game-worlds/town/document?{query}")
+            assert http.value.code == 422
+            http.value.close()
+        assert client.where_in_world("town", "Fork") == inside
+        assert client.where_in_world("town", "Town").position is None
+        assert client.contents_in_world("town", "drawer-1", revision=2) == held
+        assert client.route_in_world("town", "a", "b") == walk
+        for missing in (
+            lambda: client.game_world("atlantis"),
+            lambda: client.game_world("town", revision=3),
+            lambda: client.where_in_world("town", "spoon"),
+            lambda: client.route_in_world("town", "a", "b", mode="driving"),
+        ):
+            with pytest.raises(Rejected) as absent:
+                missing()
+            assert absent.value.status == 404
+    draft = GameWorldSummary.from_json(
+        {"slug": "bay", "id": "b", "name": "Bay", "description": "By the sea", "things": 3, "unpublished": True}
+    )
+    assert draft == GameWorldSummary("bay", "b", "Bay", "By the sea", 3, None, (), True)
 
 
 def test_contract_helpers_detect_drift() -> None:
