@@ -4,6 +4,12 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `bundle`: compact binary framing (`application/x-strata-bundle`, magic `STBD`, version 1) with `pack_bundle`,
+  `unpack_bundle`, `validate_bundle_path`, `BundleRequest`, `BundleItemMeta`, `BundleManifest`, and `BundleEntry` for
+  batched read-only HTTP asset endpoints.
+
 ## 1.14.0 (2026-12-30)
 
 ### Changed
