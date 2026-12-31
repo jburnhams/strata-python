@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.18.0 (2026-12-31)
+
 ### Added
 
 - `model3d.health`: shared GLB quality checks (`check`, `check_level`, `check_render`, `check_looks`, `wasted`,
