@@ -2,6 +2,25 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-30 (Shared `model3d.health` checks for unattended imports)
+
+**Unattended bulk imports need deterministic geometry, texture, physics, and render checks in the shared library.**
+Migrated Etch's GLB checks into `strata_python.model3d.health` and expanded them with non-finite/degenerate geometry,
+stray-debris bounding checks, floor/centre placement, draw-call counts, UV/texture integrity and texel density,
+`KHR_physics_rigid_bodies` validation (treating joint-constrained child bodies without colliders as valid), and
+multi-angle render + visual LOD diff checks (`check_render`). Also restricted `inside_out` to active-scene meshes
+(skipping sparse accessors) and passed `area_transform=placed.get(m)` in `detail._lighten_upto` to close both minor
+review follow-ups from `#487`/`#163`.
+
+- `src/strata_python/model3d/health.py` (**new**), `tests/unit/test_model3d_health.py` (**new**): shared checks and
+  unit tests covering all geometry, winding, bloat, debris, placement, draw-call, texture, physics, LOD, and render
+  checks.
+- `src/strata_python/model3d/still.py`: optional `frame=(middle, radius)` parameter on `draw()` so `check_render()`
+  frames full and lighter LODs identically.
+- `src/strata_python/model3d/detail.py`, `tests/unit/test_model3d_simplify.py`: order-independent largest-area
+  per-primitive `area_transform` pass-through and tightened anisotropic spy assertions.
+- `CHANGELOG.md`: document `model3d.health` and the `detail.py` `area_transform` change under `## Unreleased`.
+
 ## 2026-12-30 (EtchClient.bundle and bounded post_bytes)
 
 **Batch Etch asset loading for Python callers.** Asked to let every Strata app batch Etch calls through

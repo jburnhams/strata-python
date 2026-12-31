@@ -257,11 +257,15 @@ def _scales(doc: dict[str, Any]) -> dict[int, float]:
     return simplify.mesh_scales(doc)
 
 
-def _placed(model: gltf.Glb) -> dict[int, Floats]:
-    """How each drawn mesh is turned and stretched where it stands (3, 3), for areas as they are seen."""
+def _placed_all(model: gltf.Glb) -> dict[int, list[Floats]]:
+    """All linear placements (3, 3) for each drawn mesh index, for order-independent world-space area checks."""
     world = model._world(model._nodes())
     nodes: list[dict[str, Any]] = model.doc.get("nodes", [])
-    return {nodes[i]["mesh"]: at[:3, :3].T for i, at in world.items() if "mesh" in nodes[i]}
+    out: dict[int, list[Floats]] = {}
+    for i, at in world.items():
+        if "mesh" in nodes[i]:
+            out.setdefault(nodes[i]["mesh"], []).append(at[:3, :3].T)
+    return out
 
 
 def _drawn(doc: dict[str, Any]) -> bool:
@@ -372,7 +376,7 @@ def _lighten_upto(data: bytes, upto: Lighter) -> dict[Lighter, bytes]:
     wanted = names[: names.index(upto) + 1]
     longest = max(model.size)
     scales = _scales(doc)
-    placed = _placed(model)
+    placed_all = _placed_all(model)
 
     orig_meshes: list[
         list[
@@ -384,6 +388,7 @@ def _lighten_upto(data: bytes, upto: Lighter) -> dict[Lighter, bytes]:
                 dict[str, Points],
                 Faces,
                 float,
+                Floats | None,
                 float,
                 int,
             ]
@@ -391,6 +396,7 @@ def _lighten_upto(data: bytes, upto: Lighter) -> dict[Lighter, bytes]:
     ] = []
     total = 0.0
     for m, mesh in enumerate(doc.get("meshes", [])):
+        lins = placed_all.get(m)
         prims: list[
             tuple[
                 dict[str, Any],
@@ -400,6 +406,7 @@ def _lighten_upto(data: bytes, upto: Lighter) -> dict[Lighter, bytes]:
                 dict[str, Points],
                 Faces,
                 float,
+                Floats | None,
                 float,
                 int,
             ]
@@ -420,19 +427,29 @@ def _lighten_upto(data: bytes, upto: Lighter) -> dict[Lighter, bytes]:
             uvs = {k: v[used] for k, v in uvs.items()}
             pos = points[:, :3]
             cols = points[:, 3:] if points.shape[1] > 3 else None
-            placed_area = _area(pos @ placed[m], faces) if m in placed else 0.0
+            if lins:
+                best_lin: Floats | None = None
+                placed_area = -1.0
+                for lin in lins:
+                    cand_area = _area(pos @ lin, faces)
+                    if cand_area > placed_area:
+                        placed_area = cand_area
+                        best_lin = lin
+            else:
+                best_lin = None
+                placed_area = 0.0
             total += placed_area
             wpos, wfaces, _, _, _ = simplify.weld_attributes(pos, faces, texcoords=uvs, colors=cols)
             thick = _thickness(wpos, wfaces) if len(wfaces) else 0.0
             size = _bytes(points, normals, uvs, faces)
-            prims.append((p, pos, cols, normals, uvs, faces, placed_area, thick, size))
+            prims.append((p, pos, cols, normals, uvs, faces, placed_area, best_lin, thick, size))
         orig_meshes.append(prims)
 
     # Current best per-primitive state across fine steps (`medium`, then `low`).
     best_meshes: list[
         list[tuple[dict[str, Any], Points, Points | None, Points | None, dict[str, Points], Faces, int]]
     ] = [
-        [(p, pos, cols, nrm, uvs, faces, size) for p, pos, cols, nrm, uvs, faces, _, _, size in prims]
+        [(p, pos, cols, nrm, uvs, faces, size) for p, pos, cols, nrm, uvs, faces, _, _, _, size in prims]
         for prims in orig_meshes
     ]
 
@@ -448,7 +465,7 @@ def _lighten_upto(data: bytes, upto: Lighter) -> dict[Lighter, bytes]:
         for m, prims in enumerate(orig_meshes):
             scale = scales.get(m) or 1.0
             share = share_frac * longest / scale
-            for pi, (_p, pos, cols, normals, uvs, faces, placed_area, thick, _orig_size) in enumerate(prims):
+            for pi, (_p, pos, cols, normals, uvs, faces, placed_area, best_lin, thick, _orig_size) in enumerate(prims):
                 if thick <= 0.0:
                     continue
                 p_tmpl, *_, cur_size = best_meshes[m][pi]
@@ -466,6 +483,7 @@ def _lighten_upto(data: bytes, upto: Lighter) -> dict[Lighter, bytes]:
                     recompute_normals=True,
                     allow_drop=False,
                     min_area_ratio=area_guard,
+                    area_transform=best_lin,
                 )
                 if cand is None or len(cand.faces) > len(faces):
                     continue
@@ -498,8 +516,9 @@ def _lighten_upto(data: bytes, upto: Lighter) -> dict[Lighter, bytes]:
         for m, best_prims in enumerate(best_meshes):
             scale = scales.get(m) or 1.0
             left_prims: list[tuple[dict[str, Any], Points, Points | None, Points | None, dict[str, Points], Faces]] = []
-            for p_tmpl, best_pos, best_cols, best_nrm, best_uvs, best_faces, _sz in best_prims:
-                main = m in placed and _area(best_pos @ placed[m], best_faces) >= total * MAIN
+            for pi, (p_tmpl, best_pos, best_cols, best_nrm, best_uvs, best_faces, _sz) in enumerate(best_prims):
+                best_lin = orig_meshes[m][pi][7]
+                main = best_lin is not None and _area(best_pos @ best_lin, best_faces) >= total * MAIN
                 if best_uvs:
                     coarse_res = _coarse_textured(
                         best_pos, best_cols, best_uvs, best_faces, cell_share * longest / scale, main

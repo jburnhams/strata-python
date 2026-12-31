@@ -4,6 +4,20 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `model3d.health`: shared GLB quality checks (`check`, `check_level`, `check_render`, `check_looks`, `wasted`,
+  `geometry`, `inside_out`, `whole_only`, `bloat`, `coplanar_sheets`, `stray_debris`, `placement`, `draw_calls`,
+  `textures`, `physics`, `Finding`, `Severity`) for unattended asset imports, covering non-finite/degenerate geometry,
+  active-scene winding, bloat, pinched sheets, stray debris, floor/centre placement, draw-call count, UV/texture
+  integrity and texel density, `KHR_physics_rigid_bodies` validity, derived-LOD area retention, and multi-angle render
+  sanity.
+
+### Changed
+
+- `model3d.detail`: passes world-space `area_transform` into `simplify.simplify_primitive` so `min_area_ratio` checks
+  match `simplify_glb` under anisotropic node scales.
+
 ## 1.17.0 (2026-12-30)
 
 ### Added
