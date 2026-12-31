@@ -460,7 +460,13 @@ def test_check_level_and_render_and_looks_and_wasted(monkeypatch: pytest.MonkeyP
     assert [(f.check, f.severity) for f in res_tiny] == [("broken medium level", "fail")]
     assert "-X side" in res_tiny[0].message
 
-    # check_render: clean box passes, missing back fails visual LOD diff, blank/black frames detected.
+    # check_render: views look down from above, clean box passes, missing back fails visual LOD diff, blank/black detected.
+    assert health.RENDER_VIEWS == (
+        ("front", health.still.YAW, health.still.PITCH),
+        ("back", (health.still.YAW + 180.0) % 360.0, health.still.PITCH),
+        ("side", (health.still.YAW - 90.0) % 360.0, health.still.PITCH),
+    )
+    assert all(health.still.camera(yaw, pitch)[2][1] < 0 for _, yaw, pitch in health.RENDER_VIEWS)
     assert health.check_render(full, full, size=64) == []
     lod_res = health.check_render(full, missing_back, size=64)
     assert any(f.check == "visual LOD mismatch" and f.severity == "fail" for f in lod_res)
