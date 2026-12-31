@@ -62,9 +62,9 @@ RENDER_FLAT_STD = 0.005
 RENDER_LOD_RGBA_DIFF = 0.12
 RENDER_LOD_ALPHA_DIFF = 0.15
 RENDER_VIEWS: tuple[tuple[str, float, float], ...] = (
-    ("front", 35.0, 22.0),
-    ("back", 215.0, 22.0),
-    ("side", 125.0, 22.0),
+    ("front", still.YAW, still.PITCH),
+    ("back", (still.YAW + 180.0) % 360.0, still.PITCH),
+    ("side", (still.YAW - 90.0) % 360.0, still.PITCH),
 )
 
 _DIRECTIONS = (

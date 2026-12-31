@@ -4,6 +4,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Fixed
+
+- `model3d.health`: `RENDER_VIEWS` now uses negative pitch matching `still.PITCH` (`-20°`) so `check_render` views look
+  down from above instead of up from underneath the model.
+
 ## 1.18.0 (2026-12-31)
 
 ### Added
