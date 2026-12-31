@@ -6,8 +6,9 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ### Fixed
 
-- `model3d.health`: `RENDER_VIEWS` now uses negative pitch matching `still.PITCH` (`-20°`) so `check_render` views look
-  down from above instead of up from underneath the model.
+- `model3d.health`: `RENDER_VIEWS` now uses `still.YAW` / `still.PITCH` (`-20°` pitch, looking down from above instead of
+  `+22°` underneath; front yaw `35° → 150°`, back yaw `215° → 330°`, side yaw `125° → 60°`) so `check_render` matches
+  `still.camera` and `ModelViewer`.
 
 ## 1.18.0 (2026-12-31)
 

@@ -2,6 +2,16 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2026-12-31 (Top-down `model3d.health` render views)
+
+**`health.RENDER_VIEWS` used positive pitch (`+22°`), which looks up from underneath the model in `still.camera`.**
+Aligned `RENDER_VIEWS` with `still.YAW` / `still.PITCH` (`-20°` pitch, looking down from above; front yaw `35° → 150°`,
+back yaw `215° → 330°`, side yaw `125° → 60°`) so `check_render` matches `ModelViewer` and `still.camera`.
+
+- `src/strata_python/model3d/health.py`: derive `RENDER_VIEWS` angles from `still.YAW` and `still.PITCH`.
+- `tests/unit/test_model3d_health.py`: assert every view in `RENDER_VIEWS` has downward forward vector (`forward[1] < 0`).
+- `CHANGELOG.md`: document both pitch and yaw changes under `## Unreleased`.
+
 ## 2026-12-30 (Shared `model3d.health` checks for unattended imports)
 
 **Unattended bulk imports need deterministic geometry, texture, physics, and render checks in the shared library.**
