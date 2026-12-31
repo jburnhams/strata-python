@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.18.1 (2026-12-31)
+
 ### Fixed
 
 - `model3d.health`: `RENDER_VIEWS` now uses `still.YAW` / `still.PITCH` (`-20°` pitch, looking down from above instead of
