@@ -492,3 +492,136 @@ def test_check_level_and_render_and_looks_and_wasted(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(waste, "audit", lambda _: None)
     monkeypatch.setattr(waste, "total", lambda _: Total())
     assert [f.check for f in health.wasted(b"")] == ["spare triangles", "flat or doubled"]
+
+
+def test_review_regressions_geometry_textures_physics_animation_and_render() -> None:
+    # Unindexed inside-out triangle is detected.
+    unidx_doc, unidx_bin = gltf.split_glb(_make_glb(indices=[0, 2, 1]))
+    del unidx_doc["meshes"][0]["primitives"][0]["indices"]
+    # Swap vertices 1 and 2 in POSITION buffer to remain wound inward without indices.
+    raw_pos = bytearray(unidx_bin)
+    v1 = bytes(raw_pos[12:24])
+    v2 = bytes(raw_pos[24:36])
+    raw_pos[12:24], raw_pos[24:36] = v2, v1
+    assert ("inside out", "fail") in _found(gltf.join_glb(unidx_doc, bytes(raw_pos)))
+
+    # Non-multiple-of-3 index count reports unreadable geometry instead of ValueError.
+    bad_idx = _make_glb(indices=[0, 1, 2, 0])
+    assert ("unreadable geometry", "fail") in _found(bad_idx)
+
+    # Normal accessor length mismatch reports unreadable geometry instead of IndexError.
+    bad_nrm_doc, bad_nrm_bin = gltf.split_glb(_make_glb())
+    bad_nrm_doc["accessors"][bad_nrm_doc["meshes"][0]["primitives"][0]["attributes"]["NORMAL"]]["count"] = 1
+    assert ("unreadable geometry", "fail") in _found(gltf.join_glb(bad_nrm_doc, bad_nrm_bin))
+
+    # KHR_texture_transform texCoord=1 overrides outer texCoord=0.
+    good_png = _png_bytes(8, (180, 120, 80, 255))
+    khr_uv = _make_glb(
+        uvs=[(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)],
+        images=[good_png],
+        extra_doc={
+            "textures": [{"source": 0}],
+            "materials": [
+                {
+                    "pbrMetallicRoughness": {
+                        "baseColorTexture": {
+                            "index": 0,
+                            "extensions": {"KHR_texture_transform": {"texCoord": 1}},
+                        }
+                    }
+                }
+            ],
+        },
+    )
+    assert ("missing UVs", "fail") in _found(khr_uv)
+
+    # Extension texture slot (clearcoatTexture) marks its image as used, and invalid texture index fails.
+    clearcoat = _make_glb(
+        uvs=[(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)],
+        images=[good_png],
+        extra_doc={
+            "textures": [{"source": 0}],
+            "materials": [{"extensions": {"KHR_materials_clearcoat": {"clearcoatTexture": {"index": 0}}}}],
+        },
+    )
+    assert not any(c == "unused textures" for c, _ in _found(clearcoat))
+
+    bad_tex_ref = _make_glb(
+        uvs=[(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)],
+        extra_doc={"materials": [{"normalTexture": {"index": 99}}]},
+    )
+    assert ("corrupt texture", "fail") in _found(bad_tex_ref)
+
+    # Huge JSON int mass (10**400), parent without collider joined to child without collider,
+    # nested child collider not hiding parent's missing collider, and far connectedNode anchor.
+    doc, binary = gltf.split_glb(_box_glb())
+    doc["extensionsUsed"] = ["KHR_physics_rigid_bodies", "KHR_implicit_shapes"]
+    doc["extensions"] = {
+        "KHR_physics_rigid_bodies": {"physicsJoints": [{"limits": []}]},
+        "KHR_implicit_shapes": {"shapes": [{"type": "box", "box": {"size": [1, 1, 1]}}]},
+    }
+    doc["nodes"] = [
+        {
+            "name": "parent",
+            "mesh": 0,
+            "children": [1],
+            "extensions": {"KHR_physics_rigid_bodies": {"motion": {"mass": 10**400}}},
+        },
+        {
+            "name": "child",
+            "children": [2],
+            "extensions": {"KHR_physics_rigid_bodies": {"motion": {"mass": 1.0}}},
+        },
+        {
+            "name": "joint",
+            "extensions": {"KHR_physics_rigid_bodies": {"joint": {"connectedNode": 0, "joint": 0}}},
+        },
+    ]
+    got = _found(gltf.join_glb(doc, binary))
+    assert ("broken physics", "fail") in got
+    assert ("missing collider", "fail") in got
+
+    doc["nodes"][0]["extensions"]["KHR_physics_rigid_bodies"]["motion"]["mass"] = 5.0
+    doc["nodes"].append(
+        {"name": "child_col", "extensions": {"KHR_physics_rigid_bodies": {"collider": {"geometry": {"shape": 0}}}}}
+    )
+    doc["nodes"][1]["children"].append(3)
+    assert ("missing collider", "fail") in _found(gltf.join_glb(doc, binary))
+
+    doc["nodes"].append({"name": "far", "translation": [50.0, 0.0, 0.0]})
+    doc["scenes"][0]["nodes"].append(4)
+    doc["nodes"][2]["extensions"]["KHR_physics_rigid_bodies"]["joint"]["connectedNode"] = 4
+    assert ("broken joint", "fail") in _found(gltf.join_glb(doc, binary))
+
+    # Malformed animation dict, inactive mesh in whole_only, and 1,100-node deep hierarchy.
+    bad_anim = _make_glb(extra_doc={"animations": [{"name": "broken"}]})
+    assert ("malformed animation", "fail") in _found(bad_anim)
+
+    inactive_doc, inactive_bin = gltf.split_glb(_make_glb(moved=0))
+    inactive_doc["nodes"].append({"name": "unused", "mesh": 0})
+    assert ("moves as one block", "warn") in _found(gltf.join_glb(inactive_doc, inactive_bin))
+
+    deep_doc, deep_bin = gltf.split_glb(_box_glb())
+    deep_nodes: list[dict[str, Any]] = [{"children": [i + 1]} for i in range(1100)]
+    deep_nodes.append({"mesh": 0})
+    deep_doc["nodes"] = deep_nodes
+    deep_doc["scenes"] = [{"nodes": [0]}]
+    deep_doc["animations"] = [{"name": "move", "channels": [{"target": {"node": 0, "path": "rotation"}}]}]
+    assert ("moves as one block", "warn") in _found(gltf.join_glb(deep_doc, deep_bin))
+
+    # check_render catches corrupt image decode failures and translated/scaled LOD framing mismatch.
+    corrupt_render = _make_glb(
+        uvs=[(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)],
+        images=[b"corrupt"],
+        extra_doc={
+            "textures": [{"source": 0}],
+            "materials": [{"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
+        },
+    )
+    assert [(f.check, f.severity) for f in health.check_render(corrupt_render, size=32)] == [
+        ("corrupt texture", "fail")
+    ]
+
+    full = _box_glb()
+    moved = _box_glb(shift=(10.0, 0.5, 0.0))
+    assert any(f.check == "visual LOD mismatch" for f in health.check_render(full, moved, size=64))

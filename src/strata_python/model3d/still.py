@@ -146,25 +146,40 @@ def _bent(normals: Floats, corners: Floats, uv: Floats, relief: Floats, at: Floa
     return bent / np.maximum(np.linalg.norm(bent, axis=1), 1e-12)[:, None]
 
 
-def _scene(
-    model: Glb, look: Drawn, view: tuple[Floats, Floats, Floats] | None
-) -> tuple[Floats, float, tuple[Floats, Floats, Floats]]:
-    """The model's middle, how far it reaches from there, and the camera's axes: the same for every way of drawing it."""
+def _bounds_frame(model: Glb) -> tuple[Floats, float]:
+    """The model's bounding-box centre and bounding-sphere radius from its drawn vertices."""
     everything = np.concatenate([s.points[s.faces].reshape(-1, 3) for s in model.surfaces if len(s.faces)])
     middle = (everything.min(axis=0) + everything.max(axis=0)) / 2
     radius = float(np.linalg.norm(everything - middle, axis=1).max()) or 1.0
+    return middle, radius
+
+
+def _scene(
+    model: Glb,
+    look: Drawn,
+    view: tuple[Floats, Floats, Floats] | None,
+    frame: tuple[Floats, float] | None = None,
+) -> tuple[Floats, float, tuple[Floats, Floats, Floats]]:
+    """The model's middle, how far it reaches from there, and the camera's axes: the same for every way of drawing it."""
+    middle, radius = frame if frame is not None else _bounds_frame(model)
     if look == "flat":
         # A drawing is seen square on, from whichever side shows more of the thing, as the viewer turns it.
+        everything = np.concatenate([s.points[s.faces].reshape(-1, 3) for s in model.surfaces if len(s.faces)])
         extent = np.ptp(everything, axis=0)
         return middle, radius, camera(90.0 if extent[2] > extent[0] * 1.2 else 180.0, 0.0)
     return middle, radius, view or camera()
 
 
 def draw(
-    model: Glb, size: int = SIZE, look: Drawn = "standard", view: tuple[Floats, Floats, Floats] | None = None
+    model: Glb,
+    size: int = SIZE,
+    look: Drawn = "standard",
+    view: tuple[Floats, Floats, Floats] | None = None,
+    frame: tuple[Floats, float] | None = None,
 ) -> bytes:
-    """The model as a square PNG on a transparent ground; `view` (`camera`'s) in place of the standard one."""
-    middle, radius, (right, up, forward) = _scene(model, look, view)
+    """The model as a square PNG on a transparent ground; `view` (`camera`'s) and `frame` (`(middle, radius)`) override
+    the standard camera and auto-framing."""
+    middle, radius, (right, up, forward) = _scene(model, look, view, frame)
     flat = look == "flat"
     distance = MARGIN * radius / math.sin(math.radians(FOV) / 2)
     side = size * SMOOTH

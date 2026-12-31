@@ -12,9 +12,14 @@ multi-angle render + visual LOD diff checks (`check_render`). Also restricted `i
 (skipping sparse accessors) and passed `area_transform=placed.get(m)` in `detail._lighten_upto` to close both minor
 review follow-ups from `#487`/`#163`.
 
-- `src/strata_python/model3d/health.py`, `tests/unit/test_model3d_health.py`: new shared checks and unit tests.
-- `src/strata_python/model3d/detail.py`, `tests/unit/test_model3d_simplify.py`: world-space `area_transform` pass-through
-  and tightened anisotropic spy assertions. `CHANGELOG.md`.
+- `src/strata_python/model3d/health.py` (**new**), `tests/unit/test_model3d_health.py` (**new**): shared checks and
+  unit tests covering all geometry, winding, bloat, debris, placement, draw-call, texture, physics, LOD, and render
+  checks.
+- `src/strata_python/model3d/still.py`: optional `frame=(middle, radius)` parameter on `draw()` so `check_render()`
+  frames full and lighter LODs identically.
+- `src/strata_python/model3d/detail.py`, `tests/unit/test_model3d_simplify.py`: order-independent largest-area
+  per-primitive `area_transform` pass-through and tightened anisotropic spy assertions.
+- `CHANGELOG.md`: document `model3d.health` and the `detail.py` `area_transform` change under `## Unreleased`.
 
 ## 2026-12-30 (EtchClient.bundle and bounded post_bytes)
 

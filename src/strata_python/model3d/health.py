@@ -72,15 +72,6 @@ _DIRECTIONS = (
     (1, "+Y", "-Y"),
     (2, "+Z", "-Z"),
 )
-_TEXTURE_SLOTS = (
-    "normalTexture",
-    "occlusionTexture",
-    "emissiveTexture",
-)
-_PBR_TEXTURE_SLOTS = (
-    "baseColorTexture",
-    "metallicRoughnessTexture",
-)
 
 
 class Finding(ApiModel):
@@ -90,15 +81,20 @@ class Finding(ApiModel):
 
 
 def _is_number(value: Any) -> TypeGuard[int | float]:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except OverflowError:
+        return False
 
 
 def _is_int(value: Any) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _active_mesh_indices(doc: dict[str, Any]) -> set[int]:
-    """Mesh indices referenced by nodes reachable in the active scene (or parentless roots when no scene exists)."""
+def _active_node_indices(doc: dict[str, Any]) -> set[int]:
+    """Node indices reachable from the active scene (or parentless roots when no scene exists)."""
     nodes: list[dict[str, Any]] = doc.get("nodes", [])
     scenes: list[dict[str, Any]] = doc.get("scenes", [])
     if scenes:
@@ -110,21 +106,22 @@ def _active_mesh_indices(doc: dict[str, Any]) -> set[int]:
         children = {c for n in nodes for c in n.get("children", []) if _is_int(c)}
         roots = [i for i in range(len(nodes)) if i not in children]
     seen: set[int] = set()
-    meshes: set[int] = set()
     stack = list(roots)
     while stack:
         idx = stack.pop()
         if not _is_int(idx) or not (0 <= idx < len(nodes)) or idx in seen:
             continue
         seen.add(idx)
-        node = nodes[idx]
-        mesh_idx = node.get("mesh")
-        if _is_int(mesh_idx):
-            meshes.add(mesh_idx)
-        for child in node.get("children", []):
+        for child in nodes[idx].get("children", []):
             if _is_int(child):
                 stack.append(child)
-    return meshes
+    return seen
+
+
+def _active_mesh_indices(doc: dict[str, Any]) -> set[int]:
+    """Mesh indices referenced by nodes reachable in the active scene."""
+    nodes: list[dict[str, Any]] = doc.get("nodes", [])
+    return {mesh_idx for idx in _active_node_indices(doc) if _is_int(mesh_idx := nodes[idx].get("mesh"))}
 
 
 def _parse_model(doc: dict[str, Any], binary: bytes, model: gltf.Glb | None) -> gltf.Glb | None:
@@ -242,15 +239,11 @@ def inside_out(doc: dict[str, Any], binary: bytes) -> list[Finding]:
             material = materials[mat_idx] if _is_int(mat_idx) and 0 <= mat_idx < len(materials) else {}
             attrs = p.get("attributes", {})
             # Only a list of triangles (mode 4, the default) reads three corners at a time.
-            if (
-                p.get("mode", 4) != 4
-                or material.get("doubleSided")
-                or "indices" not in p
-                or "POSITION" not in attrs
-                or "NORMAL" not in attrs
-            ):
+            if p.get("mode", 4) != 4 or material.get("doubleSided") or "POSITION" not in attrs or "NORMAL" not in attrs:
                 continue
-            acc_ids = (attrs["POSITION"], attrs["NORMAL"], p["indices"])
+            acc_ids: list[Any] = [attrs["POSITION"], attrs["NORMAL"]]
+            if "indices" in p:
+                acc_ids.append(p["indices"])
             if any(
                 not _is_int(ai)
                 or not (0 <= ai < len(accessors))
@@ -261,9 +254,38 @@ def inside_out(doc: dict[str, Any], binary: bytes) -> list[Finding]:
                 continue
             points = detail._read(doc, binary, attrs["POSITION"]).astype(np.float64)
             normals = detail._read(doc, binary, attrs["NORMAL"]).astype(np.float64)
-            faces = detail._read(doc, binary, p["indices"]).reshape(-1, 3).astype(np.int64)
+            if len(normals) != len(points):
+                return [
+                    Finding(
+                        check="unreadable geometry",
+                        severity="fail",
+                        message="Normal count does not match vertex position count.",
+                    )
+                ]
+            if "indices" in p:
+                raw_idx = detail._read(doc, binary, p["indices"]).reshape(-1)
+                if len(raw_idx) % 3 != 0:
+                    return [
+                        Finding(
+                            check="unreadable geometry",
+                            severity="fail",
+                            message=f"Triangle index count ({len(raw_idx)}) is not a multiple of 3.",
+                        )
+                    ]
+                faces = raw_idx.reshape(-1, 3).astype(np.int64)
+            else:
+                usable = (len(points) // 3) * 3
+                faces = np.arange(usable, dtype=np.int64).reshape(-1, 3)
             if len(faces) == 0:
                 continue
+            if (faces < 0).any() or (faces >= len(points)).any():
+                return [
+                    Finding(
+                        check="unreadable geometry",
+                        severity="fail",
+                        message="Triangle index references an out-of-range vertex.",
+                    )
+                ]
             a, b, c = (points[faces[:, i]] for i in range(3))
             facing = np.einsum("ij,ij->i", np.cross(b - a, c - a), normals[faces].sum(axis=1))
             wrong += int((facing < 0).sum())
@@ -496,6 +518,27 @@ def textures(
     meshes: list[dict[str, Any]] = doc.get("meshes", [])
     out: list[Finding] = []
 
+    def _effective_tex_coord(ref: dict[str, Any]) -> int:
+        ext = ref.get("extensions")
+        if isinstance(ext, dict):
+            khr = ext.get("KHR_texture_transform")
+            if isinstance(khr, dict) and _is_int(khr.get("texCoord")):
+                return int(khr["texCoord"])
+        tc = ref.get("texCoord", 0)
+        return int(tc) if _is_int(tc) else 0
+
+    def _texture_sources(tex: dict[str, Any]) -> set[int]:
+        found: set[int] = set()
+        src = tex.get("source")
+        if _is_int(src):
+            found.add(int(src))
+        ext = tex.get("extensions")
+        if isinstance(ext, dict):
+            for val in ext.values():
+                if isinstance(val, dict) and _is_int(val.get("source")):
+                    found.add(int(val["source"]))
+        return found
+
     missing_uv = 0
     for mesh_idx in sorted(_active_mesh_indices(doc)):
         if not (0 <= mesh_idx < len(meshes)):
@@ -505,13 +548,9 @@ def textures(
             if not _is_int(mat_idx) or not (0 <= mat_idx < len(mats)):
                 continue
             mat = mats[mat_idx]
-            pbr = mat.get("pbrMetallicRoughness", {})
             attrs = p.get("attributes", {})
-            refs = [pbr.get(k) for k in _PBR_TEXTURE_SLOTS] + [mat.get(k) for k in _TEXTURE_SLOTS]
-            if any(
-                isinstance(ref, dict) and f"TEXCOORD_{cast(dict[str, Any], ref).get('texCoord', 0)}" not in attrs
-                for ref in refs
-            ):
+            refs = normalize._iter_texture_refs(mat)
+            if any(f"TEXCOORD_{_effective_tex_coord(ref)}" not in attrs for ref in refs):
                 missing_uv += 1
     if missing_uv:
         out.append(
@@ -524,27 +563,30 @@ def textures(
 
     ref_imgs: set[int] = set()
     albedo_imgs: set[int] = set()
+    broken_tex_refs = 0
     for mat in mats:
         pbr = mat.get("pbrMetallicRoughness", {})
-        slots: list[tuple[bool, Any]] = [(k == "baseColorTexture", pbr.get(k)) for k in _PBR_TEXTURE_SLOTS] + [
-            (False, mat.get(k)) for k in _TEXTURE_SLOTS
-        ]
-        for is_base, ref in slots:
-            if not isinstance(ref, dict):
-                continue
-            ti = cast(dict[str, Any], ref).get("index")
+        base_ref = pbr.get("baseColorTexture") if isinstance(pbr, dict) else None
+        if isinstance(base_ref, dict):
+            bti = cast(dict[str, Any], base_ref).get("index")
+            if _is_int(bti) and 0 <= bti < len(texs):
+                bsrc = gltf.texture_source(texs[bti])
+                if bsrc is not None and 0 <= bsrc < len(imgs):
+                    albedo_imgs.add(bsrc)
+        for ref in normalize._iter_texture_refs(mat):
+            ti = ref.get("index")
             if not _is_int(ti) or not (0 <= ti < len(texs)):
+                broken_tex_refs += 1
                 continue
-            src = gltf.texture_source(texs[ti])
-            if src is not None and 0 <= src < len(imgs):
-                ref_imgs.add(src)
-                if is_base:
-                    albedo_imgs.add(src)
+            srcs = _texture_sources(texs[ti])
+            if not srcs or any(not (0 <= s < len(imgs)) for s in srcs):
+                broken_tex_refs += 1
+            ref_imgs.update(s for s in srcs if 0 <= s < len(imgs))
 
     orphan_count = len(imgs) - len(ref_imgs)
     tot_bytes = 0
     max_side = 0
-    corrupt_count = 0
+    corrupt_count = broken_tex_refs
     blank_count = 0
     img_dims: dict[int, tuple[int, int]] = {}
     for idx, im in enumerate(imgs):
@@ -711,6 +753,17 @@ def physics(doc: dict[str, Any], binary: bytes, *, model: gltf.Glb | None = None
     tot_mass = 0.0
     joint_constrained: set[int] = set()
 
+    def is_ancestor(ancestor: int, node: int) -> bool:
+        seen: set[int] = set()
+        cur = parent_map.get(node)
+        while cur is not None and cur not in seen:
+            if cur == ancestor:
+                return True
+            seen.add(cur)
+            cur = parent_map.get(cur)
+        return False
+
+    has_static_collider = any("collider" in pext_of(k) and nearest_rb(k) is None for k in range(len(nodes)))
     for ni in range(len(nodes)):
         pext = pext_of(ni)
         if "joint" in pext:
@@ -725,10 +778,16 @@ def physics(doc: dict[str, Any], binary: bytes, *, model: gltf.Glb | None = None
             else:
                 rb_a = nearest_rb(ni)
                 rb_b = nearest_rb(cn)
-                if rb_a is not None:
-                    joint_constrained.add(rb_a)
-                if rb_b is not None:
-                    joint_constrained.add(rb_b)
+                # Exempt a child body jointed to an ancestor rigid body or to a static body with a collider.
+                if rb_a is not None and rb_b is not None and rb_a != rb_b:
+                    if is_ancestor(rb_b, rb_a):
+                        joint_constrained.add(rb_a)
+                    elif is_ancestor(rb_a, rb_b):
+                        joint_constrained.add(rb_b)
+                elif has_static_collider and (rb_a is None) != (rb_b is None):
+                    child_rb = rb_a if rb_a is not None else rb_b
+                    if child_rb is not None:
+                        joint_constrained.add(child_rb)
                 jdef = pjoints[ji]
                 limits = jdef.get("limits", []) if isinstance(jdef, dict) else []
                 limit_bad = False
@@ -741,12 +800,14 @@ def physics(doc: dict[str, Any], binary: bytes, *, model: gltf.Glb | None = None
                         or (lo_v is not None and hi_v is not None and float(lo_v) > float(hi_v) + 1e-6)
                     ):
                         limit_bad = True
-                if limit_bad:
+                if limit_bad or (
+                    parsed is not None
+                    and (
+                        (ni in world and _point_to_aabb_distance(world[ni][:3, 3], low, high) > max_joint_dist)
+                        or (cn in world and _point_to_aabb_distance(world[cn][:3, 3], low, high) > max_joint_dist)
+                    )
+                ):
                     bad_joints += 1
-                elif parsed is not None and ni in world:
-                    pos = world[ni][:3, 3]
-                    if _point_to_aabb_distance(pos, low, high) > max_joint_dist:
-                        bad_joints += 1
 
     for ni in range(len(nodes)):
         pext = pext_of(ni)
@@ -773,7 +834,7 @@ def physics(doc: dict[str, Any], binary: bytes, *, model: gltf.Glb | None = None
                 else:
                     tot_mass += float(mass)
                 sub = subtree(ni)
-                has_col = any("collider" in pext_of(k) for k in sub)
+                has_col = any("collider" in pext_of(k) for k in sub if nearest_rb(k) == ni)
                 if not has_col and ni not in joint_constrained:
                     missing_col += 1
 
@@ -819,21 +880,52 @@ def physics(doc: dict[str, Any], binary: bytes, *, model: gltf.Glb | None = None
 
 
 def whole_only(doc: dict[str, Any]) -> list[Finding]:
-    """Clips that move everything as one block: each animated node has all of the model under it."""
+    """Clips that move everything as one block: each animated node has all active-scene meshes under it."""
     nodes: list[dict[str, Any]] = doc.get("nodes", [])
+    active = _active_node_indices(doc)
 
-    def meshes(i: int, seen: set[int]) -> set[int]:
-        if i in seen or not _is_int(i) or not (0 <= i < len(nodes)):
-            return set()
-        seen.add(i)
-        found = {i} if "mesh" in nodes[i] else set[int]()
-        return found.union(*(meshes(c, seen) for c in nodes[i].get("children", [])))
+    def meshes(root: int) -> set[int]:
+        seen: set[int] = set()
+        found: set[int] = set()
+        stack = [root]
+        while stack:
+            i = stack.pop()
+            if not _is_int(i) or not (0 <= i < len(nodes)) or i in seen:
+                continue
+            seen.add(i)
+            if i in active and "mesh" in nodes[i]:
+                found.add(i)
+            stack.extend(nodes[i].get("children", []))
+        return found
 
-    everything = {i for i, n in enumerate(nodes) if "mesh" in n}
+    everything = {i for i in active if "mesh" in nodes[i]}
     rigid: list[str] = []
     for clip in doc.get("animations", []):
-        moved = [c["target"]["node"] for c in clip["channels"] if "node" in c["target"]]
-        if moved and all(meshes(i, set()) == everything for i in moved):
+        if not isinstance(clip, dict):
+            return [Finding(check="malformed animation", severity="fail", message="Animation entry is not an object.")]
+        channels = clip.get("channels")
+        if not isinstance(channels, list):
+            return [
+                Finding(
+                    check="malformed animation",
+                    severity="fail",
+                    message=f"Animation {clip.get('name', 'clip')!r} is missing its channels list.",
+                )
+            ]
+        moved: list[int] = []
+        for ch in channels:
+            if not isinstance(ch, dict) or not isinstance(ch.get("target"), dict):
+                return [
+                    Finding(
+                        check="malformed animation",
+                        severity="fail",
+                        message=f"Animation {clip.get('name', 'clip')!r} has a channel without a target.",
+                    )
+                ]
+            target_node = ch["target"].get("node")
+            if _is_int(target_node):
+                moved.append(target_node)
+        if moved and everything and all(meshes(i) == everything for i in moved):
             rigid.append(str(clip.get("name", "clip")))
     if not rigid:
         return []
@@ -853,7 +945,7 @@ def check(data: bytes, *, real_size: bool = False) -> list[Finding]:
         model = gltf.Glb.from_parts(doc, binary)
     except gltf.ModelError as e:
         return [Finding(check="unreadable geometry", severity="fail", message=str(e))]
-    return (
+    raw = (
         geometry(doc, binary, model=model)
         + inside_out(doc, binary)
         + whole_only(doc)
@@ -865,6 +957,13 @@ def check(data: bytes, *, real_size: bool = False) -> list[Finding]:
         + textures(doc, binary, real_size=real_size, model=model)
         + physics(doc, binary, model=model)
     )
+    seen: set[str] = set()
+    out: list[Finding] = []
+    for f in raw:
+        if f.check not in seen:
+            seen.add(f.check)
+            out.append(f)
+    return out
 
 
 def check_level(full_data: bytes, lighter_data: bytes, level: str = "medium") -> list[Finding]:
@@ -935,6 +1034,7 @@ def check_render(
         except gltf.ModelError as e:
             return [Finding(check=f"{level} unreadable geometry", severity="fail", message=str(e))]
 
+    frame = still._bounds_frame(full_model)
     covs: list[float] = []
     means: list[float] = []
     stds: list[float] = []
@@ -942,7 +1042,11 @@ def check_render(
 
     for vname, yaw, pitch in RENDER_VIEWS:
         cam = still.camera(yaw, pitch)
-        with Image.open(io.BytesIO(still.draw(full_model, size, view=cam))) as f_pil:
+        try:
+            full_png = still.draw(full_model, size, view=cam, frame=frame)
+        except (OSError, ValueError) as e:
+            return [Finding(check="corrupt texture", severity="fail", message=f"Render failed: {e}")]
+        with Image.open(io.BytesIO(full_png)) as f_pil:
             img_f = np.asarray(f_pil.convert("RGBA"), dtype=np.float32) / 255.0
         af = img_f[..., 3]
         covs.append(float((af > 0.1).mean()))
@@ -954,7 +1058,11 @@ def check_render(
             means.append(0.0)
             stds.append(0.0)
         if med_model is not None:
-            with Image.open(io.BytesIO(still.draw(med_model, size, view=cam))) as m_pil:
+            try:
+                med_png = still.draw(med_model, size, view=cam, frame=frame)
+            except (OSError, ValueError) as e:
+                return [Finding(check=f"{level} corrupt texture", severity="fail", message=f"Render failed: {e}")]
+            with Image.open(io.BytesIO(med_png)) as m_pil:
                 img_m = np.asarray(m_pil.convert("RGBA"), dtype=np.float32) / 255.0
             am = img_m[..., 3]
             union = (af > 0.1) | (am > 0.1)
