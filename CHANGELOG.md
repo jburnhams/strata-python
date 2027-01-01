@@ -4,6 +4,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `maths.classification`: predicates `prime` ("prime" and "not prime") and `factor_of` ("factors of 12" and "not factors
+  of 12"), off unless a template names them: an easier round to play before listing every prime or factor.
+
 ## 1.18.3 (2027-01-01)
 
 ### Added

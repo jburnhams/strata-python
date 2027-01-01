@@ -588,6 +588,27 @@ def test_number_order_edge_cases_and_validation() -> None:
     assert any("leak" in msg for msg in gen.verify_round(leaked, built.key))
 
 
+def test_numbers_sort_by_prime_and_by_factor() -> None:
+    primes = [v for v in range(0, 20) if eval_predicate(v, {"op": "prime"})]
+    assert primes == [2, 3, 5, 7, 11, 13, 17, 19]
+    assert [v for v in range(0, 14) if eval_predicate(v, {"op": "factor_of", "value": 12})] == [1, 2, 3, 4, 6, 12]
+    with pytest.raises(ValueError, match="positive"):
+        eval_predicate(3, {"op": "factor_of", "value": 0})
+    with pytest.raises(ValidationError, match="nothing to ask"):  # no number to find the factors of is that small
+        ClassificationParams(count=4, min_value=1, max_value=5, predicates=("factor_of",), require_both_nonempty=False)
+    gen = ClassificationGenerator()
+    for op, labels in (("prime", ("prime", "not prime")), ("factor_of", ("factors of 6", "not factors of 6"))):
+        params = ClassificationParams(count=4, min_value=1, max_value=7, predicates=(op,))
+        for seed in range(30):
+            built = gen.generate(
+                _ctx(), params, gen.DataModel(), Wording(), Step(label="s", scaffolding="supported"), _rng(seed)
+            )
+            assert (built.stimulus["matching_label"], built.stimulus["complement_label"]) == labels
+            assert gen.check(built.key, {k: built.key[k] for k in ("matching", "complement")}).correct
+            assert built.key["matching"]
+            assert built.key["complement"]
+
+
 def test_classification_edge_cases_and_validation() -> None:
     with pytest.raises(ValidationError):
         ClassificationParams(predicates=())
@@ -612,9 +633,9 @@ def test_classification_edge_cases_and_validation() -> None:
     with pytest.raises(ValueError, match="positive"):
         eval_predicate(6, {"op": "multiple_of", "value": 0})
     with pytest.raises(ValueError, match="Unknown predicate"):
-        eval_predicate(6, {"op": "prime"})
+        eval_predicate(6, {"op": "perfect"})
     with pytest.raises(ValueError, match="Unknown predicate"):
-        describe_predicate({"op": "prime"})
+        describe_predicate({"op": "perfect"})
     assert eval_predicate(24, {"op": "contains_digit", "value": 2}) is True
     assert eval_predicate(24, {"op": "le", "value": 24}) is True
     assert eval_predicate(24, {"op": "ge", "value": 24}) is True

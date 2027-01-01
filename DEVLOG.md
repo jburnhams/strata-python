@@ -2,6 +2,15 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2027-01-01 (Sorting primes and factors)
+
+**Listing every factor or every prime is a first round that asks for everything at once; the owner wants a topic to start
+with a choice. Sorting a few numbers into two boxes is that round.**
+
+- `src/strata_python/maths/classification.py`: **new** predicates `prime` and `factor_of`.
+- `tests/unit/test_maths_wave2.py`: both, and that each box gets a number.
+- `CHANGELOG.md`.
+
 ## 2027-01-01 (A map for the shortest way)
 
 **The owner found "which way is shortest?" drawn as three bare lines far too hard, and asked for a stylised map with a
