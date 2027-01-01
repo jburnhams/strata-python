@@ -165,3 +165,13 @@ def test_branching_arrows_repeat_only_when_nothing_else_is_left() -> None:
     params = {"operations": ["*"], "max_mul_div": 3, "min_branches": 4, "max_branches": 4}
     for built in _rounds("branching_arrows", "BranchingArrowsGenerator", params, 20):
         assert {b["operand"] for b in built.stimulus["branches"]} == {2, 3}
+
+
+def test_roman_numerals_say_our_numbers() -> None:
+    def asked(n: int, direction: str) -> set[str]:
+        params = {"min_count": n, "max_count": n, "direction": direction}
+        return {b.prompt for b in _rounds("roman_numerals", "RomanNumeralsGenerator", params, 5)}
+
+    assert asked(1, "from_roman") == {"Write this Roman numeral in our numbers."}
+    assert asked(1, "to_roman") == {"Write this number in Roman numerals."}
+    assert asked(3, "from_roman") == {"Write each value in our numbers."}

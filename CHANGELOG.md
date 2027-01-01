@@ -10,6 +10,11 @@ What each release adds or changes for an app that depends on strata-python, newe
   plainly shortest or longest way; `roads` sets how far apart they are and `scenery` names pictures to put beside them.
   The stimulus gains `scenery` and a `picture` on a node, both only when used.
 
+### Changed
+
+- `maths.roman_numerals`: `{direction}` says "our numbers" where it said "decimal numbers", and a round with one value
+  says "Write this Roman numeral in our numbers.". An app that asserts or pre-records the old words updates them.
+
 ## 1.18.2 (2027-01-01)
 
 ### Changed
