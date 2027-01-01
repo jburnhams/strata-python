@@ -5,6 +5,7 @@ according to one explicit predicate (order within groups is immaterial)."""
 
 from __future__ import annotations
 
+import math
 import random
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal, cast
@@ -32,7 +33,11 @@ __all__ = [
     "eval_predicate",
 ]
 
-PredicateKind = Literal["even", "odd", "two_digit", "contains_digit", "lt", "le", "gt", "ge", "multiple_of"]
+PredicateKind = Literal[
+    "even", "odd", "two_digit", "contains_digit", "lt", "le", "gt", "ge", "multiple_of", "factor_of", "prime"
+]  # fmt: skip
+# Small numbers with at least four factors, so there is more to find than 1 and the number.
+_FACTORED = (6, 8, 10, 12, 14, 15, 16, 18, 20, 24)
 
 
 class ClassificationParams(PooledParams):
@@ -87,6 +92,13 @@ def eval_predicate(value: int, predicate: Mapping[str, Any]) -> bool:
         if divisor <= 0:
             raise ValueError("multiple_of divisor must be positive.")
         return value % divisor == 0
+    if op == "factor_of":
+        number = int(cast("int", arg))
+        if number <= 0:
+            raise ValueError("factor_of number must be positive.")
+        return value > 0 and number % value == 0
+    if op == "prime":
+        return value >= 2 and all(value % d for d in range(2, math.isqrt(value) + 1))
     raise ValueError(f"Unknown predicate op: {op!r}.")
 
 
@@ -105,6 +117,8 @@ def describe_predicate(predicate: Mapping[str, Any]) -> str:
         "gt": f"numbers greater than {arg}",
         "ge": f"numbers greater than or equal to {arg}",
         "multiple_of": f"multiples of {arg}",
+        "factor_of": f"factors of {arg}",
+        "prime": "prime",
     }
     if op not in labels:
         raise ValueError(f"Unknown predicate op: {op!r}.")
@@ -125,6 +139,8 @@ def describe_complement(predicate: Mapping[str, Any]) -> str:
         "gt": f"numbers {arg} or less",
         "ge": f"numbers less than {arg}",
         "multiple_of": f"numbers that are not multiples of {arg}",
+        "factor_of": f"not factors of {arg}",
+        "prime": "not prime",
     }
     if op not in labels:
         raise ValueError(f"Unknown predicate op: {op!r}.")
@@ -132,12 +148,15 @@ def describe_complement(predicate: Mapping[str, Any]) -> str:
 
 
 def _candidate_predicates_for_op(op: PredicateKind, min_value: int, max_value: int) -> list[dict[str, Any]]:
-    if op in ("even", "odd", "two_digit"):
+    if op in ("even", "odd", "two_digit", "prime"):
         return [{"op": op}]
     if op == "contains_digit":
         return [{"op": op, "value": d} for d in range(1, 10)]
     if op == "multiple_of":
         return [{"op": op, "value": d} for d in (2, 3, 4, 5, 10)]
+    if op == "factor_of":
+        # A number past the range would leave its own largest factor unasked.
+        return [{"op": op, "value": n} for n in _FACTORED if n <= max_value]
     lo = min_value + 1 if op in ("lt", "ge") else min_value
     hi = max_value - 1 if op in ("le", "gt") else max_value
     if lo > hi:
