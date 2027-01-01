@@ -373,7 +373,9 @@ def test_a_submission_named_twice_is_one_job(service):
     assert len(service.jobs) == 5
     three = [{"x": 1}, {"x": 2}, {"x": 3}]  # some names held already, some new: ids come back in the order asked
     ids = sm.submit_many("chat", three, app="strata-agent", priority="low", keys=["new", "run 1 turn 0", "newer"])
-    assert ids[1] == first and len(set(ids)) == 3 and len(service.jobs) == 7
+    assert ids[1] == first
+    assert len(set(ids)) == 3
+    assert len(service.jobs) == 7
     assert sm.submit_many("chat", three[:2], app="strata-agent", priority="low", keys=["newer", "new"]) == [
         ids[2],
         ids[0],
