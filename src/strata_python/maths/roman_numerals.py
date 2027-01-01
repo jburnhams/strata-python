@@ -247,9 +247,12 @@ class RomanNumeralsGenerator:
         romans = [int_to_roman(v) for v in values]
         shown: list[int | str] = list(values) if to_roman else list(romans)
         expected: list[int | str] = list(romans) if to_roman else list(values)
-        dir_label = "Roman numerals" if to_roman else "decimal numbers"
+        dir_label = (
+            "Roman numerals" if to_roman else "our numbers"
+        )  # not "decimal numbers": nobody this age knows them by that
         fmt = {"count": count, "direction": dir_label}
-        prompt = format_text(wording.prompt, "Write each value in {direction}.", fmt)
+        one = "Write this {} in {{direction}}.".format("number" if to_roman else "Roman numeral")
+        prompt = format_text(wording.prompt, one if count == 1 else "Write each value in {direction}.", fmt)
         say = format_text(wording.say, prompt, fmt)
         return BuiltRound(
             prompt=prompt,

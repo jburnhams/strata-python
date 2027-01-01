@@ -2,6 +2,18 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2027-01-01 (A map for the shortest way)
+
+**The owner found "which way is shortest?" drawn as three bare lines far too hard, and asked for a stylised map with a
+plainly long and a plainly short road.**
+
+- `src/strata_python/maths/path_count.py`: **new** `Walk`, `Scenery`, `Node.picture` and `_random_walk`; the generator's
+  `walks`, `scenery`, `roads` and `want`. No road is a ruled line, and each is at least 1.4 times the next shorter.
+- `tests/unit/test_authoring_bounds.py`: one plain answer, not always the same road, and nothing standing on a road.
+- `src/strata_python/maths/roman_numerals.py`: "our numbers" for "decimal numbers", and a line for one value: a round
+  review found the words too hard for who plays it. `tests/unit/test_authoring_bounds.py`: both.
+- `CHANGELOG.md`.
+
 ## 2027-01-01 (Odd and even in one word)
 
 **The owner asked for the buttons of an odd or even round to say just odd and even.**
