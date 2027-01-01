@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2027-01-01 (A map of two roads can be saved)
+
+**The first step of the shortest way is two roads, and the verifier refused it for having fewer than three answers.**
+
+- `src/strata_python/maths/path_count.py`: **new** `PathCountGenerator.expected_cardinality`.
+- `tests/unit/test_authoring_bounds.py`, `CHANGELOG.md`.
+
 ## 2027-01-01 (Naming a submission)
 
 **strata-agent plan item 1.7: a run that stops between strata-models accepting its job and recording the id must find the

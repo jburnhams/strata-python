@@ -89,6 +89,18 @@ def _along(p: Any, a: str, b: str) -> list[tuple[float, float]]:
     ]
 
 
+def test_a_map_of_two_roads_says_it_has_two_answers() -> None:
+    """The verifier asks for three different answers unless told there are fewer, so no step of two roads could be saved."""
+    from strata_python.maths.path_count import PathCountGenerator, PathCountGeneratorParams
+
+    gen, step = PathCountGenerator(), Step(label="s", scaffolding="independent")
+    walks = [{"who": "dog", "to": "bone"}]
+    for params, answers in (({"walks": walks}, 2), ({"walks": walks, "roads": "three"}, 3), ({}, None)):
+        assert (
+            gen.expected_cardinality(PathCountGeneratorParams.model_validate(params), gen.DataModel(), step) == answers
+        )
+
+
 def test_walks_take_no_other_map() -> None:
     with pytest.raises(ValidationError, match="leave out question"):
         _rounds("path_count", "PathCountGenerator", {"walks": [{"who": "a", "to": "b"}], "task": "reach"}, 1)
