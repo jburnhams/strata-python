@@ -2,6 +2,15 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2027-01-01 (Naming a submission)
+
+**strata-agent plan item 1.7: a run that stops between strata-models accepting its job and recording the id must find the
+same job again.**
+
+- `src/strata_python/clients/models.py`: `keys` and `key`.
+- `src/strata_python/testing.py`: `FakeModels` keeps one job per app and name.
+- `tests/unit/test_clients_models.py`, `CHANGELOG.md`.
+
 ## 2027-01-01 (Sorting primes and factors)
 
 **Listing every factor or every prime is a first round that asks for everything at once; the owner wants a topic to start

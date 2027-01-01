@@ -361,6 +361,18 @@ def test_chat_sync_headers_tool_calls_and_image_blocks(service):
         sm.chat([{"role": "user", "content": "hi"}], app="strata-agent")
 
 
+def test_a_submission_named_twice_is_one_job(service):
+    def send(key, app="strata-agent"):
+        return sm.chat_submit([{"role": "user", "content": "hi"}], app=app, priority="low", key=key)
+
+    first = send("run 1 turn 0")
+    assert send("run 1 turn 0") == first
+    assert send("run 1 turn 1") != first
+    assert send("run 1 turn 0", app="other") != first
+    assert send(None) != send(None)
+    assert len(service.jobs) == 5
+
+
 def test_chat_submit_and_nonblocking_poll(service):
     job_id = sm.chat_submit(
         [{"role": "user", "content": "batch me"}],
