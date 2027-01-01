@@ -603,7 +603,8 @@ def test_numbers_sort_by_prime_and_by_factor() -> None:
             )
             assert (built.stimulus["matching_label"], built.stimulus["complement_label"]) == labels
             assert gen.check(built.key, {k: built.key[k] for k in ("matching", "complement")}).correct
-            assert built.key["matching"] and built.key["complement"]
+            assert built.key["matching"]
+            assert built.key["complement"]
 
 
 def test_classification_edge_cases_and_validation() -> None:
