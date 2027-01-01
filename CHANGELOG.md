@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.18.4 (2027-01-01)
+
 ### Added
 
 - `maths.classification`: predicates `prime` ("prime" and "not prime") and `factor_of` ("factors of 12" and "not factors
