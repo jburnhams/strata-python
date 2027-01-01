@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.18.3 (2027-01-01)
+
 ### Added
 
 - `maths.path_count`: `walks` (who is going where, by picture name) makes a picture map of winding roads, with one
