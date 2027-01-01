@@ -37,6 +37,8 @@ __all__ = [
     "PathCountGeneratorParams",
     "PathCountParams",
     "Route",
+    "Scenery",
+    "Walk",
     "all_routes",
     "check_path_count",
     "crossing_counts",
@@ -64,6 +66,19 @@ class Node(BaseModel):
     value: int | None = Field(default=None, ge=0, le=100)
     crossing: bool = False
     label: str | None = Field(default=None, max_length=40)
+    # A thing drawn at this place, by the app's own name for it. On a map with pictures a place with nothing to show is
+    # only a bend in a road, and the board draws nothing there.
+    picture: str | None = Field(default=None, min_length=1, max_length=40)
+
+
+class Scenery(BaseModel):
+    """A picture beside the roads, so that a map looks like a place. It plays no part in the answer."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    picture: str = Field(min_length=1, max_length=40)
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
 
 
 class Edge(BaseModel):
@@ -105,6 +120,7 @@ class PathCountParams(BaseModel):
     # Page art drawn under the map; `draw_roads` is false when it already shows the paths (they still steer a trace).
     background: str | None = Field(default=None, min_length=1, max_length=100, pattern=r"^[A-Za-z0-9._/-]+$")
     draw_roads: bool = True
+    scenery: tuple[Scenery, ...] = Field(default=(), max_length=12)
     # One per route or start, for the pupil's lines.
     colours: tuple[str, ...] = Field(default=(), max_length=6)
 
@@ -614,6 +630,52 @@ def _random_extreme(rng: random.Random, want: Literal["shortest", "longest"]) ->
     return PathCountParams(task="extreme", nodes=tuple(nodes), edges=tuple(edges), routes=tuple(routes), want=want)
 
 
+# One map of winding roads: none is a ruled line, so "straight is shorter" is not what is asked, and each road is at
+# least 1.4 times as long as the next shorter, which shows at a glance.
+_MAP_ENDS = ((0.1, 0.42), (0.9, 0.42))
+_MAP_ROADS: Mapping[str, tuple[tuple[float, float], ...]] = {
+    "direct": ((0.36, 0.36), (0.5, 0.41), (0.64, 0.47)),
+    "over": ((0.18, 0.16), (0.42, 0.07), (0.62, 0.16), (0.84, 0.12)),
+    "snake": ((0.12, 0.72), (0.26, 0.9), (0.4, 0.68), (0.52, 0.62), (0.62, 0.88), (0.8, 0.9), (0.9, 0.68)),
+}
+_MAP_SPOTS = ((0.5, 0.24), (0.27, 0.56), (0.75, 0.66), (0.43, 0.87), (0.76, 0.28))
+_ROADS = {"far": ("direct", "snake"), "near": ("direct", "over"), "three": ("direct", "over", "snake")}
+
+
+def _random_walk(rng: random.Random, g: PathCountGeneratorParams) -> PathCountParams:
+    walk = rng.choice(g.walks)
+    across, down = rng.random() < 0.5, rng.random() < 0.5
+
+    def at(spot: tuple[float, float]) -> tuple[float, float]:
+        return round(1 - spot[0] if across else spot[0], 3), round(1 - spot[1] if down else spot[1], 3)
+
+    (sx, sy), (gx, gy) = (at(e) for e in _MAP_ENDS)
+    nodes = [Node(id="s", x=sx, y=sy, picture=walk.who), Node(id="g", x=gx, y=gy, picture=walk.to)]
+    edges: list[Edge] = []
+    routes: list[Route] = []
+    names = list(_ROADS[g.roads])
+    rng.shuffle(names)  # so the first road is not always the answer
+    for i, name in enumerate(names):
+        bends = [at(b) for b in _MAP_ROADS[name]]
+        half = len(bends) // 2
+        mid = f"m{i}"
+        nodes.append(Node(id=mid, x=bends[half][0], y=bends[half][1]))
+        edges += [
+            Edge(a="s", b=mid, points=tuple(bends[:half])),
+            Edge(a=mid, b="g", points=tuple(bends[half + 1 :])),
+        ]
+        routes.append(Route(id=f"r{i + 1}", path=("s", mid, "g")))
+    things = rng.sample(g.scenery, min(len(g.scenery), len(_MAP_SPOTS)))
+    beside = [at(s) for s in rng.sample(_MAP_SPOTS, len(things))]
+    word = {2: {"shortest": "shorter", "longest": "longer"}}.get(len(routes), {}).get(g.want, g.want)
+    story = walk.story or f"The {walk.who} is going to the {walk.to}."
+    return PathCountParams(
+        task="extreme", nodes=tuple(nodes), edges=tuple(edges), routes=tuple(routes), want=g.want,
+        question=f"{story} Which way is {word}?",
+        scenery=tuple(Scenery(picture=t, x=x, y=y) for t, (x, y) in zip(things, beside, strict=True)),
+    )  # fmt: skip
+
+
 def _random_reach(rng: random.Random) -> PathCountParams:
     """A grid split into two tangled parts, so only following the roads says which starts reach the flag."""
     w, h = rng.choice(((3, 3), (4, 3)))
@@ -742,13 +804,37 @@ def _prompt(p: PathCountParams) -> str:
             return "Where does each one come out?"
 
 
+class Walk(BaseModel):
+    """Who is going where, as pictures; `story` replaces "The dog is going to the bone."."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    who: str = Field(min_length=1, max_length=40)
+    to: str = Field(min_length=1, max_length=40)
+    story: str | None = Field(default=None, min_length=1, max_length=120)
+
+
 class PathCountGeneratorParams(PooledParams):
-    """Either one authored map (`question`) or a random one, optionally of one `task`."""
+    """One authored map (`question`), a picture map of winding roads (`walks`), or a random one, optionally of one
+    `task`."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     question: PathCountParams | None = None
     task: Task | None = None
+    walks: tuple[Walk, ...] = Field(default=(), max_length=40)
+    scenery: tuple[str, ...] = Field(default=(), max_length=40)
+    # Two roads, one far longer (`far`) or half as long again (`near`), or all three.
+    roads: Literal["far", "near", "three"] = "far"
+    want: Literal["shortest", "longest"] = "shortest"
+
+    @model_validator(mode="after")
+    def _walks_alone(self) -> PathCountGeneratorParams:
+        if self.walks and (self.question is not None or self.task not in (None, "extreme")):
+            raise ValueError("walks make their own shortest or longest way: leave out question and any other task.")
+        if not self.walks and {"scenery", "roads", "want"} & self.model_fields_set:
+            raise ValueError("scenery, roads and want are for walks.")
+        return self
 
 
 class PathCountGenerator:
@@ -793,7 +879,7 @@ class PathCountGenerator:
         params = drawn(params, rng)
         del ctx, data, step
         g = cast("PathCountGeneratorParams", params)
-        p = g.question or _random_params(rng, g.task)
+        p = g.question or (_random_walk(rng, g) if g.walks else _random_params(rng, g.task))
         prompt = format_text(wording.prompt, _prompt(p).replace("{", "{{").replace("}", "}}"), {})
         example = _example_response(p)
         stimulus: dict[str, Any] = {
@@ -817,6 +903,8 @@ class PathCountGenerator:
             stimulus["background"] = p.background
         if not p.draw_roads:
             stimulus["draw_roads"] = False
+        if p.scenery:
+            stimulus["scenery"] = [s.model_dump(mode="json") for s in p.scenery]
         if p.colours:
             stimulus["colours"] = list(p.colours)
         if p.task == "all-routes":

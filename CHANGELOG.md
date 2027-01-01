@@ -4,6 +4,12 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `maths.path_count`: `walks` (who is going where, by picture name) makes a picture map of winding roads, with one
+  plainly shortest or longest way; `roads` sets how far apart they are and `scenery` names pictures to put beside them.
+  The stimulus gains `scenery` and a `picture` on a node, both only when used.
+
 ### Changed
 
 - `maths.classification`: the two boxes of an odd or even sort are labelled "odd" and "even" (they were "odd numbers"

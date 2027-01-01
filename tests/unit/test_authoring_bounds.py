@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import importlib
+import math
 import random
+from itertools import pairwise
 from typing import Any
 
 import pytest
@@ -46,6 +48,50 @@ def test_odd_and_even_are_one_word_each(predicate: str, other: str) -> None:
     (built,) = _rounds("classification", "ClassificationGenerator", {"predicates": [predicate]}, 1)
     assert built.stimulus["complement_label"] == other
     assert built.prompt == f"Sort the numbers into {predicate} and {other}."
+
+
+@pytest.mark.parametrize(("roads", "ways"), [("far", 2), ("near", 2), ("three", 3)])
+@pytest.mark.parametrize("want", ["shortest", "longest"])
+def test_a_picture_map_has_one_plain_answer(roads: str, ways: int, want: str) -> None:
+    from strata_python.maths.path_count import PathCountParams, extreme_routes, route_length
+
+    params: dict[str, Any] = {
+        "walks": [{"who": "dog", "to": "bone"}],
+        "scenery": ["tree", "pond", "house"],
+        "roads": roads,
+        "want": want,
+    }
+    answers: set[str] = set()
+    for built in _rounds("path_count", "PathCountGenerator", params, 40):
+        p = PathCountParams.model_validate(built.key["params"])
+        lengths = sorted(route_length(p, r.path) or 0 for r in p.routes)
+        assert len(lengths) == ways
+        assert all(b >= 1.4 * a for a, b in pairwise(lengths))
+        answers.update(extreme_routes(p))
+        assert built.prompt.startswith("The dog is going to the bone. Which way is ")
+        assert [n["picture"] for n in built.stimulus["nodes"] if "picture" in n] == ["dog", "bone"]
+        spots = [(s["x"], s["y"]) for s in built.stimulus["scenery"]]
+        assert len(spots) == 3
+        # A picture beside the roads never stands on one.
+        for a, b in [(e.a, e.b) for e in p.edges]:
+            assert min(math.dist(s, q) for s in spots for q in _along(p, a, b)) > 0.08
+    assert len(answers) == ways  # the answer is not always the same road
+
+
+def _along(p: Any, a: str, b: str) -> list[tuple[float, float]]:
+    at = {n.id: (n.x, n.y) for n in p.nodes}
+    (edge,) = [e for e in p.edges if (e.a, e.b) == (a, b)]
+    line = [at[a], *edge.points, at[b]]
+    return [
+        (x1 + (x2 - x1) * t / 20, y1 + (y2 - y1) * t / 20) for (x1, y1), (x2, y2) in pairwise(line) for t in range(21)
+    ]
+
+
+def test_walks_take_no_other_map() -> None:
+    with pytest.raises(ValidationError, match="leave out question"):
+        _rounds("path_count", "PathCountGenerator", {"walks": [{"who": "a", "to": "b"}], "task": "reach"}, 1)
+    with pytest.raises(ValidationError, match="are for walks"):
+        _rounds("path_count", "PathCountGenerator", {"roads": "near"}, 1)
 
 
 def test_conversion_units_can_be_limited() -> None:
