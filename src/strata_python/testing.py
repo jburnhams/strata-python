@@ -661,7 +661,14 @@ class FakeModels:
             items = cast("list[Json]", body.get("items") or [])
             rest = {k: v for k, v in body.items() if k not in ("items", "batch", "keys")}
             batch = body.get("batch")
-            keys: list[str | None] = list(cast("list[str]", body.get("keys") or [])) or [None] * len(items)
+            named = cast("list[str] | None", body.get("keys"))
+            if named is not None and (  # as the service: refused whole, before anything is queued
+                len(named) != len(items)
+                or len(set(named)) != len(named)
+                or not all(0 < len(k) <= 200 and "\x00" not in k for k in named)
+            ):
+                raise HTTPException(400, "keys is one distinct name of 1 to 200 characters, without NUL, for each item")
+            keys: list[str | None] = list(named) if named is not None else [None] * len(items)
             ids: list[int] = []
             for p, key in zip(items, keys, strict=True):  # as the service: one app's name again is the job it has
                 have = None if key is None else (rest.get("app"), key)

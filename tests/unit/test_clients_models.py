@@ -371,6 +371,11 @@ def test_a_submission_named_twice_is_one_job(service):
     assert send("run 1 turn 0", app="other") != first
     assert send(None) != send(None)
     assert len(service.jobs) == 5
+    two = [{"x": 1}, {"x": 2}]
+    for bad in (["a"], ["a", "b", "c"], ["a", "a"], ["a", ""], ["a", "k" * 201], ["a", "b\x00"]):
+        with pytest.raises(sm.JobFailed, match="keys is one distinct name"):
+            sm.submit_many("chat", two, app="strata-agent", priority="low", keys=bad)
+    assert len(service.jobs) == 5
 
 
 def test_chat_submit_and_nonblocking_poll(service):
