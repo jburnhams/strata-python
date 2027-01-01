@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.18.2 (2027-01-01)
+
 ### Changed
 
 - `maths.classification`: the two boxes of an odd or even sort are labelled "odd" and "even" (they were "odd numbers"
