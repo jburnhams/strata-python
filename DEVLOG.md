@@ -7,7 +7,7 @@ Why each change was made and which files it touched, newest day first. For what 
 **The owner asked for the buttons of an odd or even round to say just odd and even.**
 
 - `src/strata_python/maths/classification.py`: `describe_predicate` and `describe_complement`.
-- `tests/unit/test_authoring_bounds.py`, `tests/unit/test_mep_maths.py`: the new words.
+- `tests/unit/test_authoring_bounds.py`: the new words.
 - `CHANGELOG.md`.
 
 ## 2026-12-31 (Top-down `model3d.health` render views)
