@@ -867,6 +867,12 @@ class PathCountGenerator:
         del params, data
         return frozenset()
 
+    def expected_cardinality(self, params: BaseModel, data: BaseModel, step: Step) -> int | None:
+        """A picture map has as many answers as roads: two on an easy step, which is no lack of variety."""
+        del data, step
+        g = cast("PathCountGeneratorParams", params)
+        return len(_ROADS[g.roads]) if g.walks else None
+
     def generate(
         self,
         ctx: VerificationContext,
