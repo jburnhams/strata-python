@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2027-01-01 (Two numbers in each box)
+
+**A review of a sorting round found boxes that held one number: there is nothing to sort in that.**
+
+- `src/strata_python/maths/classification.py`: the numbers drawn for each box start at two, or at all there are.
+- `tests/unit/test_maths_wave2.py`, `CHANGELOG.md`.
+
 ## 2027-01-01 (A map of two roads can be saved)
 
 **The first step of the shortest way is two roads, and the verifier refused it for having fewer than three answers.**

@@ -4,6 +4,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Changed
+
+- `maths.classification`: each box gets at least two numbers where the range has them (`require_both_nonempty`), so a
+  stored seed may build other numbers than it did.
+
 ## 1.18.6 (2027-01-01)
 
 ### Fixed
