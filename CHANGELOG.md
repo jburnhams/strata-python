@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.18.7 (2027-01-01)
+
 ### Changed
 
 - `maths.classification`: each box gets at least two numbers where the range has them (`require_both_nonempty`), so a
