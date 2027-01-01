@@ -639,24 +639,39 @@ _MAP_ROADS: Mapping[str, tuple[tuple[float, float], ...]] = {
     "snake": ((0.12, 0.72), (0.26, 0.9), (0.4, 0.68), (0.52, 0.62), (0.62, 0.88), (0.8, 0.9), (0.9, 0.68)),
 }
 _MAP_SPOTS = ((0.5, 0.24), (0.27, 0.56), (0.75, 0.66), (0.43, 0.87), (0.76, 0.28))
+# The same three with every road on one side of the direct one, which in the map above is always the middle of three.
+_STACKED_ENDS = ((0.1, 0.78), (0.9, 0.78))
+_STACKED_ROADS: Mapping[str, tuple[tuple[float, float], ...]] = {
+    "direct": ((0.36, 0.85), (0.5, 0.81), (0.64, 0.74)),
+    "over": ((0.24, 0.54), (0.42, 0.46), (0.58, 0.58), (0.77, 0.5)),
+    "snake": (
+        (0.06, 0.5), (0.08, 0.12), (0.24, 0.33), (0.4, 0.1), (0.56, 0.35), (0.72, 0.1), (0.93, 0.14), (0.94, 0.52),
+    ),
+}  # fmt: skip
+_STACKED_SPOTS = ((0.5, 0.66), (0.24, 0.12), (0.56, 0.12), (0.3, 0.68), (0.78, 0.9))
 _ROADS = {"far": ("direct", "snake"), "near": ("direct", "over"), "three": ("direct", "over", "snake")}
 
 
 def _random_walk(rng: random.Random, g: PathCountGeneratorParams) -> PathCountParams:
     walk = rng.choice(g.walks)
     across, down = rng.random() < 0.5, rng.random() < 0.5
+    ends, roads, spots = (
+        (_STACKED_ENDS, _STACKED_ROADS, _STACKED_SPOTS)
+        if g.roads == "three" and rng.random() < 0.5
+        else (_MAP_ENDS, _MAP_ROADS, _MAP_SPOTS)
+    )
 
     def at(spot: tuple[float, float]) -> tuple[float, float]:
         return round(1 - spot[0] if across else spot[0], 3), round(1 - spot[1] if down else spot[1], 3)
 
-    (sx, sy), (gx, gy) = (at(e) for e in _MAP_ENDS)
+    (sx, sy), (gx, gy) = (at(e) for e in ends)
     nodes = [Node(id="s", x=sx, y=sy, picture=walk.who), Node(id="g", x=gx, y=gy, picture=walk.to)]
     edges: list[Edge] = []
     routes: list[Route] = []
     names = list(_ROADS[g.roads])
     rng.shuffle(names)  # so the first road is not always the answer
     for i, name in enumerate(names):
-        bends = [at(b) for b in _MAP_ROADS[name]]
+        bends = [at(b) for b in roads[name]]
         half = len(bends) // 2
         mid = f"m{i}"
         nodes.append(Node(id=mid, x=bends[half][0], y=bends[half][1]))
@@ -665,8 +680,8 @@ def _random_walk(rng: random.Random, g: PathCountGeneratorParams) -> PathCountPa
             Edge(a=mid, b="g", points=tuple(bends[half + 1 :])),
         ]
         routes.append(Route(id=f"r{i + 1}", path=("s", mid, "g")))
-    things = rng.sample(g.scenery, min(len(g.scenery), len(_MAP_SPOTS)))
-    beside = [at(s) for s in rng.sample(_MAP_SPOTS, len(things))]
+    things = rng.sample(g.scenery, min(len(g.scenery), len(spots)))
+    beside = [at(s) for s in rng.sample(spots, len(things))]
     word = {2: {"shortest": "shorter", "longest": "longer"}}.get(len(routes), {}).get(g.want, g.want)
     story = walk.story or f"The {walk.who} is going to the {walk.to}."
     return PathCountParams(
