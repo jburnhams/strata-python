@@ -4,6 +4,13 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Changed
+
+- `maths.classification`: the two boxes of an odd or even sort are labelled "odd" and "even" (they were "odd numbers"
+  and "even numbers"), and the default question says "Sort the numbers into odd and even."
+  or "... even and odd.". An app that asserts or pre-records the old words updates them. `{rule}` and `{other}` in an
+  app's own wording change too: "Find {rule}." on an odd or even round becomes "Find the {rule} numbers.".
+
 ## 1.18.1 (2026-12-31)
 
 ### Fixed
