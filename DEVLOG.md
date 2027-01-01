@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2027-01-01 (Odd and even in one word)
+
+**The owner asked for the buttons of an odd or even round to say just odd and even.**
+
+- `src/strata_python/maths/classification.py`: `describe_predicate` and `describe_complement`.
+- `tests/unit/test_authoring_bounds.py`, `tests/unit/test_mep_maths.py`: the new words.
+- `CHANGELOG.md`.
+
 ## 2026-12-31 (Top-down `model3d.health` render views)
 
 **`health.RENDER_VIEWS` used positive pitch (`+22°`), which looks up from underneath the model in `still.camera`.**

@@ -33,7 +33,7 @@ def test_tally_rounds_have_one_largest_row() -> None:
 
 @pytest.mark.parametrize(
     ("predicate", "other"),
-    [("even", "odd numbers"), ("lt", "or more"), ("contains_digit", "numbers without the digit"), ("ge", "less than")],
+    [("even", "odd"), ("lt", "or more"), ("contains_digit", "numbers without the digit"), ("ge", "less than")],
 )
 def test_classification_names_the_other_group(predicate: str, other: str) -> None:
     (built,) = _rounds("classification", "ClassificationGenerator", {"predicates": [predicate]}, 1)

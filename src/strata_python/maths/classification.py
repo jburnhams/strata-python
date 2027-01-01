@@ -91,12 +91,13 @@ def eval_predicate(value: int, predicate: Mapping[str, Any]) -> bool:
 
 
 def describe_predicate(predicate: Mapping[str, Any]) -> str:
-    """Render a concise learner-facing label for a classification predicate."""
+    """Render a concise learner-facing label for a classification predicate: one word where one will do, since the boxes
+    it names hold numbers in plain sight and a new reader has to read it."""
     op = str(predicate["op"])
     arg = predicate.get("value")
     labels = {
-        "even": "even numbers",
-        "odd": "odd numbers",
+        "even": "even",
+        "odd": "odd",
         "two_digit": "two-digit numbers",
         "contains_digit": f"numbers containing the digit {arg}",
         "lt": f"numbers less than {arg}",
@@ -115,8 +116,8 @@ def describe_complement(predicate: Mapping[str, Any]) -> str:
     op = str(predicate["op"])
     arg = predicate.get("value")
     labels = {
-        "even": "odd numbers",
-        "odd": "even numbers",
+        "even": "odd",
+        "odd": "even",
         "two_digit": "numbers without two digits",
         "contains_digit": f"numbers without the digit {arg}",
         "lt": f"numbers {arg} or more",
