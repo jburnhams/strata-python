@@ -594,6 +594,8 @@ def test_numbers_sort_by_prime_and_by_factor() -> None:
     assert [v for v in range(0, 14) if eval_predicate(v, {"op": "factor_of", "value": 12})] == [1, 2, 3, 4, 6, 12]
     with pytest.raises(ValueError, match="positive"):
         eval_predicate(3, {"op": "factor_of", "value": 0})
+    with pytest.raises(ValidationError, match="nothing to ask"):  # no number to find the factors of is that small
+        ClassificationParams(count=4, min_value=1, max_value=5, predicates=("factor_of",), require_both_nonempty=False)
     gen = ClassificationGenerator()
     for op, labels in (("prime", ("prime", "not prime")), ("factor_of", ("factors of 6", "not factors of 6"))):
         params = ClassificationParams(count=4, min_value=1, max_value=7, predicates=(op,))

@@ -57,6 +57,9 @@ class ClassificationParams(PooledParams):
             raise ValueError(f"min_value ({self.min_value}) must be <= max_value ({self.max_value}).")
         if self.max_value - self.min_value + 1 < self.count:
             raise ValueError("Not enough distinct values in range for count.")
+        for op in self.predicates:
+            if not _candidate_predicates_for_op(op, self.min_value, self.max_value):
+                raise ValueError(f"Predicate {op!r} has nothing to ask on [{self.min_value}, {self.max_value}].")
         if self.require_both_nonempty:
             universe = range(self.min_value, self.max_value + 1)
             for op in self.predicates:
