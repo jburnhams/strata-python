@@ -7,7 +7,8 @@ Why each change was made and which files it touched, newest day first. For what 
 **Trying a picture map of three roads found the shortest between the other two every time, which is an answer with no road looked at.**
 
 - `src/strata_python/maths/path_count.py`: a second map with all three roads on one side.
-- `tests/unit/test_authoring_bounds.py`, `CHANGELOG.md`.
+- `tests/unit/test_authoring_bounds.py`: the shortest road is the middle one in 30 to 70 of 100 maps.
+- `CHANGELOG.md`: says that a stored seed of three roads may draw another map.
 
 ## 2027-01-01 (Two numbers in each box)
 
