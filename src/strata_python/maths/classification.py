@@ -276,7 +276,9 @@ class ClassificationGenerator:
         if p.require_both_nonempty:
             in_set = [v for v in universe if eval_predicate(v, predicate)]
             out_set = [v for v in universe if not eval_predicate(v, predicate)]
-            pick_in = min(max(1, rng.randint(1, p.count - 1)), len(in_set))
+            # Two in each box where the range has them: a box for one number is no sorting, and the last is left over.
+            least = min(2, len(in_set), len(out_set))
+            pick_in = min(rng.randint(least, p.count - least), len(in_set))
             pick_out = p.count - pick_in
             if pick_out > len(out_set):
                 pick_out = len(out_set)

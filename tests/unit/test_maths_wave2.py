@@ -605,8 +605,7 @@ def test_numbers_sort_by_prime_and_by_factor() -> None:
             )
             assert (built.stimulus["matching_label"], built.stimulus["complement_label"]) == labels
             assert gen.check(built.key, {k: built.key[k] for k in ("matching", "complement")}).correct
-            assert built.key["matching"]
-            assert built.key["complement"]
+            assert min(len(built.key["matching"]), len(built.key["complement"])) >= 2  # one number is no sorting
 
 
 def test_classification_edge_cases_and_validation() -> None:
@@ -630,6 +629,14 @@ def test_classification_edge_cases_and_validation() -> None:
         assert cb.key["matching"]
         assert cb.key["complement"]
         assert cb.key["predicate"]["value"] != 10
+    one = ClassificationParams(count=4, min_value=1, max_value=5, predicates=("lt",))
+    assert {  # a box takes one only where the range has no second number for it
+        min(len(b.key["matching"]), len(b.key["complement"]))
+        for b in (
+            cgen.generate(_ctx(), one, cgen.DataModel(), Wording(), Step(label="s", scaffolding="supported"), _rng(s))
+            for s in range(50)
+        )
+    } <= {1, 2}
     with pytest.raises(ValueError, match="positive"):
         eval_predicate(6, {"op": "multiple_of", "value": 0})
     with pytest.raises(ValueError, match="Unknown predicate"):
