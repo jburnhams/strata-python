@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.18.6 (2027-01-01)
+
 ### Fixed
 
 - `maths.path_count`: a picture map (`walks`) of two roads says it has two answers, so a template with one passes the
