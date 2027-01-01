@@ -581,6 +581,7 @@ class FakeModels:
         self.down = False
         self._failures: list[tuple[str | None, str]] = []
         self._polls: dict[int, int] = {}
+        self._named: dict[tuple[object, str], int] = {}  # (app, submit key) -> job id
         self._asked: dict[int, Json] = {}  # job id -> the load options its submit asked for
         app = FastAPI()
         self.app = app
@@ -658,14 +659,27 @@ class FakeModels:
         def submit_bulk(body: Json) -> Json:  # pyright: ignore[reportUnusedFunction]
             known(str(body.get("role")))
             items = cast("list[Json]", body.get("items") or [])
-            rest = {k: v for k, v in body.items() if k not in ("items", "batch")}
+            rest = {k: v for k, v in body.items() if k not in ("items", "batch", "keys")}
             batch = body.get("batch")
-            return {
-                "ids": [
-                    add({**rest, "params": p, "priority": rest.get("priority") or "normal", "batch": batch})["id"]
-                    for p in items
-                ]
-            }
+            named = cast("list[str] | None", body.get("keys"))
+            if named is not None and (  # as the service: refused whole, before anything is queued
+                len(named) != len(items)
+                or len(set(named)) != len(named)
+                or not all(0 < len(k) <= 200 and "\x00" not in k for k in named)
+            ):
+                raise HTTPException(400, "keys is one distinct name of 1 to 200 characters, without NUL, for each item")
+            keys: list[str | None] = list(named) if named is not None else [None] * len(items)
+            ids: list[int] = []
+            for p, key in zip(items, keys, strict=True):  # as the service: one app's name again is the job it has
+                have = None if key is None else (rest.get("app"), key)
+                if have is not None and have in self._named:
+                    ids.append(self._named[have])
+                    continue
+                job = add({**rest, "params": p, "priority": rest.get("priority") or "normal", "batch": batch})
+                if have is not None:
+                    self._named[have] = job["id"]
+                ids.append(job["id"])
+            return {"ids": ids}
 
         @app.get("/api/jobs/{job_id}")
         def poll(job_id: int, wait: float | None = None) -> Json:  # pyright: ignore[reportUnusedFunction]

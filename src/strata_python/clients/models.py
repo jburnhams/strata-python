@@ -258,15 +258,21 @@ def submit_many(
     options: Mapping[str, Any] | None = None,
     batch: bool | None = None,
     *,
+    keys: Sequence[str] | None = None,
     base_url: str | None = None,
 ) -> list[int]:
     """Queue one job per params in `items` in a single call (POST /api/jobs/bulk); returns their ids, in order (wait on
     each with `wait`). On a Claude model a call of 20 or more goes through its batch API, half the price and answered
     within 24 hours, so wait accordingly; `batch=True` batches however few, `batch=False` never. Nothing is queued
-    when the role or model is refused."""
+    when the role or model is refused.
+
+    `keys` names each item (1 to 200 characters, distinct): the same app and name again returns the job already queued,
+    whatever became of it. A caller that may stop before it records the ids uses it so as not to queue the work twice. A
+    service from before the field ignores it."""
     body = {
         "role": role, "items": [dict(p or {}) for p in items], "app": app, "priority": priority, "model": model,
         "options": dict(options) if options is not None else None, "batch": batch,
+        **({"keys": list(keys)} if keys is not None else {}),
     }  # fmt: skip
     return [int(i) for i in cast("list[Any]", _call("POST", "/api/jobs/bulk", body, base_url=base_url)["ids"])]
 
@@ -548,10 +554,11 @@ def chat_submit(
     reasoning_effort: str | None = None,
     priority: Priority = "normal",
     batch: bool | None = None,
+    key: str | None = None,
     base_url: str | None = None,
 ) -> int:
     """Queue one multi-turn chat turn on role `chat` via `POST /api/jobs/bulk` and return its job id; check with
-    `poll(job_id)` or wait with `wait(job_id)` and parse with `ChatAnswer.from_json`."""
+    `poll(job_id)` or wait with `wait(job_id)` and parse with `ChatAnswer.from_json`. `key`: as `submit_many`'s `keys`."""
     item = _chat_payload(
         messages, model=model, system=system, tools=tools, tool_choice=tool_choice, max_tokens=max_tokens
     )
@@ -559,7 +566,16 @@ def chat_submit(
         item["effort"] = (
             reasoning_effort  # a job's params name it `effort`; only the OpenAI shape says reasoning_effort
         )
-    (job_id,) = submit_many("chat", [item], app, priority=priority, model=model, batch=batch, base_url=base_url)
+    (job_id,) = submit_many(
+        "chat",
+        [item],
+        app,
+        priority=priority,
+        model=model,
+        batch=batch,
+        keys=None if key is None else [key],
+        base_url=base_url,
+    )
     return job_id
 
 

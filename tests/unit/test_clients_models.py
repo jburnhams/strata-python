@@ -361,6 +361,32 @@ def test_chat_sync_headers_tool_calls_and_image_blocks(service):
         sm.chat([{"role": "user", "content": "hi"}], app="strata-agent")
 
 
+def test_a_submission_named_twice_is_one_job(service):
+    def send(key, app="strata-agent"):
+        return sm.chat_submit([{"role": "user", "content": "hi"}], app=app, priority="low", key=key)
+
+    first = send("run 1 turn 0")
+    assert send("run 1 turn 0") == first
+    assert send("run 1 turn 1") != first
+    assert send("run 1 turn 0", app="other") != first
+    assert send(None) != send(None)
+    assert len(service.jobs) == 5
+    three = [{"x": 1}, {"x": 2}, {"x": 3}]  # some names held already, some new: ids come back in the order asked
+    ids = sm.submit_many("chat", three, app="strata-agent", priority="low", keys=["new", "run 1 turn 0", "newer"])
+    assert ids[1] == first
+    assert len(set(ids)) == 3
+    assert len(service.jobs) == 7
+    assert sm.submit_many("chat", three[:2], app="strata-agent", priority="low", keys=["newer", "new"]) == [
+        ids[2],
+        ids[0],
+    ]
+    two = [{"x": 1}, {"x": 2}]
+    for bad in (["a"], ["a", "b", "c"], ["a", "a"], ["a", ""], ["a", "k" * 201], ["a", "b\x00"]):
+        with pytest.raises(sm.JobFailed, match="keys is one distinct name"):
+            sm.submit_many("chat", two, app="strata-agent", priority="low", keys=bad)
+    assert len(service.jobs) == 7
+
+
 def test_chat_submit_and_nonblocking_poll(service):
     job_id = sm.chat_submit(
         [{"role": "user", "content": "batch me"}],

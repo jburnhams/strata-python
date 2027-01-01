@@ -4,6 +4,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- `clients.models.submit_many(keys=)` and `chat_submit(key=)` name a submission to strata-models, so asking again after a
+  stop gets the job already queued; `FakeModels` does the same.
+
 ## 1.18.4 (2027-01-01)
 
 ### Added
