@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2027-01-01 (The shortest road is not always the middle one)
+
+**Trying a picture map of three roads found the shortest between the other two every time, which is an answer with no road looked at.**
+
+- `src/strata_python/maths/path_count.py`: a second map with all three roads on one side.
+- `tests/unit/test_authoring_bounds.py`, `CHANGELOG.md`.
+
 ## 2027-01-01 (Two numbers in each box)
 
 **A review of a sorting round found boxes that held one number: there is nothing to sort in that.**
