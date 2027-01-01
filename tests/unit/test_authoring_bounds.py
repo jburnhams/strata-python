@@ -41,6 +41,13 @@ def test_classification_names_the_other_group(predicate: str, other: str) -> Non
     assert built.prompt.endswith(f"and {built.stimulus['complement_label']}.")
 
 
+@pytest.mark.parametrize(("predicate", "other"), [("even", "odd"), ("odd", "even")])
+def test_odd_and_even_are_one_word_each(predicate: str, other: str) -> None:
+    (built,) = _rounds("classification", "ClassificationGenerator", {"predicates": [predicate]}, 1)
+    assert built.stimulus["complement_label"] == other
+    assert built.prompt == f"Sort the numbers into {predicate} and {other}."
+
+
 def test_conversion_units_can_be_limited() -> None:
     for built in _rounds("measurement_conversion", "MeasurementConversionGenerator", {"units": ["cm", "m"]}, 40):
         assert built.prompt in ("Convert each amount from cm to m.", "Convert each amount from m to cm.")
