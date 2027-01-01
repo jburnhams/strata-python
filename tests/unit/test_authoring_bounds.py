@@ -67,7 +67,9 @@ def test_a_picture_map_has_one_plain_answer(roads: str, ways: int, want: str) ->
         lengths = sorted(route_length(p, r.path) or 0 for r in p.routes)
         assert len(lengths) == ways
         assert all(b >= 1.4 * a for a, b in pairwise(lengths))
-        answers.update(extreme_routes(p))
+        right = extreme_routes(p)
+        assert len(right) == 1
+        answers.update(right)
         assert built.prompt.startswith("The dog is going to the bone. Which way is ")
         assert [n["picture"] for n in built.stimulus["nodes"] if "picture" in n] == ["dog", "bone"]
         spots = [(s["x"], s["y"]) for s in built.stimulus["scenery"]]
@@ -92,6 +94,9 @@ def test_walks_take_no_other_map() -> None:
         _rounds("path_count", "PathCountGenerator", {"walks": [{"who": "a", "to": "b"}], "task": "reach"}, 1)
     with pytest.raises(ValidationError, match="are for walks"):
         _rounds("path_count", "PathCountGenerator", {"roads": "near"}, 1)
+    for name in ("", "x" * 41):
+        with pytest.raises(ValidationError, match="scenery"):
+            _rounds("path_count", "PathCountGenerator", {"walks": [{"who": "a", "to": "b"}], "scenery": [name]}, 0)
 
 
 def test_conversion_units_can_be_limited() -> None:

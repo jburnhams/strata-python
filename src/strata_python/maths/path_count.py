@@ -13,7 +13,7 @@ import math
 import random
 from collections.abc import Mapping, Sequence
 from itertools import combinations, pairwise
-from typing import Any, Literal, cast
+from typing import Annotated, Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -823,7 +823,7 @@ class PathCountGeneratorParams(PooledParams):
     question: PathCountParams | None = None
     task: Task | None = None
     walks: tuple[Walk, ...] = Field(default=(), max_length=40)
-    scenery: tuple[str, ...] = Field(default=(), max_length=40)
+    scenery: tuple[Annotated[str, Field(min_length=1, max_length=40)], ...] = Field(default=(), max_length=40)
     # Two roads, one far longer (`far`) or half as long again (`near`), or all three.
     roads: Literal["far", "near", "three"] = "far"
     want: Literal["shortest", "longest"] = "shortest"
