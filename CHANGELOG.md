@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.18.8 (2027-01-01)
+
 ### Changed
 
 - `maths.path_count`: in half the picture maps (`walks`) of three roads the shortest is an outer road. It was always the
