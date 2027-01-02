@@ -627,6 +627,23 @@ def test_a_first_sort_is_one_number_then_two() -> None:
             assert not any(gen.check(built.key, t.response).correct for t in samples.traps)
 
 
+def test_a_small_sort_says_how_many_answers_it_has() -> None:
+    gen = ClassificationGenerator()
+    step = Step(label="s", scaffolding="supported")
+    for both, count, high in ((True, 2, 5), (True, 2, 3), (True, 3, 5), (False, 1, 2), (False, 1, 3), (True, 4, 9)):
+        params = ClassificationParams(
+            count=count, min_value=1, max_value=high, predicates=("even",), require_both_nonempty=both
+        )
+        seen = {
+            gen.generate(_ctx(), params, gen.DataModel(), Wording(), step, _rng(seed)).answer for seed in range(200)
+        }
+        said = gen.expected_cardinality(params, gen.DataModel(), step)
+        assert said == (len(seen) if len(seen) < 3 else None), (both, count, high)
+    one = ClassificationParams(count=1, min_value=1, max_value=9, predicates=("odd",), require_both_nonempty=False)
+    built = gen.generate(_ctx(), one, gen.DataModel(), Wording(), step, _rng(1))
+    assert built.prompt == "Put the number in odd or even."
+
+
 def test_classification_edge_cases_and_validation() -> None:
     with pytest.raises(ValidationError):
         ClassificationParams(predicates=())
