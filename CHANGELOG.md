@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.18.11 (2027-01-02)
+
 ### Changed
 
 - `TemplateStore.save_version` and `OverlayStore.save_version` with an `author_run_id` return that run's newest revision
