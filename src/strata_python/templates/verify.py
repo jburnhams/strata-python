@@ -768,7 +768,8 @@ def _sweep_step(
         expected_card = len(entries)
     # "Which one is on the right?" is answered by where a tile is, so its right tile cannot be spread over the slots.
     placed_fn = getattr(gen, "answer_is_a_place", None)
-    placed = bool(placed_fn(params_model)) if callable(placed_fn) else False
+    # A pool has to be all such questions: one of them would excuse unshuffled tiles in the rest.
+    placed = callable(placed_fn) and all(placed_fn(e) for e in entries or [params_model])
 
     def once(code: str, stage: IssueStage, path: str, msg: str, seed: int, severity: IssueSeverity = "error") -> None:
         key = (code, path)

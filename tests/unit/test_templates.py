@@ -31,6 +31,7 @@ from strata_python.templates import (
     strip_answer,
     verify_template,
 )
+from strata_python.templates.pool import PooledParams
 
 
 class PickParams(EmptyModel):
@@ -522,6 +523,17 @@ def test_distribution_hide_cue_and_publish_clips(monkeypatch: pytest.MonkeyPatch
     gen = reg.get(bool_tpl["generator"]["ref"], bool_tpl["generator"]["version"])
     monkeypatch.setattr(type(gen), "answer_is_a_place", lambda _self, params: params.unshuffled, raising=False)
     assert "DIST_SLOT_BIAS" not in {i.code for i in verify_template(bool_tpl, reg, ctx, seeds=120).issues}
+
+    # In a pool, one such question does not excuse the tiles of the others.
+    class PooledPick(PickParams, PooledParams):
+        mark: int = 0
+
+    monkeypatch.setattr(type(gen), "ParamsModel", PooledPick)
+    for second, biased in ((False, True), (True, False)):
+        pool = [{"unshuffled": True}, {"unshuffled": second, "mark": 1}]
+        bool_tpl["steps"][0]["params"] = {"break_kind": "bool_domain", "one_of": pool}
+        found = {i.code for i in verify_template(bool_tpl, reg, ctx, seeds=120).issues}
+        assert ("DIST_SLOT_BIAS" in found) is biased
 
     # hide_cue leaks target word in prompt; missing trap is warning in draft, error in publish.
     leak_tpl = _pick_template()
