@@ -43,7 +43,8 @@ _FACTORED = (6, 8, 10, 12, 14, 15, 16, 18, 20, 24)
 class ClassificationParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    count: int = Field(default=8, ge=4, le=16)
+    # A first round asks where one number goes, then two (one for each box). Sorting a pile comes after that.
+    count: int = Field(default=8, ge=1, le=16)
     min_value: int = Field(default=0, ge=0, le=999)
     max_value: int = Field(default=100, ge=1, le=999)
     predicates: tuple[PredicateKind, ...] = ("even", "odd", "multiple_of", "lt", "contains_digit")
@@ -60,6 +61,8 @@ class ClassificationParams(PooledParams):
         for op in self.predicates:
             if not _candidate_predicates_for_op(op, self.min_value, self.max_value):
                 raise ValueError(f"Predicate {op!r} has nothing to ask on [{self.min_value}, {self.max_value}].")
+        if self.require_both_nonempty and self.count < 2:
+            raise ValueError("One number fills one box: for count 1 set require_both_nonempty to false.")
         if self.require_both_nonempty:
             universe = range(self.min_value, self.max_value + 1)
             for op in self.predicates:
@@ -277,7 +280,8 @@ class ClassificationGenerator:
             in_set = [v for v in universe if eval_predicate(v, predicate)]
             out_set = [v for v in universe if not eval_predicate(v, predicate)]
             # Two in each box where the range has them: a box for one number is no sorting, and the last is left over.
-            least = min(2, len(in_set), len(out_set))
+            # Two or three numbers are too few for that, and put one in a box on purpose.
+            least = min(2, p.count // 2, len(in_set), len(out_set))
             pick_in = min(rng.randint(least, p.count - least), len(in_set))
             pick_out = p.count - pick_in
             if pick_out > len(out_set):

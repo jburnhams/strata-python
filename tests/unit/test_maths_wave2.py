@@ -608,6 +608,25 @@ def test_numbers_sort_by_prime_and_by_factor() -> None:
             assert min(len(built.key["matching"]), len(built.key["complement"])) >= 2  # one number is no sorting
 
 
+def test_a_first_sort_is_one_number_then_two() -> None:
+    gen = ClassificationGenerator()
+    step = Step(label="s", scaffolding="supported")
+    with pytest.raises(ValidationError, match="One number fills one box"):
+        ClassificationParams(count=1, min_value=1, max_value=9, predicates=("odd",))
+    for count, both, sizes in ((1, False, {(0, 1)}), (2, True, {(1, 1)}), (3, True, {(1, 2)})):
+        params = ClassificationParams(
+            count=count, min_value=1, max_value=9, predicates=("odd", "even"), require_both_nonempty=both
+        )
+        for seed in range(30):
+            built = gen.generate(_ctx(), params, gen.DataModel(), Wording(), step, _rng(seed))
+            groups = {k: built.key[k] for k in ("matching", "complement")}
+            assert tuple(sorted(map(len, groups.values()))) in sizes
+            assert gen.verify_round(built, built.key) == []
+            samples = gen.sample_responses(built, built.key)
+            assert all(gen.check(built.key, r).correct for r in samples.valid)
+            assert not any(gen.check(built.key, t.response).correct for t in samples.traps)
+
+
 def test_classification_edge_cases_and_validation() -> None:
     with pytest.raises(ValidationError):
         ClassificationParams(predicates=())
