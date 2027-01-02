@@ -66,6 +66,16 @@ def _tpl(tpl_id: str = "matching", title: str = "Matching") -> RoundTemplate:
     )
 
 
+def test_the_same_run_sending_the_same_spec_again_adds_no_version(store: TemplateStore) -> None:
+    first = store.save_version(_tpl(title="V1"), author="strata-agent", author_run_id="run-1")
+    again = store.save_version(_tpl(title="V1"), author="strata-agent", author_run_id="run-1", note="retried")
+    assert again.version == first.version == 1
+    assert store.save_version(_tpl(title="V2"), author="strata-agent", author_run_id="run-1").version == 2
+    assert store.save_version(_tpl(title="V1"), author="strata-agent", author_run_id="run-2").version == 3
+    assert store.save_version(_tpl(title="V1"), author="human").version == 4
+    assert [v.version for v in store.list_versions("matching")] == [1, 2, 3, 4]
+
+
 def test_versions_publish_status_and_retired_guard(store: TemplateStore) -> None:
     t0 = datetime.datetime(2026, 12, 21, 6, 0, tzinfo=datetime.UTC)
     v1 = store.save_version(_tpl(title="V1"), author="strata-agent", author_run_id="run-1", at=t0)

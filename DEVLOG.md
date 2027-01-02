@@ -2,6 +2,13 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2027-01-02 (A draft sent twice is filed once)
+
+**strata-agent retries a submission whose reply was lost, and the stores appended a second revision each time.**
+
+- `src/strata_python/templates/store.py`: both `save_version`s return an existing revision for the same id, content hash and `author_run_id`.
+- `tests/unit/test_templates.py`.
+
 ## 2027-01-02 (A question about a place may keep its tiles in order)
 
 **Flashtap asked which picture is on the right over shuffled tiles, so the tile on the right could be marked wrong; in order, the verifier refused it.**

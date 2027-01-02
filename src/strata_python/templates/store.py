@@ -551,6 +551,15 @@ class TemplateStore:
         spec_json = spec.model_dump_json()
         summary_json = None if review_summary is None else json.dumps(dict(review_summary), sort_keys=True)
         with self.engine.begin() as c:
+            if author_run_id is not None:
+                v = self.t.versions
+                same = c.execute(
+                    select(v)
+                    .where(v.c.template_id == spec.id, v.c.content_hash == digest, v.c.author_run_id == author_run_id)
+                    .order_by(v.c.version.desc())
+                ).first()
+                if same is not None:  # the same run sending the same spec again: a retry, not a new revision
+                    return _row_version(same)
             row = c.execute(select(self.t.templates).where(self.t.templates.c.id == spec.id)).first()
             if row is None:
                 version = 1
@@ -1152,6 +1161,15 @@ class OverlayStore:
         skills_json = json.dumps(skills_list)
         summary_json = None if review_summary is None else json.dumps(dict(review_summary), sort_keys=True)
         with self.engine.begin() as c:
+            if author_run_id is not None:
+                v = self.t.versions
+                same = c.execute(
+                    select(v)
+                    .where(v.c.overlay_id == spec.id, v.c.content_hash == digest, v.c.author_run_id == author_run_id)
+                    .order_by(v.c.version.desc())
+                ).first()
+                if same is not None:  # the same run sending the same spec again: a retry, not a new revision
+                    return _row_overlay_version(same)
             row = c.execute(select(self.t.overlays).where(self.t.overlays.c.id == spec.id)).first()
             if row is None:
                 version = 1
