@@ -5,6 +5,7 @@ according to one explicit predicate (order within groups is immaterial)."""
 
 from __future__ import annotations
 
+import itertools
 import math
 import random
 from collections.abc import Mapping, Sequence
@@ -43,7 +44,8 @@ _FACTORED = (6, 8, 10, 12, 14, 15, 16, 18, 20, 24)
 class ClassificationParams(PooledParams):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    count: int = Field(default=8, ge=4, le=16)
+    # A first round asks where one number goes, then two (one for each box). Sorting a pile comes after that.
+    count: int = Field(default=8, ge=1, le=16)
     min_value: int = Field(default=0, ge=0, le=999)
     max_value: int = Field(default=100, ge=1, le=999)
     predicates: tuple[PredicateKind, ...] = ("even", "odd", "multiple_of", "lt", "contains_digit")
@@ -60,6 +62,8 @@ class ClassificationParams(PooledParams):
         for op in self.predicates:
             if not _candidate_predicates_for_op(op, self.min_value, self.max_value):
                 raise ValueError(f"Predicate {op!r} has nothing to ask on [{self.min_value}, {self.max_value}].")
+        if self.require_both_nonempty and self.count < 2:
+            raise ValueError("One number fills one box: for count 1 set require_both_nonempty to false.")
         if self.require_both_nonempty:
             universe = range(self.min_value, self.max_value + 1)
             for op in self.predicates:
@@ -190,6 +194,25 @@ def _choose_predicate(p: ClassificationParams, rng: random.Random) -> dict[str, 
     return rng.choice(options)
 
 
+def _every_predicate_for_op(
+    op: PredicateKind, min_value: int, max_value: int, universe: Sequence[int]
+) -> list[dict[str, Any]]:
+    del universe
+    return _candidate_predicates_for_op(op, min_value, max_value)
+
+
+def _least(p: ClassificationParams, in_range: int, out_of_range: int) -> int:
+    """Two in each box where the range has them: a box for one number is no sorting, and the last is left over. Two or
+    three numbers are too few for that, and put one in a box on purpose."""
+    return min(2, p.count // 2, in_range, out_of_range)
+
+
+def _matching_sizes(p: ClassificationParams, in_range: int, out_of_range: int) -> range:
+    """How many numbers can be in the matching box, of `in_range` that fit it and `out_of_range` that do not."""
+    least = _least(p, in_range, out_of_range) if p.require_both_nonempty else 0
+    return range(max(least, p.count - out_of_range), min(p.count - least, in_range) + 1)
+
+
 def check_classification(
     source_values: Sequence[int],
     predicate: Mapping[str, Any],
@@ -256,6 +279,22 @@ class ClassificationGenerator:
         del params, data
         return _PLACEHOLDERS
 
+    def expected_cardinality(self, params: BaseModel, data: BaseModel, step: Step) -> int | None:
+        """How many different answers there are, when fewer than three: a sort of two numbers to five has two evens."""
+        del data, step
+        p = cast("ClassificationParams", params)
+        universe = range(p.min_value, p.max_value + 1)
+        answers: set[tuple[int, ...]] = set()
+        for op in p.predicates:
+            ask = _feasible_predicates_for_op if p.require_both_nonempty else _every_predicate_for_op
+            for predicate in ask(op, p.min_value, p.max_value, universe):
+                in_set = [v for v in universe if eval_predicate(v, predicate)]
+                for size in _matching_sizes(p, len(in_set), len(universe) - len(in_set)):
+                    answers.update(itertools.islice(itertools.combinations(in_set, size), 3))
+                    if len(answers) >= 3:
+                        return None
+        return len(answers)
+
     def generate(
         self,
         ctx: VerificationContext,
@@ -276,8 +315,7 @@ class ClassificationGenerator:
         if p.require_both_nonempty:
             in_set = [v for v in universe if eval_predicate(v, predicate)]
             out_set = [v for v in universe if not eval_predicate(v, predicate)]
-            # Two in each box where the range has them: a box for one number is no sorting, and the last is left over.
-            least = min(2, len(in_set), len(out_set))
+            least = _least(p, len(in_set), len(out_set))
             pick_in = min(rng.randint(least, p.count - least), len(in_set))
             pick_out = p.count - pick_in
             if pick_out > len(out_set):
@@ -292,7 +330,10 @@ class ClassificationGenerator:
         rule = describe_predicate(predicate)
         other = describe_complement(predicate)
         fmt = {"count": p.count, "rule": rule, "other": other}
-        prompt = format_text(wording.prompt, "Sort the numbers into {rule} and {other}.", fmt)
+        default = (
+            "Put the number in {rule} or {other}." if p.count == 1 else "Sort the numbers into {rule} and {other}."
+        )
+        prompt = format_text(wording.prompt, default, fmt)
         say = format_text(wording.say, prompt, fmt)
         return BuiltRound(
             prompt=prompt,

@@ -4,6 +4,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Changed
+
+- `maths.classification` takes one, two or three numbers (`count` was four or more), for a first round: one number put
+  in its box (with `require_both_nonempty` false), then one for each box, then two in one box and one in the other.
+
 ## 1.18.8 (2027-01-01)
 
 ### Changed

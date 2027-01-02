@@ -248,6 +248,23 @@ WAVE2_TEMPLATES: tuple[RoundTemplate, ...] = (
         "classification",
         "strata.maths.classification",
         (
+            # Two answers each: a small sort has few, and is still a round that can be published.
+            Step(
+                label="one number",
+                scaffolding="supported",
+                params={
+                    "count": 1,
+                    "min_value": 1,
+                    "max_value": 2,
+                    "predicates": ["even"],
+                    "require_both_nonempty": False,
+                },
+            ),
+            Step(
+                label="one for each box",
+                scaffolding="supported",
+                params={"count": 2, "min_value": 1, "max_value": 5, "predicates": ["even"]},
+            ),
             Step(
                 label="parity",
                 scaffolding="supported",
@@ -606,6 +623,44 @@ def test_numbers_sort_by_prime_and_by_factor() -> None:
             assert (built.stimulus["matching_label"], built.stimulus["complement_label"]) == labels
             assert gen.check(built.key, {k: built.key[k] for k in ("matching", "complement")}).correct
             assert min(len(built.key["matching"]), len(built.key["complement"])) >= 2  # one number is no sorting
+
+
+def test_a_first_sort_is_one_number_then_two() -> None:
+    gen = ClassificationGenerator()
+    step = Step(label="s", scaffolding="supported")
+    with pytest.raises(ValidationError, match="One number fills one box"):
+        ClassificationParams(count=1, min_value=1, max_value=9, predicates=("odd",))
+    for count, both, sizes in ((1, False, {(0, 1)}), (2, True, {(1, 1)}), (3, True, {(1, 2)})):
+        params = ClassificationParams(
+            count=count, min_value=1, max_value=9, predicates=("odd", "even"), require_both_nonempty=both
+        )
+        for seed in range(30):
+            built = gen.generate(_ctx(), params, gen.DataModel(), Wording(), step, _rng(seed))
+            groups = {k: built.key[k] for k in ("matching", "complement")}
+            assert tuple(sorted(map(len, groups.values()))) in sizes
+            assert gen.verify_round(built, built.key) == []
+            samples = gen.sample_responses(built, built.key)
+            assert samples.valid
+            assert samples.traps
+            assert all(gen.check(built.key, r).correct for r in samples.valid)
+            assert not any(gen.check(built.key, t.response).correct for t in samples.traps)
+
+
+def test_a_small_sort_says_how_many_answers_it_has() -> None:
+    gen = ClassificationGenerator()
+    step = Step(label="s", scaffolding="supported")
+    for both, count, high in ((True, 2, 5), (True, 2, 3), (True, 3, 5), (False, 1, 2), (False, 1, 3), (True, 4, 9)):
+        params = ClassificationParams(
+            count=count, min_value=1, max_value=high, predicates=("even",), require_both_nonempty=both
+        )
+        seen = {
+            gen.generate(_ctx(), params, gen.DataModel(), Wording(), step, _rng(seed)).answer for seed in range(200)
+        }
+        said = gen.expected_cardinality(params, gen.DataModel(), step)
+        assert said == (len(seen) if len(seen) < 3 else None), (both, count, high)
+    one = ClassificationParams(count=1, min_value=1, max_value=9, predicates=("odd",), require_both_nonempty=False)
+    built = gen.generate(_ctx(), one, gen.DataModel(), Wording(), step, _rng(1))
+    assert built.prompt == "Put the number in odd or even."
 
 
 def test_classification_edge_cases_and_validation() -> None:

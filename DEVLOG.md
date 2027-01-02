@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2027-01-02 (Sorting starts with one number)
+
+**A learner's first round should be the smallest way into its topic, and a sort could not be smaller than four numbers.**
+
+- `src/strata_python/maths/classification.py`: `count` from 1; two or three numbers put one in a box.
+- `tests/unit/test_maths_wave2.py`: one, two and three numbers, their groups and their wrong answers.
+- `CHANGELOG.md`.
+
 ## 2027-01-01 (The shortest road is not always the middle one)
 
 **Trying a picture map of three roads found the shortest between the other two every time, which is an answer with no road looked at.**
