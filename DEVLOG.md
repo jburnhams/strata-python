@@ -7,7 +7,9 @@ Why each change was made and which files it touched, newest day first. For what 
 **strata-agent retries a submission whose reply was lost, and the stores appended a second revision each time.**
 
 - `src/strata_python/templates/store.py`: both `save_version`s (templates and overlays) return the run's newest revision when it already has the same content hash; a retired one is still refused.
-- `tests/unit/test_templates_store.py`, `tests/unit/test_templates_overlay.py`.
+- `tests/unit/test_templates_store.py`: a run's repeat adds no version; a revert (A, B, A) and a retried save on a retired template behave as a new save would.
+- `tests/unit/test_templates_overlay.py`: a run's repeated overlay save returns the same revision.
+- `CHANGELOG.md`: the line for apps.
 
 ## 2027-01-02 (A question about a place may keep its tiles in order)
 
