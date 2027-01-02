@@ -576,7 +576,8 @@ class TemplateStore:
                         .order_by(v.c.version.desc())
                     ).first()
                     # This run's newest revision already holds this content: a retry. Content the run went back to
-                    # after saving something else is a new revision.
+                    # after saving something else is a new revision. Another author's later save does not make it one:
+                    # a late retry must not put the run's draft back over an edit made since.
                     if mine is not None and mine.content_hash == digest:
                         return _row_version(mine)
                 version = int(row.latest_version) + 1
@@ -1194,7 +1195,8 @@ class OverlayStore:
                         .order_by(v.c.version.desc())
                     ).first()
                     # This run's newest revision already holds this content: a retry. Content the run went back to
-                    # after saving something else is a new revision.
+                    # after saving something else is a new revision. Another author's later save does not make it one:
+                    # a late retry must not put the run's draft back over an edit made since.
                     if mine is not None and mine.content_hash == digest:
                         return _row_overlay_version(mine)
                 expected_latest = int(row.latest_version)

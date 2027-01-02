@@ -81,6 +81,14 @@ def test_the_same_run_sending_the_same_spec_again_adds_no_version(store: Templat
         store.save_version(_tpl(title="V1"), author="strata-agent", author_run_id="run-1")
 
 
+def test_a_late_retry_does_not_undo_a_save_made_since(store: TemplateStore) -> None:
+    store.save_version(_tpl(title="V1"), author="strata-agent", author_run_id="run-1")
+    store.save_version(_tpl(title="Edited"), author="human")
+    # the run's first send landed but its reply was lost: sending it again must not put V1 back over the edit
+    assert store.save_version(_tpl(title="V1"), author="strata-agent", author_run_id="run-1").version == 1
+    assert [v.version for v in store.list_versions("matching")] == [1, 2]
+
+
 def test_versions_publish_status_and_retired_guard(store: TemplateStore) -> None:
     t0 = datetime.datetime(2026, 12, 21, 6, 0, tzinfo=datetime.UTC)
     v1 = store.save_version(_tpl(title="V1"), author="strata-agent", author_run_id="run-1", at=t0)
