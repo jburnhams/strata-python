@@ -74,6 +74,11 @@ def test_the_same_run_sending_the_same_spec_again_adds_no_version(store: Templat
     assert store.save_version(_tpl(title="V1"), author="strata-agent", author_run_id="run-2").version == 3
     assert store.save_version(_tpl(title="V1"), author="human").version == 4
     assert [v.version for v in store.list_versions("matching")] == [1, 2, 3, 4]
+    # run-1 goes back to V1 after its V2: a new revision, not the old one
+    assert store.save_version(_tpl(title="V1"), author="strata-agent", author_run_id="run-1").version == 5
+    store.set_status("matching", "retired")
+    with pytest.raises(ValueError, match="retired"):
+        store.save_version(_tpl(title="V1"), author="strata-agent", author_run_id="run-1")
 
 
 def test_versions_publish_status_and_retired_guard(store: TemplateStore) -> None:
