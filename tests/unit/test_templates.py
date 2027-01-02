@@ -500,7 +500,7 @@ def test_sweep_detects_option_match_faults(break_kind: str, expected_code: str):
     assert any(i.code == expected_code for i in rep.issues), rep.issues
 
 
-def test_distribution_hide_cue_and_publish_clips():
+def test_distribution_hide_cue_and_publish_clips(monkeypatch: pytest.MonkeyPatch):
     reg, ctx = _registry(), _ctx()
 
     # Boolean domain cardinality 2 passes low-variety check; unshuffled triggers DIST_SLOT_BIAS.
@@ -517,6 +517,11 @@ def test_distribution_hide_cue_and_publish_clips():
     codes = {i.code for i in rep.issues}
     assert "DIST_LOW_VARIETY" not in codes
     assert "DIST_SLOT_BIAS" in codes
+
+    # A question about which place a tile is in ("on the right") says so, and is let keep its tiles in order.
+    gen = reg.get(bool_tpl["generator"]["ref"], bool_tpl["generator"]["version"])
+    monkeypatch.setattr(type(gen), "answer_is_a_place", lambda _self, params: params.unshuffled, raising=False)
+    assert "DIST_SLOT_BIAS" not in {i.code for i in verify_template(bool_tpl, reg, ctx, seeds=120).issues}
 
     # hide_cue leaks target word in prompt; missing trap is warning in draft, error in publish.
     leak_tpl = _pick_template()

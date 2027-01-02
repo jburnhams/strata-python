@@ -766,6 +766,9 @@ def _sweep_step(
     )
     if entries:
         expected_card = len(entries)
+    # "Which one is on the right?" is answered by where a tile is, so its right tile cannot be spread over the slots.
+    placed_fn = getattr(gen, "answer_is_a_place", None)
+    placed = bool(placed_fn(params_model)) if callable(placed_fn) else False
 
     def once(code: str, stage: IssueStage, path: str, msg: str, seed: int, severity: IssueSeverity = "error") -> None:
         key = (code, path)
@@ -941,7 +944,7 @@ def _sweep_step(
     if template.mechanics.scoring == "option_match" and slots:
         k = max(option_slots, len(slots))
         slot_max_share = round(max(slots.values()) / seeds, 3)
-        if seeds >= 100 and k >= 2 and slot_max_share > (1.0 / k) + 0.15:
+        if not placed and seeds >= 100 and k >= 2 and slot_max_share > (1.0 / k) + 0.15:
             _issue(
                 issues,
                 "DIST_SLOT_BIAS",
@@ -949,7 +952,8 @@ def _sweep_step(
                 f"/steps/{step_idx}",
                 f"Correct answer slot share {slot_max_share:.3f} exceeds balanced bound for {k} slots.",
                 step=step_idx,
-                hint="Shuffle options with the seeded RNG before returning BuiltRound.",
+                hint="Shuffle options with the seeded RNG before returning BuiltRound, or, where the question is which place a "
+                "tile is in, say so in the generator's `answer_is_a_place(params)`.",
             )
 
     if seeds >= 50:

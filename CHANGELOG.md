@@ -4,6 +4,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Added
+
+- A round generator may have `answer_is_a_place(params) -> bool`: true where the question is which place a tile is in
+  ("Which one is on the right?"), so the tiles keep their order and `DIST_SLOT_BIAS` is not raised.
+
 ## 1.18.9 (2027-01-02)
 
 ### Changed

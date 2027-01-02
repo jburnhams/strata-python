@@ -2,6 +2,14 @@
 
 Why each change was made and which files it touched, newest day first. For what changed in each release, as an app sees it, read [CHANGELOG.md](CHANGELOG.md).
 
+## 2027-01-02 (A question about a place may keep its tiles in order)
+
+**Flashtap asked which picture is on the right over shuffled tiles, so the tile on the right could be marked wrong; in order, the verifier refused it.**
+
+- `src/strata_python/templates/verify.py`: the optional `answer_is_a_place(params)`; the slot bias hint names it.
+- `tests/unit/test_templates.py`: the same unshuffled round with and without it.
+- `CHANGELOG.md`.
+
 ## 2027-01-02 (Sorting starts with one number)
 
 **A learner's first round should be the smallest way into its topic, and a sort could not be smaller than four numbers.**
