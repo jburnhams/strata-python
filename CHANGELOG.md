@@ -4,6 +4,11 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+### Changed
+
+- `TemplateStore.save_version` and `OverlayStore.save_version` with an `author_run_id` return that run's newest revision
+  when it already holds the same content, instead of appending another: a submission retried after a lost reply files one draft.
+
 ## 1.18.10 (2027-01-02)
 
 ### Added

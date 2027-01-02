@@ -568,6 +568,18 @@ class TemplateStore:
             else:
                 if row.status == "retired":
                     raise ValueError(f"Template {spec.id!r} is retired and cannot accept new revisions.")
+                if author_run_id is not None:
+                    v = self.t.versions
+                    mine = c.execute(
+                        select(v)
+                        .where(v.c.template_id == spec.id, v.c.author_run_id == author_run_id)
+                        .order_by(v.c.version.desc())
+                    ).first()
+                    # This run's newest revision already holds this content: a retry. Content the run went back to
+                    # after saving something else is a new revision. Another author's later save does not make it one:
+                    # a late retry must not put the run's draft back over an edit made since.
+                    if mine is not None and mine.content_hash == digest:
+                        return _row_version(mine)
                 version = int(row.latest_version) + 1
                 values: dict[str, Any] = {"latest_version": version, "updated_at": now}
                 if note is not None:
@@ -1175,6 +1187,18 @@ class OverlayStore:
                     raise ValueError(
                         f"Overlay {spec.id!r} has kind {row.overlay_kind!r}, cannot save {spec.overlay_kind!r}."
                     )
+                if author_run_id is not None:
+                    v = self.t.versions
+                    mine = c.execute(
+                        select(v)
+                        .where(v.c.overlay_id == spec.id, v.c.author_run_id == author_run_id)
+                        .order_by(v.c.version.desc())
+                    ).first()
+                    # This run's newest revision already holds this content: a retry. Content the run went back to
+                    # after saving something else is a new revision. Another author's later save does not make it one:
+                    # a late retry must not put the run's draft back over an edit made since.
+                    if mine is not None and mine.content_hash == digest:
+                        return _row_overlay_version(mine)
                 expected_latest = int(row.latest_version)
                 version = expected_latest + 1
                 values: dict[str, Any] = {

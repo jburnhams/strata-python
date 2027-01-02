@@ -755,6 +755,9 @@ def test_overlay_store_lifecycle_and_manifest_pinning(overlay_store: tuple[Overl
     assert (v1.version, v2.version) == (1, 2)
     assert v1.content_hash != v2.content_hash
     assert v1.author_run_id == "run-a"
+    assert (
+        ov_store.save_version(l1, author="strata-agent", author_run_id="run-a").version == 1
+    )  # a retried send, after a human's save
     assert ov_store.get_overlay("missing") is None
     assert ov_store.get_version("lesson-plant-parts", 99) is None
     assert [v.version for v in ov_store.list_versions("lesson-plant-parts")] == [1, 2]
