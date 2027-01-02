@@ -248,6 +248,23 @@ WAVE2_TEMPLATES: tuple[RoundTemplate, ...] = (
         "classification",
         "strata.maths.classification",
         (
+            # Two answers each: a small sort has few, and is still a round that can be published.
+            Step(
+                label="one number",
+                scaffolding="supported",
+                params={
+                    "count": 1,
+                    "min_value": 1,
+                    "max_value": 2,
+                    "predicates": ["even"],
+                    "require_both_nonempty": False,
+                },
+            ),
+            Step(
+                label="one for each box",
+                scaffolding="supported",
+                params={"count": 2, "min_value": 1, "max_value": 5, "predicates": ["even"]},
+            ),
             Step(
                 label="parity",
                 scaffolding="supported",
@@ -623,6 +640,8 @@ def test_a_first_sort_is_one_number_then_two() -> None:
             assert tuple(sorted(map(len, groups.values()))) in sizes
             assert gen.verify_round(built, built.key) == []
             samples = gen.sample_responses(built, built.key)
+            assert samples.valid
+            assert samples.traps
             assert all(gen.check(built.key, r).correct for r in samples.valid)
             assert not any(gen.check(built.key, t.response).correct for t in samples.traps)
 
