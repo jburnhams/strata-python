@@ -4,6 +4,8 @@ What each release adds or changes for an app that depends on strata-python, newe
 
 ## Unreleased
 
+## 1.18.10 (2027-01-02)
+
 ### Added
 
 - A round generator may have `answer_is_a_place(params) -> bool`: true where the question is which place a tile is in
